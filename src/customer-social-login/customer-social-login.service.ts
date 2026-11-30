@@ -108,6 +108,9 @@ export class CustomerSocialLoginService {
           lastError: null,
           lastVerifiedAt: new Date(),
         },
+        // The unique+sparse `webhookToken` index still indexes `null`, so a second row created with the schema's
+        // `null` default collides (E11000 -> 500). Give every new row its own random token, like payment rows do.
+        $setOnInsert: { webhookToken: randomBytes(32).toString('hex') },
       },
       { upsert: true, new: true },
     );

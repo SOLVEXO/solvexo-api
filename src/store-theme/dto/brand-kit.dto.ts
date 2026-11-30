@@ -4,6 +4,12 @@ import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class
 
 const HEX_COLOR = /^#[0-9a-fA-F]{3,8}$/;
 
+export class RestoreBrandKitDto {
+  /** The `savedAt` of one entry of the history list. */
+  @ApiProperty() @IsString() @MaxLength(40)
+  savedAt: string;
+}
+
 export class SetBrandKitLockDto {
 
   @ApiProperty() @IsBoolean()

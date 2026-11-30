@@ -104,6 +104,7 @@ import { StorePagesModule } from './store-pages/store-pages.module';
 import { AppsModule } from './apps/apps.module';
 import { StoreFaqModule } from './store-faq/store-faq.module';
 import { StoreChatSettingsModule } from './store-chat-settings/store-chat-settings.module';
+import { StoreFontsModule } from './store-fonts/store-fonts.module';
 import { FbrDiModule } from './fbr-di/fbr-di.module';
 import { DigitalAccessModule } from './digital-access/digital-access.module';
 import { MembershipsModule } from './memberships/memberships.module';
@@ -265,6 +266,7 @@ import { AppI18nModule } from './i18n/i18n.module';
     AppsModule,
     StoreFaqModule,
     StoreChatSettingsModule,
+    StoreFontsModule,
     FbrDiModule,
     DigitalAccessModule,
     MembershipsModule,
