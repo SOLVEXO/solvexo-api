@@ -73,7 +73,7 @@ export class CompanyBookService {
   async settings(a: BookActor) {
     this.view(a);
     const s = await this.settingsDoc();
-    return { success: true, data: { ready: !!s?.goLiveDate, goLiveDate: s?.goLiveDate ?? null, lockedThrough: s?.lockedThrough ?? null, lastSyncAt: s?.lastSyncAt ?? null, lastSync: s?.lastSync ?? null, currency: 'PKR' } };
+    return { success: true, data: { ready: !!s?.goLiveDate, goLiveDate: s?.goLiveDate ?? null, lockedThrough: s?.lockedThrough ?? null, lastSyncAt: s?.lastSyncAt ?? null, lastSync: s?.lastSync ?? null, currency: 'PKR', isOwner: a.owner, canManage: a.canManage } };
   }
 
   /** Seeds the chart, sets the go-live date and posts the opening balances. Once only. */
