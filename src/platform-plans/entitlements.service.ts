@@ -187,6 +187,10 @@ export class EntitlementsService {
   private applyTrialOverride(limits: PlatformPlanLimits, subscription: any | null): PlatformPlanLimits {
     // A developer's development store gets the same open feature set as a trial, for good (see DevelopmentStoresService).
     if (subscription?.status !== 'trialing' && subscription?.status !== 'development') return limits;
+    // Plan-wise trial: the trial plan's own limits apply (see `limitsPlan`), not the open-access trial.
+    if (subscription?.status === 'trialing' && subscription?.trialPlanId) {
+      return { ...limits, customDomainAllowed: false, aiCreditsPerMonth: Math.max(limits.aiCreditsPerMonth, TRIAL_AI_CREDITS) };
+    }
     return {
       ...limits,
       maxProducts: -1,
@@ -218,8 +222,16 @@ export class EntitlementsService {
     };
   }
 
+  /** The plan whose limits apply: the bought plan, or (while trialing) the plan the trial is for. */
+  private async limitsPlan(plan: any, subscription: any | null): Promise<any> {
+    if (plan || subscription?.status !== 'trialing' || !subscription?.trialPlanId) return plan;
+    return this.planModel.findById(subscription.trialPlanId).lean();
+  }
+
   async getLimits(storeId: string): Promise<PlatformPlanLimits> {
-    const { plan, subscription } = await this.resolvePlan(storeId);
+    const resolved = await this.resolvePlan(storeId);
+    const { subscription } = resolved;
+    const plan = await this.limitsPlan(resolved.plan, subscription);
     // 'canceled' (Stripe subscription ended) behaves like trial_ended: no paid limits, restricted FALLBACK only.
     if (subscription?.status === 'canceled') return FALLBACK_LIMITS;
     const base: PlatformPlanLimits = plan?.limits ? { ...NEW_FIELD_DEFAULTS, ...(plan.limits as PlatformPlanLimits) } : FALLBACK_LIMITS;
@@ -389,10 +401,12 @@ export class EntitlementsService {
    * frontend business logic needed.
    */
   async getEntitlementsSummary(storeId: string) {
-    const { plan, subscription } = await this.resolvePlan(storeId);
+    const resolved = await this.resolvePlan(storeId);
+    const { plan, subscription } = resolved;
+    const effectivePlan = await this.limitsPlan(plan, subscription);
     const base: PlatformPlanLimits = subscription?.status === 'canceled'
       ? FALLBACK_LIMITS
-      : plan?.limits ? { ...NEW_FIELD_DEFAULTS, ...(plan.limits as PlatformPlanLimits) } : FALLBACK_LIMITS;
+      : effectivePlan?.limits ? { ...NEW_FIELD_DEFAULTS, ...(effectivePlan.limits as PlatformPlanLimits) } : FALLBACK_LIMITS;
     const limits: PlatformPlanLimits = this.applyTrialOverride(base, subscription);
 
     const [productCount, staffSeats, posLocationCount, aiWallet, allActivePlans] = await Promise.all([
@@ -420,7 +434,7 @@ export class EntitlementsService {
       // `plan` is legitimately null while trialing (see `getActivePlanForStore`'s
       // doc comment) — "Free trial" there, and "No plan" for a store that has not (or no longer) paid for one;
       // never a borrowed/fake plan name.
-      currentPlanName: plan?.name ?? (subscription?.status === 'trialing' ? 'Free trial' : 'No plan'),
+      currentPlanName: plan?.name ?? (subscription?.status === 'trialing' ? (effectivePlan ? `${effectivePlan.name} trial` : 'Free trial') : 'No plan'),
       currentPlanId: plan?._id?.toString?.() ?? null,
       maxProducts: {
         limit: limits.maxProducts, used: productCount,

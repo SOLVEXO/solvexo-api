@@ -44,7 +44,7 @@ export class CreatePlatformPlanDto {
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0)
   yearlyPriceUSD?: number;
 
-  @ApiProperty({ required: false, default: 0, deprecated: true, description: 'No longer read anywhere — trial duration is now the platform-wide PlatformTrialSettings.durationDays, not per-plan.' })
+  @ApiProperty({ required: false, default: 0, description: 'Days of free trial a new store gets when it starts on this plan (0 = this plan has no trial of its own; the store gets the Basic trial instead).' })
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0)
   trialDays?: number;
 
