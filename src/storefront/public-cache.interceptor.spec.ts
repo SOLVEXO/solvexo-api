@@ -62,7 +62,7 @@ describe('PublicCacheInterceptor', () => {
     it('is sent for a confirmed public store (hit and miss)', async () => {
       const { interceptor, ctx, headers } = setup();
       await lastValueFrom(await interceptor.intercept(ctx(Dummy.prototype.novary, hit({ storefrontGateMode: 'public' })), { handle: () => of({ n: 1 }) }));
-      expect(headers['Cache-Control']).toBe('public, max-age=0, s-maxage=30, stale-while-revalidate=300, stale-if-error=86400');
+      expect(headers['Cache-Control']).toBe('public, max-age=0, s-maxage=30, stale-while-revalidate=60, stale-if-error=300');
       expect(headers['Access-Control-Allow-Origin']).toBe('*'); // a shared cache must not replay one origin's CORS header to another
     });
     it.each([['password'], ['coming_soon'], [undefined]])('is NOT sent when the store gate is %s', async (mode) => {
