@@ -6,7 +6,8 @@ import { DatabaseService } from '../database/databaseservice';
 import { PaymentGatewayService } from '../subscriptions/payment-gateway/payment-gateway.service';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
-import { isPosEntitlementEnforced } from '../pos/guards/pos-entitlement.guard';
+import { isPosEntitlementEnforced, storeHasPosPlan } from '../pos/guards/pos-entitlement.guard';
+import { EntitlementsService } from '../platform-plans/entitlements.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,76 +50,37 @@ export class PosPlansService {
   async getStatus(storeId: string, sellerId: string) {
     await verifyStoreOwnershipOrForbidden(this.r.storeModel, storeId, sellerId);
 
-    const purchase = await this.r.posPurchaseModel.findOne({ storeId }).sort({ purchasedAt: -1 });
-    if (!purchase) {
-      return { success: true, data: { status: 'none', enforced: isPosEntitlementEnforced() } };
+    // POS is part of the store's PLATFORM plan (Grow and up): active while the plan includes it, nothing to buy and no expiry date of its own.
+    const enforced = isPosEntitlementEnforced();
+    if (!(await storeHasPosPlan(this.databaseService, storeId))) {
+      return { success: true, data: { status: 'none', enforced } };
     }
-
-    const now = Date.now();
-    const isActive = purchase.expiresAt.getTime() > now;
-    const daysRemaining = isActive ? Math.ceil((purchase.expiresAt.getTime() - now) / DAY_MS) : 0;
-
+    const current = await new EntitlementsService(this.databaseService).getActivePlanForStore(storeId);
     return {
       success: true,
       data: {
-        status: isActive ? 'active' : 'expired',
-        // Whether the backend is actually blocking selling for a store without an active plan
+        status: 'active',
+        // Whether the backend is actually blocking selling for a store whose plan has no POS
         // (POS_ENTITLEMENT_ENFORCED). Lets the app mirror the server instead of inventing a rule of its own.
-        enforced: isPosEntitlementEnforced(),
-        planName: purchase.planNameSnapshot,
-        purchasedAt: purchase.purchasedAt,
-        expiresAt: purchase.expiresAt,
-        daysRemaining,
+        enforced,
+        planName: current?.plan?.name ?? null,
+        purchasedAt: null,
+        expiresAt: null,
+        daysRemaining: null,
+        includedInPlan: true,
       },
     };
   }
 
   /**
-   * Creates a one-time Stripe Checkout session (`mode: 'payment'`) priced
-   * from the server-side PosPlan record — never trusts a client-supplied
-   * price. `durationInDays` rides along in session metadata so the webhook
-   * can compute `expiresAt` without re-fetching a possibly-since-edited plan.
+   * CLOSED. POS used to be bought here as a separate one-time Stripe Checkout; it is now part of the platform plan
+   * (Grow and up), so this always answers 400 `POS_INCLUDED_IN_PLAN`. The route and old purchases stay for history.
    */
   async createCheckoutSession(storeId: string, sellerId: string, dto: CreateCheckoutSessionDto) {
     await verifyStoreOwnershipOrForbidden(this.r.storeModel, storeId, sellerId);
 
-    const plan = await this.r.posPlanModel.findOne({ _id: dto.planId, isActive: true });
-    if (!plan) throw new NotFoundException('Plan not found or no longer available');
-
-    const stripe = this.paymentGatewayService.stripeClient;
-    if (!stripe) throw new BadRequestException('Stripe is not configured on this environment');
-
-    // Solvexo's own tax on this plan (null = none applies to this seller's country): Stripe adds it on top at checkout.
-    const taxRateId = await this.platformTax?.taxRateIdForStore(storeId);
-
-    const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      line_items: [
-        {
-          ...(taxRateId ? { tax_rates: [taxRateId] } : {}),
-          price_data: {
-            currency: plan.currency.toLowerCase(),
-            unit_amount: toStripeAmount(plan.price, plan.currency),
-            product_data: {
-              name: plan.name,
-              description: plan.description ?? undefined,
-            },
-          },
-          quantity: 1,
-        },
-      ],
-      success_url: dto.successUrl,
-      cancel_url: dto.cancelUrl,
-      metadata: {
-        type: 'pos_purchase',
-        storeId,
-        sellerId,
-        planId: String(plan._id),
-        durationInDays: String(plan.durationInDays),
-      },
-    });
-
-    return { success: true, data: { url: session.url } };
+    // Closed: POS is part of the platform plan now (Grow and up). Existing purchases and the admin POS-plan records stay as history.
+    throw new BadRequestException({ statusCode: 400, code: 'POS_INCLUDED_IN_PLAN', message: 'POS is included in the Grow plan and above. Change your store plan to use it — there is nothing separate to buy.' });
   }
 
   /**

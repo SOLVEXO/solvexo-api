@@ -34,7 +34,7 @@ export type PlanKey = 'basic' | 'grow' | 'advanced' | 'enterprise';
 
 /** Bump when the limits/features in `PLAN_CATALOG` change — existing plan documents
  *  are re-aligned to the catalog once per bump (see PlatformPlanCatalogService). */
-export const CATALOG_VERSION = 7; // v2: Enterprise became fixed-price · v3: transactionFeeRate now means the Shopify-style third-party gateway fee · v4: one uniform yearly discount (25%), yearly prices re-aligned once · v5: final plan matrix (banners/promotions dead and unlimited, abandoned cart + redirects + B2B on every plan, memberships/licenses/courses Grow+, API & webhooks Advanced+, B2B catalogs and monthly email limits). v6: no plan sells AI credits or AI SEO suggestions, and white-label branding is not a plan feature (every seller can switch the "Powered by" credit off). v7: wholesale (B2B) starts at Grow, not Basic. Re-alignment never touches prices.
+export const CATALOG_VERSION = 8; // v2: Enterprise became fixed-price · v3: transactionFeeRate now means the Shopify-style third-party gateway fee · v4: one uniform yearly discount (25%), yearly prices re-aligned once · v5: final plan matrix (banners/promotions dead and unlimited, abandoned cart + redirects + B2B on every plan, memberships/licenses/courses Grow+, API & webhooks Advanced+, B2B catalogs and monthly email limits). v6: no plan sells AI credits or AI SEO suggestions, and white-label branding is not a plan feature (every seller can switch the "Powered by" credit off). v7: wholesale (B2B) starts at Grow, not Basic. v8: point of sale (POS) is part of the plan (Grow and up), not a separate purchase; Basic has none. Re-alignment never touches prices.
 
 /** Shopify bills a year up front at 25% off the monthly rate on every plan ($25→$19, $65→$49, $399→$299 a month).
  *  Solvexo applies the same discount to every plan so the catalog is internally consistent. */
@@ -96,7 +96,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       seoAiSuggestionsAllowed: false, prioritySupport: false,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: false,
       calculatedShippingRatesAllowed: false, digitalMembershipsAllowed: false, digitalLicensesAllowed: false, digitalCoursesAllowed: false,
-      b2bWholesaleAllowed: false, apiWebhooksAllowed: false, dedicatedAccountManager: false,
+      b2bWholesaleAllowed: false, apiWebhooksAllowed: false, dedicatedAccountManager: false, posAllowed: false,
       ...DEAD_LIMITS, ...NOT_OFFERED,
     },
   },
@@ -115,7 +115,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       seoAiSuggestionsAllowed: false, prioritySupport: true,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: false,
       calculatedShippingRatesAllowed: false, digitalMembershipsAllowed: true, digitalLicensesAllowed: true, digitalCoursesAllowed: true,
-      b2bWholesaleAllowed: true, apiWebhooksAllowed: false, dedicatedAccountManager: false,
+      b2bWholesaleAllowed: true, apiWebhooksAllowed: false, dedicatedAccountManager: false, posAllowed: true,
       ...DEAD_LIMITS, ...NOT_OFFERED,
     },
   },
@@ -134,7 +134,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       seoAiSuggestionsAllowed: false, prioritySupport: true,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: true,
       calculatedShippingRatesAllowed: true, digitalMembershipsAllowed: true, digitalLicensesAllowed: true, digitalCoursesAllowed: true,
-      b2bWholesaleAllowed: true, apiWebhooksAllowed: true, dedicatedAccountManager: false,
+      b2bWholesaleAllowed: true, apiWebhooksAllowed: true, dedicatedAccountManager: false, posAllowed: true,
       ...DEAD_LIMITS, ...NOT_OFFERED,
     },
   },
@@ -152,7 +152,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       seoAiSuggestionsAllowed: false, prioritySupport: true,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: true,
       calculatedShippingRatesAllowed: true, digitalMembershipsAllowed: true, digitalLicensesAllowed: true, digitalCoursesAllowed: true,
-      b2bWholesaleAllowed: true, apiWebhooksAllowed: true, dedicatedAccountManager: true,
+      b2bWholesaleAllowed: true, apiWebhooksAllowed: true, dedicatedAccountManager: true, posAllowed: true,
       ...DEAD_LIMITS, ...NOT_OFFERED,
     },
   },
@@ -169,7 +169,7 @@ type FlagKey =
   | 'seoAiSuggestionsAllowed' | 'prioritySupport' | 'whiteLabelAllowed'
   | 'searchConsoleIntegrationAllowed'
   | 'calculatedShippingRatesAllowed' | 'dedicatedAccountManager'
-  | 'digitalMembershipsAllowed' | 'digitalLicensesAllowed' | 'digitalCoursesAllowed' | 'b2bWholesaleAllowed' | 'apiWebhooksAllowed';
+  | 'digitalMembershipsAllowed' | 'digitalLicensesAllowed' | 'digitalCoursesAllowed' | 'b2bWholesaleAllowed' | 'apiWebhooksAllowed' | 'posAllowed';
 
 /** `min` = lowest legal non-unlimited value; `unlimited` = whether -1 means unlimited
  *  (AI credits aren't -1-aware in AiCreditsService, so they must stay a real number). */
@@ -200,6 +200,7 @@ export const FLAG_FEATURES: { key: FlagKey; label: string }[] = [
   { key: 'digitalLicensesAllowed', label: 'License keys' },
   { key: 'digitalCoursesAllowed', label: 'Courses' },
   { key: 'apiWebhooksAllowed', label: 'Webhooks & API' },
+  { key: 'posAllowed', label: 'Point of sale (POS)' },
   { key: 'prioritySupport', label: 'Priority support' },
   { key: 'dedicatedAccountManager', label: 'Dedicated account manager' },
 ];

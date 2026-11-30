@@ -25,8 +25,8 @@ function service(limits: any, emailsUsed = 0) {
 }
 
 describe('plan catalog v6 — the final matrix', () => {
-  it('is internally valid (limits, tier order, prices) and is version 7', () => {
-    expect(CATALOG_VERSION).toBe(7);
+  it('is internally valid (limits, tier order, prices) and is version 8', () => {
+    expect(CATALOG_VERSION).toBe(8);
     expect(() => assertCatalogValid()).not.toThrow();
   });
 
@@ -50,6 +50,15 @@ describe('plan catalog v6 — the final matrix', () => {
     for (const f of ['digitalMembershipsAllowed', 'digitalLicensesAllowed', 'digitalCoursesAllowed', 'loyaltyProgramAllowed', 'prioritySupport']) {
       expect(column(f)).toEqual([false, true, true, true]);
     }
+  });
+
+  it('POS is part of the plan from Grow up and Basic has none (it is not a separate purchase)', () => {
+    expect(column('posAllowed')).toEqual([false, true, true, true]);
+  });
+
+  it('a plan document saved before posAllowed existed keeps POS until the catalog re-aligns it; a store with no plan has none', async () => {
+    expect((await service({ maxProducts: 10, maxStaffAccounts: 1, maxPosLocations: 1, transactionFeeRate: 0.02 }).getLimits('s1')).posAllowed).toBe(true);
+    expect((await service({ maxProducts: 10, maxStaffAccounts: 1, maxPosLocations: 1, transactionFeeRate: 0.02, posAllowed: false }).getLimits('s1')).posAllowed).toBe(false);
   });
 
   it('API & webhooks, Search Console and live courier rates start at Advanced; the account manager is Enterprise only', () => {

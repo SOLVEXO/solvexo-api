@@ -2,6 +2,13 @@
 import { BadRequestException, CanActivate, ExecutionContext, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
 import { parseOffline } from '../pos-offline.util';
+import { EntitlementsService } from '../../platform-plans/entitlements.service';
+
+/** Does the store's platform plan include POS (`posAllowed`)? The ONE place POS access is decided; `EntitlementsService` needs only the database, so it is built here instead of wired into every module that uses the guard. */
+export async function storeHasPosPlan(db: DatabaseService, storeId: string): Promise<boolean> {
+  const limits = await new EntitlementsService(db).getLimits(storeId);
+  return limits.posAllowed === true;
+}
 
 /** Machine-readable `code` values the POS app switches on (response body: `{ code, message }`). */
 export const POS_PLAN_REQUIRED = 'POS_PLAN_REQUIRED';
@@ -22,14 +29,12 @@ export const isPosEntitlementEnforced = () => process.env.POS_ENTITLEMENT_ENFORC
 const enforced = isPosEntitlementEnforced;
 
 /**
- * Gate for every POS route that *starts or continues selling*: an active POS plan
- * (PosPurchase) is required, and the store must exist and not be suspended/rejected.
- * It replaces the platform-plan trial guard (`BillingAccessGuard`) on POS routes —
- * POS access is governed by the POS plan only.
+ * Gate for every POS route that *starts or continues selling*: the store's platform plan must
+ * include POS (`posAllowed`: Grow and up, never Basic), and the store must exist and not be
+ * suspended/rejected. It replaces the platform-plan trial guard (`BillingAccessGuard`) on POS routes.
  *
- * "Active" uses the same rule as PosPlansService.getStatus (the most recent purchase by
- * `purchasedAt` has `expiresAt > now`) so the app's status screen and this enforcement can
- * never disagree.
+ * `storeHasPosPlan` is also what PosPlansService.getStatus reports, so the app's status screen
+ * and this enforcement can never disagree.
  *
  * Deliberately NOT applied to PIN login, closing a session, cash adjustments, force-close, refund,
  * void, reads/reports or setup routes — an expired plan must stop selling, never trap cash in an
@@ -66,22 +71,13 @@ export class PosEntitlementGuard implements CanActivate {
       return this.block(req, storeId, `store ${store.status}`, new ForbiddenException({ statusCode: 403, code: POS_STORE_DISABLED, message: 'This store is not currently allowed to use POS' }));
     }
 
-    // An OFFLINE sale being synced is judged by whether the plan was active when the sale was MADE (its device
-    // timestamp), not when it finally reaches us — a sale rung up during an active plan must not be lost because the
-    // plan lapsed before the device got a connection. parseOffline also enforces the max offline window and
-    // rejects future timestamps (OFFLINE_SALE_TOO_OLD / OFFLINE_SALE_FROM_FUTURE).
-    const off = parseOffline(req.body);
-    if (off.isOffline) {
-      const covering: any = await r.posPurchaseModel.findOne({ storeId, purchasedAt: { $lte: off.at }, expiresAt: { $gt: off.at } }).select('_id').lean();
-      if (!covering) {
-        return this.block(req, storeId, 'no plan active when the offline sale was made', new ForbiddenException({ statusCode: 403, code: POS_PLAN_REQUIRED, message: 'POS plan was not active when this sale was made' }));
-      }
-      return true;
-    }
+    // POS is part of the store's PLATFORM plan (Grow and up) — there is no separate POS purchase any more. An offline sale
+    // being synced is still validated for its device timestamp (max offline window, no future dates) by parseOffline; the
+    // plan check itself uses the store's CURRENT plan (a platform plan keeps no per-day history to judge the sale date by).
+    parseOffline(req.body);
 
-    const latest: any = await r.posPurchaseModel.findOne({ storeId }).sort({ purchasedAt: -1 }).select('expiresAt').lean();
-    if (!latest || new Date(latest.expiresAt).getTime() <= Date.now()) {
-      return this.block(req, storeId, latest ? 'plan expired' : 'no plan', new ForbiddenException({ statusCode: 403, code: POS_PLAN_REQUIRED, message: 'POS plan is not active for this store' }));
+    if (!(await storeHasPosPlan(this.db, storeId))) {
+      return this.block(req, storeId, 'POS is not included in the store plan', new ForbiddenException({ statusCode: 403, code: POS_PLAN_REQUIRED, message: 'POS is not included in this store\'s plan. Upgrade to the Grow plan or higher to use it.' }));
     }
     return true;
   }

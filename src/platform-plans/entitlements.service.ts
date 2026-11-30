@@ -18,6 +18,8 @@ export interface PlatformPlanLimits {
   digitalLicensesAllowed: boolean;
   b2bWholesaleAllowed: boolean;
   apiWebhooksAllowed: boolean;
+  /** Point of sale: the POS app, its web back office and every POS route. Part of the plan (Grow and up), never a separate purchase. */
+  posAllowed: boolean;
   dedicatedAccountManager: boolean;
   prioritySupport: boolean;
   marketplaceFeaturedBadge: boolean;
@@ -46,7 +48,8 @@ export interface PlatformPlanLimits {
  *  saved before that field existed). Merged under the plan's own limits so
  *  a missing field never reads as `undefined`. Deliberately generous: an old
  *  plan document must not suddenly lose something it never had a limit on. */
-const NEW_FIELD_DEFAULTS: Pick<PlatformPlanLimits, 'calculatedShippingRatesAllowed' | 'maxMarkets' | 'digitalCoursesAllowed' | 'maxB2BCatalogs' | 'monthlyEmailSends'> = {
+const NEW_FIELD_DEFAULTS: Pick<PlatformPlanLimits, 'calculatedShippingRatesAllowed' | 'maxMarkets' | 'digitalCoursesAllowed' | 'maxB2BCatalogs' | 'monthlyEmailSends' | 'posAllowed'> = {
+  posAllowed: true,
   calculatedShippingRatesAllowed: false,
   maxMarkets: 3,
   digitalCoursesAllowed: true,
@@ -84,7 +87,7 @@ const FALLBACK_LIMITS: PlatformPlanLimits = {
   // billed a hardcoded 8% here, which exists nowhere in Shopify.
   transactionFeeRate: 0, customDomainAllowed: false, whiteLabelAllowed: false,
   loyaltyProgramAllowed: false, advancedAnalyticsAllowed: false,
-  abandonedCartRecoveryAllowed: false, emailCampaignsAllowed: false, apiWebhooksAllowed: false,
+  abandonedCartRecoveryAllowed: false, emailCampaignsAllowed: false, apiWebhooksAllowed: false, posAllowed: false,
   // digital delivery is free for every plan; these two default ON and an admin can switch them off per plan
   digitalMembershipsAllowed: true, digitalLicensesAllowed: true, b2bWholesaleAllowed: true,
   dedicatedAccountManager: false, prioritySupport: false, marketplaceFeaturedBadge: false, slaUptimePercent: null,
@@ -106,6 +109,7 @@ const BOOLEAN_FEATURES: Array<{ key: keyof PlatformPlanLimits; label: string }> 
   { key: 'digitalLicensesAllowed', label: 'License keys' }, { key: 'digitalCoursesAllowed', label: 'Courses' },
   { key: 'b2bWholesaleAllowed', label: 'Wholesale (B2B)' },
   { key: 'apiWebhooksAllowed', label: 'API access & webhooks' },
+  { key: 'posAllowed', label: 'Point of sale (POS)' },
   { key: 'advancedSeoToolsAllowed', label: 'Advanced SEO tools (audit, score, checklist)' },
   { key: 'seoAiSuggestionsAllowed', label: 'AI-generated SEO suggestions' },
   { key: 'searchConsoleIntegrationAllowed', label: 'Search Console / Bing Webmaster integration' },
@@ -207,6 +211,7 @@ export class EntitlementsService {
       digitalMembershipsAllowed: true,
       digitalLicensesAllowed: true, b2bWholesaleAllowed: true,
       apiWebhooksAllowed: true,
+      posAllowed: true,
       advancedSeoToolsAllowed: true,
       seoAiSuggestionsAllowed: true,
       searchConsoleIntegrationAllowed: true,

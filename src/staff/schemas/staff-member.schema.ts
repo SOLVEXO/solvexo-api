@@ -101,6 +101,8 @@ export const STAFF_PERMISSIONS = [
   'experiments.view', 'experiments.manage',
   // Apps (admin-approved apps with API access)
   'apps.view', 'apps.manage',
+  // Point of sale — the WEB back office only (the till itself is the POS app, with its own PIN employees)
+  'pos.view', 'pos.sales.manage', 'pos.refund', 'pos.cash.manage', 'pos.team.manage', 'pos.devices.manage', 'pos.reports.view', 'pos.settings.manage',
   // Finance
   'finance.payouts.view', 'finance.payments.manage', 'finance.tax_documents.manage',
   // Messaging — no dedicated `:storeId` route param on this controller

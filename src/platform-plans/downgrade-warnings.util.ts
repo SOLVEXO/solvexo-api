@@ -27,6 +27,7 @@ export const FEATURE_LABELS: Array<{ key: keyof PlatformPlanLimits; label: strin
   { key: 'digitalMembershipsAllowed', label: 'Memberships & access plans' },
   { key: 'digitalLicensesAllowed', label: 'License keys' },
   { key: 'digitalCoursesAllowed', label: 'Courses' },
+  { key: 'posAllowed', label: 'Point of sale (POS)' },
   { key: 'b2bWholesaleAllowed', label: 'Wholesale (B2B)' },
   { key: 'apiWebhooksAllowed', label: 'API access & webhooks' },
   { key: 'advancedSeoToolsAllowed', label: 'SEO tools' },
