@@ -59,6 +59,7 @@ import { StoreThemeService } from '../store-theme/store-theme.service';
 import { StorePagesService } from '../store-pages/store-pages.service';
 import { CollectionsService } from '../collections/collections.service';
 import { DASHBOARD_METRIC_IDS } from './store-dashboard-metrics.const';
+import { SIDEBAR_THEME_PRESETS, HEX_COLOR, type StoredSidebarTheme } from './sidebar-theme.const';
 import { setMarketingConsent } from '../newsletter/newsletter-consent.util';
 import { parseTaxOverrides } from '../tax/tax-rules.util';
 import { isValidTaxId } from '../platform-tax/platform-tax.util';
@@ -1024,6 +1025,32 @@ export class StoreService {
     });
 
     return { success: true, message: 'Storefront visibility updated', data: { privacyMode: store.privacyMode } };
+  }
+
+  /** Seller dashboard sidebar colour theme. `preset: 'carbon'` (the default) clears the field so the store is
+   *  stored exactly like one that never picked a theme. `custom` needs both colours as #rrggbb. */
+  async updateSidebarTheme(sellerId: string, storeId: string, body: { preset?: unknown; bg?: unknown; accent?: unknown }) {
+    const preset = typeof body?.preset === 'string' ? body.preset : '';
+    if (!(SIDEBAR_THEME_PRESETS as readonly string[]).includes(preset)) {
+      throw new BadRequestException('Unknown sidebar theme');
+    }
+    let value: StoredSidebarTheme | null = null;
+    if (preset === 'custom') {
+      if (typeof body.bg !== 'string' || !HEX_COLOR.test(body.bg) || typeof body.accent !== 'string' || !HEX_COLOR.test(body.accent)) {
+        throw new BadRequestException('A custom theme needs a background and an accent colour (#rrggbb)');
+      }
+      value = { preset: 'custom', bg: body.bg.toLowerCase(), accent: body.accent.toLowerCase() };
+    } else if (preset !== 'carbon') {
+      value = { preset: preset as StoredSidebarTheme['preset'] };
+    }
+
+    const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId').lean();
+    if (!store) throw new NotFoundException('Store not found');
+    if (store.sellerId !== sellerId) throw new UnauthorizedException('Unauthorized');
+
+    // One narrow write, never `store.save()` (see updateStorePrivacy).
+    await this.databaseService.repositories.storeModel.updateOne({ _id: storeId, sellerId }, { $set: { sidebarTheme: value } });
+    return { success: true, message: 'Sidebar theme updated', data: { sidebarTheme: value } };
   }
 
   /** Public — a storefront visitor submitting the password gate. Deliberately

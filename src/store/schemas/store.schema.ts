@@ -976,6 +976,12 @@ export class Store {
   @Prop({ type: [String], default: null })
   dashboardMetrics: string[] | null;
 
+  // Colour theme of the seller dashboard sidebar (picked from the palette
+  // shortcut in the sidebar). `null` = the default "Carbon" look every store
+  // had before this existed. See sidebar-theme.const.ts.
+  @Prop({ type: Object, default: null })
+  sidebarTheme: { preset: string; bg?: string; accent?: string } | null;
+
   // Opt-in per-store review moderation gate — off by default so every
   // existing store keeps today's behavior (a review publishes the instant
   // it's submitted). A seller who turns this on gets a real approve/reject

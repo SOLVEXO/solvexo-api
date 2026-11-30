@@ -120,6 +120,14 @@ export class StoreController {
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
+  @RequirePermission('settings.general.manage')
+  @Patch(':storeId/sidebar-theme')
+  async updateSidebarTheme(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { preset: string; bg?: string; accent?: string }) {
+    return this.storeService.updateSidebarTheme(actingSellerId(req.user), storeId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
   @RequirePermission('seo.manage')
   @Patch(':storeId/robots-txt')
   async updateStoreRobotsTxt(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { robotsTxtOverride: string | null }) {
