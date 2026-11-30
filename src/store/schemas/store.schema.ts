@@ -730,6 +730,10 @@ export class Store {
     [extra: string]: string | boolean | null | undefined;
   } | null;
 
+  // The last few Brand Kits this store saved before the current one (newest last), so the seller can go back. Capped at 10; not loaded unless asked for.
+  @Prop({ type: [Object], default: [], select: false })
+  brandKitHistory: { savedAt: Date; kit: Record<string, any> }[];
+
   // Platform-plan-gated features (see EntitlementsService) — dedicated fields
   // rather than buried inside the opaque `builderConfig` blob, so backend
   // enforcement doesn't depend on parsing arbitrary frontend-owned JSON.
