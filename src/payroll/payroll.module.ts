@@ -17,9 +17,13 @@ import {
   PayProfile, PayProfileSchema,
   PayrollSettings, PayrollSettingsSchema,
   PayScore, PayScoreSchema,
+  PayRun, PayRunSchema,
+  PayLine, PayLineSchema,
+  PayAdvance, PayAdvanceSchema,
 } from './schemas/payroll.schemas';
 import { PayrollService } from './payroll.service';
 import { PayrollController } from './payroll.controller';
+import { PayrollRunService } from './payroll-run.service';
 
 // RedisModule is needed by JwtAuthGuard (see common/module-redis-import.spec.ts).
 @Module({
@@ -36,6 +40,9 @@ import { PayrollController } from './payroll.controller';
       { name: PayScore.name, schema: PayScoreSchema },
       { name: ExpenseClaim.name, schema: ExpenseClaimSchema },
       { name: LeaveRequest.name, schema: LeaveRequestSchema },
+      { name: PayRun.name, schema: PayRunSchema },
+      { name: PayLine.name, schema: PayLineSchema },
+      { name: PayAdvance.name, schema: PayAdvanceSchema },
       // Sales Ops data the incentives are counted from (same collections, read here).
       { name: SalesVisit.name, schema: SalesVisitSchema },
       { name: SalesLead.name, schema: SalesLeadSchema },
@@ -44,7 +51,7 @@ import { PayrollController } from './payroll.controller';
     ]),
   ],
   controllers: [PayrollController],
-  providers: [PayrollService],
-  exports: [PayrollService],
+  providers: [PayrollService, PayrollRunService],
+  exports: [PayrollService, PayrollRunService],
 })
 export class PayrollModule {}

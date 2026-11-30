@@ -85,10 +85,19 @@ export class LeaveTypeDto {
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsNumber() @Min(0) @Max(365) daysPerYear: number | null;
   @IsBoolean() paid: boolean;
 }
+export class TaxBandDto {
+  @IsNumber() @Min(0) @Max(10_000_000_000) fromPKR: number;
+  @IsNumber() @Min(0) @Max(100) ratePct: number;
+}
 export class PayrollSettingsDto {
   @IsOptional() @IsArray() @ArrayMaxSize(12) @ValidateNested({ each: true }) @Type(() => LeaveTypeDto) leaveTypes?: LeaveTypeDto[];
   @IsOptional() @IsArray() @ArrayMaxSize(6) @IsInt({ each: true }) @Min(0, { each: true }) @Max(6, { each: true }) weeklyOff?: number[];
   @IsOptional() @IsInt() @Min(1) @Max(12) leaveYearStartMonth?: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @ValidateNested({ each: true }) @Type(() => TaxBandDto) taxBands?: TaxBandDto[];
+  @IsOptional() @IsNumber() @Min(0) @Max(1_000_000) eobiEmployeePKR?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(1_000_000) eobiEmployerPKR?: number;
+  /** Finance confirms the tax scale and EOBI amounts are current. */
+  @IsOptional() @IsBoolean() confirmTax?: boolean;
 }
 
 export class EntryDto {
@@ -132,4 +141,33 @@ export class ListQueryDto {
   @IsOptional() @IsString() @MaxLength(30) adminId?: string;
   @IsOptional() @Matches(MONTH) month?: string;
   @IsOptional() @IsIn(['pending', 'approved', 'rejected', 'cancelled']) status?: string;
+}
+
+// ── Phase 2: runs, adjustments, payments, advances ───────────────────────────
+
+export class RunCreateDto {
+  @Matches(MONTH, { message: 'Month must be YYYY-MM.' }) month: string;
+}
+export class AdjustmentDto {
+  @IsIn(['bonus', 'reimbursement', 'deduction', 'tax']) kind: 'bonus' | 'reimbursement' | 'deduction' | 'tax';
+  @IsString() @MaxLength(80) label: string;
+  @IsNumber() @Min(-10_000_000) @Max(10_000_000) amountPKR: number;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(300) note?: string | null;
+}
+export class ReturnDto {
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(300) note?: string | null;
+}
+export class PayLinesDto {
+  @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) lineIds: string[];
+  @Matches(DAY, { message: 'Paid on must be YYYY-MM-DD.' }) paidOn: string;
+  @IsIn(PAY_METHODS) method: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(80) reference?: string | null;
+}
+export class AdvanceDto {
+  @IsString() @MaxLength(30) adminId: string;
+  @IsIn(['advance', 'loan']) kind: 'advance' | 'loan';
+  @IsNumber() @Min(1) @Max(100_000_000) amountPKR: number;
+  @IsNumber() @Min(1) @Max(100_000_000) installmentPKR: number;
+  @Matches(DAY, { message: 'Given on must be YYYY-MM-DD.' }) givenOn: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(300) note?: string | null;
 }
