@@ -611,6 +611,8 @@ export class SellerPlatformSubscriptionsService {
       await seller.save();
     }
 
+    let trialPlan: any = null;
+
     // Explicit "buy this plan right now, skip the trial" path — see the
     // doc comment above. Real charge happens through the normal
     // Stripe-subscription-creation path the caller is expected to trigger
@@ -622,7 +624,8 @@ export class SellerPlatformSubscriptionsService {
       // A paid plan is never granted here — it would start the store on that plan with no payment. Paid plans
       // go through the normal upgrade/charge flow after the trial/free start below.
       if (plan && !plan.isFree && (plan.monthlyPriceUSD ?? 0) > 0) {
-        this.logger.warn(`desiredPlanId ${desiredPlanId} is a paid plan — ignored at store creation (no payment); starting the normal trial`);
+        // Plan-wise trial: the chosen paid plan's own trial (below). No payment is taken here.
+        trialPlan = plan;
       } else if (plan) {
         return this.subModel.create({
           storeId, sellerId, platformPlanId: (plan as any)._id.toString(),
@@ -633,14 +636,20 @@ export class SellerPlatformSubscriptionsService {
           stripeCustomerId, paymentProvider: stripeCustomerId ? 'stripe' : 'manual', legacyFreeEligible: false,
         });
       }
-      this.logger.warn(`desiredPlanId ${desiredPlanId} not found/inactive for store ${storeId} — falling back to the normal trial-seeding path`);
+      if (!plan) this.logger.warn(`desiredPlanId ${desiredPlanId} not found/inactive for store ${storeId} — falling back to the normal trial-seeding path`);
     }
 
     const trialSettings = await this.trialSettingsModel.findOneAndUpdate({}, {}, { upsert: true, new: true, setDefaultsOnInsert: true });
     if (trialSettings.enabled) {
-      const trialEndsAt = new Date(now.getTime() + trialSettings.durationDays * 24 * 60 * 60 * 1000);
+      // Plan-wise trial: the chosen plan's trial; no plan chosen (or that plan has no trial days) = Basic's trial.
+      // Days come from the plan's own `trialDays`, else the platform-wide default. Once per store (this runs once per store).
+      if (!trialPlan || !(trialPlan.trialDays > 0)) {
+        trialPlan = await this.planModel.findOne({ key: 'basic', status: 'active', isDelete: false });
+      }
+      const days = trialPlan?.trialDays > 0 ? trialPlan.trialDays : trialSettings.durationDays;
+      const trialEndsAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
       const created = await this.subModel.create({
-        storeId, sellerId, platformPlanId: null,
+        storeId, sellerId, platformPlanId: null, trialPlanId: trialPlan ? String(trialPlan._id) : null,
         billingInterval: 'monthly', amountUSD: 0, status: 'trialing',
         startedAt: now, trialEndsAt, currentPeriodStart: now, currentPeriodEnd: trialEndsAt,
         nextBillingDate: trialEndsAt,
