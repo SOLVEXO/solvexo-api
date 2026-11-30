@@ -78,6 +78,11 @@ export class StoreCustomerMeta {
   @Prop({ type: Date, default: null })
   erasedAt: Date | null;
 
+  // Set on the profile that was merged INTO another one (StoreService.mergeStoreCustomers): its orders now count for
+  // `mergedInto`, and this row stays archived so it never shows up as a second customer.
+  @Prop({ type: String, default: null })
+  mergedInto: string | null;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
