@@ -3305,11 +3305,14 @@ export class StoreService {
     const marketingLabel: Record<string, string> = {
       subscribed: 'Subscribed', pending: 'Pending', unsubscribed: 'Unsubscribed', not_subscribed: 'Not subscribed',
     };
-    const header = ['Name', 'Email', 'Phone', 'Email Marketing', 'Segment', 'Orders', 'Total Spent', 'Last Order', 'Member Since', 'Tags'];
+    // the provider name as the sign-in recorded it (google, facebook, any future one) — never a fixed list
+    const accountLabel = (m?: string | null) => (m ? m.charAt(0).toUpperCase() + m.slice(1) : 'email');
+    const header = ['Name', 'Email', 'Phone', 'Email Marketing', 'Account', 'Segment', 'Orders', 'Total Spent', 'Last Order', 'Member Since', 'Tags'];
     const lines = [header.map(escape).join(',')];
     for (const c of rows) {
       lines.push([
-        c.name, c.email, c.phone, marketingLabel[c.marketingStatus] ?? 'Not subscribed', c.segment, c.orderCount, c.totalSpent,
+        c.name, c.email, c.phone, marketingLabel[c.marketingStatus] ?? 'Not subscribed',
+        c.accountEnabled ? 'Signed up with ' + accountLabel(c.signUpMethod) : 'Not signed in', c.segment, c.orderCount, c.totalSpent,
         c.lastOrderAt ? new Date(c.lastOrderAt).toISOString() : '',
         c.createdAt ? new Date(c.createdAt).toISOString() : '',
         (c.tags ?? []).join('; '),

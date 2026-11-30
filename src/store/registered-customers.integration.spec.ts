@@ -145,6 +145,10 @@ d('Registered store buyers are customers (real MongoDB)', () => {
   it('exports them too', async () => {
     const csv = await svc.exportStoreCustomers(SELLER, storeId, {});
     expect(csv).toContain('gina.google@x.com');
+    expect(csv.split('\n')[0]).toContain('Account');
+    expect(csv).toContain('Signed up with Google');
+    expect(csv).toContain('Signed up with Facebook');
+    expect(csv).toContain('Not signed in');
     expect(csv).not.toContain('una@x.com');
     expect(csv).not.toContain('leo@x.com');
   });
