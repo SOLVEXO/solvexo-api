@@ -88,6 +88,13 @@ describe('ThemeContentCarryService.carry', () => {
     expect([created[0].installedThemeId, created[0].resourceType, created[0].templateKey]).toEqual(['t1', 'product', 'default']);
   });
 
+  it('preview counts what would be copied and replaced, and writes nothing', async () => {
+    const { svc, themeUpdates, pageUpdates, created } = make();
+    const res: any = await svc.preview('st', 'seller', 't1');
+    expect(res.data).toEqual({ header: true, footer: true, pages: 2, templates: 1, sections: 4, replacesPages: 1, replacesTemplates: 0, sourceIsEmpty: false });
+    expect(themeUpdates.length + pageUpdates.length + created.length).toBe(0);
+  });
+
   it('refuses to copy a theme onto itself', async () => {
     const { svc } = make();
     await expect(svc.carry('st', 'seller', 't1', 't1')).rejects.toThrow();

@@ -89,6 +89,12 @@ export class StoreThemeController {
     return this.carryService.carry(storeId, actingSellerId(req.user), installedThemeId, dto.fromInstalledThemeId);
   }
 
+  /** Read-only: what the carry above would copy and replace. Nothing is written. */
+  @Post(':storeId/installed/:installedThemeId/carry-content/preview')
+  previewCarryContent(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string, @Body() dto: CarryContentDto) {
+    return this.carryService.preview(storeId, actingSellerId(req.user), installedThemeId, dto.fromInstalledThemeId);
+  }
+
   @Post(':storeId/installed/:installedThemeId/activate')
   activate(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string) {
     return this.storeThemeService.activateTheme(storeId, actingSellerId(req.user), installedThemeId);
