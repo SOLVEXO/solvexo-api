@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -19,8 +19,10 @@ import {
   PayEntry,
   PayProfile,
   PayrollSettings,
+  PayRun,
   PayScore,
 } from './schemas/payroll.schemas';
+import { DEFAULT_EOBI, DEFAULT_TAX_BANDS, bandTable, nextMonth, type TaxBand } from './payroll-run.util';
 import type { ClaimDto, DecisionDto, EntryDto, LeaveDto, ListQueryDto, PayProfileDto, PayrollSettingsDto, PlanDto, ScoreDto } from './payroll.dto';
 import {
   DEFAULT_LEAVE_TYPES,
@@ -40,6 +42,18 @@ import {
   roundPKR,
   ruleKey,
 } from './payroll.util';
+
+export interface PayrollSettingsView {
+  leaveTypes: LeaveType[];
+  weeklyOff: number[];
+  leaveYearStartMonth: number;
+  taxBands: TaxBand[];
+  taxTable: ReturnType<typeof bandTable>;
+  taxIsDefault: boolean;
+  taxConfirmedAt: Date | null;
+  eobiEmployeePKR: number;
+  eobiEmployerPKR: number;
+}
 
 /** Who is asking. The owner (a Super Admin) and anyone with `payroll.manage` (finance) see and change everything. */
 export interface PayActor {
@@ -80,7 +94,15 @@ export class PayrollService {
     @InjectModel(SalesLead.name) private readonly leads: Model<any>,
     @InjectModel(SalesActivity.name) private readonly activities: Model<any>,
     @InjectModel(SalesTarget.name) private readonly targets: Model<any>,
+    /** Payroll runs: a month whose run has left draft takes no new counts or claims. */
+    @Optional() @InjectModel(PayRun.name) private readonly runs?: Model<any>,
   ) {}
+
+  /** True once that month's payroll has been sent for approval (or later). */
+  async monthLocked(month: string): Promise<boolean> {
+    if (!this.runs) return false;
+    return !!(await this.runs.findOne({ month, status: { $ne: 'draft' } }).lean());
+  }
 
   // ── Access ──────────────────────────────────────────────────────────────────
 
@@ -124,14 +146,22 @@ export class PayrollService {
 
   // ── Settings ────────────────────────────────────────────────────────────────
 
-  async settings(): Promise<{ leaveTypes: LeaveType[]; weeklyOff: number[]; leaveYearStartMonth: number }> {
+  async settings(): Promise<PayrollSettingsView> {
     const s: any = await this.settingsModel.findOne({ key: 'default' }).lean();
+    const taxBands: TaxBand[] = s?.taxBands?.length ? s.taxBands : DEFAULT_TAX_BANDS;
     return {
       leaveTypes: s?.leaveTypes?.length ? s.leaveTypes : DEFAULT_LEAVE_TYPES,
       weeklyOff: Array.isArray(s?.weeklyOff) ? s.weeklyOff : [0],
       leaveYearStartMonth: s?.leaveYearStartMonth ?? 7,
+      taxBands,
+      taxTable: bandTable(taxBands),
+      taxIsDefault: !s?.taxBands?.length,
+      taxConfirmedAt: s?.taxConfirmedAt ?? null,
+      eobiEmployeePKR: s?.eobiEmployeePKR ?? DEFAULT_EOBI.employeePKR,
+      eobiEmployerPKR: s?.eobiEmployerPKR ?? DEFAULT_EOBI.employerPKR,
     };
   }
+
   async saveSettings(a: PayActor, dto: PayrollSettingsDto) {
     this.requireFinance(a);
     const set: any = { updatedByAdminId: a.adminId };
@@ -147,6 +177,21 @@ export class PayrollService {
     }
     if (dto.weeklyOff) set.weeklyOff = [...new Set(dto.weeklyOff)].sort();
     if (dto.leaveYearStartMonth) set.leaveYearStartMonth = dto.leaveYearStartMonth;
+    // A changed tax scale or EOBI amount has to be confirmed again before the next payroll goes for approval.
+    const before = await this.settings();
+    if (dto.taxBands) {
+      const bands = [...dto.taxBands].map((b) => ({ fromPKR: roundPKR(b.fromPKR), ratePct: b.ratePct })).sort((x, y) => x.fromPKR - y.fromPKR);
+      if (!bands.length || bands[0].fromPKR !== 0) throw new BadRequestException('The first tax band must start at 0.');
+      if (new Set(bands.map((b) => b.fromPKR)).size !== bands.length) throw new BadRequestException('Two tax bands start at the same amount.');
+      set.taxBands = bands;
+      if (JSON.stringify(bands) !== JSON.stringify(before.taxBands.map((b) => ({ fromPKR: b.fromPKR, ratePct: b.ratePct })))) set.taxConfirmedAt = null;
+    }
+    for (const k of ['eobiEmployeePKR', 'eobiEmployerPKR'] as const) {
+      if (dto[k] === undefined) continue;
+      set[k] = roundPKR(dto[k]!);
+      if (set[k] !== before[k]) set.taxConfirmedAt = null;
+    }
+    if (dto.confirmTax) { set.taxConfirmedAt = this.now(); set.taxConfirmedByAdminId = a.adminId; }
     await this.settingsModel.updateOne({ key: 'default' }, { $set: set }, { upsert: true });
     return { success: true, data: await this.settings() };
   }
@@ -363,6 +408,7 @@ export class PayrollService {
   }
   async addEntry(a: PayActor, dto: EntryDto) {
     if (!isMonth(dto.month)) throw new BadRequestException('Month must be YYYY-MM.');
+    if (await this.monthLocked(dto.month)) throw new BadRequestException('Payroll for that month has already been sent for approval. Add the count to next month.');
     if (dto.month > currentMonth(this.now().getTime())) throw new BadRequestException('Counts can only be added for this month or earlier.');
     const self = dto.adminId === a.adminId && !a.owner;
     if (!self) await this.assertCanManage(a, dto.adminId);
@@ -428,7 +474,7 @@ export class PayrollService {
     const approved = dto.status === 'approved';
     await this.claims.updateOne({ _id: id }, { $set: {
       status: dto.status, reason: clean(dto.reason), decidedByAdminId: a.adminId, decidedAt: this.now(),
-      payMonth: approved ? currentMonth(this.now().getTime()) : null,
+      payMonth: approved ? await this.openMonth(currentMonth(this.now().getTime())) : null,
     } });
     return { success: true };
   }
@@ -533,6 +579,13 @@ export class PayrollService {
     return { success: true };
   }
 
+  /** The first month whose payroll is still open, from `month` on. */
+  private async openMonth(month: string): Promise<string> {
+    let m = month;
+    for (let i = 0; i < 3 && (await this.monthLocked(m)); i++) m = nextMonth(m);
+    return m;
+  }
+
   // ── Earnings ────────────────────────────────────────────────────────────────
 
   async earnings(a: PayActor, adminId: string, monthWanted?: string) {
@@ -576,7 +629,7 @@ export class PayrollService {
       this.computeFor(a.adminId, currentMonth(this.now().getTime())),
     ]);
     const s = await this.settings();
-    return { success: true, data: { profile: profile.data, balances: balances.data, earnings, leaveTypes: s.leaveTypes, isManager: (await this.managedIds(a)).size > 0, isFinance: a.finance } };
+    return { success: true, data: { profile: profile.data, balances: balances.data, earnings, leaveTypes: s.leaveTypes, isManager: (await this.managedIds(a)).size > 0, isFinance: a.finance, isOwner: a.owner } };
   }
 
   /** Works out the month for one person from their profile, plan and what was recorded. */

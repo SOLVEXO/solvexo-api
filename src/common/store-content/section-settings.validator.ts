@@ -885,8 +885,11 @@ function validateBlockStyle(style: unknown): void {
   }
 }
 
+/** Blocks that already had their own string `settings.style` choice before the generic block Style object existed; their case below validates it. */
+const BLOCKS_WITH_OWN_STYLE = new Set(['list', 'product_trust_badges']);
+
 export function validateBlockSettings(blockType: string, settings: Record<string, any>): void {
-  validateBlockStyle(settings.style);
+  if (!BLOCKS_WITH_OWN_STYLE.has(blockType)) validateBlockStyle(settings.style);
   validateCopyOverrides(settings, 'settings');
   if (FOOTER_COLUMN_BLOCKS.has(blockType) && settings.width !== null) oneOf(settings.width, FOOTER_COLUMN_WIDTHS, 'width');
   switch (blockType) {

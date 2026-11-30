@@ -7,16 +7,23 @@ import { StoreService } from './store.service';
 function build() {
   const store: any = { _id: 's1', sellerId: 'seller', isDelete: false, announcementBar: null, save: jest.fn().mockResolvedValue(undefined) };
   const service: any = Object.create(StoreService.prototype);
-  service.databaseService = { repositories: { storeModel: { findOne: jest.fn().mockResolvedValue(store) } } };
+  // The bar is written with a narrow `updateOne($set)` (not `store.save()`). `store` plays the database row: findOne hands the service a copy
+  // (as Mongo would), updateOne applies the `$set` to the row, so the assertions read what was written, not the service's in-memory document.
+  const updateOne = jest.fn(async (filter: any, upd: any) => {
+    expect(filter).toEqual({ _id: 's1', sellerId: 'seller' });
+    Object.assign(store, upd.$set);
+  });
+  service.databaseService = { repositories: { storeModel: { findOne: jest.fn(async () => ({ ...store })), updateOne } } };
   service.activityLogService = { log: jest.fn() };
   const update = (body: any) => service.updateAnnouncementBar('seller', 's1', body);
-  return { update, store };
+  return { update, store, updateOne };
 }
 
 describe('announcement bar settings', () => {
   it('saves the new fields and keeps the old single-message bar working', async () => {
     const { update, store } = build();
-    await update({ message: 'Free shipping', isActive: true });
+    const res = await update({ message: 'Free shipping', isActive: true });
+    expect(res.data).toMatchObject({ message: 'Free shipping', isActive: true }); // the saved bar, not the one loaded before the write
     expect(store.announcementBar).toMatchObject({
       message: 'Free shipping', type: 'info', isActive: true, moreMessages: [], rotateSeconds: 5, closable: true,
       bgColor: null, textColor: null, placement: 'below', align: 'left',
@@ -66,8 +73,9 @@ describe('announcement bar settings', () => {
     ['a bad alignment', { message: 'a', align: 'right' }],
     ['a too-long message', { message: 'x'.repeat(201) }],
   ])('rejects %s', async (_label, body) => {
-    const { update, store } = build();
+    const { update, store, updateOne } = build();
     await expect(update(body)).rejects.toThrow(BadRequestException);
     expect(store.save).not.toHaveBeenCalled();
+    expect(updateOne).not.toHaveBeenCalled();
   });
 });

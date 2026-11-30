@@ -26,6 +26,7 @@ export const POS_CAPABILITIES = {
     'fiscalContract', // G6.1 contract v1 (display lines, message, willRetry, logo)
     'fiscalIssues', // G6.1 issues + owner retry
     'connectorUi', // G6.1 connectors.ui
+    'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],
 } as const;
 

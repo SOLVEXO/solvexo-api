@@ -86,7 +86,10 @@ export class AuthController {
   async login(@Req() req: any, @Res({ passthrough: true }) res: any, @Body() loginDto: LoginDto) {
     const cookie = isCookieMode(req);
     if (cookie) assertCsrf(req);
-    const result = await this.authService.login(loginDto, req.ip, req.headers['user-agent']);
+    // G6.7: owner unlock on a till with a fresh Google/Apple ID token instead of the password (same session / two-factor challenge as the password path).
+    const result = loginDto.authProvider
+      ? await this.authService.ownerReauth(loginDto, { ip: req.ip, userAgent: req.headers['user-agent'] })
+      : await this.authService.login(loginDto, req.ip, req.headers['user-agent']);
     if (loginDto.role === 'user') await this.guestSessions.mergeFromAuthResult(result, loginDto.storeId);
     return cookie ? this.finishCookieSession(req, res, result) : result;
   }

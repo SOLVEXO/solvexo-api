@@ -1291,11 +1291,11 @@ export class StoreService {
 
     this.activityLogService.log({
       storeId, category: 'marketing', action: 'announcement_bar_updated',
-      description: store.announcementBar.isActive ? 'Store announcement bar activated' : 'Store announcement bar updated',
+      description: bar.isActive ? 'Store announcement bar activated' : 'Store announcement bar updated',
       actorId: sellerId, actorRole: 'seller',
     });
 
-    return { success: true, message: 'Announcement bar updated', data: store.announcementBar };
+    return { success: true, message: 'Announcement bar updated', data: bar };
   }
 
   // seller ke saare stores

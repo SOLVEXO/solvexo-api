@@ -100,7 +100,9 @@ export class PosController {
   @Get('devices/me')
   async deviceMe(@Req() req: any) {
     // Reaching here means the guard accepted the token: it is a live, un-revoked device (or an owner/staff session).
-    return { success: true, data: req.user.posDevice ?? null };
+    const d = req.user.posDevice ?? null;
+    // G6.7 (additive): how the owner of this till's store can unlock owner access ('password' | 'google' | 'apple'), so a till signed in before this existed can learn it.
+    return { success: true, data: d ? { ...d, ownerReauthMethods: await this.devices.ownerReauthMethods(d.sellerId) } : null };
   }
 
   @UseGuards(PosAuthGuard, RolesGuard)
