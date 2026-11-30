@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Injectable } from '@nestjs/common';
+import { resolveStoreAccent } from '../common/store-brand-accent.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { UpdateOrderDocumentSettingsDto } from './dto/update-order-document-settings.dto';
@@ -57,6 +58,8 @@ export class OrderDocumentsService {
           // The store's own tax number (Settings → Taxes): the invoice uses it unless Order documents sets its own.
           taxId: store.taxId || null,
           country: store.country ?? null,
+          // The store's brand colour (live theme / Brand Kit): used for the accent when Order documents sets none.
+          brandColor: await resolveStoreAccent(this.r as any, storeId, null),
         },
       },
     };

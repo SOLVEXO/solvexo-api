@@ -22,6 +22,7 @@ export const ADMIN_PERMISSIONS = [
   'team.manage', // roles, admins, approvals
   'sales.access', // Sales Ops: own leads, tasks and emails
   'sales.manage', // Sales Ops: every lead, assignment and templates
+  'payroll.manage', // People & Payroll: pay profiles, incentive plans, claims, leave and payroll for the whole team
   'partner.portal', // A partner (reseller / agent): only their own referrals, commissions and payouts
 ] as const;
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
@@ -53,12 +54,13 @@ export const ADMIN_PRESET_ROLES: {
     name: 'Finance',
     readOnly: false,
     description:
-      'See finance, analytics and clients. Cannot move money (payouts stay with the Super Admin).',
+      'See finance, analytics and clients, and run People & Payroll. Cannot move money (payouts stay with the Super Admin).',
     permissions: [
       'analytics.view',
       'finance.view',
       'clients.view',
       'activity.view',
+      'payroll.manage',
     ],
   },
   {
