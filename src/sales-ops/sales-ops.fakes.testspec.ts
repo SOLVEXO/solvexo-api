@@ -35,6 +35,7 @@ function matches(doc: any, f: any): boolean {
             !(x.includes(null) && d == null)
           );
         if (op === '$lt') return d != null && d < x;
+        if (op === '$gt') return d != null && d > x;
         if (op === '$lte') return d != null && d <= x;
         if (op === '$gte') return d != null && d >= x;
         if (op === '$exists') return (d !== undefined) === x;

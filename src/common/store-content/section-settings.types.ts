@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import type { SectionType } from '../schemas/section.schema';
+import type { ContentItem } from './content-items.util';
 
 /**
  * The typed contract for every `Section.settings`/`Block.settings` shape
@@ -25,6 +26,9 @@ import type { SectionType } from '../schemas/section.schema';
 
 export interface BaseSectionSettings {
   heading?: string;
+  /** Free content layer (every section): any number of positioned
+   *  headings / paragraphs / buttons / images, each with its own anchor. */
+  contentItems?: ContentItem[];
   /** Optional section-level spacing, in CSS pixels. Omitted values preserve
    *  each theme's existing layout; accepted range is 0–160. */
   spacingTop?: number;
@@ -145,10 +149,36 @@ export interface ProductCatalogSectionSettings extends BaseSectionSettings {
 }
 // eslint-disable-next-line @typescript-eslint/no-empty-object-pattern, @typescript-eslint/no-empty-interface
 export interface ImageWithTextSectionSettings extends BaseSectionSettings {}
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-export interface TestimonialsSectionSettings extends BaseSectionSettings {}
+export interface TestimonialsSectionSettings extends BaseSectionSettings {
+  /** How testimonials are laid out. `grid` = static cards; `carousel` = auto-rotating slides. */
+  layout?: 'grid' | 'carousel';
+  /** Grid columns (desktop). Carousel ignores this. */
+  columns?: number;
+  /** Text alignment inside each card. */
+  textAlign?: 'left' | 'center' | 'right';
+  /** Where the avatar/photo sits relative to the quote text. */
+  imagePosition?: 'top' | 'left' | 'right' | 'bottom' | 'none';
+  /** Carousel-only: auto-rotate slides. */
+  autoplay?: boolean;
+  /** Seconds between carousel slides. */
+  autoplaySeconds?: number;
+  /** Carousel-only: show prev/next arrows. */
+  showArrows?: boolean;
+  /** Carousel-only: pagination style. */
+  pagination?: 'dots' | 'none';
+  /** Carousel-only: transition style. */
+  transition?: 'slide' | 'fade';
+}
 // eslint-disable-next-line @typescript-eslint/no-empty-interface
 export interface FaqSectionSettings extends BaseSectionSettings {}
+/** The store's Documents library as cards (Online Store -> Documents). */
+export interface DocumentsGridSectionSettings extends BaseSectionSettings {
+  /** Empty = every category. */
+  category?: string;
+  columns?: number;
+  showDescription?: boolean;
+}
+
 export interface VideoSectionSettings extends BaseSectionSettings {
   /** Must be a youtube.com/youtu.be/vimeo.com https:// link. */
   videoUrl?: string;
@@ -416,6 +446,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   testimonials: TestimonialsSectionSettings;
   faq: FaqSectionSettings;
   video: VideoSectionSettings;
+  documents_grid: DocumentsGridSectionSettings;
   featured_category_grid: FeaturedCategoryGridSectionSettings;
   trust_badges: TrustBadgesSectionSettings;
   newsletter: NewsletterSectionSettings;
@@ -433,6 +464,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   team_grid: TeamGridSectionSettings;
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
+  layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
   multicolumn: MulticolumnSectionSettings;
   promo_cards: PromoCardsSectionSettings;
   collection_columns: CollectionColumnsSectionSettings;
@@ -563,6 +595,12 @@ export interface TestimonialBlockSettings {
   avatarUrl?: string;
   /** 1-5. */
   rating?: number;
+  /** Optional short subtitle shown under the author (e.g. a tagline). */
+  subtitle?: string;
+  /** Optional longer description shown below the quote. */
+  description?: string;
+  /** Optional title/headline shown above the quote. */
+  title?: string;
 }
 export interface FaqItemBlockSettings {
   question: string;
@@ -703,6 +741,7 @@ export const BLOCK_TYPES = [
   'team_member',
   'stat_item',
   'gallery_image',
+  'layout_item',
   'multirow_row',
   'collage_item',
   'multicolumn_column',
@@ -763,6 +802,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   team_member: TeamMemberBlockSettings;
   stat_item: StatItemBlockSettings;
   gallery_image: GalleryImageBlockSettings;
+  layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number };
   multirow_row: { imageUrl?: string; heading?: string; body?: string; ctaText?: string; ctaLink?: LinkTarget; focalPoint?: unknown };
   collage_item: { imageUrl: string; heading?: string; link?: LinkTarget };
   multicolumn_column: MulticolumnColumnBlockSettings;

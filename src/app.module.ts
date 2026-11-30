@@ -91,17 +91,20 @@ import { AdminUsersModule } from './admin-users/admin-users.module';
 import { AdminClientsModule } from './admin-clients/admin-clients.module';
 import { AdminDigestModule } from './admin-digest/admin-digest.module';
 import { SalesOpsModule } from './sales-ops/sales-ops.module';
+import { PayrollModule } from './payroll/payroll.module';
 import { SiteAnalyticsModule } from './site-analytics/site-analytics.module';
 import { AdminMarketingModule } from './admin-marketing/admin-marketing.module';
 import { ShippingZonesModule } from './shipping-zones/shipping-zones.module';
 import { ShippingCarriersModule } from './shipping-carriers/shipping-carriers.module';
 import { MediaLibraryModule } from './media-library/media-library.module';
+import { DocumentsModule } from './documents/documents.module';
 import { StoreBannerModule } from './store-banner/store-banner.module';
 import { StoreThemeModule } from './store-theme/store-theme.module';
 import { StorePagesModule } from './store-pages/store-pages.module';
 import { AppsModule } from './apps/apps.module';
 import { StoreFaqModule } from './store-faq/store-faq.module';
 import { StoreChatSettingsModule } from './store-chat-settings/store-chat-settings.module';
+import { StoreFontsModule } from './store-fonts/store-fonts.module';
 import { FbrDiModule } from './fbr-di/fbr-di.module';
 import { DigitalAccessModule } from './digital-access/digital-access.module';
 import { MembershipsModule } from './memberships/memberships.module';
@@ -250,17 +253,20 @@ import { AppI18nModule } from './i18n/i18n.module';
     AdminClientsModule,
     AdminDigestModule,
     SalesOpsModule,
+    PayrollModule,
     SiteAnalyticsModule,
     AdminMarketingModule,
     ShippingZonesModule,
     ShippingCarriersModule,
     MediaLibraryModule,
+    DocumentsModule,
     StoreBannerModule,
     StoreThemeModule,
     StorePagesModule,
     AppsModule,
     StoreFaqModule,
     StoreChatSettingsModule,
+    StoreFontsModule,
     FbrDiModule,
     DigitalAccessModule,
     MembershipsModule,

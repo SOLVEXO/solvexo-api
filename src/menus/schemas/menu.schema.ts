@@ -10,7 +10,7 @@ export type MenuDocument = HydratedDocument<Menu>;
 // is the exact same link-target shape, just living in its own reusable,
 // named entity instead of being embedded one-off inside a Header/Footer
 // block. Kept in sync by hand since this is a different schema file.
-export const MENU_LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone', 'none'] as const;
+export const MENU_LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone', 'document', 'none'] as const;
 export type MenuLinkType = (typeof MENU_LINK_TYPES)[number];
 
 // How a TOP-LEVEL item's children are presented by the storefront theme:
@@ -39,6 +39,8 @@ export class MenuItemChild {
   /** Small tag next to the label ("New", "Sale"), and its colour (empty = the theme's accent). */
   @Prop({ type: String, default: '' }) badge: string;
   @Prop({ type: String, default: '' }) badgeColor: string;
+  /** No-code Style of this link (colour, size, spacing...). */
+  @Prop({ type: Object, default: null }) style: Record<string, any> | null;
   /** Show-when rules (see `assertShowWhenRules`): who sees this item, and when. */
   @Prop({ type: String, default: 'all' }) showTo: string;
   @Prop({ type: String, default: '' }) showFrom: string;
@@ -74,6 +76,8 @@ export class MenuItem {
   /** Small tag next to the label ("New", "Sale"), and its colour (empty = the theme's accent). */
   @Prop({ type: String, default: '' }) badge: string;
   @Prop({ type: String, default: '' }) badgeColor: string;
+  /** No-code Style of this link (colour, size, spacing...). */
+  @Prop({ type: Object, default: null }) style: Record<string, any> | null;
   /** Show-when rules (see `assertShowWhenRules`): who sees this item, and when. */
   @Prop({ type: String, default: 'all' }) showTo: string;
   @Prop({ type: String, default: '' }) showFrom: string;

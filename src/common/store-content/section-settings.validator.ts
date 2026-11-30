@@ -3,6 +3,8 @@ import { BadRequestException } from '@nestjs/common';
 import { validateContactFormSettings } from '../../store-contact/contact-form-fields.util';
 import type { SectionType } from '../schemas/section.schema';
 import { isAppBlockType } from './app-block.util';
+import { assertContentItems } from './content-items.util';
+import { STORE_DOCUMENT_CATEGORIES } from '../../documents/schemas/store-document.schema';
 import type {
   AllowedBlockTypesMap,
   FeaturedProductsSectionSettings,
@@ -185,7 +187,7 @@ function assertHttpsUrl(value: unknown, field: string): void {
 // category/collection actually belongs to this store before saving — this
 // validator has no DB access and never invents ownership guarantees it can't
 // actually check.
-export const LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone'] as const;
+export const LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone', 'document'] as const;
 /** Menu items only: a label that opens its dropdown on hover and goes nowhere on click. */
 export const NAV_LINK_TYPES = [...LINK_TYPES, 'none'] as const;
 
@@ -252,6 +254,7 @@ export function assertLinkTarget(link: unknown, field: string): void {
   if (l.linkType === 'category') required(l.categoryId, `${field}.categoryId`);
   if (l.linkType === 'collection') required(l.collectionId, `${field}.collectionId`);
   if (l.linkType === 'product') required(l.productId, `${field}.productId`);
+  if (l.linkType === 'document') required(l.documentId, `${field}.documentId`);
 }
 
 // ── Section-level settings ──────────────────────────────────────────────────
@@ -441,7 +444,7 @@ function isThemeFieldValue(v: unknown, depth: number): boolean {
 function validateThemeFields(settings: Record<string, any>, idKey: 'sectionKey' | 'blockKey', path: string): void {
   const id = settings[idKey];
   if (typeof id !== 'string' || !THEME_ITEM_KEY.test(id)) throw new BadRequestException(`${path}.${idKey} must be a short lowercase key`);
-  const entries = Object.entries(settings).filter(([k]) => k !== idKey);
+  const entries = Object.entries(settings).filter(([k]) => k !== idKey && k !== 'contentItems');
   if (entries.length > 60) throw new BadRequestException(`${path}: too many fields`);
   for (const [k, v] of entries) {
     if (!THEME_FIELD_KEY.test(k) && !k.startsWith('copy')) throw new BadRequestException(`${path}.${k}: invalid field name`);
@@ -461,6 +464,8 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
   }
   validateCommonSectionDesign(settings);
+  // Free content layer: any number of positioned items, on EVERY section type.
+  assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
 
   switch (type) {
     case 'hero': {
@@ -595,11 +600,31 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       break;
     }
     case 'image_with_text':
-    case 'testimonials':
+      break;
+    case 'testimonials': {
+      oneOf(settings.layout, ['grid', 'carousel'] as const, 'settings.layout');
+      if (settings.columns !== undefined) assertColumns(settings.columns);
+      oneOf(settings.textAlign, ['left', 'center', 'right'] as const, 'settings.textAlign');
+      oneOf(settings.imagePosition, ['top', 'left', 'right', 'bottom', 'none'] as const, 'settings.imagePosition');
+      oneOf(settings.pagination, ['dots', 'none'] as const, 'settings.pagination');
+      oneOf(settings.transition, ['slide', 'fade'] as const, 'settings.transition');
+      if (settings.autoplaySeconds !== undefined && (!Number.isInteger(settings.autoplaySeconds) || settings.autoplaySeconds < 3 || settings.autoplaySeconds > 10)) {
+        throw new BadRequestException('settings.autoplaySeconds must be a whole number from 3 to 10');
+      }
+      break;
+    }
     case 'faq':
       // Questions from the section's blocks, or the store's own FAQ list.
       oneOf(settings.source, ['blocks', 'store'] as const, 'settings.source');
       break;
+    case 'documents_grid': {
+      // The store's Documents library. `category` empty = every category.
+      if (settings.category !== undefined && settings.category !== '') {
+        oneOf(settings.category, STORE_DOCUMENT_CATEGORIES as unknown as string[], 'settings.category');
+      }
+      assertColumns(settings.columns);
+      break;
+    }
     case 'feature_list':
     case 'team_grid':
     case 'stats_counter':
@@ -608,6 +633,14 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     case 'gallery_grid': {
       assertColumns(settings.columns);
       oneOf(settings.imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
+      break;
+    }
+    case 'layout_grid': {
+      assertColumns(settings.columns);
+      if (settings.template !== undefined && settings.template !== null) oneOf(settings.template, ['equal', '1-2', '2-1', '1-2-1', '1-3', '3-1', '2-1-1', '1-1-2'] as const, 'settings.template');
+      if (settings.gap !== undefined && (typeof settings.gap !== 'number' || settings.gap < 0 || settings.gap > 120)) throw new BadRequestException('settings.gap must be between 0 and 120');
+      if (settings.verticalAlign !== undefined && settings.verticalAlign !== null) oneOf(settings.verticalAlign, ['start', 'center', 'end', 'stretch'] as const, 'settings.verticalAlign');
+      if (settings.maxWidth !== undefined && settings.maxWidth !== null && (typeof settings.maxWidth !== 'number' || settings.maxWidth < 320 || settings.maxWidth > 2400)) throw new BadRequestException('settings.maxWidth must be between 320 and 2400');
       break;
     }
     case 'related_products': {
@@ -759,9 +792,13 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       maxLen(settings.subheading, 200, 'settings.subheading');
       maxLen(settings.ctaText, 40, 'settings.ctaText');
       assertLinkTarget(settings.ctaLink, 'settings.ctaLink');
-      oneOf(settings.heightPreset, ['small', 'medium', 'large', 'adapt'] as const, 'settings.heightPreset');
+      oneOf(settings.heightPreset, ['small', 'medium', 'large', 'adapt', 'custom'] as const, 'settings.heightPreset');
+      if (settings.customHeight !== undefined) assertWholeNumberInRange(settings.customHeight, 150, 1400, 'settings.customHeight');
+      oneOf(settings.mobileHeightPreset, ['same', 'small', 'medium', 'large', 'custom'] as const, 'settings.mobileHeightPreset');
+      if (settings.mobileCustomHeight !== undefined) assertWholeNumberInRange(settings.mobileCustomHeight, 150, 1400, 'settings.mobileCustomHeight');
       oneOf(settings.contentAlign, ['left', 'center', 'right'] as const, 'settings.contentAlign');
       oneOf(settings.contentPosition, ['top', 'middle', 'bottom'] as const, 'settings.contentPosition');
+      oneOf(settings.contentWidth, ['narrow', 'normal', 'wide'] as const, 'settings.contentWidth');
       const o = settings.overlayOpacity;
       if (o !== undefined && (typeof o !== 'number' || !Number.isFinite(o) || o < 0 || o > 80)) {
         throw new BadRequestException('settings.overlayOpacity must be a number between 0 and 80');
@@ -829,7 +866,30 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
 
 // ── Block-level settings (context = the block's `type` string) ─────────────
 
+const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [8, 120], fontSizeMobile: [8, 120], animationDelay: [0, 3000] };
+const BLOCK_STYLE_ENUMS: Record<string, string[]> = { fontWeight: ['normal', 'medium', 'semibold', 'bold', 'black'], textAlign: ['left', 'center', 'right'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
+const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor'];
+/** No-code block Style (settings.style): numbers in range, enums from a list, colours as #rrggbb; anything else is refused. */
+function validateBlockStyle(style: unknown): void {
+  if (style === undefined || style === null) return;
+  if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException('settings.style must be an object');
+  for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
+    if (BLOCK_STYLE_NUMS[k]) {
+      const [lo, hi] = BLOCK_STYLE_NUMS[k];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`settings.style.${k} must be a number between ${lo} and ${hi}`);
+    } else if (BLOCK_STYLE_ENUMS[k]) {
+      if (typeof v !== 'string' || !BLOCK_STYLE_ENUMS[k].includes(v)) throw new BadRequestException(`settings.style.${k} is not a valid choice`);
+    } else if (BLOCK_STYLE_COLORS.includes(k)) {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`settings.style.${k} must be a colour like #112233`);
+    } else throw new BadRequestException(`settings.style.${k} is not a known style option`);
+  }
+}
+
+/** Blocks that already had their own string `settings.style` choice before the generic block Style object existed; their case below validates it. */
+const BLOCKS_WITH_OWN_STYLE = new Set(['list', 'product_trust_badges']);
+
 export function validateBlockSettings(blockType: string, settings: Record<string, any>): void {
+  if (!BLOCKS_WITH_OWN_STYLE.has(blockType)) validateBlockStyle(settings.style);
   validateCopyOverrides(settings, 'settings');
   if (FOOTER_COLUMN_BLOCKS.has(blockType) && settings.width !== null) oneOf(settings.width, FOOTER_COLUMN_WIDTHS, 'width');
   switch (blockType) {
@@ -844,6 +904,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.linkType === 'category') required(settings.categoryId, 'categoryId');
       if (settings.linkType === 'collection') required(settings.collectionId, 'collectionId');
       if (settings.linkType === 'product') required(settings.productId, 'productId');
+      if (settings.linkType === 'document') required(settings.documentId, 'documentId');
       assertLinkContact(settings, '');
       if (settings.highlight !== undefined && typeof settings.highlight !== 'boolean') {
         throw new BadRequestException('highlight must be a boolean');
@@ -934,6 +995,8 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       assertLinkTarget(settings.slideLink, 'slideLink');
       oneOf(settings.focalPoint, FOCAL_POINTS, 'focalPoint');
       oneOf(settings.contentAlign, ['left', 'center', 'right'] as const, 'contentAlign');
+      oneOf(settings.contentPosition, ['top', 'middle', 'bottom'] as const, 'contentPosition');
+      oneOf(settings.contentWidth, ['narrow', 'normal', 'wide'] as const, 'contentWidth');
       if (settings.overlayOpacity !== undefined && settings.overlayOpacity !== null
         && (typeof settings.overlayOpacity !== 'number' || !Number.isFinite(settings.overlayOpacity) || settings.overlayOpacity < 0 || settings.overlayOpacity > 80)) {
         throw new BadRequestException('overlayOpacity must be a number between 0 and 80');
@@ -1003,6 +1066,9 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       required(settings.authorName, 'authorName');
       maxLen(settings.authorName, 100, 'authorName');
       maxLen(settings.authorRole, 100, 'authorRole');
+      maxLen(settings.title, 120, 'title');
+      maxLen(settings.subtitle, 120, 'subtitle');
+      maxLen(settings.description, 1000, 'description');
       if (settings.avatarUrl !== undefined) assertHttpsUrl(settings.avatarUrl, 'avatarUrl');
       if (settings.rating !== undefined && (typeof settings.rating !== 'number' || settings.rating < 1 || settings.rating > 5)) {
         throw new BadRequestException('rating must be between 1 and 5');
@@ -1092,6 +1158,20 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       maxLen(settings.alt, 150, 'alt');
       maxLen(settings.caption, 200, 'caption');
       if (settings.link) assertLinkTarget(settings.link, 'link');
+      break;
+
+    // layout_grid section blocks (free layout: an item sits in a column)
+    case 'layout_item':
+      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'spacer', 'divider'] as const, 'kind');
+      if (settings.column !== undefined && (!Number.isInteger(settings.column) || settings.column < 1 || settings.column > 8)) throw new BadRequestException('column must be 1 to 8');
+      maxLen(settings.text, 5000, 'text');
+      maxLen(settings.alt, 150, 'alt');
+      maxLen(settings.buttonLabel, 40, 'buttonLabel');
+      if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'imageUrl');
+      if (settings.link) assertLinkTarget(settings.link, 'link');
+      if (settings.buttonStyle !== undefined && settings.buttonStyle !== null) oneOf(settings.buttonStyle, ['solid', 'outline', 'link'] as const, 'buttonStyle');
+      if (settings.headingTag !== undefined && settings.headingTag !== null) oneOf(settings.headingTag, ['h1', 'h2', 'h3', 'h4'] as const, 'headingTag');
+      if (settings.height !== undefined && (typeof settings.height !== 'number' || settings.height < 0 || settings.height > 600)) throw new BadRequestException('height must be 0 to 600');
       break;
 
     // store_locations section blocks
@@ -1438,6 +1518,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   testimonials: ['testimonial'],
   faq: ['faq_item'],
   video: [],
+  documents_grid: [],
   featured_category_grid: [],
   trust_badges: ['trust_badge_item'],
   newsletter: [],
@@ -1455,6 +1536,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   team_grid: ['team_member'],
   stats_counter: ['stat_item'],
   gallery_grid: ['gallery_image'],
+  layout_grid: ['layout_item'],
   multicolumn: ['multicolumn_column'],
   promo_cards: ['promo_card'],
   collection_columns: ['collection_column'],

@@ -12,7 +12,7 @@ const chain = (rows: any) => {
 function setup(opts: { products?: any[]; variants?: any[]; categories?: any[]; storeCategoryId?: string | null } = {}) {
   const products = opts.products ?? [];
   const variants = opts.variants ?? [];
-  const calls: any = { add: [] as any[], edit: [] as any[], updVariant: [] as any[] };
+  const calls: any = { add: [] as any[], edit: [] as any[], updVariant: [] as any[], addVariant: [] as any[] };
   let seq = 0;
   const deps: any = {
     repos: {
@@ -23,14 +23,25 @@ function setup(opts: { products?: any[]; variants?: any[]; categories?: any[]; s
         findOne: (q: any) => chain(products.find((p) => String(p._id) === q._id && q.storeId === 'S1') ?? null),
       },
       productVariantModel: {
-        find: () => chain(variants),
+        // A single-product query returns that product's variants; the store-wide one returns them all.
+        find: (q: any) => chain(typeof q?.productId === 'string' ? variants.filter((v) => v.productId === q.productId) : variants),
         findOne: (q: any) => chain(variants.find((v) => String(v._id) === q._id) ?? null),
       },
     },
     addPhysicalProduct: async (s: string, body: any) => {
       calls.add.push(body);
       seq++;
-      return { data: { product: { _id: 'NP' + seq }, defaultVariant: { _id: 'NV' + seq } } };
+      const product = { _id: 'NP' + seq, type: 'physical', name: body.name, description: body.description, status: body.status, tags: body.tags, images: body.images, categoryId: body.categoryId };
+      const variant = { _id: 'NV' + seq, productId: product._id, ...body.variants[0] };
+      products.push(product);
+      variants.push(variant);
+      return { data: { product, defaultVariant: variant } };
+    },
+    addVariant: async (s: string, productId: string, dto: any) => {
+      calls.addVariant.push({ productId, dto });
+      const variant = { _id: 'AV' + calls.addVariant.length, productId, ...dto };
+      variants.push(variant);
+      return { success: true, data: variant };
     },
     editProduct: async (s: string, body: any) => { calls.edit.push(body); return {}; },
     updateVariant: async (s: string, p: string, v: string, dto: any) => { calls.updVariant.push({ p, v, dto }); return {}; },
@@ -52,7 +63,7 @@ describe('product bulk import', () => {
     expect(calls.add[0].variants[0]).toMatchObject({ price: 10, sku: 'TEE-1', stock: 5 });
     const errors = res.data.failed.map((f: any) => f.error).join(' | ');
     expect(errors).toContain('Price');
-    expect(errors).toContain('Name is required');
+    expect(errors).toContain('Title is required');
     expect(errors).toContain('Category "Nope" not found');
   });
 
@@ -67,7 +78,7 @@ describe('product bulk import', () => {
     expect(res.data.failedCount).toBe(1);
     expect(calls.add[0].images).toEqual(['https://cdn.example.com/tee.jpg']);
     expect(calls.add[0].variants[0].images).toEqual(['https://cdn.example.com/tee.jpg']);
-    expect(res.data.failed[0].error).toContain('Image URL');
+    expect(res.data.failed[0].error).toContain('Image Src');
   });
 
   it('Image URL on an existing SKU puts it first in the product photos and sets the variant photo', async () => {
@@ -125,10 +136,11 @@ describe('product bulk import', () => {
     await expect(run(deps, ['Tee,10,,,,,,,,'], 'OTHER')).rejects.toThrow();
   });
 
-  it('requires the Name and Price columns in the header', async () => {
+  it('requires the Title and Variant Price columns (or the older Name and Price) in the header', async () => {
     const { deps } = setup();
     await expect(importProductsCsv(deps, 'SEL', 'S1', 'SKU,Stock\nA,1')).rejects.toThrow(/missing required column/);
-    expect(PRODUCT_IMPORT_COLUMNS.filter((c) => c.required).map((c) => c.key)).toEqual(['Name', 'Price']);
+    await expect(importProductsCsv(deps, 'SEL', 'S1', 'Handle,Variant SKU\ntee,A')).rejects.toThrow(/missing required column/);
+    expect(PRODUCT_IMPORT_COLUMNS.filter((c) => c.required).map((c) => c.key)).toEqual(['Title', 'Variant Price']);
   });
 
   it('surfaces plan-limit errors thrown by addPhysicalProduct per row', async () => {
@@ -137,5 +149,81 @@ describe('product bulk import', () => {
     const res = await run(deps, ['A,1,,,,,,,,']);
     expect(res.data.failedCount).toBe(1);
     expect(res.data.failed[0].error).toContain('Product limit reached');
+  });
+
+});
+
+describe('product bulk import, Shopify format (Handle + options)', () => {
+  const SHOPIFY = 'Handle,Title,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Variant Inventory Qty,Status,Published,Image Src';
+  const runS = (deps: any, rows: string[]) => importProductsCsv(deps, 'SEL', 'S1', [SHOPIFY, ...rows].join('\n'));
+
+  it('makes one product per handle: the first row creates it, later rows add their variants', async () => {
+    const { deps, calls } = setup();
+    const res = await runS(deps, [
+      'tee,Classic Tee,Size,S,Color,Red,TEE-S-R,24.99,10,active,,https://cdn.x/tee.jpg',
+      'tee,,Size,M,Color,Red,TEE-M-R,24.99,5,,,',
+      'tee,,Size,L,Color,Red,,26,0,,,',
+      'mug,Mug,,,,,MUG-1,5,,,TRUE,',
+    ]);
+    expect(res.data).toMatchObject({ created: 4, failedCount: 0 });
+    expect(calls.add).toHaveLength(2);
+    expect(calls.add[0]).toMatchObject({ name: 'Classic Tee', status: 'active', images: ['https://cdn.x/tee.jpg'] });
+    expect(calls.add[0].variants[0]).toMatchObject({ sku: 'TEE-S-R', price: 24.99, stock: 10, options: [{ name: 'Size', value: 'S' }, { name: 'Color', value: 'Red' }], images: ['https://cdn.x/tee.jpg'] });
+    expect(calls.addVariant.map((a: any) => a.productId)).toEqual(['NP1', 'NP1']);
+    expect(calls.addVariant[0].dto).toMatchObject({ sku: 'TEE-M-R', stock: 5, options: [{ name: 'Size', value: 'M' }, { name: 'Color', value: 'Red' }] });
+    expect(calls.addVariant[1].dto.sku).toBeUndefined();
+    expect(calls.add[1]).toMatchObject({ name: 'Mug', status: 'active' });
+  });
+
+  it('fails only the bad row; the rest of the handle still imports', async () => {
+    const { deps, calls } = setup();
+    const res = await runS(deps, [
+      'tee,Classic Tee,Size,S,,,,10,,,,',
+      'tee,,Size,M,,,,abc,,,,',
+      'tee,,Size,L,,,,12,,,,',
+      'tee,,Size,,,,,12,,,,',
+    ]);
+    expect(res.data).toMatchObject({ created: 2, failedCount: 2 });
+    expect(res.data.failed.map((f: any) => f.row)).toEqual([3, 5]);
+    expect(res.data.failed[0].error).toContain('Variant Price');
+    expect(res.data.failed[1].error).toContain('Option 1 needs both');
+    expect(calls.addVariant).toHaveLength(1);
+  });
+
+  it('a repeated option combination of a handle fails the later row', async () => {
+    const { deps } = setup();
+    const res = await runS(deps, ['tee,Tee,Size,S,,,,10,,,,', 'tee,,size,s,,,,11,,,,']);
+    expect(res.data.created).toBe(1);
+    expect(res.data.failed[0].error).toContain('Duplicate of row 2');
+  });
+
+  it('a handle that matches an existing product updates its variants by options and adds new ones', async () => {
+    const { deps, calls } = setup({
+      products: [{ _id: 'P1', type: 'physical', slug: 'tee', name: 'Tee', description: 'd', status: 'active', tags: [], categoryId: 'C1', images: [] }],
+      variants: [{ _id: 'V1', productId: 'P1', sku: 'TEE-S', price: 10, compareAtPrice: null, options: [{ name: 'Size', value: 'S' }], images: [] }],
+    });
+    const res = await runS(deps, ['tee,,Size,S,,,,12,,,,', 'tee,,Size,M,,,,12,3,,,']);
+    expect(res.data).toMatchObject({ updated: 1, created: 1, failedCount: 0 });
+    expect(calls.add).toHaveLength(0);
+    expect(calls.updVariant[0]).toMatchObject({ p: 'P1', v: 'V1', dto: { price: 12 } });
+    expect(calls.addVariant[0]).toMatchObject({ productId: 'P1', dto: { price: 12, stock: 3, options: [{ name: 'Size', value: 'M' }] } });
+  });
+
+  it('refuses a SKU that belongs to a different product than its handle', async () => {
+    const { deps } = setup({
+      products: [
+        { _id: 'P1', type: 'physical', slug: 'tee', name: 'Tee', status: 'active', tags: [] },
+        { _id: 'P2', type: 'physical', slug: 'mug', name: 'Mug', status: 'active', tags: [] },
+      ],
+      variants: [{ _id: 'V2', productId: 'P2', sku: 'MUG-1', price: 5, options: [] }],
+    });
+    const res = await runS(deps, ['tee,,,,,,MUG-1,6,,,,']);
+    expect(res.data.failed[0].error).toContain('belongs to a different product');
+  });
+
+  it('reads Published when Status is blank, and stores Archived as inactive', async () => {
+    const { deps, calls } = setup();
+    await runS(deps, ['a,A,,,,,,1,,,FALSE,', 'b,B,,,,,,1,,archived,,']);
+    expect(calls.add.map((b: any) => b.status)).toEqual(['draft', 'inactive']);
   });
 });

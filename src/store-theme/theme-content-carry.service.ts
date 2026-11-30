@@ -27,9 +27,6 @@ export const FOOTER_CONTENT_KEYS = [
   'showPolicyLinks', 'blockLayout',
 ] as const;
 
-/** Namespace a theme uses for its own `theme_section` keys (`maison.lookbook`, `tech.bento_grid`). */
-const THEME_NAMESPACE: Record<string, string> = { 'theme-03-fashion': 'maison', 'theme-04-tech': 'tech', 'theme-05-ledup': 'ledup' };
-
 export interface CarryResult {
   header: boolean;
   footer: boolean;
@@ -44,13 +41,8 @@ type AnySection = { type: string; settings?: Record<string, any>; blocks?: any[]
 /** Sections the target theme can show: platform sections it accepts, plus only its OWN theme-defined ones. */
 export function carrySections(sections: AnySection[] | undefined | null, targetThemeId: string): { kept: AnySection[]; skipped: number } {
   const list = Array.isArray(sections) ? sections : [];
-  const accepted = filterSectionsToTheme(list, targetThemeId);
-  const ns = THEME_NAMESPACE[targetThemeId];
-  const kept = accepted.filter(s => {
-    if (s.type !== 'theme_section') return true;
-    const key = String(s.settings?.sectionKey ?? '');
-    return !!ns && key.startsWith(`${ns}.`);
-  });
+  // Another theme's own sections travel too: the storefront draws them through the target theme's matching section.
+  const kept = filterSectionsToTheme(list, targetThemeId);
   return { kept, skipped: list.length - kept.length };
 }
 
@@ -83,6 +75,49 @@ export class ThemeContentCarryService {
   private get pageModel() { return this.databaseService.repositories.storePageModel; }
   private get templateModel() { return this.databaseService.repositories.collectionTemplateModel; }
   private get storeModel() { return this.databaseService.repositories.storeModel; }
+
+  /** What `carry` WOULD copy, without writing anything: lets the seller see the effect before switching theme. */
+  async preview(storeId: string, sellerId: string, targetId: string, fromId?: string) {
+    await verifyStoreOwnershipStrict(this.storeModel, storeId, sellerId);
+    const target: any = await this.themeModel.findOne({ _id: targetId, storeId }).lean();
+    if (!target) throw new NotFoundException('Installed theme not found');
+    const source: any = fromId
+      ? await this.themeModel.findOne({ _id: fromId, storeId }).lean()
+      : await this.themeModel.findOne({ storeId, status: 'active', _id: { $ne: targetId } }).lean();
+    if (!source) throw new BadRequestException('Choose the theme to copy your content from');
+    if (String(source._id) === String(target._id)) throw new BadRequestException('Pick a different theme to copy from');
+
+    const sId = String(source._id);
+    const tId = String(target._id);
+    const count = (a: unknown) => (Array.isArray(a) ? a.length : 0);
+    const out = {
+      header: Object.keys(pick(source.header ?? {}, HEADER_CONTENT_KEYS)).length > 0,
+      footer: Object.keys(pick(source.footer ?? {}, FOOTER_CONTENT_KEYS)).length > 0,
+      pages: 0, templates: 0, sections: 0,
+      /** Pages / templates this theme already has its own content for: that content is replaced (a restorable version is kept). */
+      replacesPages: 0, replacesTemplates: 0,
+      /** True when the theme being left has no content of its own, so the new theme would just start from its defaults. */
+      sourceIsEmpty: false,
+    };
+    const pages: any[] = await this.pageModel.find({ storeId, isDelete: false }).lean();
+    for (const page of pages) {
+      const srcT = page.themeTemplates?.find((t: any) => String(t.installedThemeId) === sId);
+      const live = srcT ? srcT.sections : page.sections;
+      out.pages++;
+      out.sections += count(live);
+      const existing = page.themeTemplates?.find((t: any) => String(t.installedThemeId) === tId);
+      if (existing && count(existing.sections) > 0) out.replacesPages++;
+    }
+    const srcTemplates: any[] = await this.templateModel.find({ storeId, installedThemeId: sId }).lean();
+    for (const tpl of srcTemplates) {
+      out.templates++;
+      out.sections += count(tpl.sections);
+      const existing: any = await this.templateModel.findOne({ storeId, installedThemeId: tId, resourceType: tpl.resourceType, templateKey: tpl.templateKey }).lean();
+      if (existing && count(existing.sections) > 0) out.replacesTemplates++;
+    }
+    out.sourceIsEmpty = !out.header && !out.footer && out.sections === 0;
+    return { success: true, data: out };
+  }
 
   async carry(storeId: string, sellerId: string, targetId: string, fromId?: string) {
     await verifyStoreOwnershipStrict(this.storeModel, storeId, sellerId);

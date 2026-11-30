@@ -27,6 +27,7 @@ import { stat } from 'fs';
 import { RedisService } from '../redis/redis.service';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { generateOtp, assertOtpAttempt } from '@/common/otp.util';
+import { isClaimableBuyerAccount } from './claimable-account.util';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { createHash, randomUUID } from 'crypto';
@@ -221,6 +222,22 @@ export class AuthService {
 
       const existingUser = await userModel.findOne(this.emailScope(email, role, storeId));
       if (existingUser) {
+        // A profile the seller added (or an unfinished sign-up) can be claimed by the person who owns the email:
+        // the new password only takes effect once they enter the OTP that goes to that inbox.
+        if (role === 'user' && isClaimableBuyerAccount(existingUser)) {
+          await this.assertValidStoreId(storeId);
+          const claimOtp = generateOtp();
+          existingUser.password = await bcrypt.hash(password, 10);
+          existingUser.otp = claimOtp;
+          existingUser.otpExpiresAt = new Date(Date.now() + 5 * 60 * 1000);
+          existingUser.isVerified = false;
+          if (name) existingUser.name = name;
+          if (phone) existingUser.phone = phone;
+          if (address) existingUser.address = address;
+          await existingUser.save();
+          await this.sendOtpMail(email, claimOtp, role, storeId);
+          return { message: 'OTP sent successfully', success: true, data: { userId: existingUser._id } };
+        }
         throw new UnauthorizedException('User already exists');
       }
 
@@ -550,7 +567,32 @@ export class AuthService {
   }
 
   /** Signs the access/refresh tokens once every login check has passed. */
+  /** Remembers when a store buyer last signed in (never blocks or fails a login). */
+  private touchBuyerSignIn(accountId: any): void {
+    this.databaseService.repositories.userModel
+      .updateOne({ _id: accountId }, { $set: { lastSignInAt: new Date() } })
+      .catch(() => undefined);
+  }
+
+  /** Activity log entry "<name> signed up with <method>" for a store buyer's new account (never blocks sign-up). */
+  private logCustomerSignup(account: any, method: string): void {
+    if (!account?.storeId) return;
+    this.activityLogService
+      .log({
+        storeId: String(account.storeId),
+        category: 'customers',
+        action: 'customer_signed_up',
+        description: `${account.name || account.email} signed up with ${method}`,
+        actorId: String(account._id),
+        actorRole: 'user',
+        targetId: String(account._id),
+        targetType: 'customer',
+      })
+      .catch(() => undefined);
+  }
+
   private async issueLoginSession(existingUser: any, role: string, ip?: string, userAgent?: string) {
+    if (role === 'user') this.touchBuyerSignIn(existingUser._id);
     // tokenVersion is embedded so a suspend/deactivate action elsewhere
     // (which bumps the DB value) invalidates this token on its very next
     // request — see JwtAuthGuard's comparison against the current DB value.
@@ -898,6 +940,7 @@ export class AuthService {
         });
         await account.save();
         if (targetRole === 'seller') this.notifyAdminsNewSeller(account.name, account.email);
+        if (targetRole === 'user') this.logCustomerSignup(account, authProvider);
       } else {
         if (account.isDelete || account.status === 'deleted') {
           throw new UnauthorizedException('This account has been deleted');
@@ -928,6 +971,7 @@ export class AuthService {
         if (changed) await account.save();
       }
 
+      if (targetRole === 'user') this.touchBuyerSignIn(account._id);
       if (targetRole === 'seller') {
         this.logSellerSecurityEvent(
           account._id.toString(),
@@ -1064,6 +1108,10 @@ export class AuthService {
       user.otpExpiresAt = null as any;
       await user.save();
       if (role === 'seller' && !wasVerified) this.notifyAdminsNewSeller((user as any).name, user.email);
+      if (role === 'user' && !wasVerified) {
+        this.touchBuyerSignIn(user._id);
+        this.logCustomerSignup(user, 'email');
+      }
 
       const payload = {
         sub: user._id,

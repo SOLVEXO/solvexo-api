@@ -18,7 +18,7 @@ import { UpdateFooterDto } from './dto/update-footer.dto';
 import { UpdateIdentityBannerDto } from './dto/update-identity-banner.dto';
 import { InstallThemeDto } from './dto/install-theme.dto';
 import { CreateColorSchemeDto } from './dto/color-scheme.dto';
-import { SetBrandKitLockDto, UpdateBrandKitDto } from './dto/brand-kit.dto';
+import { RestoreBrandKitDto, SetBrandKitLockDto, UpdateBrandKitDto } from './dto/brand-kit.dto';
 
 // Native (section/block) theme editor — draft/publish/versions/color schemes/header/footer. The imported-Liquid-theme
 // ZIP lifecycle (upload/preview/publish/rollback of `.../package*`) is its own controller on the same prefix:
@@ -87,6 +87,12 @@ export class StoreThemeController {
   @Post(':storeId/installed/:installedThemeId/carry-content')
   carryContent(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string, @Body() dto: CarryContentDto) {
     return this.carryService.carry(storeId, actingSellerId(req.user), installedThemeId, dto.fromInstalledThemeId);
+  }
+
+  /** Read-only: what the carry above would copy and replace. Nothing is written. */
+  @Post(':storeId/installed/:installedThemeId/carry-content/preview')
+  previewCarryContent(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string, @Body() dto: CarryContentDto) {
+    return this.carryService.preview(storeId, actingSellerId(req.user), installedThemeId, dto.fromInstalledThemeId);
   }
 
   @Post(':storeId/installed/:installedThemeId/activate')
@@ -202,6 +208,16 @@ export class StoreThemeController {
   @Patch(':storeId/brand-kit/lock')
   setBrandKitLocked(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: SetBrandKitLockDto) {
     return this.storeThemeService.setBrandKitLocked(storeId, actingSellerId(req.user), dto.locked);
+  }
+
+  @Get(':storeId/brand-kit/history')
+  getBrandKitHistory(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.storeThemeService.getBrandKitHistory(storeId, actingSellerId(req.user));
+  }
+
+  @Post(':storeId/brand-kit/restore')
+  restoreBrandKit(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: RestoreBrandKitDto, @Query('instance') instance?: string) {
+    return this.storeThemeService.restoreBrandKit(storeId, actingSellerId(req.user), dto.savedAt, instance);
   }
 
   @Put(':storeId/brand-kit')

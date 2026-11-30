@@ -46,6 +46,9 @@ export class SellerPlatformSubscription {
 
   @Prop({ type: Date, required: true }) startedAt: Date;
   @Prop({ type: Date, default: null }) trialEndsAt: Date | null;
+  // The plan this store's trial is FOR (plan-wise trial): its limits/features apply while trialing. `platformPlanId` still
+  // stays null until a plan is actually bought. Null on older trials = the old open-access trial.
+  @Prop({ type: String, default: null }) trialPlanId: string | null;
   @Prop({ type: Boolean, default: false }) trialReminderSent: boolean;
   // Dedup for the "you'll be charged $X in N days" reminder on a real PAID
   // (non-trial) subscription — stores the exact `nextBillingDate` the

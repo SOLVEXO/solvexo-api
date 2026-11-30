@@ -14,12 +14,14 @@ import { UpdateFooterDto } from './dto/update-footer.dto';
 import { UpdateIdentityBannerDto } from './dto/update-identity-banner.dto';
 import { InstallThemeDto } from './dto/install-theme.dto';
 import { CreateColorSchemeDto } from './dto/color-scheme.dto';
-import { UpdateBrandKitDto } from './dto/brand-kit.dto';
+import { BRAND_KIT_EXTRA_COLOR_KEYS, BRAND_KIT_EXTRA_STYLE_KEYS, UpdateBrandKitDto } from './dto/brand-kit.dto';
 import { validateSections } from '../store-pages/store-pages.service';
 import { MenusService } from '../menus/menus.service';
 import { ThemeCatalogService } from '../theme-catalog/theme-catalog.service';
 import { assertThemeSupportsSections, filterSectionsToTheme } from '../common/store-content/theme-section-capabilities';
 
+const BRAND_KIT_HISTORY_LIMIT = 10;
+const sortKeys = (o: Record<string, any>) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)));
 const MAX_HEADER_LINKS = 10;
 const MAX_FOOTER_BLOCKS = 20;
 
@@ -119,11 +121,16 @@ export class StoreThemeService {
   // ── Brand Kit — store-level brand colors that outlive any one theme ─────
 
   /** The theme color fields a Brand Kit controls. Optional roles (bg/text/sale) are only included when the seller set them; otherwise the theme keeps its own. */
-  private brandKitPatch(kit: { primaryColor: string; accentColor: string; bgColor?: string | null; textColor?: string | null; saleColor?: string | null }) {
+  private brandKitPatch(kit: { primaryColor: string; accentColor: string; bgColor?: string | null; textColor?: string | null; saleColor?: string | null } & Record<string, any>) {
     const patch: Record<string, string> = { primaryColor: kit.primaryColor, accentColor: kit.accentColor };
     if (kit.bgColor) patch.bgColor = kit.bgColor;
     if (kit.textColor) patch.textColor = kit.textColor;
     if (kit.saleColor) patch.saleColor = kit.saleColor;
+    // fonts, shape, buttons and the optional colour roles: only the ones the seller set; a missing one leaves the theme's own value
+    for (const key of [...BRAND_KIT_EXTRA_COLOR_KEYS, ...BRAND_KIT_EXTRA_STYLE_KEYS]) {
+      const v = kit[key];
+      if (typeof v === 'string' && v) patch[key] = v;
+    }
     return patch;
   }
 
@@ -146,6 +153,23 @@ export class StoreThemeService {
     return { success: true, data: (store as any)?.brandKit ?? null };
   }
 
+  /** Earlier kits, newest first (what the seller can go back to). */
+  async getBrandKitHistory(storeId: string, sellerId: string) {
+    await verifyStoreOwnershipStrict(this.storeModel, storeId, sellerId);
+    const store: any = await this.storeModel.findById(storeId).select('+brandKitHistory').lean();
+    const items = ((store?.brandKitHistory ?? []) as { savedAt: Date; kit: Record<string, any> }[]).slice().reverse().map(h => ({ savedAt: new Date(h.savedAt).toISOString(), kit: h.kit }));
+    return { success: true, data: items };
+  }
+
+  /** Puts an earlier kit back through the normal save, so it lands in the draft and the kit being replaced is kept too (restoring can itself be undone). */
+  async restoreBrandKit(storeId: string, sellerId: string, savedAt: string, installedThemeId?: string) {
+    await verifyStoreOwnershipStrict(this.storeModel, storeId, sellerId);
+    const store: any = await this.storeModel.findById(storeId).select('+brandKitHistory').lean();
+    const entry = ((store?.brandKitHistory ?? []) as { savedAt: Date; kit: Record<string, any> }[]).find(h => new Date(h.savedAt).toISOString() === savedAt);
+    if (!entry) throw new NotFoundException('That earlier version is no longer available.');
+    return this.saveBrandKit(storeId, sellerId, entry.kit as unknown as UpdateBrandKitDto, installedThemeId);
+  }
+
   /** Flips only the lock flag of an already-saved kit — never touches any theme colours, so toggling "keep my colours" can't clobber the seller's draft. */
   async setBrandKitLocked(storeId: string, sellerId: string, locked: boolean) {
     await verifyStoreOwnershipStrict(this.storeModel, storeId, sellerId);
@@ -164,11 +188,23 @@ export class StoreThemeService {
       textColor: dto.textColor ?? null,
       saleColor: dto.saleColor ?? null,
       locked: dto.locked,
-    };
-    await this.storeModel.updateOne({ _id: storeId }, { $set: { brandKit: kit } });
+    } as Record<string, any>;
+    // a caller that does not send a field (the older colours-only card) keeps what is already stored; sending null clears it
+    const prev = ((await this.storeModel.findById(storeId).select('brandKit').lean()) as any)?.brandKit ?? {};
+    for (const key of [...BRAND_KIT_EXTRA_COLOR_KEYS, ...BRAND_KIT_EXTRA_STYLE_KEYS, 'presetId'] as const) {
+      const v = (dto as Record<string, any>)[key];
+      if (v !== undefined) kit[key] = v ?? null;
+      else if (prev[key] !== undefined) kit[key] = prev[key];
+    }
+    // keep the kit being replaced, so the seller can go back to it (only when something really changed)
+    const changed = !!prev.primaryColor && JSON.stringify(sortKeys(prev)) !== JSON.stringify(sortKeys(kit));
+    await this.storeModel.updateOne({ _id: storeId }, {
+      $set: { brandKit: kit },
+      ...(changed ? { $push: { brandKitHistory: { $each: [{ savedAt: new Date(), kit: prev }], $slice: -BRAND_KIT_HISTORY_LIMIT } } } : {}),
+    });
     const instance = await this.resolveInstance(storeId, installedThemeId);
     const set: Record<string, string> = {};
-    for (const [k, v] of Object.entries(this.brandKitPatch(kit))) set[`draft.theme.${k}`] = v;
+    for (const [k, v] of Object.entries(this.brandKitPatch(kit as any))) set[`draft.theme.${k}`] = v;
     const updated = await this.storeThemeModel.findOneAndUpdate({ _id: instance._id }, { $set: set }, { new: true });
     return { success: true, message: 'Brand colors saved to your draft — publish to make them live.', data: { brandKit: kit, theme: updated } };
   }

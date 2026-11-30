@@ -100,6 +100,10 @@ export class User {
     @Prop({ default: 0 })
     tokenVersion: number;
 
+  /** Last time this buyer signed in (email, Google, Facebook...). Shown to the seller on the customer's profile. */
+  @Prop({ type: Date, default: null })
+  lastSignInAt: Date | null;
+
   /** Guest checkout session (no account, no password) — see GuestSessionService. */
   @Prop({ type: Boolean, default: false })
   isGuest: boolean;

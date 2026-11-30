@@ -1,4 +1,6 @@
 /* eslint-disable prettier/prettier */
+import { SalesAccessService } from './sales-access.service';
+import { asReason } from './sales-ops.constants';
 import {
   BadRequestException,
   ForbiddenException,
@@ -40,6 +42,13 @@ import {
   parseWebhook,
   toWaId,
   windowOpen,
+  MAX_WA_TEMPLATES,
+  WA_TEMPLATE_LANG_RE,
+  WA_TEMPLATE_NAME_RE,
+  checkMetaTemplate,
+  templatesOf,
+  waTemplateKey,
+  type WaTemplate,
 } from './sales-whatsapp.util';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
@@ -52,6 +61,8 @@ export interface WaConnectInput {
   templateName?: string | null;
   templateLang?: string;
   templateUsesName?: boolean;
+  /** Optional: the WhatsApp Business Account the number belongs to. Found from the token when left empty. */
+  wabaId?: string | null;
 }
 
 /**
@@ -109,6 +120,7 @@ export class SalesWhatsAppService {
         templateName: s.waTemplateName ?? null,
         templateLang: s.waTemplateLang || 'en',
         templateUsesName: !!s.waTemplateUsesName,
+        templates: templatesOf(s),
         connectedAt: s.waConnectedAt ?? null,
         lastEventAt: s.waLastEventAt ?? null,
         webhookUrl: `${API_PUBLIC_ORIGIN}/webhooks/whatsapp`,
@@ -133,24 +145,39 @@ export class SalesWhatsAppService {
         'Paste the permanent access token (System User token) from Meta.',
       );
 
+    // A phone number has no field for its WhatsApp Business Account (asking for one fails with #100), so only
+    // ask for what it has; the account is found separately below.
     const info = await this.graph(
       'GET',
-      `/${phoneNumberId}?fields=id,display_phone_number,verified_name,whatsapp_business_account`,
+      `/${phoneNumberId}?fields=id,display_phone_number,verified_name`,
       token,
     );
     if (!info.ok || info.data?.id !== phoneNumberId)
       throw new BadRequestException(
         `Meta did not accept this number and token: ${info.error ?? 'check both and try again'}.`,
       );
-    const wabaId: string | null =
-      info.data?.whatsapp_business_account?.id ?? null;
-    if (wabaId) {
-      const sub = await this.graph('POST', `/${wabaId}/subscribed_apps`, token);
-      if (!sub.ok)
-        this.logger.warn(
-          `Could not subscribe the app to WABA ${wabaId}: ${sub.error}`,
-        );
-    }
+    const givenWaba = input.wabaId?.trim() || null;
+    if (givenWaba && !/^\d{5,30}$/.test(givenWaba))
+      throw new BadRequestException(
+        'The WhatsApp Business Account ID is digits only.',
+      );
+    const { wabaId, detail } = await this.findWabaId(
+      phoneNumberId,
+      token,
+      givenWaba ?? (s.waPhoneNumberId === phoneNumberId ? s.waWabaId : null),
+    );
+    if (!wabaId)
+      throw new BadRequestException(
+        detail
+          ? `${detail}. Copy the WhatsApp Business Account ID from your Meta app → WhatsApp → API Setup (shown under the phone number), or leave it empty, and check the system user has full control of that WhatsApp account.`
+          : 'Could not find which WhatsApp Business Account this number belongs to. Copy the WhatsApp Business Account ID from your Meta app → WhatsApp → API Setup (shown under the phone number) and try again.',
+      );
+    // Without this subscription Meta sends the number's messages to no app, so a failure stops the connect.
+    const sub = await this.graph('POST', `/${wabaId}/subscribed_apps`, token);
+    if (!sub.ok)
+      throw new BadRequestException(
+        `Meta did not let the app receive this number's messages: ${sub.error}. Check that the system user has full control of the WhatsApp account and the app.`,
+      );
     const lang =
       (input.templateLang ?? s.waTemplateLang ?? 'en').trim().slice(0, 10) ||
       'en';
@@ -232,6 +259,8 @@ export class SalesWhatsAppService {
               },
             },
           );
+        if (status !== msg.status)
+          await this.conversations.updateOne({ lastWaMessageId: st.waMessageId }, { $set: { lastStatus: status } });
       }
     } catch (e: any) {
       this.logger.error(`Sales WhatsApp webhook failed: ${e?.message}`);
@@ -304,6 +333,11 @@ export class SalesWhatsAppService {
         lastInboundAt: m.at,
         lastMessageAt: m.at,
         lastMessageText: m.text.slice(0, 200),
+        lastDirection: 'in',
+        lastStatus: null,
+        // A new message from them reopens a chat marked done or snoozed.
+        doneAt: null,
+        snoozedUntil: null,
         ...(m.name ? { profileName: m.name } : {}),
       },
       $inc: { unread: 1 },
@@ -319,55 +353,171 @@ export class SalesWhatsAppService {
 
   // ── Inbox (sales users) ─────────────────────────────────────────────────────
 
+  /**
+   * The inbox. `view`: all · needs_reply (they wrote last, not done, not snoozed) · unread · closing (free-reply
+   * window ends within 4 hours) · expired (template only) · done. `q` searches name, business and number.
+   * Counts are over everything this person can see, so the tabs show their size.
+   */
   async listConversations(
     actor: SalesActor,
-    q: { leadId?: string; unread?: boolean } = {},
+    q: { leadId?: string; unread?: boolean; view?: string; q?: string; ownerId?: string } = {},
+    now = new Date(),
   ) {
-    const filter: Record<string, unknown> = {};
-    if (q.leadId && isId(q.leadId)) filter.leadId = q.leadId;
-    if (q.unread) filter.unread = { $gt: 0 };
-    if (!actor.canSeeAll) {
-      const mine: any[] = await this.leads
-        .find({ ownerAdminId: actor.adminId, isDelete: false })
-        .select('_id')
-        .lean();
-      filter.leadId =
-        q.leadId && mine.some((l) => String(l._id) === q.leadId)
-          ? q.leadId
-          : { $in: mine.map((l) => String(l._id)) };
+    const base: Record<string, unknown> = {};
+    if (q.leadId && isId(q.leadId)) base.leadId = q.leadId;
+    const ownerOnly = !actor.canSeeAll ? actor.adminId : q.ownerId && isId(q.ownerId) ? q.ownerId : null;
+    if (ownerOnly) {
+      const mine: any[] = await this.leads.find({ ownerAdminId: ownerOnly, isDelete: false }).select('_id').lean();
+      const ids = mine.map((l) => String(l._id));
+      base.leadId = q.leadId && ids.includes(q.leadId) ? q.leadId : { $in: ids };
     }
-    const rows: any[] = await this.conversations
-      .find(filter)
-      .sort({ lastMessageAt: -1 })
-      .limit(200)
-      .lean();
+    const all: any[] = await this.conversations.find(base).sort({ lastMessageAt: -1 }).limit(500).lean();
     const leadRows: any[] = await this.leads
-      .find({ _id: { $in: rows.map((r) => r.leadId).filter(isId) } })
-      .select('name businessName stage ownerAdminId')
+      .find({ _id: { $in: all.map((r) => r.leadId).filter(isId) } })
+      .select('name businessName stage ownerAdminId phone city')
       .lean();
     const leadOf = new Map(leadRows.map((l) => [String(l._id), l]));
+    const ownerIds = [...new Set(leadRows.map((l) => l.ownerAdminId).filter(Boolean))];
+    const ownerName = new Map<string, string>();
+    if (ownerIds.length) for (const o of (await this.sales.owners()).data as any[]) ownerName.set(String(o._id), o.name);
+
+    const H = 3_600_000;
+    const rows = all.map((c) => {
+      const lead = c.leadId ? leadOf.get(c.leadId) : null;
+      const closesAt = c.lastInboundAt ? new Date(new Date(c.lastInboundAt).getTime() + 24 * H) : null;
+      const open = windowOpen(c.lastInboundAt);
+      const snoozed = !!c.snoozedUntil && new Date(c.snoozedUntil) > now;
+      return {
+        _id: String(c._id),
+        waId: c.waId,
+        name: lead?.name ?? c.profileName ?? `+${c.waId}`,
+        businessName: lead?.businessName ?? null,
+        city: lead?.city ?? null,
+        leadId: c.leadId ?? null,
+        stage: lead?.stage ?? null,
+        ownerId: lead?.ownerAdminId ?? null,
+        ownerName: lead?.ownerAdminId ? ownerName.get(String(lead.ownerAdminId)) ?? null : null,
+        unread: c.unread ?? 0,
+        lastMessageAt: c.lastMessageAt,
+        lastMessageText: c.lastMessageText,
+        lastDirection: c.lastDirection ?? (c.lastInboundAt && c.lastMessageAt && +new Date(c.lastInboundAt) === +new Date(c.lastMessageAt) ? 'in' : null),
+        lastStatus: c.lastStatus ?? null,
+        windowOpen: open,
+        windowClosesAt: open ? closesAt : null,
+        hasDraft: !!c.aiDraft,
+        done: !!c.doneAt,
+        snoozedUntil: snoozed ? c.snoozedUntil : null,
+      };
+    });
+    const needsReply = (r: (typeof rows)[number]) => r.lastDirection === 'in' && !r.done && !r.snoozedUntil;
+    const closing = (r: (typeof rows)[number]) => !!r.windowClosesAt && +new Date(r.windowClosesAt) - +now <= 4 * H;
+    const term = (q.q ?? '').trim().toLowerCase();
+    // A local number (0300 …) matches the stored international one (92300 …).
+    const digits = term.replace(/\D/g, '').replace(/^0+/, '');
+    const views: Record<string, (r: (typeof rows)[number]) => boolean> = {
+      needs_reply: needsReply,
+      unread: (r) => r.unread > 0,
+      closing: (r) => closing(r) && !r.done,
+      expired: (r) => !r.windowOpen,
+      done: (r) => r.done,
+    };
+    const view = q.unread ? 'unread' : q.view && views[q.view] ? q.view : 'all';
+    const items = rows
+      .filter((r) => view === 'all' || views[view](r))
+      .filter((r) => !term || [r.name, r.businessName, r.city].some((v) => String(v ?? '').toLowerCase().includes(term)) || (digits.length >= 3 && r.waId.includes(digits)))
+      .slice(0, 200);
     return {
       success: true,
-      data: rows.map((c) => {
-        const lead = c.leadId ? leadOf.get(c.leadId) : null;
-        return {
-          _id: String(c._id),
-          waId: c.waId,
-          name: lead?.name ?? c.profileName ?? `+${c.waId}`,
-          businessName: lead?.businessName ?? null,
-          leadId: c.leadId ?? null,
-          stage: lead?.stage ?? null,
-          unread: c.unread ?? 0,
-          lastMessageAt: c.lastMessageAt,
-          lastMessageText: c.lastMessageText,
-          windowOpen: windowOpen(c.lastInboundAt),
-          hasDraft: !!c.aiDraft,
-        };
-      }),
+      data: items,
+      counts: {
+        all: rows.length,
+        needsReply: rows.filter(needsReply).length,
+        unread: rows.filter((r) => r.unread > 0).length,
+        unreadMessages: rows.reduce((n, r) => n + r.unread, 0),
+        closing: rows.filter((r) => closing(r) && !r.done).length,
+        expired: rows.filter((r) => !r.windowOpen).length,
+        done: rows.filter((r) => r.done).length,
+      },
     };
   }
 
+  /** Mark a chat handled (or not), or snooze it out of "Needs reply" until a time. A new message from them undoes both. */
+  async setStatus(actor: SalesActor, id: string, input: { done?: boolean; snoozeUntil?: string | null }) {
+    await this.mustFind(actor, id);
+    const set: Record<string, unknown> = {};
+    if (input.done !== undefined) set.doneAt = input.done ? new Date() : null;
+    if (input.snoozeUntil !== undefined) {
+      const at = input.snoozeUntil ? new Date(input.snoozeUntil) : null;
+      if (at && (Number.isNaN(at.getTime()) || at <= new Date())) throw new BadRequestException('Choose a time in the future to snooze until.');
+      set.snoozedUntil = at;
+    }
+    if (!Object.keys(set).length) throw new BadRequestException('Nothing to change.');
+    await this.conversations.updateOne({ _id: id }, { $set: set });
+    return this.getConversation(actor, id);
+  }
+
+  /** Managers: hand the chat (its lead) to another rep. Logged on the lead as an owner change. */
+  async assign(actor: SalesActor, id: string, adminId: string | null) {
+    if (!actor.canSeeAll) throw new ForbiddenException('Only a manager can hand a chat to someone else.');
+    const c = await this.mustFind(actor, id);
+    if (!c.leadId) throw new BadRequestException('This chat has no lead to assign.');
+    await this.sales.update(actor, c.leadId, { ownerAdminId: adminId } as any);
+    return this.getConversation(actor, id);
+  }
+
+  /** Start a chat: with a lead (by id) or a new number, by sending an approved template. */
+  async start(actor: SalesActor, input: { leadId?: string; phone?: string; name?: string; templateKey: string }) {
+    let leadId = input.leadId && isId(input.leadId) ? input.leadId : null;
+    if (!leadId) {
+      const waId = toWaId(input.phone ?? '');
+      if (!waId) throw new BadRequestException('Choose a lead, or enter a WhatsApp number with country code (e.g. 0300 1234567 or +92 300 1234567).');
+      const existing: any = await this.leads.findOne({ isDelete: false, phoneKey: waId.slice(-10) }).select('_id ownerAdminId').lean();
+      if (existing) {
+        if (!actor.canSeeAll && existing.ownerAdminId !== actor.adminId) throw new ForbiddenException('This number belongs to another rep’s lead.');
+        leadId = String(existing._id);
+      } else {
+        const name = (input.name ?? '').trim();
+        if (!name) throw new BadRequestException('Enter the person’s name.');
+        const created: any = await this.sales.create(actor, { name, phone: input.phone, source: 'whatsapp' } as any);
+        leadId = String(created.data?.lead?._id ?? created.data?._id);
+      }
+    }
+    const { conversationId } = (await this.openForLead(actor, leadId)).data;
+    await this.sendTemplate(actor, conversationId, input.templateKey);
+    return { success: true, data: { conversationId } };
+  }
+
+  /** The approved templates this person may send (for starting a chat); none when WhatsApp is off for them. */
+  async myTemplates(actor: SalesActor) {
+    const rules = await this.sales.rules(actor);
+    const s = await this.load();
+    return {
+      success: true,
+      data: rules.whatsapp === 'off' ? [] : templatesOf(s).filter((t) => SalesAccessService.allows(rules.waTemplateKeys, t.key))
+        .map((t) => ({ key: t.key, label: t.label, name: t.name, lang: t.lang, body: t.body, reason: t.reason })),
+    };
+  }
+
+  /** Short saved answers for WhatsApp replies (everyone reads; managers edit). */
+  async quickReplies() {
+    const s = await this.load();
+    return { success: true, data: (s.waQuickReplies ?? []) as { id: string; title: string; text: string }[] };
+  }
+
+  async saveQuickReplies(input: { id?: string; title: string; text: string }[]) {
+    if (!Array.isArray(input) || input.length > 50) throw new BadRequestException('Up to 50 quick replies.');
+    const list = input.map((r, i) => {
+      const title = String(r?.title ?? '').trim().slice(0, 60);
+      const text = String(r?.text ?? '').trim().slice(0, 1000);
+      if (!title || !text) throw new BadRequestException(`Quick reply ${i + 1} needs a title and a text.`);
+      return { id: String(r?.id ?? '').trim().slice(0, 40) || `qr${Date.now().toString(36)}${i}`, title, text };
+    });
+    await this.settings.updateOne({ key: 'default' }, { $set: { waQuickReplies: list } }, { upsert: true });
+    return this.quickReplies();
+  }
+
   async getConversation(actor: SalesActor, id: string) {
+    const rules = await this.sales.rules(actor);
     const c = await this.mustFind(actor, id);
     const msgs: any[] = await this.messages
       .find({ conversationId: id })
@@ -403,9 +553,17 @@ export class SalesWhatsAppService {
           ? new Date(new Date(c.lastInboundAt).getTime() + 24 * 3_600_000)
           : null,
         aiDraft: c.aiDraft ?? null,
-        template: s.waTemplateName
-          ? { name: s.waTemplateName, lang: s.waTemplateLang || 'en' }
-          : null,
+        // The first one stays as `template` for older screens.
+        template: templatesOf(s)[0] ? { name: templatesOf(s)[0].name, lang: templatesOf(s)[0].lang } : null,
+        // Only the templates this person may send; reps allowed templates only cannot write their own text.
+        templates: rules.whatsapp === 'off' ? [] : templatesOf(s).filter((t) => SalesAccessService.allows(rules.waTemplateKeys, t.key))
+          .map((t) => ({ key: t.key, label: t.label, name: t.name, lang: t.lang, body: t.body, reason: t.reason })),
+        canWriteText: rules.whatsapp === 'full',
+        // The chat's own state, so a screen showing one chat needs no list row.
+        done: !!c.doneAt,
+        snoozedUntil: c.snoozedUntil && new Date(c.snoozedUntil) > new Date() ? c.snoozedUntil : null,
+        ownerId: lead?.ownerAdminId ?? null,
+        ownerName: lead?.ownerAdminId ? (((await this.sales.owners()).data as any[]).find((o) => String(o._id) === String(lead.ownerAdminId))?.name ?? null) : null,
         messages: msgs
           .reverse()
           .map((x) => ({
@@ -431,6 +589,7 @@ export class SalesWhatsAppService {
         'WhatsApp messages can be up to 4,000 characters.',
       );
     const c = await this.mustFind(actor, id);
+    SalesAccessService.require(await this.sales.rules(actor), 'whatsapp', 'text');
     if (!windowOpen(c.lastInboundAt))
       throw new BadRequestException(
         'It has been more than 24 hours since they last wrote, so WhatsApp only allows your approved template. Send the template to restart the chat.',
@@ -453,13 +612,76 @@ export class SalesWhatsAppService {
   }
 
   /** Restart a chat outside the 24-hour window with the approved template. */
-  async sendTemplate(actor: SalesActor, id: string) {
+  /**
+   * Replaces the list of templates reps can pick from. Each one is looked up in Meta (the number's WhatsApp
+   * Business Account): it must exist in that language, be approved, and need nothing but {{1}} (the first name),
+   * or Meta would refuse it at send time. Its approved body is kept for the picker's preview.
+   */
+  async saveTemplates(input: { label?: string; name: string; lang: string; reason?: string }[]) {
+    const s = await this.load();
+    if (!Array.isArray(input) || input.length > MAX_WA_TEMPLATES)
+      throw new BadRequestException(`Up to ${MAX_WA_TEMPLATES} templates.`);
+    const rows = input.map((t) => ({ label: String(t?.label ?? '').trim().slice(0, 60), name: String(t?.name ?? '').trim(), lang: String(t?.lang ?? '').trim(), reason: asReason(t?.reason) }));
+    const seen = new Set<string>();
+    for (const r of rows) {
+      if (!WA_TEMPLATE_NAME_RE.test(r.name))
+        throw new BadRequestException(`"${r.name}" is not a template name: use the exact name from WhatsApp Manager (lowercase letters, numbers and _).`);
+      if (!WA_TEMPLATE_LANG_RE.test(r.lang))
+        throw new BadRequestException(`"${r.lang}" is not a language code: use the code Meta shows, e.g. en, en_US, ur.`);
+      const key = waTemplateKey(r.name, r.lang);
+      if (seen.has(key)) throw new BadRequestException(`${r.name} (${r.lang}) is listed twice.`);
+      seen.add(key);
+    }
+    let saved: WaTemplate[] = [];
+    if (rows.length) {
+      if (!s.waWabaId || !s.waAccessTokenEnc)
+        throw new BadRequestException('Connect Solvexo’s WhatsApp number first.');
+      const { token } = await this.credentials();
+      const byName = new Map<string, any[]>();
+      for (const name of new Set(rows.map((r) => r.name))) {
+        const r = await this.graph('GET', `/${s.waWabaId}/message_templates?name=${encodeURIComponent(name)}&fields=name,language,status,components&limit=100`, token);
+        if (!r.ok) throw new BadRequestException(`Meta did not list the templates: ${r.error}.`);
+        byName.set(name, (Array.isArray(r.data?.data) ? r.data.data : []).filter((t: any) => t?.name === name));
+      }
+      saved = rows.map((r) => {
+        const found = byName.get(r.name) ?? [];
+        const t = found.find((x: any) => x?.language === r.lang);
+        if (!t)
+          throw new BadRequestException(found.length
+            ? `Template ${r.name} has no ${r.lang} version in WhatsApp Manager (it has: ${found.map((x: any) => x.language).join(', ')}).`
+            : `There is no template named ${r.name} in this WhatsApp account.`);
+        if (String(t.status).toUpperCase() !== 'APPROVED')
+          throw new BadRequestException(`Template ${r.name} (${r.lang}) is ${String(t.status ?? 'not approved').toLowerCase()}; only approved templates can be sent.`);
+        const c = checkMetaTemplate(t.components);
+        if (!c.ok) throw new BadRequestException(`Template ${r.name} (${r.lang}) can't be sent from Solvexo: ${c.problem}.`);
+        return { key: waTemplateKey(r.name, r.lang), label: r.label || `${r.name} (${r.lang})`, name: r.name, lang: r.lang, usesName: c.usesName, body: c.body || null, reason: r.reason };
+      });
+    }
+    const first = saved[0];
+    await this.settings.updateOne(
+      { key: 'default' },
+      // The single-template fields follow the first entry, so anything still reading them stays right.
+      { $set: { waTemplates: saved, waTemplateName: first?.name ?? null, waTemplateLang: first?.lang ?? 'en', waTemplateUsesName: !!first?.usesName } },
+      { upsert: true },
+    );
+    return this.getConnection();
+  }
+
+  /** Sends one of the approved templates (the first when no key is given), with {{1}} = the person's first name. */
+  async sendTemplate(actor: SalesActor, id: string, key?: string | null) {
     const c = await this.mustFind(actor, id);
     const s = await this.load();
-    if (!s.waTemplateName)
+    const list = templatesOf(s);
+    if (!list.length)
       throw new BadRequestException(
-        'Set the name of your approved template in Sales Ops → WhatsApp first.',
+        'Add an approved template in Sales Ops → WhatsApp → Templates first.',
       );
+    const rules = await this.sales.rules(actor);
+    SalesAccessService.require(rules, 'whatsapp', 'template');
+    const mine = list.filter((x) => SalesAccessService.allows(rules.waTemplateKeys, x.key));
+    const t = key ? list.find((x) => x.key === key) : mine[0];
+    if (!t) throw new BadRequestException(mine.length ? 'That template is no longer in the list. Pick another one.' : 'You have no WhatsApp templates you are allowed to send. Ask a manager.');
+    if (!SalesAccessService.allows(rules.waTemplateKeys, t.key)) throw new ForbiddenException('You are not allowed to send this template.');
     const { token, phoneNumberId } = await this.credentials();
     const lead: any = c.leadId
       ? await this.leads.findById(c.leadId).select('name').lean()
@@ -473,9 +695,9 @@ export class SalesWhatsAppService {
       to: c.waId,
       type: 'template',
       template: {
-        name: s.waTemplateName,
-        language: { code: s.waTemplateLang || 'en' },
-        ...(s.waTemplateUsesName
+        name: t.name,
+        language: { code: t.lang },
+        ...(t.usesName
           ? {
               components: [
                 {
@@ -489,7 +711,8 @@ export class SalesWhatsAppService {
     });
     await this.record(actor, c, {
       type: 'template',
-      text: `[Template: ${s.waTemplateName}]`,
+      // What the person actually received, when the approved body is known.
+      text: t.body ? t.body.replace(/\{\{\s*1\s*\}\}/g, firstName) : `[Template: ${t.name}]`,
       fromAiDraft: false,
       result: r,
     });
@@ -517,6 +740,7 @@ export class SalesWhatsAppService {
 
   /** Start a WhatsApp chat from a lead's page: finds or opens the conversation for the lead's number. */
   async openForLead(actor: SalesActor, leadId: string) {
+    SalesAccessService.require(await this.sales.rules(actor), 'whatsapp', 'template');
     const { data } = await this.sales.get(actor, leadId);
     const waId = toWaId(data.lead.phone);
     if (!waId)
@@ -582,6 +806,9 @@ export class SalesWhatsAppService {
         $set: {
           lastMessageAt: now,
           lastMessageText: o.text.slice(0, 200),
+          lastDirection: 'out',
+          lastStatus: 'sent',
+          lastWaMessageId: o.result.data?.messages?.[0]?.id ?? null,
           unread: 0,
           ...(o.fromAiDraft || o.type === 'text' ? { aiDraft: null } : {}),
         },
@@ -692,6 +919,46 @@ export class SalesWhatsAppService {
       phoneNumberId: s.waPhoneNumberId as string,
       token: decryptCredential(s.waAccessTokenEnc, 'INTEGRATIONS'),
     };
+  }
+
+  /**
+   * The WhatsApp Business Account that owns the number, confirmed by `/{waba}/phone_numbers` listing it.
+   * Candidates: an ID the admin typed (or the one saved before) first, then the accounts the token was granted
+   * (debug_token's granular scopes). `detail` explains a typed ID that did not work, with Meta's own answer.
+   */
+  private async findWabaId(phoneNumberId: string, token: string, hint: string | null): Promise<{ wabaId: string | null; detail: string | null }> {
+    const check = async (waba: string) => {
+      const r = await this.graph('GET', `/${waba}/phone_numbers?fields=id,display_phone_number&limit=100`, token);
+      const nums: any[] = r.ok && Array.isArray(r.data?.data) ? r.data.data : [];
+      return { owns: nums.some((n) => String(n?.id) === phoneNumberId), error: r.ok ? null : r.error ?? 'refused', nums };
+    };
+    let detail: string | null = null;
+    if (hint) {
+      const c = await check(hint);
+      if (c.owns) return { wabaId: hint, detail: null };
+      detail = c.error
+        ? `Meta refused to list the numbers of WhatsApp Business Account ${hint}: ${c.error}`
+        : `WhatsApp Business Account ${hint} lists ${c.nums.length ? c.nums.map((n) => `${n.display_phone_number ?? '?'} (ID ${n.id})`).join(', ') : 'no numbers this token can see'}, not ID ${phoneNumberId}`;
+    }
+    // debug_token answers reliably when asked with the app's own token (APP_ID|APP_SECRET, the same app the
+    // webhook uses); a system user's token may not be allowed to inspect itself.
+    const appId = process.env.META_APP_ID?.trim();
+    const appSecret = process.env.META_APP_SECRET?.trim();
+    const dbg = await this.graph('GET', `/debug_token?input_token=${encodeURIComponent(token)}`, appId && appSecret ? `${appId}|${appSecret}` : token);
+    const scopes: any[] = Array.isArray(dbg.data?.data?.granular_scopes) ? dbg.data.data.granular_scopes : [];
+    const ids = [...new Set(scopes
+      .filter((x) => x?.scope === 'whatsapp_business_management' || x?.scope === 'whatsapp_business_messaging')
+      .flatMap((x) => (Array.isArray(x?.target_ids) ? x.target_ids.map(String) : [])))]
+      .filter((id) => /^\d{5,30}$/.test(id) && id !== hint)
+      .slice(0, 20);
+    for (const id of ids) if ((await check(id)).owns) return { wabaId: id, detail: null };
+    // Say what the token can reach, so the admin can tell a wrong ID from a missing permission.
+    const reach = !dbg.ok
+      ? `Meta did not say which WhatsApp Business Accounts this token can reach (${dbg.error ?? 'refused'})`
+      : ids.length
+        ? `This token can reach WhatsApp Business Account${ids.length > 1 ? 's' : ''} ${ids.join(', ')}, but none lists number ${phoneNumberId}`
+        : 'This token has no WhatsApp Business Account assigned: give the system user full control of the WhatsApp account, then generate a new token';
+    return { wabaId: null, detail: detail ? `${detail}. ${reach}` : reach };
   }
 
   private async graph(
