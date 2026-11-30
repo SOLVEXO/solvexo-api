@@ -4,6 +4,7 @@ import { MemberTwoFactorService } from './member-two-factor.service';
 import { buildStaffProfile } from '../common/staff-profile.util';
 import {
   Injectable,
+  HttpException,
   Optional,
   UnauthorizedException,
   BadRequestException,
@@ -28,7 +29,11 @@ import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { generateOtp, assertOtpAttempt } from '@/common/otp.util';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { Types } from 'mongoose';
+import { reauthMethodsOf } from './reauth-methods.util';
+export { reauthMethodsOf };
+import { UsedReauthToken } from './schemas/used-reauth-token.schema';
 import { AppleTokenService } from './apple-token.service';
 import { hashJti } from './portal-cookie.util';
 
@@ -37,6 +42,11 @@ function hasErrorCode(error: any): boolean {
   const r = typeof error?.getResponse === 'function' ? error.getResponse() : null;
   return !!r && typeof r === 'object' && typeof (r as any).code === 'string';
 }
+
+/** G6.7 owner re-authentication with a provider token: how old it may be, and how many failures per store before attempts are refused for a while. */
+export const OWNER_REAUTH_MAX_AGE_SEC = 300;
+export const OWNER_REAUTH_FAIL_LIMIT = 10;
+export const OWNER_REAUTH_FAIL_WINDOW_MS = 10 * 60_000;
 
 @Injectable()
 export class AuthService {
@@ -56,6 +66,8 @@ export class AuthService {
     // Sign in with Apple token lifecycle (5G.1) — optional so specs that build AuthService positionally keep working.
     @Optional() private readonly appleTokens?: AppleTokenService,
     @Optional() private readonly memberTwoFactor?: MemberTwoFactorService,
+    // G6.7: used-token ledger for owner re-authentication with Google/Apple. Appended last and optional (positional specs).
+    @Optional() @InjectModel(UsedReauthToken.name) private readonly usedReauthTokens?: Model<any>,
   ) {}
 
   /** Tells the platform admins a new seller joined (in-app + email per their preferences). Never throws. */
@@ -383,6 +395,120 @@ export class AuthService {
     }
   }
 
+  // ── G6.7: owner re-authentication with a fresh Google/Apple ID token (instead of the password) ─────────────────────────────────────────────
+
+  /** Verifies a Google/Apple ID token (signature, issuer, expiry, audience) and returns its claims. Audiences = the app's configured client ids. */
+  private async verifyProviderPayload(provider: 'google' | 'apple', token: string): Promise<any> {
+    const list = (v?: string) => (v ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+    if (provider === 'google') {
+      const audiences = list(process.env.GOOGLE_CLIENT_ID);
+      if (!audiences.length) throw new Error('Google sign-in is not configured');
+      const ticket = await this.googleClient.verifyIdToken({ idToken: token, audience: audiences.length === 1 ? audiences[0] : audiences });
+      return ticket.getPayload();
+    }
+    const audiences = list(process.env.APPLE_CLIENT_ID);
+    if (!audiences.length) throw new Error('Apple sign-in is not configured');
+    return this.verifyAppleIdToken(token, audiences);
+  }
+
+  private async inReauthTx<T>(fn: (session?: any) => Promise<T>): Promise<T> {
+    const session = await (this.usedReauthTokens as any).db.startSession();
+    try {
+      let out!: T;
+      try {
+        await session.withTransaction(async () => { out = await fn(session); });
+        return out;
+      } catch (e: any) {
+        // A deployment without transactions (standalone mongod): same two writes, one after the other.
+        if (/Transaction numbers are only allowed|replica set|IllegalOperation/i.test(String(e?.message))) return fn(undefined);
+        throw e;
+      }
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  private auditOwnerReauth(storeId: string, action: 'owner_unlock_success' | 'owner_unlock_failed' | 'owner_unlock_blocked' | 'owner_unlock_challenge', meta: Record<string, any>, session?: any) {
+    // Never the token itself — only the method, outcome/reason, actor, device hint and caller ip.
+    return this.databaseService.repositories.posAuditLogModel.create(
+      [{ storeId, employeeId: null, action, targetId: meta.actorId ?? null, targetType: 'owner', deviceId: meta.deviceId ?? null, metadata: meta }],
+      session ? { session } : undefined,
+    );
+  }
+
+  /**
+   * Owner unlock on a registered till with a fresh Google/Apple ID token. Issues exactly what the password path issues (the owner's seller session,
+   * or the same two-factor challenge). The owner is found by the PROVIDER user id (`sub`) stored on the account — never by e-mail — and must own `ownerStoreId`.
+   * Errors carry a `code` the app turns into a message: OWNER_REAUTH_INVALID_TOKEN | _STALE | _REUSED | _WRONG_ACCOUNT | _NOT_ENABLED | _RATE_LIMITED.
+   */
+  async ownerReauth(dto: LoginDto, ctx: { ip?: string; userAgent?: string } = {}) {
+    const provider = dto.authProvider as 'google' | 'apple';
+    const storeId = String(dto.ownerStoreId ?? '');
+    const base = { method: provider, deviceId: dto.deviceId ? String(dto.deviceId).slice(0, 80) : null, ip: ctx.ip ?? null };
+    const reject = async (status: number, code: string, message: string, reason: string, actorId?: string | null): Promise<never> => {
+      await this.auditOwnerReauth(storeId, 'owner_unlock_failed', { ...base, outcome: 'failed', reason, actorId: actorId ?? null });
+      throw new HttpException({ statusCode: status, code, message }, status);
+    };
+    if (dto.role !== 'seller' || !['google', 'apple'].includes(String(provider)) || !dto.token || !Types.ObjectId.isValid(storeId)) {
+      throw new HttpException({ statusCode: 400, code: 'OWNER_REAUTH_INVALID_REQUEST', message: 'Invalid owner sign-in request' }, 400);
+    }
+    if (!this.usedReauthTokens) throw new HttpException({ statusCode: 503, code: 'OWNER_REAUTH_NOT_ENABLED', message: 'Owner sign-in with Google is not available' }, 503);
+
+    // Rate limit: too many failed attempts against this store lately → refuse (on top of the per-IP throttle on the route).
+    const recentFails = await this.databaseService.repositories.posAuditLogModel.countDocuments({
+      storeId, action: 'owner_unlock_failed', createdAt: { $gte: new Date(Date.now() - OWNER_REAUTH_FAIL_WINDOW_MS) },
+    });
+    if (recentFails >= OWNER_REAUTH_FAIL_LIMIT) {
+      await this.auditOwnerReauth(storeId, 'owner_unlock_blocked', { ...base, outcome: 'blocked', reason: 'rate_limited', actorId: null });
+      throw new HttpException({ statusCode: 429, code: 'OWNER_REAUTH_RATE_LIMITED', message: 'Too many attempts. Try again in a few minutes.' }, 429);
+    }
+    if (provider === 'apple' && !(process.env.APPLE_CLIENT_ID ?? '').trim()) {
+      return reject(403, 'OWNER_REAUTH_NOT_ENABLED', 'Owner sign-in with Apple is not available', 'provider_disabled');
+    }
+
+    let payload: any;
+    try { payload = await this.verifyProviderPayload(provider, dto.token as string); } catch { payload = null; }
+    if (!payload?.sub) return reject(401, 'OWNER_REAUTH_INVALID_TOKEN', 'Sign-in confirmation failed', 'invalid_token');
+
+    const now = Math.floor(Date.now() / 1000);
+    const iat = Number(payload.iat);
+    if (!Number.isFinite(iat) || now - iat > OWNER_REAUTH_MAX_AGE_SEC || iat - now > 60) {
+      return reject(401, 'OWNER_REAUTH_STALE', 'That sign-in is too old. Please sign in again.', 'stale_token');
+    }
+
+    // The account is the one whose stored provider id equals the token's `sub` (never matched by e-mail), and it must own this store.
+    const seller: any = await this.databaseService.repositories.sellerModel.findOne({ providerId: String(payload.sub), authProvider: provider });
+    if (!seller) return reject(403, 'OWNER_REAUTH_WRONG_ACCOUNT', "This isn't the account that owns this store", 'no_matching_account');
+    const sellerId = String(seller._id);
+    const store: any = await this.databaseService.repositories.storeModel.findById(storeId).select('sellerId').lean();
+    if (!store || String(store.sellerId) !== sellerId) return reject(403, 'OWNER_REAUTH_WRONG_ACCOUNT', "This isn't the account that owns this store", 'not_store_owner', sellerId);
+    if (seller.isDelete || seller.status === 'deleted' || seller.status === 'suspended' || !seller.isVerified) {
+      return reject(403, 'OWNER_REAUTH_WRONG_ACCOUNT', 'This account cannot be used right now', 'account_inactive', sellerId);
+    }
+
+    // Used only once: the hash goes in with the audit row in one transaction; the unique index decides a race.
+    const tokenHash = createHash('sha256').update(dto.token as string).digest('hex');
+    const twoFactor = !!this.memberTwoFactor && (await this.memberTwoFactor.isEnabled('seller', sellerId));
+    try {
+      await this.inReauthTx(async (session) => {
+        await (this.usedReauthTokens as any).create([{ tokenHash, provider, sellerId, expiresAt: new Date(Date.now() + 2 * 3600_000) }], session ? { session } : undefined);
+        await this.auditOwnerReauth(storeId, twoFactor ? 'owner_unlock_challenge' : 'owner_unlock_success', { ...base, outcome: twoFactor ? 'two_factor_required' : 'success', actorId: sellerId }, session);
+      });
+    } catch (e: any) {
+      if (e?.code === 11000) return reject(401, 'OWNER_REAUTH_REUSED', 'That sign-in was already used. Please sign in again.', 'token_reused', sellerId);
+      throw e;
+    }
+
+    if (twoFactor) {
+      return {
+        message: 'Enter the code from your authenticator app', success: true,
+        data: { twoFactorRequired: true, challengeToken: this.memberTwoFactor!.signChallenge('seller', sellerId, { tokenVersion: seller.tokenVersion ?? 0 }) },
+      };
+    }
+    this.logSellerSecurityEvent(sellerId, 'security', 'login_success', `Owner unlock via ${provider} from ${ctx.ip ?? 'unknown IP'}`, ctx.ip, ctx.userAgent, false);
+    return this.issueLoginSession(seller, 'seller', ctx.ip, ctx.userAgent);
+  }
+
   /** Second login step for an admin with two-factor on: the challenge from login() plus an authenticator or recovery code. */
   async completeAdminTwoFactorLogin(challengeToken: string, code: string, ip?: string, userAgent?: string) {
     if (!this.adminTwoFactor || !this.adminSecurity) throw new UnauthorizedException('Two-factor sign-in is unavailable');
@@ -463,6 +589,7 @@ export class AuthService {
           role: existingUser.role,
           image: existingUser.profileImage || null,
           ...(role === 'admin' ? { isSuperAdmin: !!existingUser.isSuperAdmin } : {}),
+          ...(role === 'seller' ? { reauthMethods: reauthMethodsOf(existingUser) } : {}),
         },
         token: {
           // ⬅️ token object me rakhna
@@ -839,6 +966,7 @@ export class AuthService {
             email: account.email,
             role: account.role,
             image: account.profileImage || null,
+            ...(targetRole === 'seller' ? { reauthMethods: reauthMethodsOf(account) } : {}),
           },
           token: {
             accessToken,
@@ -1237,11 +1365,12 @@ export class AuthService {
         throw new UnauthorizedException('User not found');
       }
 
-      // 3️⃣ Return data
+      // 3️⃣ Return data (sellers also learn how they can re-authenticate: password and/or linked Google/Apple; the password hash itself is still never selected above)
+      const reauthSource: any = role === 'seller' ? await userModel.findById(userId).select('password providerId authProvider').lean() : null;
       return {
         message: 'Profile fetched successfully',
         success: true,
-        data: user,
+        data: role === 'seller' ? { ...(user as any).toJSON(), reauthMethods: reauthMethodsOf(reauthSource) } : user,
       };
     } catch (error) {
       throw new UnauthorizedException(
