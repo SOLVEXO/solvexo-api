@@ -2,6 +2,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
 import { DatabaseService } from '@/database/databaseservice';
+import { reauthMethodsOf } from '../auth/reauth-methods.util';
 
 export const POS_DEVICE_TOKEN_TYPE = 'pos_device';
 const DEVICE_TOKEN_TTL = '365d';
@@ -68,6 +69,12 @@ export class PosDeviceService {
   }
 
   /** Verifies the signature, the type, and — the part that makes revocation instant — that the device row is still active. */
+  /** G6.7: the owner's re-authentication methods (see reauthMethodsOf). */
+  async ownerReauthMethods(sellerId: string): Promise<string[]> {
+    const seller: any = await this.r.sellerModel.findById(sellerId).select('password providerId authProvider').lean();
+    return reauthMethodsOf(seller);
+  }
+
   async verifyToken(token: string, ip?: string): Promise<VerifiedDevice> {
     let payload: any;
     try {

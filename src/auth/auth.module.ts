@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
+import { UsedReauthToken, UsedReauthTokenSchema } from './schemas/used-reauth-token.schema';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -44,7 +45,7 @@ import { AdminTwoFactorController, AdminTwoFactorLoginController } from './admin
     }),
 
 
-    MongooseModule.forFeature([{ name: User.name, schema: UserSchema }, { name: MemberTwoFactor.name, schema: MemberTwoFactorSchema }]),
+    MongooseModule.forFeature([{ name: User.name, schema: UserSchema }, { name: MemberTwoFactor.name, schema: MemberTwoFactorSchema }, { name: UsedReauthToken.name, schema: UsedReauthTokenSchema }]),
   ],
   controllers: [AuthController, AdminAuthVisualController, AdminTwoFactorLoginController, AdminTwoFactorController, SellerTwoFactorLoginController, MemberTwoFactorController],
   providers: [AuthService, AppleTokenService, { provide: AppleAuthClient, useClass: FetchAppleAuthClient }, GuestSessionService, JwtStrategy, JwtAuthGuard, PermissionsGuard, AuthVisualService, AdminSecurityService, AdminTwoFactorService, MemberTwoFactorService],
