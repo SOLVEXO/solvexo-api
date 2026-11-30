@@ -26,6 +26,8 @@ export const GLOBAL_COST_KEYS: ReadonlySet<string> = new Set([
   'supplierPaymentsMinor', 'supplierPayments', 'supplierPaymentsNote',
   // G5.1: the last unit cost a supplier charged (supplier detail → productsSupplied) — cost everywhere
   'lastUnitCostMinor', 'lastUnitCost',
+  // Product bulk import (Shopify-style CSV 'Cost per item' column) — a product's cost
+  'costPerItem',
 ]);
 
 /** Route-scoped: [path prefix (after the host), keys that are cost on those routes only, and optionally a key PATTERN that is cost there]. */
@@ -73,7 +75,7 @@ export const NOT_COST: ReadonlySet<string> = new Set([
   'hideCostsFromManagers', 'costsHidden', 'discountValue', 'discountValueMinor', 'redeemValueMinor', 'avgTransactionValue', 'avgTransactionValueMinor',
   'valueRemaining', 'useValue', 'defaultValue', 'value', 'costStore', 'expenses', 'expensesMinor', 'expensesByCategoryMinor',
   // page-layout margins (storefront section spacing), not a profit margin
-  'margins',
+  'margins', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight',
   // internal names, never a response key
   'costMinorMetrics', '_costDecimal', 'GLOBAL_COST_KEYS', 'SCOPED_COST_KEYS', 'NOT_COST', 'COST_FIELD_DECISIONS',
 ]);
