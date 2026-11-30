@@ -16,6 +16,7 @@ import { importCustomersCsv } from './customer-bulk-import';
 import { isSupportedLanguage } from '@/common/supported-languages.const';
 import { ConfigService } from '@nestjs/config';
 import { isValidObjectId } from 'mongoose';
+import { listRegisteredCustomerIds, isRegisteredStoreCustomer, toObjectIds } from './store-customer-identity';
 import { promises as dns } from 'dns';
 import * as bcrypt from 'bcrypt';
 import { StorefrontAccessService } from '../storefront/storefront-access.service';
@@ -2559,6 +2560,16 @@ export class StoreService {
     return rows.map((r: any) => String(r._id));
   }
 
+  /** Registered buyers of this store (signed up on its storefront with email / Google / Facebook, verified, not a guest) who
+   *  have no order and no seller-made profile — Shopify lists them as customers the moment they sign up. `orderIds` are the
+   *  identities already listed through orders; seller-made / tagged profiles (StoreCustomerMeta) are excluded here too,
+   *  they have their own branch in the pipeline. Rule lives in `store-customer-identity.ts`. */
+  private async storeCustomerRegisteredIds(storeId: string, orderIds: string[], only?: string[]): Promise<string[]> {
+    const { userModel, storeCustomerMetaModel } = this.databaseService.repositories;
+    const metaIds: string[] = await storeCustomerMetaModel.distinct('userId', { storeId, ...(only ? { userId: { $in: only } } : {}) });
+    return listRegisteredCustomerIds(userModel, storeId, { only, exclude: [...orderIds, ...metaIds] });
+  }
+
   /** Emails (lowercased) of everyone the pipeline below already lists as a
    *  customer of this store — order customers (a guest's real address is its
    *  `contactEmail`) and seller-created/tagged ones. A subscriber whose email
@@ -2588,7 +2599,7 @@ export class StoreService {
     storeId: string,
     customerIds: string[],
     query: any,
-    opts: { includeSubscribers?: boolean; knownEmails?: string[]; segment?: CompiledSegment } = {},
+    opts: { includeSubscribers?: boolean; knownEmails?: string[]; segment?: CompiledSegment; registeredIds?: string[] } = {},
   ) {
     const { userModel, storeCustomerMetaModel, newsletterSubscriberModel } = this.databaseService.repositories;
 
@@ -2634,6 +2645,19 @@ export class StoreService {
           ],
         },
       },
+      // Registered buyers (storefront sign-up: email / Google / Facebook) with no order and no seller-made profile.
+      // Ids are resolved once by `storeCustomerRegisteredIds`; same row shape as above so every later stage applies.
+      ...(opts.registeredIds?.length
+        ? [{
+            $unionWith: {
+              coll: userModel.collection.name,
+              pipeline: [
+                { $match: { _id: { $in: toObjectIds(opts.registeredIds) } } },
+                { $project: { _id: { $toString: '$_id' }, orderCount: { $literal: 0 }, totalSpent: { $literal: 0 }, lastOrderAt: { $literal: null } } },
+              ],
+            },
+          }]
+        : []),
       ...(opts.includeSubscribers
         ? [{
             // Signups with no customer row (see `includeSubscribers`). The
@@ -2784,6 +2808,39 @@ export class StoreService {
           isSubscriberOnly: { $ifNull: ['$isSubscriberOnly', false] },
           isBlocked: { $ifNull: ['$meta.isBlocked', false] },
           isErased: { $ifNull: ['$meta.isErased', false] },
+          // Shopify's "customer account": enabled once the person has actually signed up (set a password, or used
+          // Google / Facebook / Apple) — a profile the seller typed in, a guest checkout or a newsletter signup has none yet.
+          accountEnabled: {
+            $and: [
+              { $ne: ['$user.isGuest', true] },
+              { $eq: ['$user.isVerified', true] },
+              { $or: [
+                { $gt: [{ $strLenCP: { $ifNull: ['$user.password', ''] } }, 0] },
+                { $gt: [{ $strLenCP: { $ifNull: ['$user.providerId', ''] } }, 0] },
+                // an older social account that never stored its provider id still records which provider it used
+                { $and: [{ $gt: [{ $strLenCP: { $ifNull: ['$user.authProvider', ''] } }, 0] }, { $ne: ['$user.authProvider', 'email'] }] },
+              ] },
+            ],
+          },
+        },
+      },
+      {
+        // How the account was made: whatever provider the sign-in recorded (google, facebook, apple, any future one),
+        // else email (password), else null (no account yet). No provider list here, so a new login method needs no change.
+        $addFields: {
+          signUpMethod: {
+            $cond: [
+              '$accountEnabled',
+              {
+                $cond: [
+                  { $and: [{ $gt: [{ $strLenCP: { $ifNull: ['$user.authProvider', ''] } }, 0] }, { $ne: ['$user.authProvider', 'email'] }] },
+                  '$user.authProvider',
+                  'email',
+                ],
+              },
+              null,
+            ],
+          },
         },
       },
       { $addFields: { marketingOptIn: { $eq: ['$marketingStatus', 'subscribed'] } } },
@@ -2807,6 +2864,9 @@ export class StoreService {
     if (query.marketing && (StoreService.CUSTOMER_MARKETING_STATES as readonly string[]).includes(query.marketing)) {
       filter.marketingStatus = query.marketing;
     }
+    // Shopify's customer_account_status: 'enabled' (signed up) | 'not_signed_in'.
+    if (query.account === 'enabled') filter.accountEnabled = true;
+    else if (query.account === 'not_signed_in') filter.accountEnabled = false;
     // Scopes the list/export down to an explicit id set — e.g. "export just
     // the rows I selected" from the Customers table's bulk-action bar.
     if (query.ids) {
@@ -2891,11 +2951,14 @@ export class StoreService {
   ): Promise<any> {
     const { orderModel } = this.databaseService.repositories;
     // `onlyCustomerId` (discount eligibility at checkout): start the pipeline from that one customer, not the whole store.
-    const customerIds = opts.onlyCustomerId ? [String(opts.onlyCustomerId)] : await this.storeCustomerIdsFromOrders(storeId);
-    const knownEmails = opts.onlyCustomerId ? [] : await this.storeCustomerEmails(storeId, customerIds);
+    const only = opts.onlyCustomerId ? [String(opts.onlyCustomerId)] : undefined;
+    const customerIds = only ?? await this.storeCustomerIdsFromOrders(storeId);
+    const orderIds = only ? await this.storeCustomerIdsFromOrders(storeId, only) : customerIds;
+    const registeredIds = await this.storeCustomerRegisteredIds(storeId, orderIds, only);
+    const knownEmails = only ? [] : await this.storeCustomerEmails(storeId, [...customerIds, ...registeredIds]);
     const pipeline = this.buildStoreCustomersPipeline(
       storeId, customerIds, { search: opts.search, view: opts.includeArchived ? 'all' : 'active' },
-      { includeSubscribers: !opts.onlyCustomerId, knownEmails, segment },
+      { includeSubscribers: !opts.onlyCustomerId, knownEmails, segment, registeredIds },
     );
     if (opts.mode === 'count') {
       const [row] = await orderModel.aggregate([...pipeline, { $count: 'n' }]);
@@ -2932,12 +2995,13 @@ export class StoreService {
    *  zero-order customer permanently uneditable the moment after creating
    *  them. */
   private async isKnownStoreCustomer(storeId: string, userId: string): Promise<boolean> {
-    const { orderModel, storeCustomerMetaModel } = this.databaseService.repositories;
-    const [hasOrder, hasMeta] = await Promise.all([
+    const { orderModel, storeCustomerMetaModel, userModel } = this.databaseService.repositories;
+    const [hasOrder, hasMeta, isRegistered] = await Promise.all([
       orderModel.exists({ userId, 'sellerOrders.storeId': storeId, isDelete: false }),
       storeCustomerMetaModel.exists({ storeId, userId }),
+      isRegisteredStoreCustomer(userModel, storeId, userId),
     ]);
-    return !!hasOrder || !!hasMeta;
+    return !!hasOrder || !!hasMeta || isRegistered;
   }
 
   /** Real "Create customer profile" — the Tier-2 audit's disclosed gap
@@ -3077,7 +3141,8 @@ export class StoreService {
     const sortDir = query.sortDir === 'asc' ? 1 : -1;
 
     const customerIds = await this.storeCustomerIdsFromOrders(storeId);
-    const knownEmails = await this.storeCustomerEmails(storeId, customerIds);
+    const registeredIds = await this.storeCustomerRegisteredIds(storeId, customerIds);
+    const knownEmails = await this.storeCustomerEmails(storeId, [...customerIds, ...registeredIds]);
     // `segmentId`: narrow the Customers list (and so its totals / bulk actions / export) to a saved segment of THIS store.
     let segment: CompiledSegment | undefined;
     if (typeof query.segmentId === 'string' && query.segmentId) {
@@ -3085,7 +3150,7 @@ export class StoreService {
       if (!seg) throw new NotFoundException('Segment not found');
       segment = compileSegmentFilter(normalizeSegmentFilter(seg.filter));
     }
-    const pipeline = this.buildStoreCustomersPipeline(storeId, customerIds, query, { includeSubscribers: true, knownEmails, segment });
+    const pipeline = this.buildStoreCustomersPipeline(storeId, customerIds, query, { includeSubscribers: true, knownEmails, segment, registeredIds });
 
     const [customers, [totals]] = await Promise.all([
       orderModel.aggregate([
@@ -3102,7 +3167,7 @@ export class StoreService {
             tags: 1, notes: 1, isArchived: 1, marketingOptIn: 1, isErased: 1,
             smsMarketingOptIn: 1, whatsappMarketingOptIn: 1,
             marketingStatus: 1, marketingSource: 1, marketingConsentAt: 1, marketingUnsubscribedAt: 1,
-            isSubscriberOnly: 1,
+            isSubscriberOnly: 1, accountEnabled: 1, signUpMethod: 1,
           },
         },
       ]),
@@ -3156,7 +3221,8 @@ export class StoreService {
     const sortDir = query.sortDir === 'asc' ? 1 : -1;
 
     const customerIds = await this.storeCustomerIdsFromOrders(storeId);
-    const pipeline = this.buildStoreCustomersPipeline(storeId, customerIds, query);
+    const registeredIds = await this.storeCustomerRegisteredIds(storeId, customerIds);
+    const pipeline = this.buildStoreCustomersPipeline(storeId, customerIds, query, { registeredIds });
 
     const [customers, [totals]] = await Promise.all([
       orderModel.aggregate([
@@ -3258,12 +3324,13 @@ export class StoreService {
   private async resolveStoreCustomerIds(storeId: string, customerIds: string[]) {
     const ids = [...new Set((customerIds ?? []).filter(Boolean))];
     if (!ids.length) throw new BadRequestException('customerIds is required');
-    const { orderModel, storeCustomerMetaModel } = this.databaseService.repositories;
-    const [orderIds, metaIds] = await Promise.all([
+    const { storeCustomerMetaModel, userModel } = this.databaseService.repositories;
+    const [orderIds, metaIds, registeredIds] = await Promise.all([
       this.storeCustomerIdsFromOrders(storeId, ids),
       storeCustomerMetaModel.distinct('userId', { userId: { $in: ids }, storeId }),
+      listRegisteredCustomerIds(userModel, storeId, { only: ids }),
     ]);
-    const validIds = [...new Set([...orderIds, ...metaIds])];
+    const validIds = [...new Set([...orderIds, ...metaIds, ...registeredIds])];
     if (!validIds.length) throw new BadRequestException('None of the selected customers belong to this store');
     return validIds;
   }
@@ -3459,6 +3526,16 @@ export class StoreService {
       .select('-password -otp -otpExpiresAt');
 
     if (!customer) throw new NotFoundException('Customer not found');
+
+    // A changed email resets `isVerified`, which is what makes an order-less registered buyer show up in the list;
+    // the seller touching the profile makes them a permanent customer row (same as tagging / noting).
+    if (update.email !== undefined) {
+      await this.databaseService.repositories.storeCustomerMetaModel.updateOne(
+        { storeId, userId: customerId },
+        { $setOnInsert: { storeId, userId: customerId } },
+        { upsert: true, setDefaultsOnInsert: true },
+      );
+    }
 
     this.activityLogService.log({
       storeId,
