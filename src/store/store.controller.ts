@@ -26,6 +26,7 @@ import { UpdateStoreCustomerDto } from './dto/update-store-customer.dto';
 import { BulkTagCustomersDto } from './dto/bulk-tag-customers.dto';
 import { BulkArchiveCustomersDto } from './dto/bulk-archive-customers.dto';
 import { BulkCustomerMarketingDto } from './dto/bulk-customer-marketing.dto';
+import { MergeCustomersDto } from './dto/merge-customers.dto';
 import { UpdateVerificationDto, AttachVerificationDocumentDto, SubmitVerificationDto, RequestVerificationChangeDto } from './dto/update-verification.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 
@@ -496,6 +497,16 @@ export class StoreController {
   @Post(':storeId/customers/bulk-marketing')
   async bulkCustomerMarketing(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: BulkCustomerMarketingDto) {
     return this.storeService.bulkSetCustomerMarketing(actingSellerId(req.user), storeId, dto, req.ip, req.headers['user-agent']);
+  }
+
+  // Shopify "Merge customers" (cannot be undone) — rules in StoreService.mergeStoreCustomers.
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('customers.edit')
+  @AuditStoreWrites('customers', 'customers')
+  @Post(':storeId/customers/merge')
+  async mergeCustomers(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: MergeCustomersDto) {
+    return this.storeService.mergeStoreCustomers(actingSellerId(req.user), storeId, dto, req.ip, req.headers['user-agent']);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)

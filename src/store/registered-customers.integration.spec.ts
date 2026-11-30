@@ -13,6 +13,7 @@ import { StoreCustomerMetaSchema } from './schemas/store-customer-meta.schema';
 import { UserSchema } from '../users/schemas/user.schema';
 import { OrderSchema } from '../orders/schemas/order.schema';
 import { NewsletterSubscriberSchema } from '../newsletter/schemas/newsletter-subscriber.schema';
+import { StoreCreditTransactionSchema } from '../store-credit/schemas/store-credit-transaction.schema';
 
 const URI = process.env.CUSTOMERS_IT_MONGO;
 const d = URI ? describe : describe.skip;
@@ -43,12 +44,13 @@ d('Registered store buyers are customers (real MongoDB)', () => {
       userModel: conn.model('User', UserSchema),
       storeCustomerMetaModel: conn.model('StoreCustomerMeta', StoreCustomerMetaSchema),
       newsletterSubscriberModel: conn.model('NewsletterSubscriber', NewsletterSubscriberSchema),
+      storeCreditTransactionModel: conn.model('StoreCreditTransaction', StoreCreditTransactionSchema),
     };
     storeId = String((await r.storeModel.collection.insertOne({ name: 'S', slug: 'reg-s', sellerId: SELLER, isDelete: false })).insertedId);
     otherStoreId = String((await r.storeModel.collection.insertOne({ name: 'Other', slug: 'reg-other', sellerId: SELLER, isDelete: false })).insertedId);
 
     // listed: registered, no order, no seller-made profile
-    await user('google', { name: 'Gina Google', email: 'gina.google@x.com', authProvider: 'google', providerId: 'g-1' });
+    await user('google', { name: 'Gina Google', email: 'gina.google@x.com', authProvider: 'google', providerId: 'g-1', lastSignInAt: new Date('2026-11-29T10:00:00Z') });
     await user('mail', { name: 'Mia Mail', email: 'mia@x.com', authProvider: 'email', password: '$2b$10$hash' });
     // listed once only: also has an order / a seller-made profile
     await user('buyer', { name: 'Bo Buyer', email: 'bo@x.com' });
@@ -122,6 +124,8 @@ d('Registered store buyers are customers (real MongoDB)', () => {
     expect(by['gina.google@x.com']).toMatchObject({ accountEnabled: true, signUpMethod: 'google' });
     expect(by['sam@x.com']).toMatchObject({ accountEnabled: true, signUpMethod: 'google' });
     expect(by['mia@x.com']).toMatchObject({ accountEnabled: true, signUpMethod: 'email' });
+    expect(new Date(by['gina.google@x.com'].lastSignInAt).toISOString()).toBe('2026-11-29T10:00:00.000Z');
+    expect(by['mia@x.com'].lastSignInAt ?? null).toBeNull();
     expect(by['fay@x.com']).toMatchObject({ accountEnabled: true, signUpMethod: 'facebook' });
     expect(by['fred@x.com']).toMatchObject({ accountEnabled: true, signUpMethod: 'passkey' }); // a future provider needs no code change
     // a buyer who ordered but has no password / provider id, and a seller-tagged profile: not signed in yet
@@ -164,8 +168,70 @@ d('Registered store buyers are customers (real MongoDB)', () => {
     expect(data.customers.filter((c: any) => String(c._id) === ids.subscribed)).toHaveLength(1);
   });
 
+  describe('merge customers', () => {
+    let mid: string;
+    const mu: Record<string, string> = {};
+    const mkUser = async (key: string, doc: any) => {
+      mu[key] = String((await r.userModel.collection.insertOne({ storeId: mid, role: 'user', isDelete: false, isVerified: true, createdAt: new Date(), ...doc })).insertedId);
+    };
+    const mkOrder = (key: string, no: string, stores: string[] = [mid], extra: any = {}) => r.orderModel.collection.insertOne({
+      orderNumber: no, userId: mu[key], isDelete: false, createdAt: new Date(), sellerOrders: stores.map((storeId) => ({ storeId, subtotal: 40 })), ...extra,
+    });
+    const mlist = async (query: any = {}) => (await svc.getStoreCustomers(SELLER, mid, { limit: 100, ...query })).data as any;
+
+    beforeAll(async () => {
+      mid = String((await r.storeModel.collection.insertOne({ name: 'M', slug: 'reg-merge', sellerId: SELLER, isDelete: false })).insertedId);
+      await mkUser('keep', { name: 'Kay Keep', email: 'kay@x.com', password: 'h', authProvider: 'email' });
+      await mkUser('guest', { name: 'Guest Gus', email: 'guest-5@guest.local', contactEmail: 'gus@x.com', isGuest: true });
+      await mkUser('credit', { name: 'Cleo Credit', email: 'cleo@x.com' });
+      await mkUser('plain', { name: 'Pat Plain', email: 'pat@x.com' });
+      await mkOrder('keep', 'M-1');
+      await mkOrder('guest', 'M-2');
+      await mkOrder('guest', 'M-3');
+      await mkOrder('guest', 'M-4', [mid, otherStoreId]); // also belongs to another store: stays where it is
+      await mkOrder('credit', 'M-5');
+      await r.storeCustomerMetaModel.create({ storeId: mid, userId: mu.keep, tags: ['vip'], notes: 'likes red' });
+      await r.storeCustomerMetaModel.create({ storeId: mid, userId: mu.guest, tags: ['vip', 'guest'], notes: 'phone orders' });
+      await r.storeCreditTransactionModel.collection.insertOne({ storeId: mid, customerId: mu.credit, remaining: 10, type: 'issue', amount: 10 });
+    });
+
+    it('merges a guest into an account: orders count for the kept profile, tags and notes are combined, the other row is hidden', async () => {
+      const res: any = await svc.mergeStoreCustomers(SELLER, mid, { primaryId: mu.keep, secondaryId: mu.guest });
+      expect(res.data).toMatchObject({ movedOrders: 2, skippedOrders: 1 });
+      const keep = (await mlist()).customers.find((c: any) => String(c._id) === mu.keep);
+      expect(keep).toMatchObject({ orderCount: 3, totalSpent: 120 });
+      expect([...keep.tags].sort()).toEqual(['guest', 'vip']);
+      expect(keep.notes).toBe('likes red\n\nphone orders');
+      expect((await mlist()).customers.some((c: any) => String(c._id) === mu.guest)).toBe(false);
+      const moved = await r.orderModel.collection.findOne({ orderNumber: 'M-2' });
+      expect(moved.customerId).toBe(mu.keep);
+      expect(moved.userId).toBe(mu.guest); // who may open the order does not change
+      expect((await r.orderModel.collection.findOne({ orderNumber: 'M-4' })).customerId ?? null).toBeNull();
+      expect(await r.storeCustomerMetaModel.findOne({ storeId: mid, userId: mu.guest }).lean()).toMatchObject({ isArchived: true, mergedInto: mu.keep });
+    });
+
+    it('refuses: same person twice, store credit, a stranger, an already merged profile, or the wrong seller', async () => {
+      await expect(svc.mergeStoreCustomers(SELLER, mid, { primaryId: mu.keep, secondaryId: mu.keep })).rejects.toThrow(/different/);
+      await expect(svc.mergeStoreCustomers(SELLER, mid, { primaryId: mu.keep, secondaryId: mu.credit })).rejects.toThrow(/store credit/i);
+      await expect(svc.mergeStoreCustomers(SELLER, mid, { primaryId: mu.keep, secondaryId: ids.elsewhere })).rejects.toThrow(/customers of this store/);
+      await expect(svc.mergeStoreCustomers(SELLER, mid, { primaryId: mu.guest, secondaryId: mu.plain })).rejects.toThrow(/already merged/);
+      await expect(svc.mergeStoreCustomers('SOMEONE_ELSE', mid, { primaryId: mu.keep, secondaryId: mu.plain })).rejects.toThrow();
+      await expect(svc.mergeStoreCustomers(SELLER, mid, { primaryId: 'nope', secondaryId: mu.plain })).rejects.toThrow();
+    });
+
+    it('a chain re-points: merging the kept profile into a third keeps every order together', async () => {
+      await svc.mergeStoreCustomers(SELLER, mid, { primaryId: mu.plain, secondaryId: mu.keep });
+      expect(await r.storeCustomerMetaModel.findOne({ storeId: mid, userId: mu.guest }).lean()).toMatchObject({ mergedInto: mu.plain });
+      const plain = (await mlist()).customers.find((c: any) => String(c._id) === mu.plain);
+      expect(plain).toMatchObject({ orderCount: 3 });
+      expect((await mlist({ view: 'archived' })).customers.map((c: any) => String(c._id)).sort()).toEqual([mu.guest, mu.keep].sort());
+    });
+  });
+
   it('a store never lists another store\'s buyers', async () => {
     const other: any = (await svc.getStoreCustomers(SELLER, otherStoreId, { limit: 100 })).data;
-    expect(emails(other)).toEqual(['eli@x.com']);
+    // (the merge fixtures add one shared order, so the guest who placed it shows here too, through that order only)
+    expect(emails(other)).toContain('eli@x.com');
+    for (const mine of ['gina.google@x.com', 'mia@x.com', 'kay@x.com', 'pat@x.com']) expect(emails(other)).not.toContain(mine);
   });
 });

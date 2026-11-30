@@ -2810,6 +2810,7 @@ export class StoreService {
           isErased: { $ifNull: ['$meta.isErased', false] },
           // Shopify's "customer account": enabled once the person has actually signed up (set a password, or used
           // Google / Facebook / Apple) — a profile the seller typed in, a guest checkout or a newsletter signup has none yet.
+          lastSignInAt: '$user.lastSignInAt',
           accountEnabled: {
             $and: [
               { $ne: ['$user.isGuest', true] },
@@ -3167,7 +3168,7 @@ export class StoreService {
             tags: 1, notes: 1, isArchived: 1, marketingOptIn: 1, isErased: 1,
             smsMarketingOptIn: 1, whatsappMarketingOptIn: 1,
             marketingStatus: 1, marketingSource: 1, marketingConsentAt: 1, marketingUnsubscribedAt: 1,
-            isSubscriberOnly: 1, accountEnabled: 1, signUpMethod: 1,
+            isSubscriberOnly: 1, accountEnabled: 1, signUpMethod: 1, lastSignInAt: 1,
           },
         },
       ]),
@@ -3333,6 +3334,80 @@ export class StoreService {
     const validIds = [...new Set([...orderIds, ...metaIds, ...registeredIds])];
     if (!validIds.length) throw new BadRequestException('None of the selected customers belong to this store');
     return validIds;
+  }
+
+  /** Shopify "Merge customers": the secondary profile is merged INTO the primary one. Its orders count for the primary
+   *  (`Order.customerId`; who may open an order stays on `userId`), tags and notes are combined, and the secondary row is
+   *  archived with `mergedInto` so it never shows as a second customer. Refused (like Shopify) when either one holds store
+   *  credit. Orders that also belong to another store are left alone and counted in `skippedOrders`. Cannot be undone. */
+  async mergeStoreCustomers(
+    sellerId: string, storeId: string, dto: { primaryId: string; secondaryId: string }, ip?: string, userAgent?: string,
+  ) {
+    const { storeModel, orderModel, storeCustomerMetaModel, storeCreditTransactionModel } = this.databaseService.repositories;
+    const store = await storeModel.findOne({ _id: storeId, isDelete: false });
+    if (!store) throw new NotFoundException('Store not found');
+    if (store.sellerId !== sellerId) throw new UnauthorizedException("You are not authorized to edit this store's customers");
+
+    const primaryId = String(dto.primaryId ?? '');
+    const secondaryId = String(dto.secondaryId ?? '');
+    if (!/^[a-f0-9]{24}$/i.test(primaryId) || !/^[a-f0-9]{24}$/i.test(secondaryId)) throw new BadRequestException('Pick two customers to merge');
+    if (primaryId === secondaryId) throw new BadRequestException('Pick two different customers');
+
+    const [primaryKnown, secondaryKnown] = await Promise.all([
+      this.isKnownStoreCustomer(storeId, primaryId),
+      this.isKnownStoreCustomer(storeId, secondaryId),
+    ]);
+    if (!primaryKnown || !secondaryKnown) throw new BadRequestException('Both people must be customers of this store');
+
+    const [primaryMeta, secondaryMeta, hasCredit] = await Promise.all([
+      storeCustomerMetaModel.findOne({ storeId, userId: primaryId }).lean(),
+      storeCustomerMetaModel.findOne({ storeId, userId: secondaryId }).lean(),
+      storeCreditTransactionModel.exists({ storeId, customerId: { $in: [primaryId, secondaryId] }, remaining: { $gt: 0 } }),
+    ]);
+    if ((primaryMeta as any)?.mergedInto) throw new BadRequestException('The customer you are keeping was already merged into someone else');
+    if (hasCredit) throw new BadRequestException('Customers with store credit cannot be merged. Use up or remove their store credit first.');
+
+    const mine = { isDelete: false, 'sellerOrders.storeId': storeId, $or: [{ userId: secondaryId }, { customerId: secondaryId }] };
+    const onlyThisStore = { sellerOrders: { $not: { $elemMatch: { storeId: { $ne: storeId } } } } };
+    const [movable, all] = await Promise.all([orderModel.countDocuments({ ...mine, ...onlyThisStore }), orderModel.countDocuments(mine)]);
+    await orderModel.updateMany({ ...mine, ...onlyThisStore }, { $set: { customerId: primaryId } });
+
+    const pm: any = primaryMeta ?? {};
+    const sm: any = secondaryMeta ?? {};
+    const tags = [...new Set([...(pm.tags ?? []), ...(sm.tags ?? [])])];
+    const noteParts = [pm.notes, sm.notes].map((n: unknown) => String(n ?? '').trim()).filter(Boolean);
+    const notes = noteParts.length === 2 && noteParts[0] === noteParts[1] ? noteParts[0] : noteParts.join('\n\n');
+    await storeCustomerMetaModel.updateOne(
+      { storeId, userId: primaryId },
+      { $set: { tags, notes, ...(sm.isBlocked ? { isBlocked: true } : {}) }, $setOnInsert: { storeId, userId: primaryId } },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+    await storeCustomerMetaModel.updateOne(
+      { storeId, userId: secondaryId },
+      { $set: { isArchived: true, mergedInto: primaryId }, $setOnInsert: { storeId, userId: secondaryId } },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+    // anyone already merged into the secondary now points at the primary
+    await storeCustomerMetaModel.updateMany({ storeId, mergedInto: secondaryId }, { $set: { mergedInto: primaryId } });
+
+    this.activityLogService.log({
+      storeId,
+      category: 'customers',
+      action: 'customers_merged',
+      description: `Merged customer ${secondaryId} into ${primaryId} (${movable} order${movable === 1 ? '' : 's'} moved)`,
+      actorId: sellerId,
+      actorRole: 'seller',
+      targetId: primaryId,
+      targetType: 'customer',
+      ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      message: 'Customers merged',
+      data: { primaryId, secondaryId, movedOrders: movable, skippedOrders: all - movable },
+    };
   }
 
   async bulkTagCustomers(
