@@ -17,7 +17,7 @@ export class PublicStoreThemeController {
   @UseInterceptors(PublicCacheInterceptor)
   @PublicCache(15, undefined, { cdn: false })
   @Get(':storeId')
-  get(@Param('storeId') storeId: string) {
+  get(@Param('storeId') storeId: string): Promise<{ success: boolean; data: any }> {
     return this.storeThemeService.getPublic(storeId);
   }
 
