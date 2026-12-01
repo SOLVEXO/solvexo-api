@@ -184,7 +184,16 @@ export interface VideoSectionSettings extends BaseSectionSettings {
   videoUrl?: string;
   /** Alternative to `videoUrl`: an uploaded (Cloudinary-hosted) video file. */
   videoFileUrl?: string;
-  aspectRatio?: '16:9' | '4:3' | '1:1';
+  aspectRatio?: '16:9' | '4:3' | '1:1' | '21:9' | '9:16';
+  width?: 'narrow' | 'standard' | 'wide' | 'full';
+  corners?: 'none' | 'small' | 'medium' | 'large';
+  fit?: 'cover' | 'contain';
+  coverImageUrl?: string;
+  autoplay?: boolean;
+  loop?: boolean;
+  muted?: boolean;
+  showControls?: boolean;
+  caption?: string;
 }
 export interface FeaturedCategoryGridSectionSettings extends BaseSectionSettings {
   /** Required, 1-12 items. */

@@ -596,7 +596,15 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
           throw new BadRequestException('settings.videoUrl must be a valid https:// video link, or upload a video file');
         }
       }
-      oneOf(s.aspectRatio, ['16:9', '4:3', '1:1'] as const, 'settings.aspectRatio');
+      oneOf(s.aspectRatio, ['16:9', '4:3', '1:1', '21:9', '9:16'] as const, 'settings.aspectRatio');
+      oneOf(s.width, ['narrow', 'standard', 'wide', 'full'] as const, 'settings.width');
+      if (s.corners) oneOf(s.corners, ['none', 'small', 'medium', 'large'] as const, 'settings.corners');
+      oneOf(s.fit, ['cover', 'contain'] as const, 'settings.fit');
+      if (s.coverImageUrl) assertHttpsUrl(s.coverImageUrl, 'settings.coverImageUrl');
+      for (const k of ['autoplay', 'loop', 'muted', 'showControls'] as const) {
+        if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
+      maxLen(s.caption, 200, 'settings.caption');
       break;
     }
     case 'image_with_text':
