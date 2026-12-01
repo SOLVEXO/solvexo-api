@@ -230,6 +230,10 @@ export class Product {
   @Prop({ type: String, default: '' })
   videoUrl: string;
 
+  // More videos after the first one (up to 5), shown in the gallery after the photos. The first video is still `videoUrl`.
+  @Prop({ type: [String], default: [] })
+  moreVideos: string[];
+
   // true = the video is the first item of the gallery (the cover stays the first image).
   @Prop({ type: Boolean, default: false })
   videoFirst: boolean;

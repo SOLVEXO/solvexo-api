@@ -96,3 +96,27 @@ describe('normalizeOptionSwatches', () => {
     expect(() => normalizeOptionSwatches('x')).toThrow(BadRequestException);
   });
 });
+
+describe('normalizeMoreVideos', () => {
+  const { normalizeMoreVideos } = require('./product-input.util');
+  const cloud = 'https://res.cloudinary.com/demo/video/upload/v1/a.mp4';
+  it('no value means none', () => {
+    expect(normalizeMoreVideos(undefined)).toEqual([]);
+    expect(normalizeMoreVideos(null)).toEqual([]);
+    expect(normalizeMoreVideos([])).toEqual([]);
+  });
+  it('keeps valid https links in order and drops empties and duplicates', () => {
+    expect(normalizeMoreVideos([cloud, '', 'https://youtu.be/abc123xyz', cloud])).toEqual([cloud, 'https://youtu.be/abc123xyz']);
+  });
+  it('refuses a non-list, a non-https link, a private host and an image upload', () => {
+    expect(() => normalizeMoreVideos('x')).toThrow(BadRequestException);
+    expect(() => normalizeMoreVideos(['http://x.com/a.mp4'])).toThrow(BadRequestException);
+    expect(() => normalizeMoreVideos(['https://localhost/a.mp4'])).toThrow(BadRequestException);
+    expect(() => normalizeMoreVideos(['https://res.cloudinary.com/demo/image/upload/a.jpg'])).toThrow(BadRequestException);
+  });
+  it('allows up to 5 extra videos and refuses a 6th', () => {
+    const five = Array.from({ length: 5 }, (_, i) => `https://cdn.example.com/v${i}.mp4`);
+    expect(normalizeMoreVideos(five)).toHaveLength(5);
+    expect(() => normalizeMoreVideos([...five, 'https://cdn.example.com/v5.mp4'])).toThrow(BadRequestException);
+  });
+});

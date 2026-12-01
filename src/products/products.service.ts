@@ -20,7 +20,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { ClientSession, Connection, Types, isValidObjectId } from 'mongoose';
 import {
   PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
-  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl } from './product-input.util';
+  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { softDeleteProducts } from './product-cascade.util';
 import { normalizeComplementaryIds } from './complementary-products.util';
 import { buildStoreProductFilter, productSort } from './product-list-filter.util';
@@ -1219,6 +1219,7 @@ export class ProductsService {
             subCategoryId: subCategoryId ?? null,
             images,
             videoUrl: normalizeVideoUrl(body.videoUrl),
+            moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
             tags,
             digital: null,
@@ -1396,6 +1397,7 @@ export class ProductsService {
             normalizedCustomLevel: normalizedFields.normalizedCustomLevel,
             images,
             videoUrl: normalizeVideoUrl(body.videoUrl),
+            moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
             tags,
             digital: digitalPayload,
@@ -1605,6 +1607,7 @@ export class ProductsService {
     if (subCategoryId !== undefined) productUpdate.subCategoryId = subCategoryId;
     if (images !== undefined) productUpdate.images = normalizeImages(images);
     if (body?.videoUrl !== undefined) productUpdate.videoUrl = normalizeVideoUrl(body.videoUrl);
+    if (body?.moreVideos !== undefined) productUpdate.moreVideos = normalizeMoreVideos(body.moreVideos);
     if (body?.videoFirst !== undefined) productUpdate.videoFirst = body.videoFirst === true;
     if (tags !== undefined) productUpdate.tags = normalizeTags(tags);
     if (isListedOnSolvexo !== undefined) productUpdate.isListedOnSolvexo = !!isListedOnSolvexo;
