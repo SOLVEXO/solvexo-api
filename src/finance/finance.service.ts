@@ -1973,7 +1973,7 @@ export class FinanceService implements OnModuleInit {
     //    platform-sponsored discount (which the platform genuinely owes the
     //    seller) is credited.
     // Sales history brought over from Shopify was paid and settled there: never credited, billed or charged a fee here.
-    if (/^[a-f0-9]{24}$/i.test(String(orderId)) && await this.db.repositories.orderModel.exists({ _id: orderId, importedFrom: { $ne: null } })) return;
+    if (/^[a-f0-9]{24}$/i.test(String(orderId)) && await this.db.repositories.orderModel?.exists({ _id: orderId, importedFrom: { $ne: null } })) return;
     const platformHoldsFunds = !settledViaConnect && classifyPaymentRail(paymentMethodType) === 'solvexo_card';
     const chargesProcessingFee = !settledViaConnect && paymentMethodType === 'stripe';
     // Shopify-style: the plan's transaction fee applies only to third-party gateways — card sales through
