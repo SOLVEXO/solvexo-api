@@ -156,6 +156,17 @@ import { QUEUE_NAMES } from './queue.constants';
           removeOnFail: { count: 200 },
         },
       },
+      {
+        // A store's move from Shopify (ShopifyMigrationProcessor). Long-running; re-running it is safe because every
+        // record is linked to its Shopify id, so a restart updates instead of duplicating.
+        name: QUEUE_NAMES.SHOPIFY_MIGRATION,
+        defaultJobOptions: {
+          attempts: 2,
+          backoff: { type: 'fixed', delay: 60_000 },
+          removeOnComplete: { count: 200 },
+          removeOnFail: { count: 200 },
+        },
+      },
     ),
   ],
   exports: [BullModule],

@@ -51,7 +51,7 @@ export class DigitalAccessService implements OnModuleInit {
    */
   async onOrderChanged(orderId: string): Promise<void> {
     const order: any = await this.db.repositories.orderModel.findOne({ _id: orderId, isDelete: false }).lean();
-    if (!order) return;
+    if (!order || order.importedFrom) return; // imported sales history grants nothing
     const hasDigital = (order.sellerOrders ?? []).some((so: any) => (so.items ?? []).some((i: any) => i.type === 'digital'));
     if (!hasDigital) return;
     for (const storeId of new Set<string>((order.sellerOrders ?? []).map((so: any) => String(so.storeId)))) {

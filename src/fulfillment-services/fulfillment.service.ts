@@ -201,8 +201,8 @@ export class FulfillmentServicesService implements OnModuleInit {
   /** A paid order is handed to every active auto-route service of its store (once; the unique index makes repeats a no-op). */
   async autoRoute(orderId: string) {
     if (!isOid(orderId)) return;
-    const order: any = await this.db.repositories.orderModel.findOne({ _id: orderId, isDelete: false }).select('isPaid sellerOrders').lean();
-    if (!order?.isPaid) return;
+    const order: any = await this.db.repositories.orderModel.findOne({ _id: orderId, isDelete: false }).select('isPaid sellerOrders importedFrom').lean();
+    if (!order?.isPaid || order.importedFrom) return; // history brought over from Shopify is never re-fulfilled
     for (const so of order.sellerOrders ?? []) {
       const storeId = String(so.storeId);
       const svc: any = await this.services.findOne({ storeId, status: 'active', autoRoute: true, isDelete: false }).sort({ createdAt: 1 }).lean();

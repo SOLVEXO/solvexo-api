@@ -11,6 +11,7 @@ export const QUEUE_NAMES = {
   MEMBERSHIP_BILLING: 'membership-billing',
   MESSAGING_SEND: 'messaging-send',
   FULFILLMENT_SEND: 'fulfillment-send',
+  SHOPIFY_MIGRATION: 'shopify-migration',
 } as const;
 
 export const STRIPE_WEBHOOK_JOB = 'process-stripe-event';
@@ -27,4 +28,5 @@ export const SEO_AI_GENERATE_JOB = 'generate-suggestion';
 export const SEO_AI_GENERATE_BULK_JOB = 'generate-suggestion-bulk';
 
 export const THEME_IMPORT_JOB = 'import-theme-zip';
+export const SHOPIFY_MIGRATION_JOB = 'move-shopify-store';
 export const MEMBERSHIP_BILLING_JOB = 'run-membership-billing';
