@@ -25,6 +25,12 @@ export const VARIANT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Option 2 Value', description: 'Optional second attribute value.', example: 'Blue' },
   { key: 'Option 3 Name', description: 'Optional third attribute name.', example: '' },
   { key: 'Option 3 Value', description: 'Optional third attribute value.', example: '' },
+  { key: 'Option 4 Name', description: 'Optional fourth attribute name.', example: '' },
+  { key: 'Option 4 Value', description: 'Optional fourth attribute value.', example: '' },
+  { key: 'Option 5 Name', description: 'Optional fifth attribute name.', example: '' },
+  { key: 'Option 5 Value', description: 'Optional fifth attribute value.', example: '' },
+  { key: 'Option 6 Name', description: 'Optional sixth attribute name.', example: '' },
+  { key: 'Option 6 Value', description: 'Optional sixth attribute value.', example: '' },
   { key: 'SKU', required: true, description: 'Variant SKU, unique per store. If it already exists only Price / Compare-at Price are updated (non-blank cells).', example: 'TSHIRT-001-L-BLUE' },
   { key: 'Price', required: true, description: 'Variant price in the store currency (required for new variants).', example: '24.99' },
   { key: 'Compare-at Price', description: 'Original price shown struck through.', example: '29.99' },
@@ -139,7 +145,7 @@ export async function importVariantsCsv(deps: VariantImportDeps, sellerId: strin
     if (!parent || parent.type !== 'physical') throw new BulkRowError('Only physical products support variants');
 
     const options: { name: string; value: string }[] = [];
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5, 6]) {
       const name = r[`Option ${n} Name`].trim();
       const value = r[`Option ${n} Value`].trim();
       if (!name && !value) continue;
@@ -183,3 +189,4 @@ export async function importVariantsCsv(deps: VariantImportDeps, sellerId: strin
     handler,
   });
 }
+

@@ -3,7 +3,7 @@ export interface VariantOptionInput {
   value: string;
 }
 
-const MAX_OPTIONS_PER_VARIANT = 3;
+const MAX_OPTIONS_PER_VARIANT = 6;
 const MAX_OPTION_LENGTH = 40;
 
 /** Canonical key for a variant's full attribute/value combination — two variants
@@ -51,3 +51,4 @@ export function validateOptions(options: VariantOptionInput[] | undefined | null
     }
   }
 }
+

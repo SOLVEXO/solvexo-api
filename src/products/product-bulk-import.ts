@@ -45,6 +45,12 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Option2 Value', description: 'Second option value.', example: 'Red' },
   { key: 'Option3 Name', description: 'Third option name. Optional.', example: '' },
   { key: 'Option3 Value', description: 'Third option value.', example: '' },
+  { key: 'Option4 Name', description: 'Fourth option name. Optional.', example: '' },
+  { key: 'Option4 Value', description: 'Fourth option value.', example: '' },
+  { key: 'Option5 Name', description: 'Fifth option name. Optional.', example: '' },
+  { key: 'Option5 Value', description: 'Fifth option value.', example: '' },
+  { key: 'Option6 Name', description: 'Sixth option name. Optional.', example: '' },
+  { key: 'Option6 Value', description: 'Sixth option value.', example: '' },
   { key: 'Variant SKU', aliases: ['SKU'], description: 'Unique per store. If a variant with this SKU already exists it is UPDATED (non-blank cells only). Blank = generated.', example: 'TEE-S-RED' },
   { key: 'Variant Price', required: true, aliases: ['Price'], description: 'Selling price in the store currency (required for new variants).', example: '24.99' },
   { key: 'Variant Compare At Price', aliases: ['Compare-at Price'], description: 'Original price shown struck through.', example: '29.99' },
@@ -236,7 +242,7 @@ export async function importProductsCsv(
     if (customs.error) throw new BulkRowError(customs.error);
 
     const options: { name: string; value: string }[] = [];
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5, 6]) {
       const name = (r[`Option${n} Name`] ?? '').trim();
       const value = (r[`Option${n} Value`] ?? '').trim();
       if (!name && !value) continue;
@@ -420,7 +426,7 @@ export async function importProductsCsv(
       if (sku) return `SKU ${sku}`;
       const handle = (r['Handle'] ?? '').trim().toLowerCase();
       if (handle) {
-        const opts = [1, 2, 3].map((n) => `${(r[`Option${n} Name`] ?? '').trim().toLowerCase()}=${(r[`Option${n} Value`] ?? '').trim().toLowerCase()}`).filter((x) => x !== '=').sort().join(', ');
+        const opts = [1, 2, 3, 4, 5, 6].map((n) => `${(r[`Option${n} Name`] ?? '').trim().toLowerCase()}=${(r[`Option${n} Value`] ?? '').trim().toLowerCase()}`).filter((x) => x !== '=').sort().join(', ');
         return `handle ${handle}${opts ? ` with ${opts}` : ''} (no SKU)`;
       }
       const title = (r['Title'] ?? '').trim().toLowerCase();
@@ -429,3 +435,4 @@ export async function importProductsCsv(
     handler,
   });
 }
+
