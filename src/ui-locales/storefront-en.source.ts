@@ -1535,6 +1535,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "showImage": "Show image {{n}}",
   "showImageN": "Show image {{n}}",
   "showVideo": "Show video",
+  "showVideoN": "Show video {{n}}",
   "video": "Product video",
   "sizeChart": "Size chart",
   "sku": "SKU",

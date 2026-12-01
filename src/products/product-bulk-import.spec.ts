@@ -81,6 +81,20 @@ describe('product bulk import', () => {
     expect(res.data.failed[0].error).toContain('Image Src');
   });
 
+  it('More Video URLs (separated by |) become the extra gallery videos; a bad link fails only that row; more than 5 is refused', async () => {
+    const { deps, calls } = setup();
+    const res = await importProductsCsv(deps, 'SEL', 'S1', [
+      'Name,Price,SKU,Category,Video URL,More Video URLs',
+      'Tee,10,TEE-1,clothing,https://youtu.be/aaaaaaaaaaa,https://youtu.be/bbbbbbbbbbb | https://cdn.example.com/c.mp4',
+      'Mug,5,MUG-1,clothing,,http://insecure.example.com/a.mp4',
+      'Cap,5,CAP-1,clothing,,https://c.example.com/1.mp4 | https://c.example.com/2.mp4 | https://c.example.com/3.mp4 | https://c.example.com/4.mp4 | https://c.example.com/5.mp4 | https://c.example.com/6.mp4',
+    ].join('\n'));
+    expect(res.data.created).toBe(1);
+    expect(res.data.failedCount).toBe(2);
+    expect(calls.add[0].moreVideos).toEqual(['https://youtu.be/bbbbbbbbbbb', 'https://cdn.example.com/c.mp4']);
+    expect(res.data.failed.map((f: any) => f.error).join(' | ')).toContain('More Video URLs');
+  });
+
   it('Image URL on an existing SKU puts it first in the product photos and sets the variant photo', async () => {
     const { deps, calls } = setup({
       products: [{ _id: 'P1', type: 'physical', name: 'Tee', description: 'x', status: 'draft', tags: [], categoryId: 'C1', images: ['https://a/1.jpg'] }],

@@ -10,7 +10,7 @@ import {
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { parseCustomsInput } from '../shipping-rates/customs.util';
-import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl } from './product-input.util';
+import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { assertValueMatchesType } from '../metafields/metafields.service';
 
 /**
@@ -76,6 +76,7 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
     { key: `Spec ${n} Value`, description: n === 1 ? 'The value of that specification for this product (max 500 characters).' : `Value of specification ${n}.`, example: n === 1 ? 'Ecostar' : n === 2 ? '1.0 Ton' : '' },
   ]),
   { key: 'Video URL', description: 'https link to an uploaded video, or a YouTube / Vimeo link.', example: 'https://www.youtube.com/watch?v=...' },
+  { key: 'More Video URLs', description: 'Up to 5 more video links, separated by | (they follow the first video in the gallery).', example: 'https://youtu.be/aaa | https://vimeo.com/123456' },
 ];
 
 export interface ProductImportDeps {
@@ -232,6 +233,8 @@ export async function importProductsCsv(
     try { tabs = normalizeProductTabs([1, 2].map((n) => ({ title: r[`Tab ${n} Title`] ?? '', content: r[`Tab ${n} Content`] ?? '' }))); } catch (e: any) { throw new BulkRowError(`Tabs: ${e?.message ?? 'invalid'}`); }
     let videoUrl = '';
     try { videoUrl = normalizeVideoUrl((r['Video URL'] ?? '').trim()); } catch (e: any) { throw new BulkRowError(`Video URL: ${e?.message ?? 'invalid link'}`); }
+    let moreVideos: string[] = [];
+    try { moreVideos = normalizeMoreVideos(String(r['More Video URLs'] ?? '').split('|').map((x) => x.trim()).filter(Boolean)); } catch (e: any) { throw new BulkRowError(`More Video URLs: ${e?.message ?? 'invalid link'}`); }
 
     // Customs: only non-blank cells (blank = leave unchanged), checked by the parser the variant form uses.
     const customsBody: Record<string, string> = {};
@@ -253,7 +256,7 @@ export async function importProductsCsv(
 
     return {
       handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId,
-      images, variantImage, shortDescription, tabs, videoUrl, customs: customs.value as Record<string, unknown>, options,
+      images, variantImage, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
   };
@@ -308,6 +311,7 @@ export async function importProductsCsv(
     }
     if (row.categoryId && row.categoryId !== String(p.categoryId)) patch.categoryId = row.categoryId;
     if (row.videoUrl && row.videoUrl !== (p.videoUrl ?? '')) patch.videoUrl = row.videoUrl;
+    if (row.moreVideos.length && JSON.stringify(row.moreVideos) !== JSON.stringify(p.moreVideos ?? [])) patch.moreVideos = row.moreVideos;
     if (row.shortDescription && row.shortDescription !== (p.shortDescription ?? '')) patch.shortDescription = row.shortDescription;
     if (row.tabs.length) patch.tabs = row.tabs;
     return patch;
@@ -395,6 +399,7 @@ export async function importProductsCsv(
       categoryId,
       images: row.images,
       videoUrl: row.videoUrl,
+      moreVideos: row.moreVideos,
       shortDescription: row.shortDescription,
       tabs: row.tabs,
       tags: row.tags,

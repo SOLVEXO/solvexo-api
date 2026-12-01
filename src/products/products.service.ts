@@ -1919,6 +1919,7 @@ export class ProductsService {
         defaultVariant && defaultVariant.taxable === false ? 'no' : 'yes',
         defaultVariant?.images?.[0] ?? product.images?.[0] ?? '',
         product.videoUrl ?? '',
+        (product.moreVideos ?? []).join(' | '),
         product.shortDescription ?? '',
         product.tabs?.[0]?.title ?? '',
         product.tabs?.[0]?.content ?? '',
@@ -1929,7 +1930,7 @@ export class ProductsService {
     }
 
     return toCsv(
-      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
+      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'More Video URLs', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
       rows,
     );
   }
