@@ -142,9 +142,18 @@ export class StoreThemeService {
   }
 
   /** Overlays a locked Brand Kit onto a theme's color object (used when a theme is installed or applied). */
-  private async overlayBrandKit<T extends Record<string, any>>(storeId: string, theme: T): Promise<T> {
+  private async overlayBrandKit<T extends Record<string, any>>(storeId: string, theme: T, themeDefinitionId?: string): Promise<T> {
     const patch = await this.lockedBrandPatch(storeId);
-    return patch ? { ...theme, ...patch } : theme;
+    if (!patch) return theme;
+    const out: Record<string, any> = { ...theme, ...patch };
+    if (this.kitRadiusShape(themeDefinitionId, patch)) out.themeSettings = { ...((theme as any).themeSettings ?? {}), techShape: 'brand' };
+    return out as T;
+  }
+
+  /** Tech has its own "Shape" control for corners; a kit that sets any corner radius switches it to "Brand Kit" so the kit wins there. */
+  private kitRadiusShape(themeDefinitionId: string | undefined, patch: Record<string, any>) {
+    return themeDefinitionId === 'theme-04-tech'
+      && ['buttonRadius', 'imageRadius', 'sectionRadius', 'inputRadius', 'productCardRadius'].some(k => !!patch[k]);
   }
 
   async getBrandKit(storeId: string, sellerId: string) {
@@ -204,7 +213,9 @@ export class StoreThemeService {
     });
     const instance = await this.resolveInstance(storeId, installedThemeId);
     const set: Record<string, string> = {};
-    for (const [k, v] of Object.entries(this.brandKitPatch(kit as any))) set[`draft.theme.${k}`] = v;
+    const kitPatch = this.brandKitPatch(kit as any);
+    for (const [k, v] of Object.entries(kitPatch)) set[`draft.theme.${k}`] = v;
+    if (this.kitRadiusShape((instance as any).themeDefinitionId, kitPatch)) set['draft.theme.themeSettings.techShape'] = 'brand';
     const updated = await this.storeThemeModel.findOneAndUpdate({ _id: instance._id }, { $set: set }, { new: true });
     return { success: true, message: 'Brand colors saved to your draft — publish to make them live.', data: { brandKit: kit, theme: updated } };
   }
@@ -298,7 +309,7 @@ export class StoreThemeService {
     if (existing) return { success: true, message: 'Theme already installed', data: existing };
 
     const seed = {
-      theme: await this.overlayBrandKit(storeId, (dto.theme ?? {}) as Record<string, any>),
+      theme: await this.overlayBrandKit(storeId, (dto.theme ?? {}) as Record<string, any>, dto.themeDefinitionId),
       header: dto.header ?? {},
       footer: dto.footer ?? {},
       identityBanner: dto.identityBanner ?? {},
@@ -479,7 +490,7 @@ export class StoreThemeService {
     const updated = await this.storeThemeModel.findOneAndUpdate(
       { _id: instance._id },
       { $set: {
-        'draft.theme': await this.overlayBrandKit(storeId, ((themeDef.theme as any)?.toObject?.() ?? themeDef.theme ?? {}) as Record<string, any>),
+        'draft.theme': await this.overlayBrandKit(storeId, ((themeDef.theme as any)?.toObject?.() ?? themeDef.theme ?? {}) as Record<string, any>, (instance as any).themeDefinitionId),
         'draft.header': header,
         'draft.footer': footer,
         'draft.identityBanner': themeDef.identityBanner,
