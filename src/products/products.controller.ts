@@ -26,7 +26,7 @@ import { memoryStorage } from 'multer';
 import { ProductsService } from './products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { buildTemplatePayload, readUploadedCsv } from '../common/bulk-import/bulk-import.util';
-import { PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
+import { PRODUCT_IMPORT_COLUMNS, SIMPLE_PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
 import { VARIANT_IMPORT_COLUMNS } from '../product-variants/variant-bulk-import';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
@@ -270,6 +270,7 @@ export class productController {
     @Req() req: any,
     @Param('storeId') storeId: string,
     @UploadedFile() file: Express.Multer.File,
+    @Body('dryRun') dryRun?: string,
   ) {
     const sellerId = actingSellerId(req.user);
     return this.ProductsService.importProductsCsv(
@@ -278,6 +279,7 @@ export class productController {
       readUploadedCsv(file),
       (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto),
       (s, productId, dto) => this.productVariantsService.addVariant(s, productId, dto),
+      { dryRun: dryRun === 'true' || dryRun === '1' },
     );
   }
 
@@ -286,8 +288,9 @@ export class productController {
   @RequirePermission('products.create')
   @RequireActiveBilling()
   @Get('store-products/:storeId/import-template')
-  getProductsImportTemplate() {
-    return buildTemplatePayload('products-import-template.csv', PRODUCT_IMPORT_COLUMNS);
+  getProductsImportTemplate(@Query('simple') simple?: string) {
+    const columns = simple === 'true' || simple === '1' ? SIMPLE_PRODUCT_IMPORT_COLUMNS : PRODUCT_IMPORT_COLUMNS;
+    return buildTemplatePayload('products-import-template.csv', columns);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)

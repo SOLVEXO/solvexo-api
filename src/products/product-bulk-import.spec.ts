@@ -241,3 +241,35 @@ describe('product bulk import, Shopify format (Handle + options)', () => {
     expect(calls.add.map((b: any) => b.status)).toEqual(['draft', 'inactive']);
   });
 });
+
+describe('product bulk import, dry-run preview', () => {
+  const SHOPIFY = 'Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Variant Inventory Qty,Status,Image Src';
+  const runD = (deps: any, rows: string[]) => importProductsCsv(deps, 'SEL', 'S1', [SHOPIFY, ...rows].join('\n'), { dryRun: true });
+
+  it('counts created/updated/failed but writes nothing', async () => {
+    const { deps, calls } = setup();
+    const res = await runD(deps, [
+      'tee,Classic Tee,Size,S,TEE-S,24.99,10,active,https://cdn.x/tee.jpg',
+      'tee,,Size,M,TEE-M,24.99,5,,',
+      'mug,Mug,,,MUG-1,5,,,',
+      'bad,Bad,,,BAD-1,abc,,,',
+    ]);
+    expect(res.data).toMatchObject({ created: 3, failedCount: 1 });
+    expect(calls.add.length).toBe(0);
+    expect(calls.addVariant.length).toBe(0);
+    expect(calls.edit.length).toBe(0);
+    expect(calls.updVariant.length).toBe(0);
+  });
+
+  it('a handle with several variants is counted as one product with its variants, without a DB write', async () => {
+    const { deps, calls } = setup();
+    const res = await runD(deps, [
+      'tee,Tee,Size,S,,10,10,,',
+      'tee,,Size,M,,11,11,,',
+      'tee,,Size,L,,12,12,,',
+    ]);
+    // 1 product + 2 extra variants = 3 "created" rows, but no add/addVariant calls.
+    expect(res.data.created).toBe(3);
+    expect(calls.add.length + calls.addVariant.length).toBe(0);
+  });
+});

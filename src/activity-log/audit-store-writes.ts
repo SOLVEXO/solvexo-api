@@ -42,6 +42,9 @@ export class StoreWriteAuditInterceptor implements NestInterceptor {
     if (!meta || !METHOD_VERBS[method] || !user || !['seller', 'staff'].includes(user.role)) return next.handle();
     const storeId = String(req.params?.storeId ?? req.body?.storeId ?? req.query?.storeId ?? '');
     if (!/^[a-f0-9]{24}$/i.test(storeId)) return next.handle();
+    // A dry-run (bulk-import preview) writes nothing, so it must not leave an audit entry either.
+    const reqBody = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (reqBody.dryRun === true || reqBody.dryRun === 'true' || reqBody.dryRun === '1' || reqBody.dryRun === 1) return next.handle();
 
     const isImport = verbFor(method, String(req.route?.path ?? req.path ?? '')) === 'imported';
     const source: Observable<any> = isImport

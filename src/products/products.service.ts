@@ -1945,6 +1945,7 @@ export class ProductsService {
     csvText: string,
     updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
     addVariant: (sellerId: string, productId: string, dto: any) => Promise<any>,
+    opts: { dryRun?: boolean } = {},
   ) {
     const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
     return importProductsCsvRows(
@@ -1958,6 +1959,7 @@ export class ProductsService {
       sellerId,
       storeId,
       csvText,
+      opts,
     );
   }
 
