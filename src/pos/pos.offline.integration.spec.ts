@@ -4,7 +4,7 @@ import * as jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
 import { PosService } from './pos.service';
 import { PosEntitlementGuard } from './guards/pos-entitlement.guard';
-import { MongoHarness, seedStore, startMongoHarness, stockOf } from './testing/mongo-harness';
+import { MongoHarness, seedPlatformPlan, seedStore, startMongoHarness, stockOf } from './testing/mongo-harness';
 
 /**
  * Phase 5C against a REAL MongoDB: offline-synced sales (device timestamp, window, session period, plan active AT the
@@ -127,39 +127,36 @@ describe('offline-synced sales: timestamp, window, session period', () => {
   });
 });
 
-describe('entitlement is judged at the time the offline sale was MADE', () => {
+describe('POS entitlement for offline sales follows the store\u2019s CURRENT platform plan', () => {
+  // POS is part of the platform plan now (Grow and up). A platform plan keeps no per-day history, so a synced offline sale is
+  // judged by the plan the store has when it syncs; its device timestamp is still checked against the offline window.
   const guard = () => new PosEntitlementGuard({ repositories: h.repos } as any);
   const ctx = (storeId: string, body: any) => ({ switchToHttp: () => ({ getRequest: () => ({ params: {}, body: { storeId, ...body }, method: 'POST', route: { path: '/api/pos/sales' } }) }) }) as any;
-  const plan = (s: Seed, purchasedAgoMs: number, expiredAgoMs: number) =>
-    h.repos.posPurchaseModel.collection.insertOne({ storeId: s.storeId, sellerId: s.sellerId, planId: 'p', planNameSnapshot: 'Pro', priceSnapshot: 1, currencySnapshot: 'USD', durationInDaysSnapshot: 3, stripeCheckoutSessionId: `cs_${Math.random()}`, purchasedAt: new Date(Date.now() - purchasedAgoMs), expiresAt: new Date(Date.now() - expiredAgoMs) });
 
-  it('late sync AFTER the plan expired is accepted when the sale was made while it was active', async () => {
+  it('a late offline sale syncs while the plan includes POS', async () => {
     const s = await seedStore(h);
-    await plan(s, 60 * HOUR, 10 * HOUR); // active from 60h ago until 10h ago — EXPIRED now
-    const madeWhileActive = new Date(Date.now() - 30 * HOUR).toISOString();
-    await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: madeWhileActive }))).resolves.toBe(true);
+    await seedPlatformPlan(h, s.storeId, { posAllowed: true });
+    await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: new Date(Date.now() - 30 * HOUR).toISOString() }))).resolves.toBe(true);
   });
 
-  it('…but not when it was made after the plan had already expired, and an ONLINE sale after expiry is blocked', async () => {
+  it('offline and online sales are blocked once the plan no longer includes POS', async () => {
     const s = await seedStore(h);
-    await plan(s, 60 * HOUR, 10 * HOUR);
-    const madeAfterExpiry = new Date(Date.now() - 5 * HOUR).toISOString();
-    await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: madeAfterExpiry }))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
+    await seedPlatformPlan(h, s.storeId, { posAllowed: false });
+    await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: new Date(Date.now() - 5 * HOUR).toISOString() }))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
     await expect(guard().canActivate(ctx(s.storeId, {}))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
   });
 
   it('the same offline window applies in the guard (too old / future are rejected there too)', async () => {
     const s = await seedStore(h);
-    await plan(s, 200 * HOUR, 0);
+    await seedPlatformPlan(h, s.storeId, { posAllowed: true });
     await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: new Date(Date.now() - 100 * HOUR).toISOString() }))).rejects.toMatchObject({ response: { code: 'OFFLINE_SALE_TOO_OLD' } });
     await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: new Date(Date.now() + HOUR).toISOString() }))).rejects.toMatchObject({ response: { code: 'OFFLINE_SALE_FROM_FUTURE' } });
   });
 
-  it('a revoked plan still covers sales made before the revoke', async () => {
+  it('a canceled platform subscription stops selling, offline included', async () => {
     const s = await seedStore(h);
-    // purchased 20h ago, revoked 5h ago (expiresAt set to the revoke time)
-    await plan(s, 20 * HOUR, 5 * HOUR);
-    await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: new Date(Date.now() - 10 * HOUR).toISOString() }))).resolves.toBe(true);
+    await seedPlatformPlan(h, s.storeId, { posAllowed: true, status: 'canceled' });
+    await expect(guard().canActivate(ctx(s.storeId, { offline: true, clientCreatedAt: new Date(Date.now() - 2 * HOUR).toISOString() }))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
   });
 });
 

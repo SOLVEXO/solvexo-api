@@ -9,7 +9,7 @@ import { PosEntitlementGuard } from './guards/pos-entitlement.guard';
 import { AdminPosPlansService } from '../pos-plans/admin-pos-plans.service';
 import { searchStoreCustomers } from '../common/store-customer-search.util';
 import { findDuplicateOpenSessions, findStoresUsingPosWithoutPlan, grantStores } from '../scripts/pos-rollout.lib';
-import { MongoHarness, oid, oidStr, seedStore, startMongoHarness, stockOf } from './testing/mongo-harness';
+import { MongoHarness, oid, oidStr, seedPlatformPlan, seedStore, startMongoHarness, stockOf } from './testing/mongo-harness';
 
 /**
  * REAL-MongoDB integration tests (mongodb-memory-server) for the guarantees the sale pipeline relies on the
@@ -400,21 +400,30 @@ describe('entitlement guard + manual admin grants (real Mongo)', () => {
 
   beforeEach(() => activityLog.log.mockClear());
 
-  it('grant → guard allows; extend adds days to the current expiry; revoke → guard blocks again', async () => {
+  it('the guard follows the store\u2019s platform plan: none or Basic blocks, Grow allows', async () => {
     const s = await seedStore(h);
     await expect(guard().canActivate(ctx(s.storeId))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
-
-    const granted: any = await adminSvc().grantManually({ storeId: s.storeId, days: 30, reason: 'pilot customer' } as any, admin);
+    await seedPlatformPlan(h, s.storeId, { posAllowed: false });
+    await expect(guard().canActivate(ctx(s.storeId))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
+    await seedPlatformPlan(h, s.storeId, { posAllowed: true });
     await expect(guard().canActivate(ctx(s.storeId))).resolves.toBe(true);
+    // An old separate POS purchase no longer unlocks selling: POS is part of the platform plan now.
+    const other = await seedStore(h);
+    await adminSvc().grantManually({ storeId: other.storeId, days: 30, reason: 'pilot customer' } as any, admin);
+    await expect(guard().canActivate(ctx(other.storeId))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
+  });
+
+  it('admin grant / extend / revoke still keep the old POS purchase history straight', async () => {
+    const s = await seedStore(h);
+    const granted: any = await adminSvc().grantManually({ storeId: s.storeId, days: 30, reason: 'pilot customer' } as any, admin);
     expect(granted.data.source).toBe('manual');
     expect(granted.data.grantedByAdminId).toBe('admin-1');
-
     const before = new Date(granted.data.expiresAt).getTime();
     const extended: any = await adminSvc().extendManually({ storeId: s.storeId, days: 10, reason: 'goodwill' } as any, admin);
     expect(new Date(extended.data.expiresAt).getTime()).toBeCloseTo(before + 10 * 86_400_000, -3); // from the current expiry, not from now
-
     await adminSvc().revokeManually({ storeId: s.storeId, reason: 'chargeback' } as any, admin);
-    await expect(guard().canActivate(ctx(s.storeId))).rejects.toMatchObject({ response: { code: 'POS_PLAN_REQUIRED' } });
+    const last: any = await h.repos.posPurchaseModel.findOne({ storeId: s.storeId }).sort({ purchasedAt: -1 }).lean();
+    expect(new Date(last.expiresAt).getTime()).toBeLessThanOrEqual(Date.now());
   });
 
   it('every manual action writes an audit-log entry with the admin id and the reason', async () => {
@@ -450,7 +459,7 @@ describe('entitlement guard + manual admin grants (real Mongo)', () => {
   it('the guard resolves the store from a sale id / session id against the real DB', async () => {
     const svc = makeService();
     const s = await seedStore(h);
-    await adminSvc().grantManually({ storeId: s.storeId, days: 5, reason: 'x test' } as any, admin);
+    await seedPlatformPlan(h, s.storeId);
     const sessionId = await openSession(svc, s);
     const sale: any = await svc.createSale(s.sellerId, saleDto(s, sessionId) as any, undefined);
     const byParams = (params: any) => ({ switchToHttp: () => ({ getRequest: () => ({ params, method: 'POST' }) }) }) as any;

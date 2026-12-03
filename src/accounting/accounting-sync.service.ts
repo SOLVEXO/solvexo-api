@@ -157,7 +157,8 @@ export class AccountingSyncService {
     });
 
     // Online orders, Solvexo fees and payouts
-    await scan('orders', this.r.orderModel, { 'sellerOrders.storeId': storeId }, 'updatedAt', async o => {
+    // Sales history imported from Shopify happened before these books; it is never posted.
+    await scan('orders', this.r.orderModel, { 'sellerOrders.storeId': storeId, importedFrom: null }, 'updatedAt', async o => {
       for (const so of (o.sellerOrders ?? []).filter((x: any) => x.storeId === storeId)) {
         await take('order', orderSaleEntry(o, so, ctx));
         const sale = await this.journal.findOne({ storeId, sourceKey: `order:${o._id}:${storeId}` }).select('date').lean();

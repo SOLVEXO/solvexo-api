@@ -100,7 +100,7 @@ describe('EntitlementsService — trial vs. paid limits', () => {
     // A plan saved before the newest fields existed gets their defaults merged in (never `undefined`)
     // — everything else is the plan's own value.
     expect(limits).toEqual({
-      calculatedShippingRatesAllowed: false, maxMarkets: 3, digitalCoursesAllowed: true, maxB2BCatalogs: -1, monthlyEmailSends: 10000,
+      calculatedShippingRatesAllowed: false, maxMarkets: 3, digitalCoursesAllowed: true, maxB2BCatalogs: -1, monthlyEmailSends: 10000, posAllowed: true,
       ...PAID_PLAN.limits,
     });
   });

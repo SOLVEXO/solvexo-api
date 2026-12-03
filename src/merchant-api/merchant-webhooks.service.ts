@@ -178,8 +178,8 @@ export class MerchantWebhooksService implements OnModuleInit {
   }
 
   async fromOrder(orderId: string) {
-    const o: any = await (this.db.repositories as any).orderModel.findById(orderId).select('isPaid orderStatus orderNumber totalAmount currency createdAt sellerOrders.storeId sellerOrders.refundedTotal').lean();
-    if (!o) return;
+    const o: any = await (this.db.repositories as any).orderModel.findById(orderId).select('isPaid orderStatus orderNumber totalAmount currency createdAt importedFrom sellerOrders.storeId sellerOrders.refundedTotal').lean();
+    if (!o || o.importedFrom) return; // imported history is not news to a merchant's integrations
     const stores = [...new Set((o.sellerOrders ?? []).map((s: any) => String(s.storeId)))] as string[];
     const data = { order_id: String(orderId), order_number: o.orderNumber ?? null, status: o.orderStatus, paid: !!o.isPaid, total: o.totalAmount, currency: o.currency };
     const events: WebhookEvent[] = [];
