@@ -165,7 +165,11 @@ export class ShopifyMigrationService {
     if (!m) return;
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
     if (!store) { await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
-    const runStarted = new Date();
+    // Still 'running' when the job starts again = the last worker stopped mid-move (a deploy or crash). Pick it up where it
+    // stopped: finished steps are skipped (everything is linked to its Shopify id, so the step that was cut off just re-runs
+    // safely), problems found so far stay, and the catch-up point stays the original start.
+    const resuming = m.status === 'running';
+    const runStarted = resuming && m.startedAt ? new Date(m.startedAt) : new Date();
     await this.migrations.updateOne({ storeId }, { $set: { status: 'running' } });
     const since = catchUp ? (m.syncedFrom ? new Date(m.syncedFrom) : null) : null;
     const client = this.clientFor(m);
@@ -184,6 +188,8 @@ export class ShopifyMigrationService {
     ];
     try {
       for (const [step, fn] of steps) {
+        if (resuming && m.steps?.[step]?.status === 'done') continue;
+        if (resuming && m.steps?.[step]?.status === 'running') await deps.progress(step, { note: 'Picked up again after a restart.' });
         if (catchUp && !['products', 'customers', 'orders', 'redirects'].includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
         if (!STEP_SCOPES[step].some((s) => report.has(s))) { await deps.progress(step, { status: 'skipped', note: `The Shopify app has no ${STEP_SCOPES[step].join(' or ')} access.` }); continue; }
         await deps.progress(step, { status: 'running' });
@@ -570,11 +576,35 @@ export class ShopifyMigrationService {
     };
   }
 
-  /** For Sales Ops: every store's move, newest first. */
+  /** For Sales Ops: every store's move, newest first, with what the onboarding team needs to follow up. */
   async listAll() {
-    const rows: any[] = await this.migrations.find({}).sort({ updatedAt: -1 }).limit(200).lean();
-    const stores: any[] = await this.db.repositories.storeModel.find({ _id: { $in: rows.map((x) => x.storeId) } }).select('name').lean();
-    const nameOf = new Map(stores.map((s) => [String(s._id), s.name]));
-    return rows.map((x) => ({ storeId: String(x.storeId), storeName: nameOf.get(String(x.storeId)) ?? null, shopDomain: x.shopDomain, status: x.status, startedAt: x.startedAt, finishedAt: x.finishedAt, steps: x.steps ?? {}, problems: (x.problems ?? []).length }));
+    const rows: any[] = await this.migrations.find({}).sort({ updatedAt: -1 }).limit(500).lean();
+    const stores: any[] = await this.db.repositories.storeModel.find({ _id: { $in: rows.map((x) => x.storeId) } }).select('name slug').lean();
+    const storeOf = new Map(stores.map((s) => [String(s._id), s]));
+    const STALE_MS = 20 * 60_000;
+    return rows.map((x) => {
+      const steps = x.steps ?? {};
+      const sum = (k: string): number => (Object.values(steps) as any[]).reduce((t: number, st: any) => t + (Number(st?.[k]) || 0), 0);
+      const running = ['queued', 'running'].includes(x.status);
+      return {
+        storeId: String(x.storeId),
+        storeName: storeOf.get(String(x.storeId))?.name ?? null,
+        shopDomain: x.shopDomain,
+        shopName: x.shopInfo?.name ?? null,
+        status: x.status,
+        // Running but nothing written for a while: worth a look (Shopify slow, or the worker stopped).
+        stuck: running && x.updatedAt && Date.now() - new Date(x.updatedAt).getTime() > STALE_MS,
+        startedAt: x.startedAt, finishedAt: x.finishedAt, updatedAt: x.updatedAt,
+        startedBy: x.startedBy ? { kind: x.startedBy.kind, name: x.startedBy.name ?? null } : null,
+        brought: sum('created') + sum('updated'),
+        notBrought: sum('failed'),
+        problems: (x.problems ?? []).length,
+        giftCardsToReissue: (x.giftCardsToReissue ?? []).length,
+        invites: x.invites ? { status: x.invites.status, sent: x.invites.sent, total: x.invites.total } : null,
+        caughtUpAt: x.syncedFrom ?? null,
+        error: x.error ?? null,
+      };
+    });
   }
+
 }
