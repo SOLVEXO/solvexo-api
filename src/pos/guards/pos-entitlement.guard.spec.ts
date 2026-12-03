@@ -11,8 +11,18 @@ function ctx(req: any) {
 function guardWith(repos: any) {
   return new PosEntitlementGuard({ repositories: repos } as any);
 }
-const futureDate = () => new Date(Date.now() + 86_400_000);
-const pastDate = () => new Date(Date.now() - 86_400_000);
+/** POS is part of the store's platform plan (`posAllowed`): the plan repos EntitlementsService reads. */
+const planRepos = (sub: any, plan: any) => ({
+  sellerPlatformSubscriptionModel: { findOne: jest.fn().mockReturnValue({ lean: () => Promise.resolve(sub) }) },
+  platformPlanModel: {
+    findById: jest.fn().mockReturnValue({ lean: () => Promise.resolve(plan) }),
+    findOne: jest.fn().mockReturnValue({ lean: () => Promise.resolve(null) }), // no free plan configured
+  },
+});
+const GROW = { _id: 'grow', limits: { posAllowed: true } };
+const BASIC = { _id: 'basic', limits: { posAllowed: false } };
+const withPlan = () => planRepos({ status: 'active', platformPlanId: 'grow' }, GROW);
+const basicPlan = () => planRepos({ status: 'active', platformPlanId: 'basic' }, BASIC);
 
 describe('PosEntitlementGuard', () => {
   const ORIGINAL = process.env.POS_ENTITLEMENT_ENFORCED;
@@ -21,7 +31,7 @@ describe('PosEntitlementGuard', () => {
 
   const baseRepos = (over: any = {}) => ({
     storeModel: { findOne: jest.fn().mockReturnValue(lean({ status: 'active' })) },
-    posPurchaseModel: { findOne: jest.fn().mockReturnValue(lean({ expiresAt: futureDate() })) },
+    ...withPlan(),
     registerSessionModel: { findById: jest.fn().mockReturnValue(lean({ storeId: OID })) },
     saleModel: { findById: jest.fn().mockReturnValue(lean({ storeId: OID })) },
     ...over,
@@ -39,14 +49,24 @@ describe('PosEntitlementGuard', () => {
     await expect(g.canActivate(ctx({ params: { saleId: OID } }))).resolves.toBe(true);
   });
 
-  it('blocks with POS_PLAN_REQUIRED when the store never bought a plan', async () => {
-    const g = guardWith(baseRepos({ posPurchaseModel: { findOne: jest.fn().mockReturnValue(lean(null)) } }));
+  it('blocks with POS_PLAN_REQUIRED when the store has no plan at all', async () => {
+    const g = guardWith(baseRepos(planRepos(null, null)));
     await expect(g.canActivate(ctx({ params: { storeId: OID } }))).rejects.toMatchObject({ response: { code: POS_PLAN_REQUIRED } });
   });
 
-  it('blocks with POS_PLAN_REQUIRED when the latest plan has expired', async () => {
-    const g = guardWith(baseRepos({ posPurchaseModel: { findOne: jest.fn().mockReturnValue(lean({ expiresAt: pastDate() })) } }));
+  it('blocks with POS_PLAN_REQUIRED on a plan without POS (Basic)', async () => {
+    const g = guardWith(baseRepos(basicPlan()));
+    await expect(g.canActivate(ctx({ params: { storeId: OID } }))).rejects.toMatchObject({ response: { code: POS_PLAN_REQUIRED } });
+  });
+
+  it('blocks when the platform subscription was canceled', async () => {
+    const g = guardWith(baseRepos(planRepos({ status: 'canceled', platformPlanId: 'grow' }, GROW)));
     await expect(g.canActivate(ctx({ params: { storeId: OID } }))).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('allows a store on its free trial (POS is open while trialing)', async () => {
+    const g = guardWith(baseRepos(planRepos({ status: 'trialing', platformPlanId: null }, null)));
+    await expect(g.canActivate(ctx({ params: { storeId: OID } }))).resolves.toBe(true);
   });
 
   it.each(['suspended', 'rejected'])('blocks a %s store even with an active plan', async (status) => {
@@ -78,7 +98,7 @@ describe('PosEntitlementGuard', () => {
   });
 
   describe('rollout flag POS_ENTITLEMENT_ENFORCED', () => {
-    const noPlan = () => baseRepos({ posPurchaseModel: { findOne: jest.fn().mockReturnValue(lean(null)) } });
+    const noPlan = () => baseRepos(basicPlan());
 
     it.each([undefined, 'false', '1', 'TRUE', ''])('report-only (flag=%p): logs the would-be block and ALLOWS the request', async (flag) => {
       if (flag === undefined) delete process.env.POS_ENTITLEMENT_ENFORCED; else process.env.POS_ENTITLEMENT_ENFORCED = flag;
