@@ -8,7 +8,7 @@ import { Model, Types } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { decryptCredential, encryptCredential } from '../common/credential-encryption.util';
 import { slugify } from '../common/slug.util';
-import { QUEUE_NAMES, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
+import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { ProductsService } from '../products/products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { CollectionsService } from '../collections/collections.service';
@@ -18,9 +18,12 @@ import { StoreBlogService } from '../store-blog/store-blog.service';
 import { MarketingService } from '../marketing/marketing.service';
 import { SeoContentService } from '../seo/services/seo-content.service';
 import { UploadService } from '../upload/upload.service';
+import { EmailService } from '../otp/services/email.service';
+import { LinkedKind, inviteEmail, redirectPairs } from './shopify-switchover';
+import { redirectKey } from '../seo/services/seo-redirects.service';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
 import { blogsBulkQuery, collectionsBulkQuery, customersBulkQuery, discountsBulkQuery, giftCardsBulkQuery, ordersBulkQuery, pagesBulkQuery, productsBulkQuery } from './shopify-queries';
-import { ImporterDeps, LinkKind, importBlogs, importCollections, importCustomers, importDiscounts, importOrders, importPages, importProducts, listGiftCards } from './shopify-importer';
+import { ImporterDeps, LinkKind, importBlogs, importCollections, importCustomers, importDiscounts, importOrders, importPages, importProducts, importRedirects, listGiftCards } from './shopify-importer';
 import { MIGRATION_STEPS, MigrationStep, ShopifyIdLink, ShopifyIdLinkDocument, ShopifyMigration, ShopifyMigrationDocument } from './shopify-migration.schemas';
 
 export type MigrationActor = { kind: 'seller'; sellerId: string; name?: string } | { kind: 'admin'; adminId: string; name?: string };
@@ -28,10 +31,12 @@ export type MigrationActor = { kind: 'seller'; sellerId: string; name?: string }
 /** Which access each step needs (any one of the listed scopes; a write scope includes its read). */
 const STEP_SCOPES: Record<MigrationStep, string[]> = {
   products: ['read_products'], collections: ['read_products'], customers: ['read_customers'], orders: ['read_orders'],
-  pages: ['read_online_store_pages', 'read_content'], blogs: ['read_content'], discounts: ['read_discounts'], giftCards: ['read_gift_cards'],
+  pages: ['read_online_store_pages', 'read_content'], blogs: ['read_content'], redirects: ['read_products'], discounts: ['read_discounts'], giftCards: ['read_gift_cards'],
 };
 const MAX_PROBLEMS = 500;
 const MAX_BLOG_BLOCKS = 60;
+/** Invites go out one at a time, this far apart (about 2,400 an hour), so a big list never floods the mail server. */
+const INVITE_GAP_MS = 1500;
 
 @Injectable()
 export class ShopifyMigrationService {
@@ -74,6 +79,8 @@ export class ShopifyMigrationService {
       startedAt: m.startedAt, finishedAt: m.finishedAt, syncedFrom: m.syncedFrom, error: m.error,
       startedBy: m.startedBy ? { kind: m.startedBy.kind, name: m.startedBy.name ?? null } : null,
       storeCurrency: store?.baseCurrency ?? null,
+      shopifyTotals: m.shopifyTotals ?? null,
+      invites: m.invites ?? null,
     };
   }
 
@@ -171,12 +178,13 @@ export class ShopifyMigrationService {
       ['orders', () => importOrders(deps, since)],
       ['pages', () => importPages(deps)],
       ['blogs', () => importBlogs(deps)],
+      ['redirects', () => importRedirects(deps)],
       ['discounts', () => importDiscounts(deps)],
       ['giftCards', () => listGiftCards(deps)],
     ];
     try {
       for (const [step, fn] of steps) {
-        if (catchUp && !['products', 'customers', 'orders'].includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
+        if (catchUp && !['products', 'customers', 'orders', 'redirects'].includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
         if (!STEP_SCOPES[step].some((s) => report.has(s))) { await deps.progress(step, { status: 'skipped', note: `The Shopify app has no ${STEP_SCOPES[step].join(' or ')} access.` }); continue; }
         await deps.progress(step, { status: 'running' });
         try {
@@ -209,7 +217,7 @@ export class ShopifyMigrationService {
     const r: any = this.db.repositories;
     const migrations = this.migrations;
     const links = this.links;
-    const queryFor: Record<MigrationStep, (since: Date | null) => string> = {
+    const queryFor: Record<Exclude<MigrationStep, 'redirects'>, (since: Date | null) => string> = {
       products: productsBulkQuery, collections: collectionsBulkQuery, customers: customersBulkQuery, orders: ordersBulkQuery,
       pages: pagesBulkQuery, blogs: blogsBulkQuery, discounts: discountsBulkQuery, giftCards: giftCardsBulkQuery,
     };
@@ -219,6 +227,7 @@ export class ShopifyMigrationService {
       await migrations.updateOne({ storeId }, { $set: set });
     };
     async function* fetch(step: MigrationStep, since: Date | null) {
+      if (step === 'redirects') return; // built from what is already here, nothing to fetch
       for (let attempt = 0; ; attempt++) {
         try {
           yield* runBulkQuery(client, queryFor[step](since), {
@@ -414,7 +423,142 @@ export class ShopifyMigrationService {
         await migrations.updateOne({ storeId }, { $push: { problems: { $each: [{ step, ref: String(ref).slice(0, 200), message: String(message).slice(0, 300) }], $slice: -MAX_PROBLEMS } } });
       },
       giftCard: async (g) => { await migrations.updateOne({ storeId }, { $push: { giftCardsToReissue: { $each: [g], $slice: -2000 } } }); },
+      saveTotals: async (t) => { await migrations.updateOne({ storeId }, { $set: { shopifyTotals: t } }); },
+      redirects: () => this.createRedirects(storeId),
     };
+  }
+
+  /**
+   * Old Shopify links → 301 redirects to the new pages, through the store's normal redirects (Online Store → Redirects).
+   * A redirect the seller already has for that old path is left alone.
+   */
+  async createRedirects(storeId: string) {
+    const r: any = this.db.repositories;
+    const rows: any[] = await this.links.find({ storeId, kind: { $in: ['product', 'collection', 'page', 'blogPost'] }, handle: { $ne: null } }).select('kind handle localId').lean();
+    const idsOf = (kind: string) => rows.filter((x) => x.kind === kind).map((x) => x.localId);
+    const [products, collections, pages, posts] = await Promise.all([
+      r.productModel.find({ _id: { $in: idsOf('product') }, isDelete: false }).select('slug').lean(),
+      r.collectionModel.find({ _id: { $in: idsOf('collection') }, isDelete: { $ne: true } }).select('slug').lean(),
+      r.storePageModel.find({ _id: { $in: idsOf('page') }, isDelete: false }).select('slug').lean(),
+      r.blogPostModel.find({ _id: { $in: idsOf('blogPost') }, isDelete: false }).select('slug blogId').lean(),
+    ]);
+    const blogs: any[] = await r.blogModel.find({ _id: { $in: posts.map((p: any) => p.blogId).filter(Boolean) } }).select('slug').lean();
+    const slugOf = new Map<string, string>([...products, ...collections, ...pages, ...posts].map((d: any) => [String(d._id), d.slug]));
+    const blogOf = new Map<string, string | null>(posts.map((p: any) => [String(p._id), blogs.find((b: any) => String(b._id) === String(p.blogId))?.slug ?? null]));
+    const pairs = redirectPairs(rows.map((x) => ({ kind: x.kind as LinkedKind, handle: x.handle, slug: slugOf.get(String(x.localId)) ?? null, blogSlug: blogOf.get(String(x.localId)) ?? null })));
+    let created = 0, kept = 0;
+    const problems: { ref: string; message: string }[] = [];
+    for (const p of pairs) {
+      const sourceKey = redirectKey(p.source);
+      try {
+        const res = await r.seoRedirectModel.updateOne(
+          { storeId, isDelete: false, $or: [{ sourceKey }, { source: p.source }] },
+          { $setOnInsert: { storeId, source: p.source, sourceKey, destination: p.destination, statusCode: 301, isActive: true, isDelete: false } },
+          { upsert: true },
+        );
+        if (res.upsertedCount) created++; else kept++;
+      } catch (e: any) {
+        problems.push({ ref: p.source, message: `Redirect not added: ${String(e?.message ?? e).slice(0, 200)}` });
+      }
+    }
+    return { created, kept, problems };
+  }
+
+  /** Check report: Shopify's own counts next to what came over, and the sales Shopify sent next to what was saved. */
+  async report(storeId: string, actor: MigrationActor) {
+    await this.storeFor(storeId, actor);
+    const m: any = await this.migrations.findOne({ storeId }).lean();
+    if (!m) throw new BadRequestException('Connect the Shopify store first.');
+    let live: Record<string, number | null> | null = null;
+    try { live = (await this.clientFor(m).describe()).counts; } catch { live = m.shopInfo?.counts ?? null; }
+    const count = (kind: string) => this.links.countDocuments({ storeId, kind });
+    const r: any = this.db.repositories;
+    const [products, customers, collections, pages, posts, coupons, redirects] = await Promise.all(
+      ['product', 'customer', 'collection', 'page', 'blogPost', 'coupon'].map(count).concat([r.seoRedirectModel.countDocuments({ storeId, isDelete: false, source: /^\/(products|collections|pages|blogs)\//i })]),
+    );
+    const orderAgg: any[] = await r.orderModel.aggregate([
+      { $match: { 'sellerOrders.storeId': storeId, 'importedFrom.source': 'shopify' } },
+      { $group: { _id: '$currency', orders: { $sum: 1 }, sales: { $sum: '$totalAmount' } } },
+    ]);
+    const imported = { orders: orderAgg.reduce((t, x) => t + x.orders, 0), sales: Object.fromEntries(orderAgg.map((x) => [x._id ?? 'USD', Math.round(x.sales * 100) / 100])) };
+    return {
+      rows: [
+        { id: 'products', label: 'Products', shopify: live?.products ?? null, solvexo: products },
+        { id: 'customers', label: 'Customers', shopify: live?.customers ?? null, solvexo: customers },
+        { id: 'orders', label: 'Orders', shopify: m.shopifyTotals?.orders ?? live?.orders ?? null, solvexo: imported.orders },
+        { id: 'collections', label: 'Collections', shopify: null, solvexo: collections },
+        { id: 'pages', label: 'Pages', shopify: null, solvexo: pages },
+        { id: 'blogs', label: 'Blog posts', shopify: null, solvexo: posts },
+        { id: 'discounts', label: 'Discount codes', shopify: null, solvexo: coupons },
+        { id: 'redirects', label: 'Old links redirected', shopify: null, solvexo: redirects },
+      ],
+      sales: { shopify: m.shopifyTotals?.sales ?? null, solvexo: imported.sales },
+      problems: (m.problems ?? []).length,
+      giftCardsToReissue: (m.giftCardsToReissue ?? []).length,
+    };
+  }
+
+  // ── Invites: "set your password" emails to imported customers ──────────────
+
+  /** Imported customers who can get the email: a real address, never invited before, no password set yet. */
+  private async inviteTargets(storeId: string) {
+    const links: any[] = await this.links.find({ storeId, kind: 'customer', invitedAt: null }).select('localId').lean();
+    if (!links.length) return [];
+    const users: any[] = await this.db.repositories.userModel
+      .find({ _id: { $in: links.map((l) => l.localId) }, storeId, isDelete: { $ne: true }, isGuest: { $ne: true }, $or: [{ password: null }, { password: { $exists: false } }] })
+      .select('name email').lean();
+    return users.filter((u) => u.email && !/\.invalid$/i.test(u.email));
+  }
+
+  private async storeOrigin(storeId: string) {
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId }).select('name slug primaryDomain customDomain customDomainStatus').lean();
+    const host = store?.primaryDomain || (store?.customDomain && store?.customDomainStatus === 'verified' ? store.customDomain : null);
+    return { name: store?.name ?? 'Our store', origin: host ? `https://${String(host).replace(/^https?:\/\//, '')}` : `https://${store?.slug}.solvexo.store` };
+  }
+
+  async invitePreview(storeId: string, actor: MigrationActor) {
+    await this.storeFor(storeId, actor);
+    const targets = await this.inviteTargets(storeId);
+    const { name, origin } = await this.storeOrigin(storeId);
+    const sample = inviteEmail({ storeName: name, origin, name: targets[0]?.name ?? 'Ayesha Khan', email: targets[0]?.email ?? 'customer@example.com' });
+    return { count: targets.length, subject: sample.subject, html: sample.html, link: sample.link };
+  }
+
+  async startInvites(storeId: string, actor: MigrationActor) {
+    await this.storeFor(storeId, actor);
+    const m: any = await this.migrations.findOne({ storeId }).lean();
+    if (!m) throw new BadRequestException('Connect the Shopify store first.');
+    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('Wait for the move to finish first.');
+    if (['queued', 'sending'].includes(m.invites?.status)) throw new BadRequestException('The invites are already being sent.');
+    const total = (await this.inviteTargets(storeId)).length;
+    if (!total) throw new BadRequestException('Every imported customer has already been invited or has a password.');
+    if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
+    await this.migrations.updateOne({ storeId }, { $set: { invites: { status: 'queued', total, sent: 0, failed: 0, startedAt: new Date(), finishedAt: null, error: null } } });
+    await this.queue.add(SHOPIFY_INVITES_JOB, { storeId }, { jobId: `shopify-invites-${storeId}-${Date.now()}` });
+    return this.get(storeId, actor);
+  }
+
+  /** The worker: one email at a time; each customer is marked invited as soon as their email is accepted. */
+  async runInvites(storeId: string, opts: { gapMs?: number } = {}) {
+    const gap = opts.gapMs ?? INVITE_GAP_MS;
+    await this.migrations.updateOne({ storeId }, { $set: { 'invites.status': 'sending' } });
+    const email = this.svc(EmailService);
+    const { name, origin } = await this.storeOrigin(storeId);
+    let sent = 0, failed = 0;
+    try {
+      for (const u of await this.inviteTargets(storeId)) {
+        const msg = inviteEmail({ storeName: name, origin, name: u.name ?? null, email: u.email });
+        // A store's customer mail: through the store's own email server when it has one, else the platform sender.
+        const ok = await email.sendMail(u.email, msg.subject, msg.html, null, undefined, undefined, name, storeId);
+        if (ok) { sent++; await this.links.updateOne({ storeId, kind: 'customer', localId: u._id }, { $set: { invitedAt: new Date() } }); }
+        else failed++;
+        await this.migrations.updateOne({ storeId }, { $set: { 'invites.sent': sent, 'invites.failed': failed } });
+        if (gap) await new Promise((res) => setTimeout(res, gap));
+      }
+      await this.migrations.updateOne({ storeId }, { $set: { 'invites.status': 'done', 'invites.finishedAt': new Date() } });
+    } catch (e: any) {
+      await this.migrations.updateOne({ storeId }, { $set: { 'invites.status': 'failed', 'invites.finishedAt': new Date(), 'invites.error': String(e?.message ?? e).slice(0, 300) } });
+    }
   }
 
   /** A page body as one rich-text section (headings and paragraphs), the same shape the policy pages use. */

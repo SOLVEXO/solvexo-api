@@ -30,5 +30,6 @@ export const SEO_AI_GENERATE_BULK_JOB = 'generate-suggestion-bulk';
 
 export const THEME_IMPORT_JOB = 'import-theme-zip';
 export const SHOPIFY_MIGRATION_JOB = 'move-shopify-store';
+export const SHOPIFY_INVITES_JOB = 'invite-shopify-customers';
 export const PRODUCT_IMPORT_JOB = 'import-products-csv';
 export const MEMBERSHIP_BILLING_JOB = 'run-membership-billing';

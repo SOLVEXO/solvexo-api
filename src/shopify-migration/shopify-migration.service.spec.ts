@@ -60,7 +60,7 @@ describe('Shopify move: connecting', () => {
     await svc.start(storeId, { kind: 'admin', adminId: 'adm', name: 'Sara' });
     expect(queue.add).toHaveBeenCalledWith('move-shopify-store', { storeId, catchUp: false }, expect.anything());
     expect(saved()).toEqual(expect.objectContaining({ status: 'queued', startedBy: { kind: 'admin', id: 'adm', name: 'Sara' } }));
-    expect(Object.keys(saved().steps)).toEqual(['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'discounts', 'giftCards']);
+    expect(Object.keys(saved().steps)).toEqual(['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts', 'giftCards']);
   });
 
   it('will not start without a connection, on an inactive store, or a catch-up before a full run', async () => {

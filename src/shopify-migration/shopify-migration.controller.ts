@@ -30,6 +30,15 @@ export class ShopifyMigrationController {
   @Post('start')
   start(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { catchUp?: boolean }) { return this.svc.start(storeId, this.actor(req), { catchUp: body?.catchUp === true }); }
 
+  @Get('report')
+  report(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.report(storeId, this.actor(req)); }
+
+  @Get('invites/preview')
+  invitePreview(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.invitePreview(storeId, this.actor(req)); }
+
+  @Post('invites')
+  invites(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.startInvites(storeId, this.actor(req)); }
+
   @Delete()
   disconnect(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.disconnect(storeId, this.actor(req)); }
 }
@@ -57,6 +66,15 @@ export class AdminShopifyMigrationController {
 
   @Post(':storeId/start')
   start(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { catchUp?: boolean }) { return this.svc.start(storeId, this.actor(req), { catchUp: body?.catchUp === true }); }
+
+  @Get(':storeId/report')
+  report(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.report(storeId, this.actor(req)); }
+
+  @Get(':storeId/invites/preview')
+  invitePreview(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.invitePreview(storeId, this.actor(req)); }
+
+  @Post(':storeId/invites')
+  invites(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.startInvites(storeId, this.actor(req)); }
 
   @Delete(':storeId')
   disconnect(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.disconnect(storeId, this.actor(req)); }

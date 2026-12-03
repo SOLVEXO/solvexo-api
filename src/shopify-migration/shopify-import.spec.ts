@@ -70,8 +70,10 @@ function fakeDeps(data: Partial<Record<string, any[]>>) {
     progress: async () => undefined,
     problem: async (step, ref, message) => { problems.push({ step, ref, message }); },
     giftCard: async () => undefined,
+    saveTotals: async (t) => { box.totals = t; },
   };
-  return { deps, products, variants, orders, users, problems, coupons };
+  const box: any = { deps, products, variants, orders, users, problems, coupons, totals: null };
+  return box;
 }
 
 describe('Shopify move: mapping', () => {
@@ -149,6 +151,7 @@ describe('Shopify move: running it', () => {
     expect(o.sellerOrders[0].items[0]).toEqual(expect.objectContaining({ productId: f.products[0]._id, variantId: f.variants[0]._id }));
     expect(f.orders.get('SHOPIFY-557').userId).toBe(f.users.find((u) => u.guest)._id);
     expect(f.problems).toEqual([expect.objectContaining({ step: 'customers', message: expect.stringMatching(/no email or phone/) })]);
+    expect(f.totals).toEqual({ orders: 2, sales: { PKR: 7 } }); // the test order is not counted
 
     // Again, with a changed price: same records, updated.
     const again = { ...f.deps, fetch: (step: any) => each(step === 'products' ? [product({ ProductVariants: [{ ...product().ProductVariants[0], price: '1.75' }] })] : step === 'orders' ? [order()] : []) } as ImporterDeps;

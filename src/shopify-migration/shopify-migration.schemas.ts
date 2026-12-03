@@ -2,7 +2,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-export const MIGRATION_STEPS = ['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'discounts', 'giftCards'] as const;
+export const MIGRATION_STEPS = ['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts', 'giftCards'] as const;
 export type MigrationStep = (typeof MIGRATION_STEPS)[number];
 
 export class StepState {
@@ -41,6 +41,10 @@ export class ShopifyMigration {
   @Prop({ type: Date, default: null }) syncedFrom: Date | null;
   @Prop({ type: String, default: null }) error: string | null;
   @Prop({ type: Boolean, default: false }) catchUp: boolean;
+  /** What Shopify sent in the last run (test orders left out), for the check report: order count and sales per currency. */
+  @Prop({ type: Object, default: null }) shopifyTotals: { orders: number; sales: Record<string, number> } | null;
+  /** The "set your password" emails to imported customers (sent only when the seller asks). */
+  @Prop({ type: Object, default: null }) invites: { status: 'queued' | 'sending' | 'done' | 'failed'; total: number; sent: number; failed: number; startedAt: Date | null; finishedAt: Date | null; error?: string | null } | null;
   @Prop({ type: Object, default: null }) startedBy: { kind: 'seller' | 'admin'; id: string; name?: string } | null;
 }
 export type ShopifyMigrationDocument = HydratedDocument<ShopifyMigration>;
@@ -55,6 +59,8 @@ export class ShopifyIdLink {
   @Prop({ type: Types.ObjectId, required: true }) localId: Types.ObjectId;
   /** Shopify handle (old URL path), kept for the switch-over redirects. */
   @Prop({ type: String, default: null }) handle: string | null;
+  /** Customers: when the "set your password" email went out, so nobody is emailed twice. */
+  @Prop({ type: Date, default: null }) invitedAt: Date | null;
 }
 export type ShopifyIdLinkDocument = HydratedDocument<ShopifyIdLink>;
 export const ShopifyIdLinkSchema = SchemaFactory.createForClass(ShopifyIdLink);

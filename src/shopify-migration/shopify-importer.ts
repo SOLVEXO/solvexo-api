@@ -10,6 +10,7 @@
 import { gidTail } from './shopify-client';
 import { MigrationStep } from './shopify-migration.schemas';
 import { CouponInput, MappedAddress, htmlToTextBlocks, mapCustomer, mapDiscount, mapOrder, mapProduct } from './shopify-mappers';
+import { tallyOrder } from './shopify-switchover';
 
 export type LinkKind = 'product' | 'variant' | 'collection' | 'customer' | 'order' | 'page' | 'blogPost' | 'coupon';
 
@@ -65,6 +66,10 @@ export interface ImporterDeps {
   progress(step: MigrationStep, patch: Partial<{ status: string; seen: number; created: number; updated: number; failed: number; note: string | null }>): Promise<void>;
   problem(step: MigrationStep, ref: string, message: string): Promise<void>;
   giftCard(g: { lastCharacters: string; balance: number; currency: string; customerEmail: string | null; expiresOn: string | null }): Promise<void>;
+  /** What Shopify sent in this run's orders step (for the check report). */
+  saveTotals?(t: { orders: number; sales: Record<string, number> }): Promise<void>;
+  /** Old Shopify links → redirects to the new pages. Returns how many were added / already there. */
+  redirects?(): Promise<{ created: number; kept: number; problems: { ref: string; message: string }[] }>;
 }
 
 const errText = (e: any) => String(e?.response?.message ?? e?.message ?? e ?? 'failed').slice(0, 300);
@@ -200,7 +205,9 @@ export async function importOrders(deps: ImporterDeps, since: Date | null) {
   const variants = await deps.links.all('variant');
   const customers = await deps.links.all('customer');
   let otherCurrency = 0;
+  const totals = { orders: 0, sales: {} as Record<string, number> };
   for await (const raw of deps.fetch(step, since)) {
+    tallyOrder(totals, raw ?? {});
     const ref = String(raw?.name ?? raw?.id);
     try {
       if (raw.test) { await n.tick('skipped'); continue; } // Shopify test orders are not sales
@@ -220,6 +227,7 @@ export async function importOrders(deps: ImporterDeps, since: Date | null) {
       await n.tick('failed');
     }
   }
+  if (!since) await deps.saveTotals?.(totals); // a catch-up sees only some orders: keep the full run's totals
   if (otherCurrency) await deps.progress(step, { note: `${otherCurrency} order(s) are in a different currency from this store's (${deps.storeCurrency}); they keep their own currency.` });
   await n.flush();
 }
@@ -307,4 +315,13 @@ export async function listGiftCards(deps: ImporterDeps) {
     await n.tick('created');
   }
   await n.flush();
+}
+
+/** Old Shopify links (/products/…, /collections/…, /pages/…, /blogs/…) keep working: each redirects to its new page. */
+export async function importRedirects(deps: ImporterDeps) {
+  const step: MigrationStep = 'redirects';
+  if (!deps.redirects) return;
+  const r = await deps.redirects();
+  for (const p of r.problems) await deps.problem(step, p.ref, p.message);
+  await deps.progress(step, { seen: r.created + r.kept + r.problems.length, created: r.created, updated: r.kept, failed: r.problems.length });
 }
