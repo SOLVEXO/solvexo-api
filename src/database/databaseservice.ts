@@ -21,6 +21,9 @@ export class DatabaseService {
       @InjectModel(schema.ProductVariant.name)
     private productVariantModel: Model<schema.ProductVariantDocument>,
 
+    @InjectModel(schema.ImportJob.name)
+    private importJobModel: Model<schema.ImportJobDocument>,
+
     @InjectModel(schema.EducationLevelAlias.name)
     private educationLevelAliasModel: Model<schema.EducationLevelAliasDocument>,
 
@@ -579,6 +582,7 @@ export class DatabaseService {
       categoryModel: this.categoryModel,
       productModel: this.productModel,
       productVariantModel: this.productVariantModel,
+      importJobModel: this.importJobModel,
       educationLevelAliasModel: this.educationLevelAliasModel,
       otpModel: this.otpModel,
       bannerModel: this.bannerModel,

@@ -8,6 +8,7 @@ export const QUEUE_NAMES = {
   EMAIL_CAMPAIGNS: 'email-campaigns',
   NEWSLETTER_BROADCASTS: 'newsletter-broadcasts',
   THEME_IMPORT: 'theme-import',
+  PRODUCT_IMPORT: 'product-import',
   MEMBERSHIP_BILLING: 'membership-billing',
   MESSAGING_SEND: 'messaging-send',
   FULFILLMENT_SEND: 'fulfillment-send',
@@ -29,4 +30,5 @@ export const SEO_AI_GENERATE_BULK_JOB = 'generate-suggestion-bulk';
 
 export const THEME_IMPORT_JOB = 'import-theme-zip';
 export const SHOPIFY_MIGRATION_JOB = 'move-shopify-store';
+export const PRODUCT_IMPORT_JOB = 'import-products-csv';
 export const MEMBERSHIP_BILLING_JOB = 'run-membership-billing';

@@ -167,6 +167,19 @@ import { QUEUE_NAMES } from './queue.constants';
           removeOnFail: { count: 200 },
         },
       },
+      {
+        // A product import (Visual Bulk Editor) survives a deploy/restart mid-job:
+        // the job only carries `{jobId}` and the CSV lives on ImportJob.csv in Mongo,
+        // so a fresh worker picks the same job back up (see ProductImportProcessor).
+        // 2 attempts covers a transient Mongo hiccup; re-running is safe (existing SKUs update).
+        name: QUEUE_NAMES.PRODUCT_IMPORT,
+        defaultJobOptions: {
+          attempts: 2,
+          backoff: { type: 'fixed', delay: 5_000 },
+          removeOnComplete: { count: 500 },
+          removeOnFail: { count: 500 },
+        },
+      },
     ),
   ],
   exports: [BullModule],

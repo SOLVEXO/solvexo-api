@@ -20,7 +20,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { ClientSession, Connection, Types, isValidObjectId } from 'mongoose';
 import {
   PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
-  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl } from './product-input.util';
+  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { softDeleteProducts } from './product-cascade.util';
 import { normalizeComplementaryIds } from './complementary-products.util';
 import { buildStoreProductFilter, productSort } from './product-list-filter.util';
@@ -1219,6 +1219,7 @@ export class ProductsService {
             subCategoryId: subCategoryId ?? null,
             images,
             videoUrl: normalizeVideoUrl(body.videoUrl),
+            moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
             tags,
             digital: null,
@@ -1396,6 +1397,7 @@ export class ProductsService {
             normalizedCustomLevel: normalizedFields.normalizedCustomLevel,
             images,
             videoUrl: normalizeVideoUrl(body.videoUrl),
+            moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
             tags,
             digital: digitalPayload,
@@ -1605,6 +1607,7 @@ export class ProductsService {
     if (subCategoryId !== undefined) productUpdate.subCategoryId = subCategoryId;
     if (images !== undefined) productUpdate.images = normalizeImages(images);
     if (body?.videoUrl !== undefined) productUpdate.videoUrl = normalizeVideoUrl(body.videoUrl);
+    if (body?.moreVideos !== undefined) productUpdate.moreVideos = normalizeMoreVideos(body.moreVideos);
     if (body?.videoFirst !== undefined) productUpdate.videoFirst = body.videoFirst === true;
     if (tags !== undefined) productUpdate.tags = normalizeTags(tags);
     if (isListedOnSolvexo !== undefined) productUpdate.isListedOnSolvexo = !!isListedOnSolvexo;
@@ -1916,6 +1919,7 @@ export class ProductsService {
         defaultVariant && defaultVariant.taxable === false ? 'no' : 'yes',
         defaultVariant?.images?.[0] ?? product.images?.[0] ?? '',
         product.videoUrl ?? '',
+        (product.moreVideos ?? []).join(' | '),
         product.shortDescription ?? '',
         product.tabs?.[0]?.title ?? '',
         product.tabs?.[0]?.content ?? '',
@@ -1926,7 +1930,7 @@ export class ProductsService {
     }
 
     return toCsv(
-      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
+      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'More Video URLs', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
       rows,
     );
   }
@@ -1941,6 +1945,7 @@ export class ProductsService {
     csvText: string,
     updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
     addVariant: (sellerId: string, productId: string, dto: any) => Promise<any>,
+    opts: { dryRun?: boolean } = {},
   ) {
     const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
     return importProductsCsvRows(
@@ -1954,6 +1959,7 @@ export class ProductsService {
       sellerId,
       storeId,
       csvText,
+      opts,
     );
   }
 

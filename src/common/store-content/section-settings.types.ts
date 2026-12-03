@@ -571,6 +571,17 @@ export interface HeadingBlockSettings {
   dynamicSourceNamespace?: string;
   dynamicSourceKey?: string;
 }
+/** Blog / rich-text video block: an uploaded file or a https link, with optional cover, ratio and play switches. */
+export interface VideoBlockSettings {
+  videoUrl?: string;
+  videoFileUrl?: string;
+  coverImageUrl?: string;
+  aspectRatio?: '16:9' | '4:3' | '1:1' | '21:9' | '9:16';
+  autoplay?: boolean;
+  loop?: boolean;
+  caption?: string;
+}
+
 export interface ImageBlockSettings {
   imageUrl: string;
   caption?: string;
@@ -737,6 +748,7 @@ export const BLOCK_TYPES = [
   'quote',
   'list',
   'divider',
+  'video',
   'image_text_pair',
   'testimonial',
   'faq_item',
@@ -795,6 +807,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   paragraph: ParagraphBlockSettings;
   heading: HeadingBlockSettings;
   image: ImageBlockSettings;
+  video: VideoBlockSettings;
   quote: QuoteBlockSettings;
   list: ListBlockSettings;
   divider: DividerBlockSettings;

@@ -10,7 +10,7 @@ import {
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { parseCustomsInput } from '../shipping-rates/customs.util';
-import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl } from './product-input.util';
+import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { assertValueMatchesType } from '../metafields/metafields.service';
 
 /**
@@ -76,6 +76,30 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
     { key: `Spec ${n} Value`, description: n === 1 ? 'The value of that specification for this product (max 500 characters).' : `Value of specification ${n}.`, example: n === 1 ? 'Ecostar' : n === 2 ? '1.0 Ton' : '' },
   ]),
   { key: 'Video URL', description: 'https link to an uploaded video, or a YouTube / Vimeo link.', example: 'https://www.youtube.com/watch?v=...' },
+  { key: 'More Video URLs', description: 'Up to 5 more video links, separated by | (they follow the first video in the gallery).', example: 'https://youtu.be/aaa | https://vimeo.com/123456' },
+];
+
+/**
+ * The beginner template ("Simple"): only the columns a seller needs for a first
+ * bulk upload. The full 60-column template stays available as "Advanced".
+ * A product with variants = several rows with the same Handle and different
+ * Option values; a product without variants = one row with the option cells blank.
+ */
+export const SIMPLE_PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
+  { key: 'Handle', description: 'Groups rows into one product. Rows with the same Handle are variants of one product; leave blank for a single product with no variants.', example: 'classic-cotton-tee' },
+  { key: 'Title', required: true, aliases: ['Name'], description: 'Product name (required).', example: 'Classic Cotton T-Shirt' },
+  { key: 'Body (HTML)', aliases: ['Description'], description: 'Product description. Defaults to the name when blank.', example: '<p>Soft everyday tee</p>' },
+  { key: 'Product Category', aliases: ['Category'], description: "Name of one of your store's active categories. Blank uses the store's default category.", example: 'Clothing' },
+  { key: 'Tags', description: 'Separate tags with a semicolon (;).', example: 'summer;cotton' },
+  { key: 'Status', description: 'active, draft or archived. Blank = draft.', example: 'active' },
+  { key: 'Option1 Name', description: 'First option name, e.g. Size (leave blank for a product with no options).', example: 'Size' },
+  { key: 'Option1 Value', description: 'First option value, e.g. S.', example: 'S' },
+  { key: 'Option2 Name', description: 'Second option name, e.g. Color (optional).', example: 'Color' },
+  { key: 'Option2 Value', description: 'Second option value (optional).', example: 'Red' },
+  { key: 'Variant SKU', aliases: ['SKU'], description: 'Unique per store. An existing SKU is updated (blank cells unchanged). Blank = generated.', example: 'TEE-S-RED' },
+  { key: 'Variant Price', required: true, aliases: ['Price'], description: 'Selling price (required for a new variant).', example: '24.99' },
+  { key: 'Variant Inventory Qty', aliases: ['Stock'], description: 'Opening stock for NEW variants (whole number). Change stock later from Inventory > Import.', example: '50' },
+  { key: 'Image Src', aliases: ['Image URL'], description: 'https product photo link(s); separate several with a semicolon (;).', example: 'https://example.com/photo1.jpg' },
 ];
 
 export interface ProductImportDeps {
@@ -109,7 +133,23 @@ export async function importProductsCsv(
   sellerId: string,
   storeId: string,
   text: string,
+  opts: { dryRun?: boolean } = {},
 ) {
+  const dryRun = !!opts.dryRun;
+  // In a dry-run (preview) nothing is written: the mutating deps become no-ops that
+  // return synthetic ids, so the same handler logic produces accurate
+  // created/updated/skipped/failed counts without touching the database.
+  let synthetic = 0;
+  const nextId = () => `preview-${++synthetic}`;
+  const d: ProductImportDeps = dryRun
+    ? {
+        ...deps,
+        addPhysicalProduct: async () => ({ data: { product: { _id: nextId() } } }),
+        editProduct: async () => ({}),
+        updateVariant: async () => ({}),
+        addVariant: async () => ({ data: { variant: { _id: nextId() } } }),
+      }
+    : deps;
   const { storeModel, categoryModel, productModel, productVariantModel } = deps.repos;
   const store = await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
 
@@ -174,14 +214,27 @@ export async function importProductsCsv(
     }
     return out;
   };
+  /** Guesses a metafield type from a spec's value so a new shared field is typed
+   *  (number / boolean / date / url) instead of always plain text. */
+  const detectSpecType = (value: string): 'single_line_text_field' | 'number_integer' | 'number_decimal' | 'boolean' | 'date' | 'url' => {
+    const v = value.trim();
+    if (/^(true|false)$/i.test(v)) return 'boolean';
+    if (/^-?\d+$/.test(v)) return 'number_integer';
+    if (/^-?\d+\.\d+$/.test(v)) return 'number_decimal';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))) return 'date';
+    if (/^https?:\/\/\S+$/i.test(v)) return 'url';
+    return 'single_line_text_field';
+  };
   const applySpecs = async (productId: string, specs: { name: string; value: string }[]) => {
+    if (dryRun) return;
     if (!defModel || !valModel) return;
     for (const s of specs) {
       let def = specDefByName.get(s.name.toLowerCase());
       if (!def) {
         const key = specKeyFor(s.name);
-        await defModel.create({ storeId, ownerResource: 'product', namespace: 'custom', key, name: s.name, type: 'single_line_text_field', required: false, storefrontAccess: true });
-        def = { key, namespace: 'custom', type: 'single_line_text_field', name: s.name };
+        const type = detectSpecType(s.value);
+        await defModel.create({ storeId, ownerResource: 'product', namespace: 'custom', key, name: s.name, type, required: false, storefrontAccess: true });
+        def = { key, namespace: 'custom', type, name: s.name };
         specDefByName.set(s.name.toLowerCase(), def);
         usedSpecKeys.add(key);
       }
@@ -232,6 +285,8 @@ export async function importProductsCsv(
     try { tabs = normalizeProductTabs([1, 2].map((n) => ({ title: r[`Tab ${n} Title`] ?? '', content: r[`Tab ${n} Content`] ?? '' }))); } catch (e: any) { throw new BulkRowError(`Tabs: ${e?.message ?? 'invalid'}`); }
     let videoUrl = '';
     try { videoUrl = normalizeVideoUrl((r['Video URL'] ?? '').trim()); } catch (e: any) { throw new BulkRowError(`Video URL: ${e?.message ?? 'invalid link'}`); }
+    let moreVideos: string[] = [];
+    try { moreVideos = normalizeMoreVideos(String(r['More Video URLs'] ?? '').split('|').map((x) => x.trim()).filter(Boolean)); } catch (e: any) { throw new BulkRowError(`More Video URLs: ${e?.message ?? 'invalid link'}`); }
 
     // Customs: only non-blank cells (blank = leave unchanged), checked by the parser the variant form uses.
     const customsBody: Record<string, string> = {};
@@ -253,7 +308,7 @@ export async function importProductsCsv(
 
     return {
       handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId,
-      images, variantImage, shortDescription, tabs, videoUrl, customs: customs.value as Record<string, unknown>, options,
+      images, variantImage, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
   };
@@ -308,12 +363,17 @@ export async function importProductsCsv(
     }
     if (row.categoryId && row.categoryId !== String(p.categoryId)) patch.categoryId = row.categoryId;
     if (row.videoUrl && row.videoUrl !== (p.videoUrl ?? '')) patch.videoUrl = row.videoUrl;
+    if (row.moreVideos.length && JSON.stringify(row.moreVideos) !== JSON.stringify(p.moreVideos ?? [])) patch.moreVideos = row.moreVideos;
     if (row.shortDescription && row.shortDescription !== (p.shortDescription ?? '')) patch.shortDescription = row.shortDescription;
     if (row.tabs.length) patch.tabs = row.tabs;
     return patch;
   };
 
   const loadProduct = async (productId: string) => {
+    if (dryRun && String(productId).startsWith('preview-')) {
+      // A product "created" earlier in this same preview run — no DB row exists yet.
+      return { _id: productId, name: '', description: '', status: 'draft', images: [], tags: [] } as any;
+    }
     if (typeById.get(productId) && typeById.get(productId) !== 'physical') {
       throw new BulkRowError('That product is not a physical product — edit it from the dashboard');
     }
@@ -345,8 +405,8 @@ export async function importProductsCsv(
       if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length) {
         return { outcome: 'skipped' as const, note: `No changes (SKU ${row.sku})` };
       }
-      if (Object.keys(productPatch).length) await deps.editProduct(sellerId, { productId: existing.productId, ...productPatch });
-      if (Object.keys(variantPatch).length) await deps.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
+      if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: existing.productId, ...productPatch });
+      if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
       await applySpecs(existing.productId, specs);
       return { outcome: 'updated' as const };
     }
@@ -360,21 +420,21 @@ export async function importProductsCsv(
       handlesSeen.add(row.handle);
       productIdByHandle.set(row.handle, handleProductId);
       const match = variants.find((v) => optionKey(v.options ?? []) === optionKey(row.options));
-      if (Object.keys(productPatch).length) await deps.editProduct(sellerId, { productId: handleProductId, ...productPatch });
+      if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: handleProductId, ...productPatch });
       await applySpecs(handleProductId, specs);
       if (match) {
         const variantPatch = variantPatchFor(row, match);
         if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !specs.length) {
           return { outcome: 'skipped' as const, note: `No changes (${row.handle} ${row.options.map((o) => o.value).join(' / ') || 'default variant'})` };
         }
-        if (Object.keys(variantPatch).length) await deps.updateVariant(sellerId, handleProductId, String(match._id), variantPatch);
+        if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, handleProductId, String(match._id), variantPatch);
         return { outcome: 'updated' as const };
       }
       if (row.price === undefined) throw new BulkRowError('Variant Price is required for a new variant');
       if (!row.options.length) throw new BulkRowError(`Handle "${row.handle}" already has a variant without options — give this row Option values`);
       if (variants.length >= MAX_VARIANTS_PER_PRODUCT) throw new BulkRowError(`A product can have at most ${MAX_VARIANTS_PER_PRODUCT} variants`);
-      if (!deps.addVariant) throw new BulkRowError('Adding variants is not available here');
-      const res = await deps.addVariant(sellerId, handleProductId, newVariantInput(row, false));
+      if (!d.addVariant) throw new BulkRowError('Adding variants is not available here');
+      const res = await d.addVariant(sellerId, handleProductId, newVariantInput(row, false));
       const created = res?.data?.variant ?? res?.data ?? res;
       if (created?._id && (created.sku || row.sku)) variantBySku.set(String(created.sku || row.sku).toLowerCase(), { id: String(created._id), productId: handleProductId });
       return { outcome: 'created' as const };
@@ -388,13 +448,14 @@ export async function importProductsCsv(
       categoryId = storeCategories[0] ? String(storeCategories[0]._id) : undefined;
       if (!categoryId) throw new BulkRowError("No category available — create one from the store's Categories page first");
     }
-    const res = await deps.addPhysicalProduct(sellerId, {
+    const res = await d.addPhysicalProduct(sellerId, {
       storeId,
       name: row.title,
       description: row.description || row.title, // the schema requires a description
       categoryId,
       images: row.images,
       videoUrl: row.videoUrl,
+      moreVideos: row.moreVideos,
       shortDescription: row.shortDescription,
       tabs: row.tabs,
       tags: row.tags,

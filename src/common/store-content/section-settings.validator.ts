@@ -179,6 +179,25 @@ function assertHttpsUrl(value: unknown, field: string): void {
   }
 }
 
+/** Shared by every block that can carry a video: an uploaded (Cloudinary) file OR a plain https link, a https cover image, and boolean play switches. */
+function assertVideoSource(settings: Record<string, any>, where: string): void {
+  if (settings.videoFileUrl) {
+    if (typeof settings.videoFileUrl !== 'string' || !/^https:\/\/res\.cloudinary\.com\//i.test(settings.videoFileUrl)) {
+      throw new BadRequestException(`${where}: videoFileUrl must be an uploaded video file`);
+    }
+  }
+  if (settings.videoUrl) {
+    if (typeof settings.videoUrl !== 'string' || !/^https:\/\/[^\s"'<>\\]+$/i.test(settings.videoUrl) || settings.videoUrl.length > 2000) {
+      throw new BadRequestException(`${where}: videoUrl must be a valid https:// video link`);
+    }
+  }
+  if (settings.coverImageUrl) assertHttpsUrl(settings.coverImageUrl, `${where}.coverImageUrl`);
+  oneOf(settings.aspectRatio, ['16:9', '4:3', '1:1', '21:9', '9:16'] as const, `${where}.aspectRatio`);
+  for (const k of ['autoplay', 'loop'] as const) {
+    if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
+  }
+}
+
 // 'category'/'collection' let a nav link, footer link, or hero/image-with-text
 // CTA point at the store's own category-browse or collection-detail page —
 // see the Store Builder plan's Phase 4. Shape-only validation here (is a real
@@ -995,6 +1014,13 @@ export function validateBlockSettings(blockType: string, settings: Record<string
     // hero section blocks
     case 'hero_slide':
       assertHttpsUrl(settings.imageUrl, 'imageUrl');
+      for (const k of ['videoUrl', 'mobileVideoUrl'] as const) {
+        if (settings[k]) {
+          assertHttpsUrl(settings[k], k);
+          maxLen(settings[k], 2000, k);
+          if (!/^https:\/\/[^\s"'<>()\\]+$/i.test(settings[k])) throw new BadRequestException(`${k} contains characters that are not allowed in a link`);
+        }
+      }
       maxLen(settings.heading, 100, 'heading');
       maxLen(settings.subheading, 200, 'subheading');
       maxLen(settings.ctaText, 40, 'ctaText');
@@ -1052,6 +1078,11 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       oneOf(settings.style, ['bullet', 'numbered'] as const, 'style');
       break;
     case 'divider':
+      break;
+    // blog / rich_text video block
+    case 'video':
+      assertVideoSource(settings, 'video');
+      maxLen(settings.caption, 200, 'caption');
       break;
 
     // image_with_text section blocks
@@ -1170,7 +1201,8 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // layout_grid section blocks (free layout: an item sits in a column)
     case 'layout_item':
-      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'spacer', 'divider'] as const, 'kind');
+      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'spacer', 'divider'] as const, 'kind');
+      assertVideoSource(settings, 'layout_item');
       if (settings.column !== undefined && (!Number.isInteger(settings.column) || settings.column < 1 || settings.column > 8)) throw new BadRequestException('column must be 1 to 8');
       maxLen(settings.text, 5000, 'text');
       maxLen(settings.alt, 150, 'alt');
@@ -1519,7 +1551,7 @@ export function validateBlocksOfType(blocks: { type: string; settings: Record<st
 export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   saved_section: [],
   hero: ['hero_slide'],
-  rich_text: ['paragraph', 'heading', 'image', 'quote', 'list', 'divider'],
+  rich_text: ['paragraph', 'heading', 'image', 'video', 'quote', 'list', 'divider'],
   featured_products: [],
   product_catalog: [],
   image_with_text: ['image_text_pair'],

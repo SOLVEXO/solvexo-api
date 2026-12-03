@@ -586,4 +586,37 @@ describe('section-settings.validator', () => {
       expect(() => validateBlockSettings('product_text', { size: 'huge' })).toThrow(BadRequestException);
     });
   });
+
+  describe('video settings (Video section, hero slide, blog/rich-text block, Free Layout item)', () => {
+    const cloud = 'https://res.cloudinary.com/demo/video/upload/v1/clip.mp4';
+    it('video section: new options validate, bad ones are refused', () => {
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', width: 'full', aspectRatio: '21:9', corners: 'large', fit: 'contain', autoplay: true, loop: true, showControls: false, caption: 'Hi', coverImageUrl: 'https://x.com/a.jpg' })).not.toThrow();
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', width: 'huge' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', autoplay: 'yes' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', coverImageUrl: 'javascript:alert(1)' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', caption: 'x'.repeat(201) })).toThrow(BadRequestException);
+    });
+    it('hero slide: optional background and phone video must be https links', () => {
+      const base = { imageUrl: 'https://x.com/a.jpg' };
+      expect(() => validateBlockSettings('hero_slide', { ...base, videoUrl: cloud, mobileVideoUrl: 'https://cdn.example.com/p.mp4' })).not.toThrow();
+      expect(() => validateBlockSettings('hero_slide', { ...base })).not.toThrow();
+      expect(() => validateBlockSettings('hero_slide', { ...base, videoUrl: 'http://x.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('hero_slide', { ...base, mobileVideoUrl: 'https://x.com/a b.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('hero_slide', { ...base, videoUrl: 'https://x.com/a.mp4?"onload=1' })).toThrow(BadRequestException);
+    });
+    it('blog / rich-text video block: upload or link, cover, switches, caption', () => {
+      expect(() => validateBlockSettings('video', { videoFileUrl: cloud, coverImageUrl: 'https://x.com/c.jpg', aspectRatio: '9:16', autoplay: false, loop: true, caption: 'Demo' })).not.toThrow();
+      expect(() => validateBlockSettings('video', { videoUrl: 'https://vimeo.com/123456' })).not.toThrow();
+      expect(() => validateBlockSettings('video', { videoFileUrl: 'https://evil.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('video', { videoUrl: 'ftp://x.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('video', { videoUrl: 'https://x.com/a.mp4', aspectRatio: '5:4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('video', { videoUrl: 'https://x.com/a.mp4', loop: 'maybe' })).toThrow(BadRequestException);
+    });
+    it('rich_text sections accept the video block; Free Layout items accept kind video', () => {
+      expect(SECTION_ALLOWED_BLOCK_TYPES.rich_text).toContain('video');
+      expect(() => validateBlockSettings('layout_item', { kind: 'video', column: 2, videoUrl: 'https://youtu.be/abc', aspectRatio: '16:9' })).not.toThrow();
+      expect(() => validateBlockSettings('layout_item', { kind: 'video', videoFileUrl: 'https://evil.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'clip' })).toThrow(BadRequestException);
+    });
+  });
 });
