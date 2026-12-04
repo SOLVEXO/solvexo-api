@@ -4,18 +4,19 @@ import { IsObject, IsHexColor, IsIn, IsOptional, IsString, Validate, ValidatorCo
 
 const THEME_SETTING_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
-/** A theme-declared settings bag: at most 60 keys, simple names, string (<=500 chars) / finite number / boolean values. */
+/** A theme-declared settings bag: at most 150 keys, simple names, string (<=500 chars; the `themeCss` key up to 6000) / finite number / boolean values. */
+const LONG_TEXT_KEYS: Record<string, number> = { themeCss: 6000 };
 @ValidatorConstraint({ name: 'themeSettingsMap', async: false })
 export class ThemeSettingsMapConstraint implements ValidatorConstraintInterface {
   validate(value: unknown): boolean {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length > 60) return false;
+    if (entries.length > 150) return false;
     return entries.every(([k, v]) => THEME_SETTING_KEY.test(k)
-      && ((typeof v === 'string' && v.length <= 500) || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))));
+      && ((typeof v === 'string' && v.length <= (LONG_TEXT_KEYS[k] ?? 500)) || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))));
   }
   defaultMessage(): string {
-    return 'themeSettings must be an object of up to 60 simple keys with text, number or true/false values';
+    return 'themeSettings must be an object of up to 150 simple keys with text, number or true/false values';
   }
 }
 

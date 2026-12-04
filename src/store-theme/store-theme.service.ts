@@ -821,7 +821,7 @@ export class StoreThemeService {
     if (existing.length >= StoreThemeService.MAX_COLOR_SCHEMES) {
       throw new BadRequestException(`Cannot save more than ${StoreThemeService.MAX_COLOR_SCHEMES} color schemes`);
     }
-    const scheme = { id: new Types.ObjectId().toString(), name: dto.name, bgColor: dto.bgColor, textColor: dto.textColor, primaryColor: dto.primaryColor, mutedColor: dto.mutedColor ?? null, borderColor: dto.borderColor ?? null, saleColor: dto.saleColor ?? null };
+    const scheme = { id: new Types.ObjectId().toString(), name: dto.name, bgColor: dto.bgColor, textColor: dto.textColor, primaryColor: dto.primaryColor, mutedColor: dto.mutedColor ?? null, borderColor: dto.borderColor ?? null, saleColor: dto.saleColor ?? null, extra: dto.extra ?? null };
     const updated = await this.storeThemeModel.findOneAndUpdate(
       { _id: instance._id },
       { $push: { 'draft.theme.colorSchemes': scheme } },

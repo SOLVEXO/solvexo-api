@@ -34,6 +34,9 @@ export class ColorScheme {
   @Prop({ type: String, default: null }) mutedColor: string | null;
   @Prop({ type: String, default: null }) borderColor: string | null;
   @Prop({ type: String, default: null }) saleColor: string | null;
+  // Extra named colour roles for themes with richer schemes (e.g. secondary background, highlight, button/input colours).
+  // Keys and values are validated in CreateColorSchemeDto; themes read the keys they know and ignore the rest.
+  @Prop({ type: Object, default: null }) extra: Record<string, string> | null;
 }
 export const ColorSchemeSchema = SchemaFactory.createForClass(ColorScheme);
 
