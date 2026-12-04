@@ -761,6 +761,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
     case 'promo_cards': {
       assertWholeNumberInRange(settings.columns, 1, 12, 'settings.columns');
+      oneOf(settings.display, ['grid', 'slider'] as const, 'settings.display');
       oneOf(settings.layout, PROMO_LAYOUTS, 'settings.layout');
       assertWholeNumberInRange(settings.cardHeight, 0, 2000, 'settings.cardHeight');
       assertWholeNumberInRange(settings.imageWidth, 10, 90, 'settings.imageWidth');

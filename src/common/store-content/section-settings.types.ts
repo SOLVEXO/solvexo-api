@@ -328,6 +328,8 @@ export type PromoCardLayout = 'image-left' | 'image-right' | 'image-top' | 'imag
 export interface PromoCardsSectionSettings extends BaseSectionSettings {
   /** Grid columns on desktop, 1-12 (cards can span several). */
   columns?: number;
+  /** `grid` (default) wraps cards into rows; `slider` keeps them in one horizontal swipe/scroll row. */
+  display?: 'grid' | 'slider';
   layout?: PromoCardLayout;
   /** Card height in px, 0 or empty = fit the content. */
   cardHeight?: number;
