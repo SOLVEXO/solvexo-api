@@ -780,6 +780,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "shop": "Shop",
   "shopMenuAria": "Shop categories and collections",
   "signIn": "Sign in",
+  "viewAll": "View all",
   "wishlist": "Wishlist",
   "wishlistAria_one": "Wishlist, {{count}} item",
   "wishlistAria_other": "Wishlist, {{count}} items"
