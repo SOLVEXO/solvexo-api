@@ -350,6 +350,7 @@ export class DigitalAccessService implements OnModuleInit {
         expiresAt: doc.expiresAt,
         downloadLimit: p.digital.downloadLimit,
         downloadsUsed: doc.downloadCount,
+        accessLinks: (p.digital.accessLinks ?? []).map((l: any) => ({ label: l.label, url: l.url, position: l.position ?? 0 })).sort((a: any, b: any) => a.position - b.position),
         files: (p.digital.files ?? [])
           .map((f: any, fileIndex: number) => ({ fileIndex, name: f.name, label: f.label ?? null, version: f.version ?? null, updatedAt: f.updatedAt ?? null, changelog: f.changelog ?? null, size: f.size ?? null, archived: !!f.archived, position: f.position ?? 0 }))
           .filter((f: any) => !f.archived)

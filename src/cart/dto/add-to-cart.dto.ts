@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsInt, IsNotEmpty, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsInt, IsNotEmpty, IsNumber, Min, Max } from 'class-validator';
 
 export class AddToCartDto {
   // Which store's storefront this cart belongs to — a buyer's cart is
@@ -22,4 +22,11 @@ export class AddToCartDto {
   @Min(1)
   @Max(999)
   quantity?: number;
+
+  // Only used by products that let the buyer name the price (store currency). Ignored for every other product.
+  @IsOptional()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  @Max(1_000_000)
+  customAmount?: number;
 }

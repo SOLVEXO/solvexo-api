@@ -136,6 +136,14 @@ export class DigitalConfig {
   @Prop({ type: DigitalPreviewSchema, default: () => ({}) })
   preview: DigitalPreview;
 
+  // Links the paid buyer sees in the library (private community / Discord / WhatsApp / Notion / video page). https only.
+  @Prop({ type: [{ _id: false, label: String, url: String, position: { type: Number, default: 0 } }], default: [] })
+  accessLinks: { label: string; url: string; position: number }[];
+
+  // Sell from a stock of pre-loaded keys (game keys, voucher codes, serials): one key per order, claimed atomically.
+  @Prop({ type: { enabled: { type: Boolean, default: false } }, _id: false, default: () => ({ enabled: false }) })
+  keyStock: { enabled: boolean };
+
   // per-sale license keys (M7)
   @Prop({ type: { enabled: { type: Boolean, default: false }, activationLimit: { type: Number, default: 1 } }, _id: false, default: () => ({ enabled: false, activationLimit: 1 }) })
   licenseKeys: { enabled: boolean; activationLimit: number };
@@ -252,6 +260,10 @@ export class Product {
   // A preset key (accent | dark | green | red | blue | amber) or a #RRGGBB colour. Empty = the theme's accent.
   @Prop({ type: String, default: '', trim: true, maxlength: 20 })
   cardBadgeColor: string;
+
+  // "Let buyers name their price" (digital products only). The listed price is the suggested price; minPrice may be 0.
+  @Prop({ type: { enabled: { type: Boolean, default: false }, minPrice: { type: Number, default: 0, min: 0 } }, _id: false, default: () => ({ enabled: false, minPrice: 0 }) })
+  payWhatYouWant: { enabled: boolean; minPrice: number };
 
   @Prop({ type: Number, default: 1 })
   orderMinQuantity: number;

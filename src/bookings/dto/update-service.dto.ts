@@ -78,4 +78,9 @@ export class UpdateServiceDto {
   @IsOptional()
   @IsEnum(['active', 'inactive', 'draft'])
   status?: string;
+
+  @ApiProperty({ required: false, enum: ['online', 'pay_later'] })
+  @IsOptional()
+  @IsEnum(['online', 'pay_later'])
+  paymentMode?: string;
 }

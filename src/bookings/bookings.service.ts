@@ -166,7 +166,9 @@ export class BookingsService {
       price = 0;
     }
 
-    const connectRoute = dto.packagePurchaseId ? null : await this.resolveConnectForCharge(String(service.storeId), price);
+    // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
+    const payLater = !dto.packagePurchaseId && (service as any).paymentMode === 'pay_later';
+    const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), price);
 
     let booking: any;
     try {
@@ -184,8 +186,8 @@ export class BookingsService {
         meetingLink: null,
         price,
         currency: service.currency,
-        paymentProvider: dto.packagePurchaseId ? null : this.gateway.providerName,
-        status: 'pending_payment',
+        paymentProvider: dto.packagePurchaseId ? null : payLater ? 'pay_later' : this.gateway.providerName,
+        status: payLater ? 'confirmed' : 'pending_payment',
         buyerNote: dto.buyerNote ?? null,
       });
     } catch (err: any) {
@@ -201,6 +203,12 @@ export class BookingsService {
       body: `Your booking for "${service.name}" on ${date.toDateString()} at ${dto.startTime} is confirmed.`,
       data: { bookingId: String(booking._id) },
     }).catch(() => {});
+
+    // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
+    if (payLater) {
+      await notifyConfirmed();
+      return { success: true, data: { booking } };
+    }
 
     // ── Package redemption path — no charge, no finance ledger entry ────────
     if (dto.packagePurchaseId) {
@@ -447,7 +455,11 @@ export class BookingsService {
     const buyers = await this.db.repositories.userModel.find({ _id: { $in: buyerIds } }).select('name email profileImage').lean();
     const buyerMap = Object.fromEntries(buyers.map((u: any) => [u._id.toString(), u]));
 
-    const rows = bookings.map((b: any) => ({ ...b, buyer: buyerMap[b.buyerId] ?? { name: 'Unknown', email: 'N/A' } }));
+    const serviceIds = [...new Set(bookings.map((b: any) => b.serviceId))];
+    const services = await this.serviceModel.find({ _id: { $in: serviceIds } }).select('name').lean();
+    const serviceNames = Object.fromEntries(services.map((sv: any) => [sv._id.toString(), sv.name]));
+
+    const rows = bookings.map((b: any) => ({ ...b, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ?? { name: 'Unknown', email: 'N/A' } }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 
@@ -538,7 +550,16 @@ export class BookingsService {
     if (booking.locationType !== 'virtual') {
       throw new BadRequestException('A meeting link only applies to "virtual" bookings');
     }
-    booking.meetingLink = meetingLink;
+    // Buyers get this link: only a plain https address is accepted (never javascript:, data:, or other schemes).
+    let link: string | null = null;
+    if (meetingLink !== null && meetingLink !== undefined && meetingLink !== '') {
+      if (typeof meetingLink !== 'string' || meetingLink.length > 2000) throw new BadRequestException('Meeting link must be a web address');
+      let u: URL;
+      try { u = new URL(meetingLink.trim()); } catch { throw new BadRequestException('Meeting link must be a valid web address'); }
+      if (u.protocol !== 'https:' || u.username || u.password) throw new BadRequestException('Meeting link must start with https://');
+      link = u.toString();
+    }
+    booking.meetingLink = link;
     await booking.save();
     return { success: true, data: booking };
   }

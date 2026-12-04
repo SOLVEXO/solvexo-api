@@ -86,6 +86,7 @@ export class BookableServicesService {
       cancellationWindowHours: dto.cancellationWindowHours ?? 24,
       locationTypes: dto.locationTypes,
       inPersonAddress: dto.inPersonAddress ?? null,
+      paymentMode: dto.paymentMode ?? 'online',
       status: dto.status ?? 'draft',
     });
 
@@ -131,6 +132,7 @@ export class BookableServicesService {
     if (dto.locationTypes !== undefined) service.locationTypes = dto.locationTypes;
     if (dto.inPersonAddress !== undefined) service.inPersonAddress = dto.inPersonAddress ?? null;
     if (dto.status !== undefined) service.status = dto.status;
+    if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);
 

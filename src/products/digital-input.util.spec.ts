@@ -48,3 +48,39 @@ describe('normalizeDigital', () => {
     expect(JSON.stringify(r.preview)).toBe(JSON.stringify({ enabled: true, sourceFileIndex: 0 }));
   });
 });
+
+describe('access links', () => {
+  const { publicDigitalView } = require('./digital-input.util');
+
+  it('accepts a link-only product (no files)', () => {
+    const r = normalizeDigital({ files: [], accessLinks: [{ label: 'Private community', url: 'https://discord.gg/abc' }] });
+    expect(r.accessLinks).toEqual([{ label: 'Private community', url: 'https://discord.gg/abc', position: 0 }]);
+    expect(r.files).toEqual([]);
+  });
+
+  it('still needs a file or a link', () => {
+    expect(() => normalizeDigital({ files: [], accessLinks: [] })).toThrow('At least one file or access link');
+  });
+
+  it('refuses unsafe links', () => {
+    for (const url of ['http://example.com', 'javascript:alert(1)', 'https://user:pw@example.com', 'https://localhost/x', 'https://127.0.0.1/x', 'https://10.0.0.1/x', 'not a url', 'ftp://x.com']) {
+      expect(() => normalizeDigital({ files: [f('a.pdf', 'a')], accessLinks: [{ label: 'x', url }] })).toThrow();
+    }
+    expect(() => normalizeDigital({ files: [f('a.pdf', 'a')], accessLinks: Array.from({ length: 11 }, () => ({ label: 'x', url: 'https://a.com' })) })).toThrow('At most 10');
+  });
+
+  it('keeps existing links when the update does not mention them', () => {
+    const a = normalizeDigital({ files: [f('a.pdf', 'a')], accessLinks: [{ label: 'Chat', url: 'https://t.me/x' }] });
+    const b = normalizeDigital({ downloadLimit: '3' }, a);
+    expect(b.accessLinks.length).toBe(1);
+  });
+
+  it('never shows files, links or license settings to a shopper', () => {
+    const v = publicDigitalView({ files: [{ url: 'private/digital-products/a', archived: false }, { url: 'x', archived: true }], accessLinks: [{ label: 'a', url: 'https://a.com' }], licenseKeys: { enabled: true }, preview: { enabled: true }, downloadLimit: '3' });
+    expect(JSON.stringify(v)).not.toContain('private/digital-products');
+    expect(JSON.stringify(v)).not.toContain('https://a.com');
+    expect(v.fileCount).toBe(1);
+    expect(v.linkCount).toBe(1);
+    expect(v.previewAvailable).toBe(true);
+  });
+});

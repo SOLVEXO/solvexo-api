@@ -1,4 +1,5 @@
 import { preorderCanFill, preorderPublicView } from '../common/preorder.util';
+import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '../common/pay-what-you-want.util';
 import { availableStock } from '../common/stock-availability.util';
 import {
   Injectable,
@@ -81,7 +82,13 @@ export class CartService {
           ? variant.images
           : product.images || [];
 
+      // "Name your price": validate the amount now (a clear error at the add button); checkout validates it again.
+      const pwywOn = isPayWhatYouWant(product);
+      const customAmount = pwywOn ? resolvePayWhatYouWantPrice(product, dto.customAmount, variant.price) : null;
+      if (pwywOn && quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+
       const newItem = {
+        customAmount: pwywOn && dto.customAmount !== undefined && dto.customAmount !== null ? customAmount : null,
         productId: dto.productId,
         productVariantId: dto.productVariantId,
         name: product.name,
@@ -114,7 +121,12 @@ export class CartService {
       );
 
       if (existingIndex > -1) {
-        cart.items[existingIndex].quantity += quantity;
+        if (pwywOn) {
+          // one unit only: adding it again just changes the amount
+          (cart.items[existingIndex] as any).customAmount = newItem.customAmount;
+        } else {
+          cart.items[existingIndex].quantity += quantity;
+        }
       } else {
         cart.items.push(newItem as any);
       }
@@ -229,7 +241,7 @@ export class CartService {
       const products = productIds.length
         ? await this.databaseService.repositories.productModel
             .find({ _id: { $in: productIds } })
-            .select('images sellerId status isDelete orderMinQuantity orderMaxQuantity orderQuantityStep isBundle')
+            .select('images sellerId status isDelete orderMinQuantity orderMaxQuantity orderQuantityStep isBundle type name payWhatYouWant')
             .lean()
         : [];
       const productById = new Map(
@@ -284,6 +296,12 @@ export class CartService {
             }
           }
         }
+        // "Name your price": the buyer's own amount (never below the seller's minimum; a changed setting falls back safely)
+        const pwywProduct = productById.get(item.productId);
+        if (isPayWhatYouWant(pwywProduct)) {
+          try { unitPrice = resolvePayWhatYouWantPrice(pwywProduct, (item as any).customAmount, variantById.get(String(item.productVariantId))?.price ?? item.price); }
+          catch { unitPrice = (pwywProduct as any).payWhatYouWant.minPrice; }
+        }
         // Ek item ka total
         const itemTotal = unitPrice * item.quantity;
 
@@ -312,6 +330,7 @@ export class CartService {
           image: images,
           options: (item as any).options ?? [],
 
+          payWhatYouWant: isPayWhatYouWant(pwywProduct) ? { enabled: true, minPrice: (pwywProduct as any).payWhatYouWant.minPrice } : null,
           unitPrice, // single product price (the buyer's wholesale price for approved company buyers)
           b2bPriced: !!b2bCtx && !b2bError,
           b2bError,

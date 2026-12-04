@@ -69,3 +69,58 @@ describe('seller personalization', () => {
     expect(defaultProductTypesFor(null)).toEqual([]);
   });
 });
+
+describe('digital kinds', () => {
+  const { DigitalKind } = require('./schemas/store.schema');
+  const { digitalTabOrderFor, normalizeDigitalKinds, DEFAULT_DIGITAL_KINDS, DIGITAL_KIND_PROFILES } = require('./seller-personalization');
+
+  it('every kind has a profile', () => {
+    for (const k of Object.values(DigitalKind)) expect(DIGITAL_KIND_PROFILES[k as string]).toBeDefined();
+  });
+
+  it('software and key sellers are guided to license keys / key stock, with real done-signals', () => {
+    const sw = buildSellerPersonalization({ sellerType: SellerType.CREATOR, productTypes: [ProductType.DIGITAL_DOWNLOADS], digitalKinds: [DigitalKind.SOFTWARE, DigitalKind.KEYS_VOUCHERS] }, { ...none, licenseProducts: 1, keyStockProducts: 0 });
+    const task = (id: string) => sw.focusTasks.find(t => t.id === id);
+    expect(task('enable_license_keys')?.done).toBe(true);
+    expect(task('load_key_stock')?.done).toBe(false);
+    expect(sw.digitalKinds).toEqual([DigitalKind.SOFTWARE, DigitalKind.KEYS_VOUCHERS]);
+  });
+
+  it('course and membership sellers get their tasks; ebook sellers just the first product', () => {
+    const c = buildSellerPersonalization({ sellerType: SellerType.EDUCATOR, productTypes: [], digitalKinds: [DigitalKind.COURSES, DigitalKind.MEMBERSHIPS] }, none);
+    expect(c.focusTasks.map(t => t.id)).toContain('first_course');
+    expect(c.focusTasks.map(t => t.id)).toContain('first_membership_plan');
+    const e = buildSellerPersonalization({ sellerType: SellerType.CREATOR, productTypes: [], digitalKinds: [DigitalKind.EBOOKS_PRINTABLES] }, none);
+    expect(e.focusTasks.map(t => t.id)).toContain('first_product_digital');
+    expect(e.focusTasks.map(t => t.id)).not.toContain('enable_license_keys');
+  });
+
+  it('brings the relevant Digital tabs forward and never drops one', () => {
+    const order = digitalTabOrderFor([DigitalKind.COURSES]);
+    expect(order[0]).toBe('overview');
+    expect(order[1]).toBe('courses');
+    expect([...order].sort()).toEqual(['courses', 'licenses', 'log', 'overview', 'plans', 'reports', 'subscribers']);
+    expect(digitalTabOrderFor([])).toEqual(['overview', 'plans', 'subscribers', 'courses', 'licenses', 'reports', 'log']);
+    expect(digitalTabOrderFor([DigitalKind.MEMBERSHIPS, DigitalKind.SOFTWARE]).slice(0, 4)).toEqual(['overview', 'plans', 'subscribers', 'licenses']);
+  });
+
+  it('legacy stores without digitalKinds work', () => {
+    const r = buildSellerPersonalization({ sellerType: SellerType.CREATOR, productTypes: [ProductType.DIGITAL_DOWNLOADS] }, none);
+    expect(r.digitalKinds).toEqual([]);
+    expect(r.digitalTabOrder[0]).toBe('overview');
+  });
+
+  it('validates what the client sends', () => {
+    expect(normalizeDigitalKinds(['courses', 'courses', 'software'])).toEqual(['courses', 'software']);
+    expect(normalizeDigitalKinds([])).toEqual([]);
+    expect(() => normalizeDigitalKinds('courses')).toThrow();
+    expect(() => normalizeDigitalKinds(['nope'])).toThrow('Unknown digital kind');
+    expect(() => normalizeDigitalKinds([{ $gt: '' }])).toThrow();
+  });
+
+  it('creators and educators have sensible pre-ticks', () => {
+    expect(DEFAULT_DIGITAL_KINDS[SellerType.CREATOR]).toEqual(['ebooks_printables']);
+    expect(DEFAULT_DIGITAL_KINDS[SellerType.EDUCATOR]).toEqual(['courses']);
+    expect(DEFAULT_DIGITAL_KINDS[SellerType.RETAILER] === undefined).toBe(true);
+  });
+});
