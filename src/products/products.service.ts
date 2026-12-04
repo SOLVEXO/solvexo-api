@@ -1947,10 +1947,10 @@ export class ProductsService {
     addVariant: (sellerId: string, productId: string, dto: any) => Promise<any>,
     opts: { dryRun?: boolean } = {},
   ) {
-    const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
+    const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel, collectionModel, supplierModel, shippingProfileModel } = this.databaseService.repositories;
     return importProductsCsvRows(
       {
-        repos: { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel },
+        repos: { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel, collectionModel, supplierModel, shippingProfileModel },
         addPhysicalProduct: (s, body) => this.addPhysicalProduct(s, body),
         editProduct: (s, body) => this.editProduct(s, body),
         updateVariant,
