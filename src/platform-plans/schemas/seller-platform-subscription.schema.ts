@@ -160,7 +160,9 @@ export class SellerPlatformSubscription {
   // paid revenue; older locked rows without it fall back to gracePeriodEndsAt.
   @Prop({ type: Date, default: null }) lockedAt: Date | null;
 
-  @Prop({ type: String, enum: ['manual', 'stripe'], default: 'manual' }) paymentProvider: string;
+  // 'bank_transfer': paid by bank transfer + receipt (Pakistan, src/plan-bank-transfer). Never charged by the renewal job;
+  // renewed when the seller uploads the next receipt.
+  @Prop({ type: String, enum: ['manual', 'stripe', 'bank_transfer'], default: 'manual' }) paymentProvider: string;
   @Prop({ type: String, default: null }) providerSubscriptionId: string | null;
   @Prop({ type: String, default: null }) stripeCustomerId: string | null;
 
