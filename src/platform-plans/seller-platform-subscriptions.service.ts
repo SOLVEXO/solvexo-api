@@ -2739,4 +2739,113 @@ export class SellerPlatformSubscriptionsService {
       },
     };
   }
+
+  // ── Bank transfer (Pakistan): see src/plan-bank-transfer ──────────────────
+  // These three are the only ways that flow changes a subscription, so it shares the card path's invoice numbering,
+  // storefront unlock, badge sync and receipt email instead of copying them.
+
+  /** What a provisional grant changes, kept on the payment so a rejected receipt can put it back exactly. */
+  async bankTransferSnapshot(storeId: string) {
+    const sub: any = await this.subModel.findOne({ storeId, isDelete: false }).lean();
+    if (!sub) return null;
+    const keys = ['status', 'platformPlanId', 'billingInterval', 'amountUSD', 'paymentProvider', 'currentPeriodStart', 'currentPeriodEnd', 'nextBillingDate', 'pastDueSince', 'gracePeriodEndsAt', 'lockedAt', 'trialEndsAt'];
+    return Object.fromEntries(keys.map((k) => [k, sub[k] ?? null]));
+  }
+
+  /**
+   * Opens the plan at once on a receipt that passed the checks, until `until` (or later when the store is already paid
+   * up further), while finance confirms. Refused for a store on an active card subscription.
+   */
+  async grantBankTransferProvisional(storeId: string, planId: string, amountUSD: number, until: Date) {
+    const sub = await this.subModel.findOne({ storeId, isDelete: false });
+    if (!sub) throw new NotFoundException('Subscription not found');
+    const plan: any = await this.planModel.findById(planId).lean();
+    if (!plan) throw new NotFoundException('Plan not found');
+    const paidUpTo = sub.status === 'active' && sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd) : null;
+    const end = paidUpTo && paidUpTo > until ? paidUpTo : until;
+    if (String(sub.platformPlanId ?? '') !== String(planId)) {
+      const fromName = sub.platformPlanId ? ((await this.planModel.findById(sub.platformPlanId).select('name').lean()) as any)?.name ?? 'Unknown' : 'Trial';
+      sub.planHistory = [...(sub.planHistory ?? []), { fromPlanId: sub.platformPlanId ?? null, fromPlanName: fromName, toPlanId: String(planId), toPlanName: plan.name, proratedAmountUSD: 0, changedAt: new Date(), amountUSD: this.round(amountUSD), interval: 'monthly' } as any];
+    }
+    sub.platformPlanId = String(planId);
+    sub.billingInterval = 'monthly' as any;
+    sub.amountUSD = this.round(amountUSD);
+    sub.paymentProvider = 'bank_transfer';
+    sub.status = 'active';
+    if (!paidUpTo) sub.currentPeriodStart = new Date();
+    sub.currentPeriodEnd = end;
+    sub.nextBillingDate = end;
+    sub.pastDueSince = null; (sub as any).gracePeriodEndsAt = null; (sub as any).lockedAt = null;
+    sub.pendingPlanChange = null; sub.scheduledPlanChange = null; sub.complimentary = null; sub.lastBillingError = null;
+    await sub.save();
+    await this.unlockStorefrontIfComingSoon(storeId);
+    await this.syncFeaturedBadge(storeId, plan);
+    this.activityLogService.log({
+      storeId, category: 'platform_plans', action: 'plan_bank_transfer_provisional',
+      description: `Plan "${plan.name}" opened on a bank-transfer receipt until ${end.toISOString().slice(0, 10)}, pending finance confirmation`,
+      actorRole: 'system', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
+    });
+  }
+
+  /** A rejected receipt: the subscription goes back to exactly what it was before the provisional grant. */
+  async revertBankTransferProvisional(storeId: string, snapshot: Record<string, unknown> | null, reason: string) {
+    const sub = await this.subModel.findOne({ storeId, isDelete: false });
+    if (!sub || !snapshot) return;
+    for (const [k, v] of Object.entries(snapshot)) (sub as any)[k] = v;
+    sub.lastBillingError = `Bank transfer rejected: ${reason}`.slice(0, 300);
+    await sub.save();
+    const plan = sub.platformPlanId ? await this.planModel.findById(sub.platformPlanId).lean() : null;
+    await this.syncFeaturedBadge(storeId, plan);
+    this.activityLogService.log({
+      storeId, category: 'platform_plans', action: 'plan_bank_transfer_rejected',
+      description: `Bank-transfer payment rejected (${reason}); plan returned to its earlier state`,
+      actorRole: 'system', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
+    });
+  }
+
+  /**
+   * Finance confirmed the transfer: a paid invoice (booked to the bank account by the company books, as
+   * paymentMethodType 'bank_transfer') and a month of plan from `periodStart`.
+   */
+  async applyBankTransferPayment(storeId: string, p: { planId: string; amountUSD: number; amountPKR: number; reference: string; transactionId: string; periodStart: Date; paidAt: Date }) {
+    const sub = await this.subModel.findOne({ storeId, isDelete: false });
+    if (!sub) throw new NotFoundException('Subscription not found');
+    const plan: any = await this.planModel.findById(p.planId).lean();
+    if (!plan) throw new NotFoundException('Plan not found');
+    const periodEnd = this.addPeriod(p.periodStart, 'monthly');
+    const amountUSD = this.round(p.amountUSD);
+    const invoiceNumber = await this.generateInvoiceNumber();
+    let invoice: any = null;
+    await this.withTransaction(async (session) => {
+      [invoice] = await this.invoiceModel.create([{
+        storeId: sub.storeId, sellerId: sub.sellerId, platformPlanId: String(p.planId), invoiceNumber,
+        type: sub.totalPaidUSD > 0 ? 'recurring' : 'initial',
+        amountUSD, subtotalUSD: amountUSD, taxAmountUSD: 0, taxRatePercent: 0,
+        status: 'paid', paidAt: p.paidAt, providerChargeId: `bank:${p.transactionId}`,
+        paymentMethodType: 'bank_transfer',
+        lineItems: [{ kind: 'plan', label: `${plan.name} (monthly) \u00b7 bank transfer PKR ${p.amountPKR.toLocaleString('en-PK')} \u00b7 ${p.reference}`, amountUSD }],
+      }], { session });
+      sub.platformPlanId = String(p.planId);
+      sub.billingInterval = 'monthly' as any;
+      sub.amountUSD = amountUSD;
+      sub.paymentProvider = 'bank_transfer';
+      sub.status = 'active';
+      sub.currentPeriodStart = p.periodStart;
+      sub.currentPeriodEnd = periodEnd;
+      sub.nextBillingDate = periodEnd;
+      sub.totalPaidUSD = this.round((sub.totalPaidUSD ?? 0) + amountUSD);
+      sub.failedPaymentAttempts = 0; sub.pastDueSince = null; (sub as any).gracePeriodEndsAt = null; (sub as any).lockedAt = null;
+      sub.lastBillingError = null;
+      await sub.save({ session });
+    });
+    await this.unlockStorefrontIfComingSoon(storeId);
+    await this.syncFeaturedBadge(storeId, plan);
+    this.activityLogService.log({
+      storeId, category: 'platform_plans', action: 'plan_bank_transfer_paid',
+      description: `Bank transfer ${p.reference} confirmed: PKR ${p.amountPKR} for "${plan.name}", paid up to ${periodEnd.toISOString().slice(0, 10)}`,
+      actorRole: 'system', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
+    });
+    void this.sendPaymentReceivedNotifications(sub, invoice ?? {}, amountUSD, plan.name);
+    return { invoice, periodEnd };
+  }
 }
