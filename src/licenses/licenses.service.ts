@@ -7,7 +7,11 @@ import { DatabaseService } from '../database/databaseservice';
 import { RedisService } from '../redis/redis.service';
 import { decryptCredential, encryptCredential } from '../common/credential-encryption.util';
 import { LicenseKey, LicenseKeyDocument } from './license.schema';
-import { generateLicenseKey, hashDevice, hashKey, hashToken, isWellFormedKey, safeEqualHex } from './license-key.util';
+import { DigitalKeyStock, DigitalKeyStockDocument } from './key-stock.schema';
+import { generateLicenseKey, hashDevice, hashKey, hashToken, isWellFormedKey, normalizeKey, safeEqualHex } from './license-key.util';
+
+export const MAX_KEYS_PER_UPLOAD = 5000;
+const MAX_KEY_LENGTH = 200;
 
 const DEAD_ITEM = ['cancelled', 'refunded'];
 const MAX_ATTEMPTS_PER_HOUR = 30; // per store token + per IP
@@ -21,6 +25,8 @@ export class LicensesService {
     private readonly redis: RedisService,
     @InjectModel(LicenseKey.name) readonly keyModel: Model<LicenseKeyDocument>,
     @Optional() private readonly mailer?: DigitalMailerService,
+    // Last + optional so positional-constructor specs keep working.
+    @Optional() @InjectModel(DigitalKeyStock.name) readonly stockModel?: Model<DigitalKeyStockDocument>,
   ) {}
 
   // ---------------- issuing ----------------
@@ -56,19 +62,26 @@ export class LicensesService {
         if (item.type !== 'digital' || DEAD_ITEM.includes(item.status)) continue;
         const p: any = await productModel.findOne({ _id: item.productId, storeId }).select('digital name').lean();
         const cfg = p?.digital?.licenseKeys;
-        if (!cfg?.enabled) continue;
+        const fromStock = !!p?.digital?.keyStock?.enabled;
+        if (!cfg?.enabled && !fromStock) continue;
         const exists = await this.keyModel.exists({ storeId, orderItemId: String(item._id) });
         if (exists) continue;
-        const key = generateLicenseKey();
+        let key: string;
+        if (fromStock) {
+          // Pre-loaded keys: claim one atomically. Out of keys => nothing is issued now; restocking (addStock) fulfils waiting orders.
+          const claimed = await this.claimStockKey(storeId, String(item.productId), String(item._id), String(o._id), String(o.userId));
+          if (!claimed) continue;
+          key = claimed;
+        } else key = generateLicenseKey();
         try {
           await this.keyModel.create({
             storeId, productId: String(item.productId), customerId: String(o.userId), orderId: String(o._id), orderItemId: String(item._id),
             keyHash: hashKey(key), keyEnc: encryptCredential(key, 'INTEGRATIONS'), keyHint: key.slice(-4),
-            activationLimit: Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1,
+            activationLimit: fromStock ? 1 : Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1,
           });
           created++;
           if (notify && this.mailer) {
-            const limit = Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1;
+            const limit = fromStock ? 1 : Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1;
             void Promise.resolve(this.mailer.licenseKeyIssued(storeId, String(o.userId), p?.name ?? item.name ?? 'your purchase', key, limit)).catch(() => undefined);
           }
         } catch (e: any) {
@@ -77,6 +90,132 @@ export class LicensesService {
       }
     }
     return created;
+  }
+
+  // ---------------- stock of pre-loaded keys (game keys, voucher codes, serials) ----------------
+
+  private get stock(): Model<DigitalKeyStockDocument> {
+    if (!this.stockModel) throw new BadRequestException('Key stock is not available');
+    return this.stockModel;
+  }
+
+  /** Claims the oldest available key for one order item. Idempotent per item: a retry after a crash returns the SAME key. */
+  async claimStockKey(storeId: string, productId: string, orderItemId: string, orderId: string, customerId: string): Promise<string | null> {
+    if (!this.stockModel) return null;
+    const mine: any = await this.stockModel.findOne({ storeId, orderItemId }).select('+keyEnc').lean();
+    if (mine) return decryptCredential(mine.keyEnc, 'INTEGRATIONS');
+    const claimed: any = await this.stockModel.findOneAndUpdate(
+      { storeId, productId, status: 'available' },
+      { $set: { status: 'sold', orderItemId, orderId, customerId, soldAt: new Date() } },
+      { sort: { createdAt: 1 } }, // default: the document as it was before the update (same _id)
+    );
+    if (!claimed) return null;
+    const row: any = await this.stockModel.findOne({ _id: claimed._id }).select('+keyEnc').lean();
+    return row ? decryptCredential(row.keyEnc, 'INTEGRATIONS') : null;
+  }
+
+  /** How many keys are ready to sell (checkout uses this to refuse a sale it could not fulfil). */
+  async availableKeys(storeId: string, productId: string): Promise<number> {
+    if (!this.stockModel) return 0;
+    return this.stockModel.countDocuments({ storeId, productId, status: 'available' });
+  }
+
+  async stockStats(storeId: string, productId: string) {
+    await this.assertProduct(storeId, productId);
+    const [available, sold, waitingForKey] = await Promise.all([
+      this.stock.countDocuments({ storeId, productId, status: 'available' }),
+      this.stock.countDocuments({ storeId, productId, status: 'sold' }),
+      this.waitingForKey(storeId, productId),
+    ]);
+    return { available, sold, waitingForKey };
+  }
+
+  /** Paid digital items of this product that have no key yet (the shop sold out of keys before the seller restocked). */
+  private async waitingForKey(storeId: string, productId: string): Promise<number> {
+    const agg: any[] = await this.db.repositories.orderModel.aggregate([
+      { $match: { isPaid: true, isDelete: false, 'sellerOrders.storeId': storeId } },
+      { $unwind: '$sellerOrders' },
+      { $match: { 'sellerOrders.storeId': storeId } },
+      { $unwind: '$sellerOrders.items' },
+      { $match: { 'sellerOrders.items.productId': productId, 'sellerOrders.items.type': 'digital', 'sellerOrders.items.status': { $nin: DEAD_ITEM } } },
+      { $count: 'n' },
+    ]);
+    const paid = agg[0]?.n ?? 0;
+    const issued = await this.keyModel.countDocuments({ storeId, productId });
+    return Math.max(0, paid - issued);
+  }
+
+  private async assertProduct(storeId: string, productId: string) {
+    const p: any = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false }).select('name type').lean().catch(() => null);
+    if (!p || p.type !== 'digital') throw new NotFoundException('Digital product not found');
+    return p;
+  }
+
+  /** Seller adds keys (one per line / array). Duplicates inside the upload or already in this store are skipped and counted. Waiting buyers are served at once. */
+  async addStock(storeId: string, productId: string, keysIn: unknown) {
+    await this.assertProduct(storeId, productId);
+    if (!Array.isArray(keysIn)) throw new BadRequestException('keys must be an array');
+    if (keysIn.length > MAX_KEYS_PER_UPLOAD) throw new BadRequestException(`At most ${MAX_KEYS_PER_UPLOAD} keys per upload`);
+    const seen = new Set<string>();
+    const docs: any[] = [];
+    let invalid = 0;
+    let duplicates = 0;
+    for (const raw of keysIn) {
+      const key = typeof raw === 'string' ? raw.trim() : '';
+      if (normalizeKey(key).length < 4 || key.length > MAX_KEY_LENGTH) { invalid++; continue; }
+      const h = hashKey(key);
+      if (seen.has(h)) { duplicates++; continue; }
+      seen.add(h);
+      docs.push({ storeId, productId, keyHash: h, keyEnc: encryptCredential(key, 'INTEGRATIONS'), keyHint: key.slice(-4), status: 'available' });
+    }
+    let added = 0;
+    if (docs.length) {
+      try {
+        const res: any = await this.stock.insertMany(docs, { ordered: false });
+        added = Array.isArray(res) ? res.length : docs.length;
+      } catch (e: any) {
+        // unordered insert: the non-duplicates are saved, the duplicate-key ones are reported
+        if (e?.code !== 11000 && !Array.isArray(e?.writeErrors)) throw e;
+        const failed = Array.isArray(e?.writeErrors) ? e.writeErrors.length : 1;
+        duplicates += failed;
+        added = docs.length - failed;
+      }
+    }
+    const served = added > 0 ? await this.fulfilWaiting(storeId, productId) : 0;
+    return { added, duplicates, invalid, servedWaitingOrders: served, ...(await this.stockStats(storeId, productId)) };
+  }
+
+  /** After a restock: paid orders that were waiting for a key get it now (idempotent; oldest first; the buyer is mailed). */
+  async fulfilWaiting(storeId: string, productId: string): Promise<number> {
+    const orders: any[] = await this.db.repositories.orderModel
+      .find({ isPaid: true, isDelete: false, 'sellerOrders.storeId': storeId, 'sellerOrders.items.productId': productId })
+      .sort({ createdAt: 1 })
+      .limit(200)
+      .lean();
+    let n = 0;
+    for (const o of orders) {
+      if (!(await this.availableKeys(storeId, productId))) break;
+      n += await this.issueForOrderDoc(o, storeId, true);
+    }
+    return n;
+  }
+
+  /** Seller removes one unsold key (a sold key can never be removed). */
+  async removeStockKey(storeId: string, productId: string, id: string) {
+    const r = await this.stock.deleteOne({ _id: id, storeId, productId, status: 'available' }).catch(() => ({ deletedCount: 0 }));
+    if (!r.deletedCount) throw new NotFoundException('Key not found or already sold');
+    return { success: true };
+  }
+
+  /** Seller list: hints only, never the key itself. */
+  async listStock(storeId: string, productId: string, pg: { page: number; limit: number; skip: number }, status?: string) {
+    await this.assertProduct(storeId, productId);
+    const filter: any = { storeId, productId, ...(status === 'available' || status === 'sold' ? { status } : {}) };
+    const [rows, total] = await Promise.all([
+      this.stock.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      this.stock.countDocuments(filter),
+    ]);
+    return { items: rows.map((r: any) => ({ id: String(r._id), keyHint: r.keyHint, status: r.status, orderId: r.orderId, soldAt: r.soldAt, createdAt: r.createdAt })), total, page: pg.page, limit: pg.limit };
   }
 
   /** An item that was cancelled / refunded kills its key (checked on every validation too). */

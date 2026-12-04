@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Get, Headers, Param, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
@@ -76,6 +76,19 @@ export class SellerLicensesController {
 
   @Post('api-token') @RequirePermission('licenses.manage')
   async token(@Req() req: any, @Param('storeId') storeId: string) { await this.own(req, storeId); await this.entitlements.assertFeatureAllowed(storeId, 'digitalLicensesAllowed', 'License keys'); return this.svc.newApiToken(storeId); }
+
+  // Pre-loaded keys (game keys, voucher codes, serials): sold one per order, never twice.
+  @Get('stock/:productId') @RequirePermission('licenses.manage')
+  async stockStats(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string) { await this.own(req, storeId); return this.svc.stockStats(storeId, productId); }
+
+  @Get('stock/:productId/keys') @RequirePermission('licenses.manage')
+  async stockList(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string, @Query('page') page?: string, @Query('limit') limit?: string, @Query('status') status?: string) { await this.own(req, storeId); return this.svc.listStock(storeId, productId, pageOf(page, limit), status); }
+
+  @Post('stock/:productId') @RequirePermission('licenses.manage') @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async stockAdd(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string, @Body() body: { keys?: unknown }) { await this.own(req, storeId); await this.entitlements.assertFeatureAllowed(storeId, 'digitalLicensesAllowed', 'Key stock'); return this.svc.addStock(storeId, productId, body?.keys); }
+
+  @Delete('stock/:productId/keys/:keyId') @RequirePermission('licenses.manage')
+  async stockRemove(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string, @Param('keyId') keyId: string) { await this.own(req, storeId); return this.svc.removeStockKey(storeId, productId, keyId); }
 
   @Post(':id/revoke') @RequirePermission('licenses.manage')
   async revoke(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) { await this.own(req, storeId); return this.svc.sellerRevoke(storeId, id); }

@@ -7,6 +7,8 @@ import { filterPaymentMethodsForB2B } from '../b2b/b2b-order.util';
 import { CodProtectionService } from '../cod-protection/cod-protection.service';
 import { CustomerSegmentsService } from '../customer-segments/customer-segments.service';
 import { assertOrderQuantity } from '@/products/selling-options.util';
+import { LicensesService } from '@/licenses/licenses.service';
+import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
 import { isValidObjectId } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
 import { meetsMinOrderAmount, postcodeMatch } from '@/shipping-zones/shipping-zone-match.util';
@@ -80,6 +82,7 @@ export class CheckoutService {
     private readonly marketPricingService: MarketPricingService,
     // Last + optional so positional-constructor specs keep working; provided by CheckoutModule.
     @Optional() private readonly customerSegments?: CustomerSegmentsService,
+    @Optional() private readonly licenses?: LicensesService,
     // Wholesale (B2B) prices, rules and payment restrictions for approved company buyers; retail buyers are unaffected.
     @Optional() private readonly b2bContext?: B2BContextService,
     // Hides cash on delivery up front when the store's COD rules already refuse this order (placement re-checks it).
@@ -500,6 +503,17 @@ export class CheckoutService {
       // A wholesale buyer's quantity rule (catalog entry, falling back to the product's) is enforced in pass 2 by the B2B resolver.
       if (!b2bCtx) assertOrderQuantity(product as any, cartItem.quantity);
 
+      // "Name your price" products are one unit per order; the amount itself is validated where the price is set (pass 2).
+      if (isPayWhatYouWant(product) && cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+
+      // Product sold from a stock of pre-loaded keys: one key per order, and never sell what could not be delivered.
+      if (this.licenses && (product as any).digital?.keyStock?.enabled) {
+        if (cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+        if (!(await this.licenses.availableKeys(String(product.storeId), String(product._id)))) {
+          throw new BadRequestException(`"${product.name}" is out of stock right now.`);
+        }
+      }
+
       // Shopify catalog availability: a product the buyer's market doesn't sell can't be checked out there.
       if (!isProductAvailableInMarket(market, String(product._id))) {
         throw new BadRequestException(
@@ -575,7 +589,11 @@ export class CheckoutService {
     const checkoutItems: any[] = [];
     for (const { product, variant, cartItem } of rawItems) {
       let unitPrice = variant.price;
-      if (b2bCtx && this.b2bContext) {
+      if (isPayWhatYouWant(product)) {
+        // The buyer's own amount, checked again against the seller's minimum. The market price rule must not move it.
+        unitPrice = resolvePayWhatYouWantPrice(product, cartItem.customAmount, variant.price);
+        b2bPricedVariants.add(String(variant._id));
+      } else if (b2bCtx && this.b2bContext) {
         // Wholesale price, availability and quantity rule, recomputed here. A violation throws a buyer-readable 400.
         unitPrice = this.b2bContext.resolveLine(b2bCtx, b2bEntries, {
           productName: product.name, product, variantId: String(variant._id), basePrice: variant.price, quantity: cartItem.quantity,

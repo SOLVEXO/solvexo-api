@@ -37,6 +37,43 @@ export function assertAllowedDigitalFile(name: string, size: number | null): voi
   if (size !== null && size > MAX_DIGITAL_FILE_BYTES) throw new BadRequestException(`"${name}" is larger than 2 GB`);
 }
 
+export const MAX_ACCESS_LINKS = 10;
+
+/** What a shopper may see of a product's digital config before buying: never the file manifest, access links or license settings. */
+export function publicDigitalView(digital: any): any {
+  if (!digital) return digital;
+  const { files, preview, accessLinks, licenseKeys, keyStock, ...safe } = digital;
+  return {
+    ...safe,
+    soldFromKeyStock: !!keyStock?.enabled,
+    fileCount: Array.isArray(files) ? files.filter((f: any) => !f?.archived).length : 0,
+    linkCount: Array.isArray(accessLinks) ? accessLinks.length : 0,
+    previewAvailable: !!preview?.enabled,
+  };
+}
+
+/** Seller links shown to paid buyers. https only, no credentials in the URL, no private/loopback hosts. */
+export function normalizeAccessLinks(input: any, existing?: any[]): { label: string; url: string; position: number }[] {
+  if (input === undefined) return Array.isArray(existing) ? existing.map((l: any) => ({ label: l.label, url: l.url, position: l.position ?? 0 })) : [];
+  if (!Array.isArray(input)) throw new BadRequestException('accessLinks must be an array');
+  if (input.length > MAX_ACCESS_LINKS) throw new BadRequestException(`At most ${MAX_ACCESS_LINKS} links`);
+  return input.map((raw: any, pos: number) => {
+    const label = clean(raw?.label, 80);
+    const urlRaw = clean(raw?.url, 2000);
+    if (!label) throw new BadRequestException('Each link needs a label');
+    if (!urlRaw) throw new BadRequestException('Each link needs a URL');
+    let u: URL;
+    try { u = new URL(urlRaw); } catch { throw new BadRequestException(`"${label}": invalid URL`); }
+    const host = u.hostname.toLowerCase();
+    if (u.protocol !== 'https:') throw new BadRequestException(`"${label}": link must start with https://`);
+    if (u.username || u.password) throw new BadRequestException(`"${label}": link must not contain a username or password`);
+    if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(':')) {
+      throw new BadRequestException(`"${label}": link must point to a public website`);
+    }
+    return { label, url: u.toString(), position: pos };
+  });
+}
+
 function normalizeLicenseKeys(input: any, existing?: any) {
   const src = input === undefined ? existing : input;
   const enabled = !!src?.enabled;
@@ -114,8 +151,10 @@ export function normalizeDigital(input: any, existing?: any): any {
       if (prev >= 0) files[prev] = { ...files[prev], ...entry };
       else files.push(entry);
     });
-    if (!files.some((f) => !f.archived)) throw new BadRequestException('At least one file is required');
   }
+  const accessLinks = normalizeAccessLinks(input.accessLinks, existing?.accessLinks);
+  // A product needs something to deliver: a file or an access link.
+  if ((rawFiles !== null || input.accessLinks !== undefined) && !files.some((f) => !f.archived) && !accessLinks.length) throw new BadRequestException('At least one file or access link is required');
 
   // Preview: only the flag + source index come from the client
   const prev = input.preview ?? existing?.preview ?? {};
@@ -126,6 +165,8 @@ export function normalizeDigital(input: any, existing?: any): any {
 
   return {
     files,
+    accessLinks,
+    keyStock: { enabled: input.keyStock === undefined ? !!existing?.keyStock?.enabled : !!input.keyStock?.enabled },
     downloadLimit: limit,
     linkExpiryDays,
     pdfStampingEnabled: input.pdfStampingEnabled === undefined ? !!existing?.pdfStampingEnabled : !!input.pdfStampingEnabled,

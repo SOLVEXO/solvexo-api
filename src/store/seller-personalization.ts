@@ -1,4 +1,5 @@
-import { ProductType, SellerType, StoreTool } from './schemas/store.schema';
+import { BadRequestException } from '@nestjs/common';
+import { DigitalKind, ProductType, SellerType, StoreTool } from './schemas/store.schema';
 
 /**
  * Seller personalization — ONE place that turns "who the seller is" (sellerType) and "what they sell" (productTypes)
@@ -13,6 +14,9 @@ export type SetupFocusTaskId =
   | 'first_product_physical'
   | 'first_product_digital'
   | 'first_course'
+  | 'enable_license_keys'
+  | 'load_key_stock'
+  | 'first_membership_plan'
   | 'first_supplier'
   | 'shipping'
   | 'verify'
@@ -88,6 +92,44 @@ export const SELLER_PROFILES: Record<SellerType, SellerProfile> = {
   },
 };
 
+export type DigitalTabId = 'overview' | 'plans' | 'subscribers' | 'courses' | 'licenses' | 'reports' | 'log';
+const DEFAULT_DIGITAL_TABS: DigitalTabId[] = ['overview', 'plans', 'subscribers', 'courses', 'licenses', 'reports', 'log'];
+
+/** Per kind of digital product: which setup tasks matter and which Digital-page tabs to bring forward. Every tab stays reachable. */
+export const DIGITAL_KIND_PROFILES: Record<DigitalKind, { tasks: SetupFocusTaskId[]; tabs: DigitalTabId[] }> = {
+  [DigitalKind.EBOOKS_PRINTABLES]: { tasks: ['first_product_digital'], tabs: [] },
+  [DigitalKind.TEMPLATES_DESIGN]: { tasks: ['first_product_digital'], tabs: [] },
+  [DigitalKind.MEDIA]: { tasks: ['first_product_digital'], tabs: [] },
+  [DigitalKind.SOFTWARE]: { tasks: ['first_product_digital', 'enable_license_keys'], tabs: ['licenses'] },
+  [DigitalKind.COURSES]: { tasks: ['first_course'], tabs: ['courses'] },
+  [DigitalKind.MEMBERSHIPS]: { tasks: ['first_membership_plan'], tabs: ['plans', 'subscribers'] },
+  [DigitalKind.KEYS_VOUCHERS]: { tasks: ['first_product_digital', 'load_key_stock'], tabs: ['licenses'] },
+};
+
+/** Pre-ticked digital kinds for a seller type (the seller can change them). */
+export const DEFAULT_DIGITAL_KINDS: Partial<Record<SellerType, DigitalKind[]>> = {
+  [SellerType.CREATOR]: [DigitalKind.EBOOKS_PRINTABLES],
+  [SellerType.EDUCATOR]: [DigitalKind.COURSES],
+};
+
+/** Validates a client-sent digitalKinds list: known values only, de-duplicated. A wrong shape is a 400, never silently kept. */
+export function normalizeDigitalKinds(input: unknown): DigitalKind[] {
+  if (!Array.isArray(input)) throw new BadRequestException('digitalKinds must be an array');
+  const known = new Set<string>(Object.values(DigitalKind));
+  const out: DigitalKind[] = [];
+  for (const v of input) {
+    if (typeof v !== 'string' || !known.has(v)) throw new BadRequestException(`Unknown digital kind: ${String(v).slice(0, 40)}`);
+    if (!out.includes(v as DigitalKind)) out.push(v as DigitalKind);
+  }
+  return out;
+}
+
+/** The order of the Digital page tabs for this seller: tabs their kinds care about first, the rest in the usual order. */
+export function digitalTabOrderFor(kinds: DigitalKind[]): DigitalTabId[] {
+  const first = kinds.flatMap(k => DIGITAL_KIND_PROFILES[k]?.tabs ?? []);
+  return [...new Set<DigitalTabId>(['overview', ...first, ...DEFAULT_DIGITAL_TABS])];
+}
+
 /** What each "What you sell" choice adds on top of the seller type. */
 const PRODUCT_TYPE_EFFECTS: Partial<Record<ProductType, { tasks: SetupFocusTaskId[]; themeCategories: string[]; apps: RecommendedAppId[] }>> = {
   [ProductType.PHYSICAL_PRODUCTS]: { tasks: ['first_product_physical', 'shipping'], themeCategories: ['general'], apps: [] },
@@ -106,12 +148,17 @@ export interface PersonalizationFacts {
   physicalProducts: number;
   digitalProducts: number; // digital + educational products
   suppliers: number;
+  licenseProducts?: number; // digital products with license keys on
+  keyStockProducts?: number; // digital products sold from a stock of keys
 }
 
 export interface SellerPersonalization {
   sellerType: SellerType | null;
   productTypes: ProductType[];
   enabledTools: StoreTool[];
+  digitalKinds: DigitalKind[];
+  /** Order of the Digital page tabs for this seller (all tabs are still reachable). */
+  digitalTabOrder: DigitalTabId[];
   /** Tasks the Setup Guide should bring forward, with their real completion (`first_course` is decided by the
    *  courses API, so it is reported with `done: null`). */
   focusTasks: { id: SetupFocusTaskId; done: boolean | null }[];
@@ -123,7 +170,7 @@ export interface SellerPersonalization {
 const unique = <T>(items: T[]): T[] => [...new Set(items)];
 
 export function buildSellerPersonalization(
-  store: { sellerType?: SellerType | null; productTypes?: ProductType[] | null; enabledTools?: StoreTool[] | null },
+  store: { sellerType?: SellerType | null; productTypes?: ProductType[] | null; enabledTools?: StoreTool[] | null; digitalKinds?: DigitalKind[] | null },
   facts: PersonalizationFacts,
 ): SellerPersonalization {
   // Legacy stores can have a missing sellerType / productTypes: they keep working, guidance just falls back to a neutral profile.
@@ -131,14 +178,18 @@ export function buildSellerPersonalization(
   const productTypes = Array.isArray(store.productTypes) ? store.productTypes : [];
   const profile = sellerType ? SELLER_PROFILES[sellerType] : SELLER_PROFILES[SellerType.MIX];
 
+  const digitalKinds = (Array.isArray(store.digitalKinds) ? store.digitalKinds : []).filter(k => !!DIGITAL_KIND_PROFILES[k]);
   const taskIds = unique<SetupFocusTaskId>([
     ...profile.focusTasks,
     ...productTypes.flatMap(t => PRODUCT_TYPE_EFFECTS[t]?.tasks ?? []),
+    ...digitalKinds.flatMap(k => DIGITAL_KIND_PROFILES[k].tasks),
   ]);
   const done = (id: SetupFocusTaskId): boolean | null => {
     if (id === 'first_product_physical') return facts.physicalProducts > 0;
     if (id === 'first_product_digital') return facts.digitalProducts > 0;
     if (id === 'first_supplier') return facts.suppliers > 0;
+    if (id === 'enable_license_keys') return (facts.licenseProducts ?? 0) > 0;
+    if (id === 'load_key_stock') return (facts.keyStockProducts ?? 0) > 0;
     return null; // first_course / shipping / verify / domain already have a real signal in the dashboard itself
   };
 
@@ -151,6 +202,8 @@ export function buildSellerPersonalization(
     sellerType,
     productTypes,
     enabledTools: Array.isArray(store.enabledTools) ? store.enabledTools : [],
+    digitalKinds,
+    digitalTabOrder: digitalTabOrderFor(digitalKinds),
     focusTasks: taskIds.map(id => ({ id, done: done(id) })),
     themeCategories: unique([...profile.themeCategories, ...productTypes.flatMap(t => PRODUCT_TYPE_EFFECTS[t]?.themeCategories ?? [])]),
     recommendedApps: apps,

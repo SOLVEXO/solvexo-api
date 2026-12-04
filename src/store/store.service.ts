@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { publicDigitalView } from '../products/digital-input.util';
 import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 import { compileSegmentFilter, normalizeSegmentFilter, type CompiledSegment } from '../customer-segments/segment-filter.util';
 import { normalizeFloatingContact } from './floating-contact.util';
@@ -29,7 +30,7 @@ import {
   type BusinessType, type VerificationDocumentType, type VerificationDocument,
   type VerificationStatus,
 } from './schemas/store.schema';
-import { buildSellerPersonalization, SELLER_PROFILES, CAPABILITIES } from './seller-personalization';
+import { buildSellerPersonalization, SELLER_PROFILES, CAPABILITIES, DEFAULT_DIGITAL_KINDS, normalizeDigitalKinds } from './seller-personalization';
 import { ProductType as CatalogProductType } from '../products/schemas/product.schema';
 import { getVerificationRequirements, isFieldSatisfied, VERIFICATION_DECLARATION_VERSION } from './verification-requirements.config';
 import type { RequirementOptions } from './verification-requirements.config';
@@ -190,6 +191,7 @@ export class StoreService {
 
   async createStore(sellerId: string, body: any) {
     const { name, logo, description, sellerType, productTypes, baseCurrency, platformPlanId } = body;
+    const digitalKinds = body.digitalKinds === undefined ? [] : normalizeDigitalKinds(body.digitalKinds);
 
     if (!name) throw new BadRequestException('Store name is required');
 
@@ -266,6 +268,7 @@ export class StoreService {
       logo: logo ?? null,
       description: description ?? null,
       sellerType: sellerType ?? null,
+      digitalKinds,
       productTypes: finalProductTypes,
       enabledTools: resolveTools(finalProductTypes),
       baseCurrency,
@@ -340,7 +343,7 @@ export class StoreService {
     return {
       success: true,
       data: {
-        profiles: Object.fromEntries(Object.entries(SELLER_PROFILES).map(([id, p]) => [id, { defaultProductTypes: p.defaultProductTypes }])),
+        profiles: Object.fromEntries(Object.entries(SELLER_PROFILES).map(([id, p]) => [id, { defaultProductTypes: p.defaultProductTypes, defaultDigitalKinds: DEFAULT_DIGITAL_KINDS[id as SellerType] ?? [] }])),
         capabilities: CAPABILITIES,
       },
     };
@@ -350,12 +353,14 @@ export class StoreService {
   async getSellerPersonalization(sellerId: string, storeId: string) {
     const store = await this.findOwnedStoreOrThrow(sellerId, storeId);
     const { productModel, supplierModel } = this.databaseService.repositories;
-    const [physicalProducts, digitalProducts, suppliers] = await Promise.all([
+    const [physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts] = await Promise.all([
       productModel.countDocuments({ storeId, isDelete: false, productType: CatalogProductType.PHYSICAL }),
       productModel.countDocuments({ storeId, isDelete: false, productType: { $in: [CatalogProductType.DIGITAL, CatalogProductType.EDUCATIONAL] } }),
       supplierModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
+      productModel.countDocuments({ storeId, isDelete: false, type: 'digital', 'digital.licenseKeys.enabled': true }),
+      productModel.countDocuments({ storeId, isDelete: false, type: 'digital', 'digital.keyStock.enabled': true }),
     ]);
-    return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers }) };
+    return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts }) };
   }
 
   /** Documents are stored as Cloudinary private-type publicIds (never a bare
@@ -1576,6 +1581,7 @@ export class StoreService {
       updateData.mailingAddress = addr || null;
     }
     if (sellerType !== undefined) updateData.sellerType = sellerType;
+    if (body.digitalKinds !== undefined) updateData.digitalKinds = normalizeDigitalKinds(body.digitalKinds);
     if (codEnabled !== undefined) updateData.codEnabled = !!codEnabled;
     if (paymentCaptureMethod !== undefined) {
       if (!['automatic', 'manual'].includes(paymentCaptureMethod)) {
@@ -1775,6 +1781,11 @@ export class StoreService {
     const profileChanges: string[] = [];
     if (sellerType !== undefined && (store.sellerType ?? null) !== (sellerType ?? null)) {
       profileChanges.push(`seller type ${store.sellerType ?? 'not set'} -> ${sellerType ?? 'not set'}`);
+    }
+    if (updateData.digitalKinds) {
+      const before = [...(store.digitalKinds ?? [])].sort().join(',');
+      const after = [...updateData.digitalKinds].sort().join(',');
+      if (before !== after) profileChanges.push(`digital kinds ${before || 'none'} -> ${after || 'none'}`);
     }
     if (updateData.productTypes) {
       const before = [...(store.productTypes ?? [])].sort().join(',');
@@ -2484,6 +2495,7 @@ export class StoreService {
       const variant = cheapestByProduct.get(p._id.toString());
       const base: any = {
         ...p,
+        ...(p.digital ? { digital: publicDigitalView(p.digital) } : {}),
         categoryName:        p.categoryId ? cardCategoryNames.get(String(p.categoryId)) ?? '' : '',
         subCategoryName:     p.subCategoryId ? cardCategoryNames.get(String(p.subCategoryId)) ?? '' : '',
         variants:            variantsByProduct.get(p._id.toString()) ?? [],

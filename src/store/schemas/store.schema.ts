@@ -14,6 +14,17 @@ export enum SellerType {
   MIX = 'mix',
 }
 
+/** What kind of digital things the seller sells. Guidance only (setup tasks, Digital page tab order): never restricts anything. */
+export enum DigitalKind {
+  EBOOKS_PRINTABLES = 'ebooks_printables',
+  TEMPLATES_DESIGN = 'templates_design',
+  MEDIA = 'media',
+  SOFTWARE = 'software',
+  COURSES = 'courses',
+  MEMBERSHIPS = 'memberships',
+  KEYS_VOUCHERS = 'keys_vouchers',
+}
+
 export enum ProductType {
   PHYSICAL_PRODUCTS = 'physical_products',
   DIGITAL_DOWNLOADS = 'digital_downloads',
@@ -676,6 +687,14 @@ export class Store {
     default: [],
   })
   enabledTools!: StoreTool[];
+
+  // Which digital things the seller sells (ebooks, courses, software, ...): drives setup guidance and the Digital page tab order.
+  @Prop({
+    type: [String],
+    enum: Object.values(DigitalKind),
+    default: [],
+  })
+  digitalKinds!: DigitalKind[];
 
   @Prop({
     type: String,
