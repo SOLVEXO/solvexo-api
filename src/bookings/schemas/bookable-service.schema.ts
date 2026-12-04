@@ -48,6 +48,11 @@ export class BookableService {
   @Prop({ type: Object, default: null })
   inPersonAddress: InPersonAddress | null;
 
+  // 'online': the buyer pays by card when booking (needs the store's Stripe Connect account).
+  // 'pay_later': the booking is confirmed at once and the seller collects the price themselves (cash, transfer, wallet) when the
+  // appointment happens, so it works for stores in any country. No money passes through the platform either way.
+  @Prop({ type: String, enum: ['online', 'pay_later'], default: 'online' }) paymentMode: string;
+
   @Prop({ type: String, enum: ['active', 'inactive', 'draft'], default: 'draft' }) status: string;
   @Prop({ default: false }) isDelete: boolean;
 }

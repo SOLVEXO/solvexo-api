@@ -87,6 +87,11 @@ export class CreateServiceDto {
   @Type(() => InPersonAddressDto)
   inPersonAddress?: InPersonAddressDto;
 
+  @ApiProperty({ required: false, enum: ['online', 'pay_later'], description: 'online = card at booking (Stripe Connect), pay_later = the seller collects the price at the appointment' })
+  @IsOptional()
+  @IsEnum(['online', 'pay_later'])
+  paymentMode?: string;
+
   @ApiProperty({ required: false, enum: ['active', 'inactive', 'draft'] })
   @IsOptional()
   @IsEnum(['active', 'inactive', 'draft'])

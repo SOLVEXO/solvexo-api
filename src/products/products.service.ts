@@ -2,7 +2,7 @@ import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge
 import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
-import { normalizeDigital } from './digital-input.util';
+import { normalizeDigital, publicDigitalView } from './digital-input.util';
 
 const pickNewFile = (b: any) => ({ url: b?.url, name: b?.name, size: b?.size, mimeType: b?.mimeType });
 import {
@@ -47,6 +47,7 @@ import { optionNameSet, optionsKey, validateOptions } from './variant-options.ut
 import { toDimensionCm } from '@/shipping-rates/shipping-math.util';
 import { parseCustomsInput } from '@/shipping-rates/customs.util';
 import { parseSellingOptions } from './selling-options.util';
+import { normalizePayWhatYouWant } from '../common/pay-what-you-want.util';
 
 const EDUCATION_LEVEL_VALUES: string[] = Object.values(EducationLevel);
 /** Shopify allows 2000 variants per product; a store builder UI is unusable far earlier, so keep a sane ceiling. */
@@ -91,15 +92,7 @@ export class ProductsService {
     product: T,
   ): T {
     if (!product?.digital) return product;
-    const { files, preview, ...safeDigital } = product.digital;
-    return {
-      ...product,
-      digital: {
-        ...safeDigital,
-        fileCount: Array.isArray(files) ? files.length : 0,
-        previewAvailable: !!preview?.enabled,
-      },
-    };
+    return { ...product, digital: publicDigitalView(product.digital) };
   }
 
   /**
@@ -1401,6 +1394,7 @@ export class ProductsService {
             videoFirst: body.videoFirst === true,
             tags,
             digital: digitalPayload,
+            payWhatYouWant: normalizePayWhatYouWant(body.payWhatYouWant),
             isListedOnSolvexo: isListedOnSolvexo ?? false,
             status,
             scheduledAt,
@@ -1625,6 +1619,9 @@ export class ProductsService {
       productUpdate.shippingProfileId = await this.resolveShippingProfileId(String(product.storeId), requestedShippingProfileId);
     }
     Object.assign(productUpdate, parseSellingOptions(body, product as any));
+    if (body.payWhatYouWant !== undefined && product.type === 'digital') {
+      productUpdate.payWhatYouWant = normalizePayWhatYouWant(body.payWhatYouWant, (product as any).payWhatYouWant);
+    }
     if (status !== undefined) {
       const nextStatus = normalizeStatus(status);
       if (nextStatus === 'active' || nextStatus === 'scheduled') {
