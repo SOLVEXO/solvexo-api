@@ -2,7 +2,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { isValidObjectId, Model } from 'mongoose';
+import { isValidObjectId, Model, Types } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { UploadService } from '../upload/upload.service';
 import { assertFileSignature } from '../upload/upload-file-validation';
@@ -16,7 +16,7 @@ import { SalesPartner } from '../sales-ops/schemas/sales-partner.schema';
 import { PayAdvance, PayLine, PayRun } from '../payroll/schemas/payroll.schemas';
 import { BookAccountRow, BookAsset, BookEntry, BookExpense, BookSettings } from './company-book.schemas';
 import {
-  BOOK_ACCOUNTS, MONEY_ACCOUNTS, advanceEntry, assetDisposalEntry, assetPurchaseEntry, depreciationEntry, depreciationSchedule, expenseEntry,
+  BOOK_ACCOUNTS, MONEY_ACCOUNTS, advanceEntry, customInvoiceEntries, assetDisposalEntry, assetPurchaseEntry, depreciationEntry, depreciationSchedule, expenseEntry,
   feeBillEntry, invoiceEntries, openingEntry, paisa, partnerPayoutEntry, payrollApprovalEntry, payrollPaymentEntry, refundEntry, transferEntry,
 } from './company-book.rules';
 import type { AccountDto, AssetDto, DisposeDto, ExpenseDto, JournalDto, LockDto, SetupDto, TransferDto } from './company-book.dto';
@@ -202,6 +202,14 @@ export class CompanyBookService {
         }
       }
 
+      // Custom (services) invoices, paid. Read straight from their collection so this module needs no import of it.
+      const custom: any[] = await this.entries.db.collection('custom_invoices').find({ status: 'paid', paidAt: { $gte: since } }).toArray();
+      for (const inv of custom) {
+        const rate = inv.currency === 'USD' ? await this.rateAt(new Date(inv.paidAt)) : null;
+        if (inv.currency === 'USD' && !rate) { notes.push('Add a PKR exchange rate in FX Settings: USD payments cannot be converted.'); continue; }
+        for (const d of customInvoiceEntries({ ...inv, _id: String(inv._id) }, rate)) bump('serviceInvoices', await this.post(d, 'auto'));
+      }
+
       // Transaction fee bills.
       const bills: any[] = await repos.transactionFeeBillModel.find({ status: 'paid', paidAt: { $gte: since } }).lean();
       for (const b of bills) {
@@ -257,6 +265,13 @@ export class CompanyBookService {
     const cache = new Map<string, string>();
     return async (id: string) => {
       if (cache.has(id)) return cache.get(id)!;
+      if (id.startsWith('client:')) {
+        // An outside client billed by a custom invoice.
+        const cid = id.slice(7);
+        const c: any = isValidObjectId(cid) ? await this.entries.db.collection('custom_invoice_clients').findOne({ _id: new Types.ObjectId(cid) }, { projection: { name: 1, company: 1 } }) : null;
+        cache.set(id, c ? (c.company || c.name) : 'Client');
+        return cache.get(id)!;
+      }
       const st: any = isValidObjectId(id) ? await this.db.repositories.storeModel.findById(id).select('name').lean() : null;
       cache.set(id, st?.name ?? 'Store');
       return cache.get(id)!;

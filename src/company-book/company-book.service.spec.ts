@@ -28,6 +28,8 @@ function setup() {
   const db: any = { repositories: {
     platformPlanInvoiceModel: m.invoices, transactionFeeBillModel: m.bills, exchangeRateModel: m.rates, storeModel: m.stores, adminModel: m.admins, sellerPlatformSubscriptionModel: m.subs,
   } };
+  // Paid custom (services) invoices are read straight from their collection.
+  (m.entries as any).db = { collection: () => ({ find: () => ({ toArray: async () => [] }), findOne: async () => null }) };
   const svc = new CompanyBookService(db, { uploadFile: jest.fn(async () => ({ url: 'https://cdn/bill.jpg' })) } as any,
     m.accounts as any, m.entries as any, m.settings as any, m.expenses as any, m.assets as any, m.payouts as any, m.partners as any, m.runs as any, m.lines as any, m.advances as any);
   svc.now = () => new Date('2026-11-29T07:00:00Z');
