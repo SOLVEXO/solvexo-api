@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+import { DigitalKeyStock, DigitalKeyStockSchema } from '../licenses/key-stock.schema';
 import { StoreController } from './store.controller';
 import { StoreService } from './store.service';
 import { CustomDomainsController } from './custom-domains.controller';
@@ -25,7 +27,7 @@ import { SearchDiscoveryModule } from '../search-discovery/search-discovery.modu
 import { SellerTrustModule } from '../seller-trust/seller-trust.module';
 
 @Module({
-  imports: [SearchDiscoveryModule, SellerTrustModule, AuthModule, RedisModule, AdminConfigModule, MarketingModule, UploadModule, StoreThemeModule, StorePagesModule, CollectionsModule, ExchangeRateModule, MarketsModule],
+  imports: [MongooseModule.forFeature([{ name: DigitalKeyStock.name, schema: DigitalKeyStockSchema }]), SearchDiscoveryModule, SellerTrustModule, AuthModule, RedisModule, AdminConfigModule, MarketingModule, UploadModule, StoreThemeModule, StorePagesModule, CollectionsModule, ExchangeRateModule, MarketsModule],
   controllers: [StoreController, CustomDomainsController, StoreTaxRegionsImportController, DeveloperStoresController],
   providers: [StoreService, StorefrontAccessService, CustomDomainsService, VercelDomainsService, DomainDnsGuideService, DevelopmentStoresService],
   exports: [StoreService, StorefrontAccessService, CustomDomainsService],
