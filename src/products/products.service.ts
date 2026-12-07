@@ -4,6 +4,7 @@ import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
 import { normalizeDigital, publicDigitalView } from './digital-input.util';
 import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
+import { copiesLeft } from '../common/digital-copies.util';
 
 const pickNewFile = (b: any) => ({ url: b?.url, name: b?.name, size: b?.size, mimeType: b?.mimeType });
 import {
@@ -86,25 +87,29 @@ export class ProductsService {
     store.productTypes = next;
   }
 
+  /** True when a digital product can run out and has: a key-stock product with no unsold key left, or a product whose
+   *  "copies limit" is used up. A failed lookup answers false (the product stays buyable; checkout still refuses it). */
+  private async keysSoldOut(product: any): Promise<boolean> {
+    if (product?.type !== 'digital') return false;
+    try {
+      if (product?.digital?.keyStock?.enabled) {
+        const model = this.keyStockModel;
+        if (!model) return false;
+        return (await model.countDocuments({ storeId: String(product.storeId), productId: String(product._id), status: 'available' })) === 0;
+      }
+      if (!product?.digital?.copiesLimit) return false;
+      return (await copiesLeft(this.databaseService.repositories.orderModel as any, product)) === 0;
+    } catch {
+      return false;
+    }
+  }
+
   // Strips the private Cloudinary file manifest (publicId/name/size/mimeType)
   // from a digital product's `digital.files` before it's shown to a
   // non-owner — pre-purchase browsers only need to know *how many* files
   // they'll get, never the storage manifest itself. The actual bytes are
   // only ever reachable through OrdersService's signed download flow after
   // payment, regardless of this — but the manifest shouldn't leak either.
-  /** True when a product sold from loaded keys has no unsold key left (the one digital kind that can run out).
-   *  A failed lookup answers false (the product stays buyable; checkout still refuses when there is no key). */
-  private async keysSoldOut(product: any): Promise<boolean> {
-    if (product?.type !== 'digital' || !product?.digital?.keyStock?.enabled) return false;
-    const model = this.keyStockModel;
-    if (!model) return false;
-    try {
-      return (await model.countDocuments({ storeId: String(product.storeId), productId: String(product._id), status: 'available' })) === 0;
-    } catch {
-      return false;
-    }
-  }
-
   private sanitizeDigitalForPublicView<T extends { digital?: any }>(
     product: T,
   ): T {
