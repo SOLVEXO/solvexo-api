@@ -6,11 +6,14 @@ import { DigitalAccess, DigitalAccessDocument, DeliveryLog, DeliveryDocument } f
 import { DigitalMailerService } from './digital-mailer.service';
 import { LicensesService } from '../licenses/licenses.service';
 import { ORDER_CHANGED, ORDER_DISPUTED, orderEvents } from '../common/order-events';
+import { unionScopes, variantFileScope } from '../common/digital-file-scope.util';
 
 export interface CanResult {
   allowed: boolean;
   reason?: string;
   access?: DigitalAccessDocument;
+  /** Files the customer may open: the indexes of every ACTIVE purchase added up; null = all files. Only set for kind 'file'. */
+  fileIndexes?: number[] | null;
 }
 
 const DEAD_ITEM = ['cancelled', 'refunded'];
@@ -131,6 +134,7 @@ export class DigitalAccessService implements OnModuleInit {
             $setOnInsert: {
               grantedBy: 'purchase',
               sourceOrderId: String(order._id),
+              variantId: item.variantId ? String(item.variantId) : null,
               expiresAt: this.expiryFor(product),
               status: 'active',
               audit: [{ at: new Date(), action: 'granted', by: 'system', note: 'paid order' }],
@@ -206,11 +210,19 @@ export class DigitalAccessService implements OnModuleInit {
     if (resource.kind === 'file') await this.ensureFromOrders(storeId, customerId, resource.ref);
     const records = await this.accessModel.find({ storeId, customerId, resourceKind: resource.kind, resourceRef: resource.ref });
     let reason = 'no_access';
+    let first: DigitalAccessDocument | null = null;
+    const scopes: (number[] | null)[] = [];
     for (const r of records) {
       const fresh = await this.reconcile(r);
-      if (fresh.status === 'active') return { allowed: true, access: fresh };
+      if (fresh.status === 'active') {
+        first ??= fresh;
+        // Several purchases of different versions add up (Basic + Pro = both file sets).
+        if (resource.kind === 'file') scopes.push(await variantFileScope(this.db.repositories.productVariantModel as any, (fresh as any).variantId));
+        continue;
+      }
       reason = fresh.status;
     }
+    if (first) return { allowed: true, access: first, ...(resource.kind === 'file' ? { fileIndexes: unionScopes(scopes) } : {}) };
     return { allowed: false, reason };
   }
 
@@ -342,6 +354,8 @@ export class DigitalAccessService implements OnModuleInit {
       if (fresh.status !== 'active') continue;
       const p: any = await this.db.repositories.productModel.findOne({ _id: doc.resourceRef, storeId }).select('name images digital').lean();
       if (!p?.digital) continue;
+      // A bought "version" opens only its own files (null = every file).
+      const scope = await variantFileScope(this.db.repositories.productVariantModel as any, (doc as any).variantId);
       out.push({
         accessId: String(doc._id),
         productId: String(p._id),
@@ -353,7 +367,7 @@ export class DigitalAccessService implements OnModuleInit {
         accessLinks: (p.digital.accessLinks ?? []).map((l: any) => ({ label: l.label, url: l.url, position: l.position ?? 0 })).sort((a: any, b: any) => a.position - b.position),
         files: (p.digital.files ?? [])
           .map((f: any, fileIndex: number) => ({ fileIndex, name: f.name, label: f.label ?? null, version: f.version ?? null, updatedAt: f.updatedAt ?? null, changelog: f.changelog ?? null, size: f.size ?? null, archived: !!f.archived, position: f.position ?? 0 }))
-          .filter((f: any) => !f.archived)
+          .filter((f: any) => !f.archived && (scope === null || scope.includes(f.fileIndex)))
           .sort((a: any, b: any) => a.position - b.position),
       });
     }
