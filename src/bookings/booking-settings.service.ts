@@ -63,17 +63,15 @@ export class BookingSettingsService {
       if (typeof body.allowGuest !== 'boolean') throw new BadRequestException('allowGuest must be true or false');
       set.allowGuest = body.allowGuest;
     }
-    for (const k of ['guestName', 'guestPhone', 'guestEmail', 'guestNote'] as const) {
+    for (const k of ['guestName', 'guestPhone'] as const) {
       if (body?.[k] === undefined) continue;
       if (!GUEST_FIELD_RULES.includes(body[k])) throw new BadRequestException(`${k} must be required, optional or hidden`);
+      // The booking form always shows a phone box (reminders), so "hidden" only exists for the name.
+      if (k === 'guestPhone' && body[k] === 'hidden') throw new BadRequestException('The phone number can be required or optional, not hidden.');
       set[k] = body[k];
     }
-    // A guest booking needs some way to reach the customer: at least a phone or an email must be asked for.
-    const cur = await this.get(storeId);
-    const next = { ...cur, ...set } as EffectiveBookingSettings;
-    if (next.allowGuest && next.guestPhone === 'hidden' && next.guestEmail === 'hidden') {
-      throw new BadRequestException('Ask for at least a phone number or an email so you can reach the customer.');
-    }
+    // The email is always asked from a guest: the confirmation mail carries the link they use to cancel or move the appointment.
+    if (body?.guestEmail !== undefined && body.guestEmail !== 'required') throw new BadRequestException('A guest must always give an email: it carries their cancel / reschedule link.');
     let conflicts: { date: string; count: number }[] = [];
     if (body?.closedDays !== undefined) {
       if (!Array.isArray(body.closedDays) || body.closedDays.length > MAX_CLOSED_DAYS) throw new BadRequestException('closedDays must be a list of at most 400 days');
@@ -109,8 +107,7 @@ export class BookingSettingsService {
     const check = (rule: GuestFieldRule, value: string | null | undefined, label: string) => { if (rule === 'required' && !String(value ?? '').trim()) missing.push(label); };
     check(s.guestName, have.name && have.name !== 'Guest' ? have.name : '', 'your name');
     check(s.guestPhone, have.phone, 'your phone number');
-    check(s.guestEmail, have.email, 'your email');
-    check(s.guestNote, have.note, 'a note');
+    check('required', have.email, 'your email');
     if (missing.length) throw new BadRequestException(`Please add ${missing.join(', ')} to book.`);
   }
 }

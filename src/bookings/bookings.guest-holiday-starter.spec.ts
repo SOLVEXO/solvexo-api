@@ -25,14 +25,15 @@ describe('booking settings: guest rules', () => {
   });
 
   it('allowed: requires exactly what the seller asked for', async () => {
-    const { svc } = settingsFixture({ allowGuest: true, guestName: 'required', guestPhone: 'optional', guestEmail: 'hidden', guestNote: 'required' });
-    await expect(svc.assertGuestMayBook('s1', { name: 'Guest', phone: '', email: '', note: '' })).rejects.toThrow('your name, a note');
-    expect(await svc.assertGuestMayBook('s1', { name: 'Ali', phone: '', email: '', note: 'hello' })).toBe(undefined);
+    const { svc } = settingsFixture({ allowGuest: true, guestName: 'required', guestPhone: 'optional' });
+    await expect(svc.assertGuestMayBook('s1', { name: 'Guest', phone: '', email: '' })).rejects.toThrow('your name, your email');
+    expect(await svc.assertGuestMayBook('s1', { name: 'Ali', phone: '', email: 'a@b.co' })).toBe(undefined);
   });
 
-  it('refuses to hide both phone and email while guests are on', async () => {
+  it('the email is always required and the phone box can not be hidden', async () => {
     const { svc } = settingsFixture();
-    await expect(svc.update('sel', 's1', { allowGuest: true, guestPhone: 'hidden', guestEmail: 'hidden' })).rejects.toThrow('phone number or an email');
+    await expect(svc.update('sel', 's1', { guestEmail: 'optional' })).rejects.toThrow('always give an email');
+    await expect(svc.update('sel', 's1', { guestPhone: 'hidden' })).rejects.toThrow('required or optional');
   });
 
   it('rejects unknown field rules', async () => {
