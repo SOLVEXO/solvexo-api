@@ -27,6 +27,7 @@ import { ProductsService } from './products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { buildTemplatePayload, readUploadedCsv } from '../common/bulk-import/bulk-import.util';
 import { buildXlsxTemplatePayload, readUploadedTable } from '../common/bulk-import/bulk-xlsx.util';
+import { DIGITAL_IMPORT_COLUMNS } from './digital-bulk-import';
 import { PRODUCT_IMPORT_COLUMNS, SIMPLE_PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
 import { VARIANT_IMPORT_COLUMNS } from '../product-variants/variant-bulk-import';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -282,6 +283,27 @@ export class productController {
       (s, productId, dto) => this.productVariantsService.addVariant(s, productId, dto),
       { dryRun: dryRun === 'true' || dryRun === '1' },
     );
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
+  @Get('store-products/:storeId/digital-import-template')
+  getDigitalImportTemplate() {
+    return buildTemplatePayload('digital-products-import-template.csv', DIGITAL_IMPORT_COLUMNS);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
+  @AuditStoreWrites('product', 'products')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('store-products/:storeId/digital-import')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  async importDigitalProductsCsv(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: Express.Multer.File, @Body('dryRun') dryRun?: string) {
+    return this.ProductsService.importDigitalProductsCsv(actingSellerId(req.user), storeId, await readUploadedTable(file), { dryRun: dryRun === 'true' || dryRun === '1' });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)

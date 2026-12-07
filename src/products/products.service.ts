@@ -34,6 +34,7 @@ import { MarketingService } from '@/marketing/marketing.service';
 import { EducationLevel } from './schemas/product.schema';
 import { toCsv } from '@/analytics/utils/csv.util';
 import { importProductsCsv as importProductsCsvRows, PRODUCT_SPEC_PAIRS } from './product-bulk-import';
+import { importDigitalProductsCsvRows } from './digital-bulk-import';
 import { EducationLevelService } from './education-level.service';
 import { UploadService } from '@/upload/upload.service';
 import { generateUniqueSlug } from '@/common/slug.util';
@@ -1952,6 +1953,23 @@ export class ProductsService {
         editProduct: (s, body) => this.editProduct(s, body),
         updateVariant,
         addVariant,
+      },
+      sellerId,
+      storeId,
+      csvText,
+      opts,
+    );
+  }
+
+  /** Bulk import of DIGITAL products (files are downloaded from public https links into private storage). */
+  async importDigitalProductsCsv(sellerId: string, storeId: string, csvText: string, opts: { dryRun?: boolean } = {}) {
+    const { storeModel, categoryModel, productModel } = this.databaseService.repositories;
+    return importDigitalProductsCsvRows(
+      {
+        repos: { storeModel, categoryModel, productModel },
+        addDigitalProduct: (s, body) => this.addDigitalProduct(s, body),
+        upload: this.uploadService,
+        assertFeature: (sid, feature, label) => this.entitlementsService.assertFeatureAllowed(sid, feature as any, label),
       },
       sellerId,
       storeId,

@@ -15,6 +15,11 @@ import { DatabaseService } from '../database/databaseservice';
 import { EntitlementsService } from '../platform-plans/entitlements.service';
 import { pageOf } from '../common/paging';
 import { LicensesService } from './licenses.service';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { UploadedFile, UseInterceptors } from '@nestjs/common';
+import { readUploadedCsv, buildTemplatePayload } from '../common/bulk-import/bulk-import.util';
+import { importKeyStockCsv, KEYS_IMPORT_COLUMNS } from '../products/digital-keys-import';
 
 class ValidateDto {
   @IsString() @IsNotEmpty() @MaxLength(60) key: string;
@@ -78,6 +83,22 @@ export class SellerLicensesController {
   async token(@Req() req: any, @Param('storeId') storeId: string) { await this.own(req, storeId); await this.entitlements.assertFeatureAllowed(storeId, 'digitalLicensesAllowed', 'License keys'); return this.svc.newApiToken(storeId); }
 
   // Pre-loaded keys (game keys, voucher codes, serials): sold one per order, never twice.
+  @Get('stock-import/template') @RequirePermission('licenses.manage')
+  async keysTemplate(@Req() req: any, @Param('storeId') storeId: string) { await this.own(req, storeId); return buildTemplatePayload('key-stock-import-template.csv', KEYS_IMPORT_COLUMNS as any); }
+
+  /** Bulk key upload (CSV: Product, Key). Responses never contain keys: counts and product names only. */
+  @Post('stock-import') @RequirePermission('licenses.manage') @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  async keysImport(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: Express.Multer.File, @Body('dryRun') dryRun?: string) {
+    const sellerId = actingSellerId(req.user);
+    await this.own(req, storeId);
+    const { storeModel, productModel } = this.db.repositories as any;
+    return importKeyStockCsv(
+      { repos: { storeModel, productModel }, addStock: (s, p, keys) => this.svc.addStock(s, p, keys), assertFeature: (s, f, l) => this.entitlements.assertFeatureAllowed(s, f as any, l) },
+      sellerId, storeId, readUploadedCsv(file), { dryRun: dryRun === 'true' || dryRun === '1' },
+    );
+  }
+
   @Get('stock/:productId') @RequirePermission('licenses.manage')
   async stockStats(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string) { await this.own(req, storeId); return this.svc.stockStats(storeId, productId); }
 

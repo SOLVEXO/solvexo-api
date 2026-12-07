@@ -17,6 +17,11 @@ import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util'
 import { DatabaseService } from '../database/databaseservice';
 import { pageOf } from '../common/paging';
 import { CoursesService } from './courses.service';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { UploadedFile, UseInterceptors } from '@nestjs/common';
+import { readUploadedCsv, buildTemplatePayload } from '../common/bulk-import/bulk-import.util';
+import { COURSE_IMPORT_COLUMNS } from './course-bulk-import';
 import { EntitlementsService } from '../platform-plans/entitlements.service';
 
 class QuizDto { @IsArray() answers: number[]; }
@@ -100,6 +105,13 @@ export class SellerCoursesController {
   constructor(private readonly svc: CoursesService, private readonly db: DatabaseService, private readonly entitlements: EntitlementsService) {}
   private own = (req: any, storeId: string) => verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel as any, storeId, actingSellerId(req.user));
 
+  @Get('import-template') async importTemplate(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s); return buildTemplatePayload('courses-import-template.csv', COURSE_IMPORT_COLUMNS); }
+  @Post('import') @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  async importCourses(@Req() req: any, @Param('storeId') s: string, @UploadedFile() file: Express.Multer.File, @Body('dryRun') dryRun?: string) {
+    await this.own(req, s); await this.entitlements.assertFeatureAllowed(s, 'digitalCoursesAllowed', 'Courses');
+    return this.svc.importCsv(s, readUploadedCsv(file), dryRun === 'true' || dryRun === '1');
+  }
   @Get() async list(@Req() req: any, @Param('storeId') s: string, @Query('page') page?: string, @Query('limit') limit?: string) { await this.own(req, s); return this.svc.list(s, pageOf(page, limit)); }
   @Post() async create(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s); await this.entitlements.assertFeatureAllowed(s, 'digitalCoursesAllowed', 'Courses'); return this.svc.create(s, b); }
   @Get(':id') async get(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string) { await this.own(req, s); return this.svc.get(s, id); }
