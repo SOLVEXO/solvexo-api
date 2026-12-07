@@ -67,7 +67,7 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Image Src', aliases: ['Image URL'], description: 'https link(s) to product photos; separate several with a semicolon (;). The first one is also the photo of this row\'s variant unless Variant Image is set.', example: 'https://example.com/photo1.jpg' },
   { key: 'Variant Image', description: 'https link(s) to the photos shown when this variant is chosen; separate several with a semicolon (;). They are also added to the product gallery.', example: 'https://example.com/red-1.jpg; https://example.com/red-2.jpg' },
   { key: 'Subcategory', description: "Name of a subcategory inside the chosen Product Category (optional).", example: 'T-Shirts' },
-  { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them.', example: 'Summer Sale; New Arrivals' },
+  { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them. Put a minus in front (-Summer Sale) to take it out of that collection.', example: 'Summer Sale; New Arrivals' },
   { key: 'Vendor', description: 'Brand / vendor name shown on the product (max 100 characters).', example: 'Ecostar' },
   { key: 'Supplier', description: 'Name of one of your suppliers (Inventory > Suppliers).', example: 'Acme Wholesale' },
   { key: 'Shipping Profile', description: 'Name of one of your shipping profiles.', example: 'Heavy items' },
@@ -334,7 +334,17 @@ export async function importProductsCsv(
     }
 
     const collectionIds: string[] = [];
-    for (const cn of parseListCell(r['Collections'] ?? '')) {
+    const removeCollectionIds: string[] = [];
+    for (const raw of parseListCell(r['Collections'] ?? '')) {
+      // "-Name" takes the product OUT of that manual collection.
+      const removing = raw.startsWith('-');
+      const cn = removing ? raw.slice(1).trim() : raw;
+      if (removing) {
+        const rid = collectionIdByName.get(cn.toLowerCase());
+        if (!rid) throw new BulkRowError(`Collection "${cn}" not found — pick one from your Collections list`);
+        if (!removeCollectionIds.includes(rid)) removeCollectionIds.push(rid);
+        continue;
+      }
       const id = collectionIdByName.get(cn.toLowerCase());
       if (!id) throw new BulkRowError(autoCollectionNames.has(cn.toLowerCase()) ? `Collection "${cn}" is automatic — products join it by its rules` : `Collection "${cn}" not found — pick one from your Collections list`);
       if (!collectionIds.includes(id)) collectionIds.push(id);
@@ -388,7 +398,7 @@ export async function importProductsCsv(
 
     return {
       handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId, subCategoryId,
-      collectionIds, vendor, supplierId, shippingProfileId,
+      collectionIds, removeCollectionIds, vendor, supplierId, shippingProfileId,
       images, variantImages, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
@@ -469,8 +479,10 @@ export async function importProductsCsv(
   };
 
   /** Adds the product to the chosen manual collections (never removes it from others — same as picking them in the form). */
-  const applyCollections = async (productId: string, ids: string[]) => {
-    if (dryRun || !ids.length || !collectionModel) return;
+  const applyCollections = async (productId: string, ids: string[], removeIds: string[] = []) => {
+    if (dryRun || !collectionModel) return;
+    if (removeIds.length) await collectionModel.updateMany({ _id: { $in: removeIds }, storeId, isDelete: false, type: 'manual' }, { $pull: { productIds: productId } });
+    if (!ids.length) return;
     await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
   };
   /** A variant's photos must live in the product gallery too (that is how the form links them). */
@@ -502,14 +514,14 @@ export async function importProductsCsv(
       if (row.options.length && optionKey(row.options) !== optionKey(v.options ?? [])) variantPatch.options = row.options;
       if (row.handle) { handlesSeen.add(row.handle); productIdByHandle.set(row.handle, existing.productId); }
       const specs = carriesProduct ? row.specs : [];
-      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length && !(carriesProduct && row.collectionIds.length)) {
+      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length && !(carriesProduct && (row.collectionIds.length || row.removeCollectionIds.length))) {
         return { outcome: 'skipped' as const, note: `No changes (SKU ${row.sku})` };
       }
       if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: existing.productId, ...productPatch });
       if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
       await applySpecs(existing.productId, specs);
       await ensureGallery(existing.productId, row.variantImages);
-      if (carriesProduct) await applyCollections(existing.productId, row.collectionIds);
+      if (carriesProduct) await applyCollections(existing.productId, row.collectionIds, row.removeCollectionIds);
       return { outcome: 'updated' as const };
     }
 
@@ -524,7 +536,7 @@ export async function importProductsCsv(
       const match = variants.find((v) => optionKey(v.options ?? []) === optionKey(row.options));
       if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: handleProductId, ...productPatch });
       await applySpecs(handleProductId, specs);
-      if (carriesProduct) await applyCollections(handleProductId, row.collectionIds);
+      if (carriesProduct) await applyCollections(handleProductId, row.collectionIds, row.removeCollectionIds);
       if (match) {
         const variantPatch = variantPatchFor(row, match);
         if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !specs.length) {
@@ -579,7 +591,7 @@ export async function importProductsCsv(
       if (row.handle) { productIdByHandle.set(row.handle, productId); handlesSeen.add(row.handle); }
       if (row.sku && variant) variantBySku.set(row.sku.toLowerCase(), { id: String(variant._id), productId });
       await applySpecs(productId, row.specs);
-      await applyCollections(productId, row.collectionIds);
+      await applyCollections(productId, row.collectionIds, row.removeCollectionIds);
     }
     return { outcome: 'created' as const };
   };
