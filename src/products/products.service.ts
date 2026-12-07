@@ -3,6 +3,7 @@ import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
 import { normalizeDigital, publicDigitalView } from './digital-input.util';
+import { DigitalKeyStock } from '../licenses/key-stock.schema';
 
 const pickNewFile = (b: any) => ({ url: b?.url, name: b?.name, size: b?.size, mimeType: b?.mimeType });
 import {
@@ -88,6 +89,19 @@ export class ProductsService {
   // they'll get, never the storage manifest itself. The actual bytes are
   // only ever reachable through OrdersService's signed download flow after
   // payment, regardless of this — but the manifest shouldn't leak either.
+  /** True when a product sold from loaded keys has no unsold key left (the one digital kind that can run out).
+   *  Reads the key-stock model through the connection so this service needs no new module wiring; no model = false. */
+  private async keysSoldOut(product: any): Promise<boolean> {
+    if (product?.type !== 'digital' || !product?.digital?.keyStock?.enabled) return false;
+    const model: any = this.connection.models?.[DigitalKeyStock.name];
+    if (!model) return false;
+    try {
+      return (await model.countDocuments({ storeId: String(product.storeId), productId: String(product._id), status: 'available' })) === 0;
+    } catch {
+      return false;
+    }
+  }
+
   private sanitizeDigitalForPublicView<T extends { digital?: any }>(
     product: T,
   ): T {
@@ -819,9 +833,11 @@ export class ProductsService {
       };
     }
 
+    const keysGone = await this.keysSoldOut(product);
     const [productWithSeller] = ([
       this.sanitizeDigitalForPublicView({
         ...product,
+        ...(keysGone ? { keysSoldOut: true } : {}),
         sellerName: seller ? seller.name : null,
         sellerVerified: seller ? !!seller.isVerified : false,
         storeSlug: store ? store.slug : null,
@@ -856,8 +872,10 @@ export class ProductsService {
     // straight through with no sanitization.
     // the public view never carries cost (costPrice / costPriceMinor — G3.0)
     // Pre-order: expose only what a buyer needs (label, date, message, remaining) — never the raw sold counter/limit.
-    const publicVariants = variants.map((v: any) => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = v; return { ...rest, preorder: preorderPublicView(preorder, availableStock(v)) }; });
-    const publicDefaultVariant = defaultVariant ? (() => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = defaultVariant as any; return { ...rest, preorder: preorderPublicView(preorder, availableStock(defaultVariant as any)) }; })() : null;
+    // `keysSoldOut` (key-stock digital products only) tells the storefront this variant can't be bought right now.
+    const soldOutFlag = keysGone ? { keysSoldOut: true } : {};
+    const publicVariants = variants.map((v: any) => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = v; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(v)) }; });
+    const publicDefaultVariant = defaultVariant ? (() => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = defaultVariant as any; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(defaultVariant as any)) }; })() : null;
 
     // Bundles: "includes" list + derived availability (min over components of floor(available / qty)); null = unlimited.
     let bundle: { components: { name: string; image: string | null; quantity: number }[]; available: number | null } | null = null;
@@ -945,6 +963,7 @@ export class ProductsService {
 
     const productWithSeller = this.sanitizeDigitalForPublicView({
       ...product,
+      ...((await this.keysSoldOut(product)) ? { keysSoldOut: true } : {}),
       sellerName: seller ? seller.name : null,
     });
 
