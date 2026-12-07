@@ -1,4 +1,5 @@
 import { assertPreorderShippable } from '../common/preorder.util';
+import { fileInScope, scopeForOrderLines } from '../common/digital-file-scope.util';
 import { creditReceivable } from '../b2b/b2b-order.util';
 import { assertCodConfirmedForFulfilment } from '../cod-protection/cod-protection.service';
 import { expandForStock, stockLinesForItem } from '../common/bundle.util';
@@ -805,6 +806,20 @@ export class OrdersService {
     );
   }
 
+  /** Files of a digital product this order's buyer may open (digital "versions"); null = all files. */
+  private async digitalFileScope(order: any, productId: string): Promise<number[] | null> {
+    const lines = (order.sellerOrders ?? [])
+      .flatMap((so: any) => so.items ?? [])
+      .filter((i: any) => String(i.productId) === String(productId) && i.type === 'digital' && !['cancelled', 'refunded'].includes(i.status));
+    return scopeForOrderLines(this.databaseService.repositories.productVariantModel as any, lines);
+  }
+
+  private async assertFileInBoughtVersion(order: any, productId: string, fileIndex: number): Promise<void> {
+    if (!fileInScope(await this.digitalFileScope(order, productId), Number(fileIndex))) {
+      throw new ForbiddenException('This file is not part of the version you bought');
+    }
+  }
+
   async getDownloadUrls(userId: string, orderId: string, productId: string, storeId: string) {
     if (!orderId) throw new BadRequestException('orderId is required');
     if (!productId) throw new BadRequestException('productId is required');
@@ -874,11 +889,12 @@ export class OrdersService {
       }
     }
 
-    // 7. generate tokens for all files
+    // 7. generate tokens for the files of the bought version (all files when the product has no versions)
     const files = product.digital.files;
     const isPdfStamping = product.digital.pdfStampingEnabled;
+    const fileScope = await this.digitalFileScope(order, productId);
 
-    const result = files.map((file: any, index: number) => {
+    const result = files.map((file: any, index: number) => ({ file, index })).filter(({ index }) => fileInScope(fileScope, index)).map(({ file, index }) => {
       const resolvedMimeType = this.uploadService.resolveMimeType(
         file.name,
         file.mimeType ?? 'application/octet-stream',
@@ -2678,6 +2694,7 @@ export class OrdersService {
 
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found');
+    await this.assertFileInBoughtVersion(order, productId, fileIndex);
 
     const mimeType = this.uploadService.resolveMimeType(
       file.name,
@@ -2761,6 +2778,7 @@ export class OrdersService {
 
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found');
+    await this.assertFileInBoughtVersion(order, productId, fileIndex);
 
     const user = await userModel
       .findOne({ _id: userId })
@@ -2805,6 +2823,7 @@ export class OrdersService {
 
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found at this index');
+    await this.assertFileInBoughtVersion(order, productId, fileIndex);
 
     const token = this.jwtService.sign(
       { userId, orderId, productId, fileIndex, storeId },

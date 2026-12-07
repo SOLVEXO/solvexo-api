@@ -16,6 +16,8 @@ export class DigitalAccess {
   @Prop({ type: String, default: null }) sourceOrderId: string | null;
   @Prop({ type: String, default: '' }) sourceOrderItemId: string; // '' when not order based (keeps the unique index simple)
   @Prop({ type: String, default: null }) sourcePlanId: string | null;
+  // The variant ("version") that was bought. Its digitalFileIndexes decide which files this access opens; null = all files.
+  @Prop({ type: String, default: null }) variantId: string | null;
 
   @Prop({ type: Date, default: null }) expiresAt: Date | null;
   @Prop({ type: String, enum: ['active', 'expired', 'revoked'], default: 'active' }) status: string;

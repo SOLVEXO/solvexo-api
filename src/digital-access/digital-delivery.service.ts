@@ -6,6 +6,7 @@ import { UploadService } from '../upload/upload.service';
 import { DigitalAccessService } from './digital-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { DigitalMailerService } from './digital-mailer.service';
+import { fileInScope } from '../common/digital-file-scope.util';
 
 export const TOKEN_TTL_SECONDS = 300;
 export const TOKENS_PER_HOUR = 30; // per customer
@@ -72,6 +73,11 @@ export class DigitalDeliveryService {
       await this.log(storeId, customerId, productId, fileIndex, 'denied', 'file_unavailable', ctx);
       throw new NotFoundException('File not found');
     }
+    // The bought version may not include this file.
+    if (!fileInScope(gate.fileIndexes ?? null, fileIndex)) {
+      await this.log(storeId, customerId, productId, fileIndex, 'denied', 'not_in_version', ctx);
+      throw new ForbiddenException('This file is not part of the version you bought');
+    }
     if (file.requiresPlan && !(await this.memberships.hasPlanAccess(storeId, customerId, String(file.requiresPlan)))) {
       await this.log(storeId, customerId, productId, fileIndex, 'denied', 'plan_required', ctx);
       throw new ForbiddenException('This file requires a membership');
@@ -137,6 +143,10 @@ export class DigitalDeliveryService {
     if (!gate.allowed || !gate.access || String(gate.access._id) !== accessId) {
       await this.log(storeId, customerId, productId, fileIndex, 'denied', gate.reason ?? 'access_changed', ctx);
       throw new ForbiddenException('You do not have access to this file');
+    }
+    if (!fileInScope(gate.fileIndexes ?? null, fileIndex)) {
+      await this.log(storeId, customerId, productId, fileIndex, 'denied', 'not_in_version', ctx);
+      throw new ForbiddenException('This file is not part of the version you bought');
     }
 
     // anomaly: many distinct IPs for one customer in 24h (never a single-IP rule: shared / CGNAT IPs)

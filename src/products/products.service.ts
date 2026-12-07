@@ -3,6 +3,7 @@ import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
 import { normalizeDigital, publicDigitalView } from './digital-input.util';
+import { parseDigitalVersions, VERSION_OPTION_NAME } from './digital-versions.util';
 import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
 import { copiesLeft } from '../common/digital-copies.util';
 
@@ -882,8 +883,8 @@ export class ProductsService {
     // Pre-order: expose only what a buyer needs (label, date, message, remaining) — never the raw sold counter/limit.
     // `keysSoldOut` (key-stock digital products only) tells the storefront this variant can't be bought right now.
     const soldOutFlag = keysGone ? { keysSoldOut: true } : {};
-    const publicVariants = variants.map((v: any) => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = v; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(v)) }; });
-    const publicDefaultVariant = defaultVariant ? (() => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = defaultVariant as any; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(defaultVariant as any)) }; })() : null;
+    const publicVariants = variants.map((v: any) => { const { costPrice: _c, costPriceMinor: _cm, digitalFileIndexes: _di, preorder, ...rest } = v; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(v)) }; });
+    const publicDefaultVariant = defaultVariant ? (() => { const { costPrice: _c, costPriceMinor: _cm, digitalFileIndexes: _di, preorder, ...rest } = defaultVariant as any; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(defaultVariant as any)) }; })() : null;
 
     // Bundles: "includes" list + derived availability (min over components of floor(available / qty)); null = unlimited.
     let bundle: { components: { name: string; image: string | null; quantity: number }[]; available: number | null } | null = null;
@@ -1323,6 +1324,67 @@ export class ProductsService {
     };
     await productModel.updateOne({ _id: productId, sellerId }, { $set: set });
     return { success: true, data: { fileIndex, version, name: next.name, storeId: String(product.storeId), productName: product.name, changelog } };
+  }
+
+  /**
+   * Digital "versions": replaces the variant list of a digital product (Basic / Pro, ePub / PDF ...).
+   * Each version = one variant with its own price and `digitalFileIndexes` (empty = every file).
+   * Rows with an id update that variant, rows without one create it, variants not sent are soft-deleted
+   * (their SKU is freed; buyers keep access through the DigitalAccess scope they were granted).
+   */
+  async setDigitalVersions(sellerId: string, productId: string, body: any) {
+    const { productModel, productVariantModel } = this.databaseService.repositories;
+    const product: any = await productModel.findOne({ _id: productId, sellerId, isDelete: false }).lean();
+    if (!product || product.type !== 'digital') throw new NotFoundException('Digital product not found');
+    const storeId = String(product.storeId);
+    const liveIdx = (product.digital?.files ?? []).map((f: any, i: number) => (f?.archived ? -1 : i)).filter((i: number) => i >= 0);
+    const { versions, named } = parseDigitalVersions(body?.versions, liveIdx);
+
+    const existing: any[] = await productVariantModel.find({ productId: String(productId), isDelete: false }).lean();
+    const byId = new Map(existing.map((v) => [String(v._id), v]));
+    for (const v of versions) if (v.id && !byId.has(v.id)) throw new BadRequestException('A version does not belong to this product');
+    const keepIds = new Set(versions.filter((v) => v.id).map((v) => v.id as string));
+    const toRemove = existing.filter((v) => !keepIds.has(String(v._id)));
+
+    const fresh = versions.filter((v) => !v.id);
+    const taken = [...existing.map((v) => v.sku).filter(Boolean)];
+    const newSkus = generateSkus(String(productId), fresh.length, taken, existing.length + 1);
+    const currency = existing[0]?.currency;
+    if (!currency) throw new BadRequestException('Product has no variant to copy the currency from');
+    const option = (name: string) => (named ? [{ name: VERSION_OPTION_NAME, value: name }] : []);
+
+    try {
+      await this.withTransaction(async (session) => {
+        let skuAt = 0;
+        for (const [i, v] of versions.entries()) {
+          const common = {
+            price: v.price,
+            compareAtPrice: v.compareAtPrice,
+            options: option(v.name),
+            digitalFileIndexes: v.fileIndexes,
+            unlimitedStock: true,
+            isDefault: i === 0,
+          };
+          if (v.id) {
+            await productVariantModel.updateOne({ _id: v.id, productId: String(productId) }, { $set: common }, { session });
+          } else {
+            await (productVariantModel as any).create(
+              [{ ...common, productId: String(productId), storeId, sku: newSkus[skuAt++], currency, stock: 0, shippingWeight: null, images: [] }],
+              { session },
+            );
+          }
+        }
+        if (toRemove.length) {
+          await productVariantModel.updateMany({ _id: { $in: toRemove.map((v) => v._id) } }, { $set: { isDelete: true, isDefault: false } }, { session });
+        }
+      });
+    } catch (err) {
+      this.rethrowDuplicate(err);
+    }
+
+    await this.redisService.del(`seo:meta:product:${productId}`).catch(() => undefined);
+    void StorefrontCachePurgeService.purge(storeId);
+    return { success: true, data: { count: versions.length } };
   }
 
   async addDigitalProduct(sellerId: string, body: any) {

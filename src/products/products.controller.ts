@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Delete,
   Body,
   Param,
@@ -163,6 +164,14 @@ export class productController {
   async addDigitalProduct(@Req() req: any, @Body() body: any) {
     const sellerId = actingSellerId(req.user);
     return this.ProductsService.addDigitalProduct(sellerId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.edit')
+  @Put('digital-versions/:productId')
+  async setDigitalVersions(@Req() req: any, @Param('productId') productId: string, @Body() body: any) {
+    return this.ProductsService.setDigitalVersions(actingSellerId(req.user), productId, body);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
