@@ -1413,6 +1413,9 @@ export class ProductsService {
             compareAtPrice,
             options: [],
             stock: 0,
+            // Shopify: a digital product doesn't "Track quantity", so it is never sold out. Key-stock products
+            // are limited by their loaded keys instead (see availableKeys in checkout).
+            unlimitedStock: true,
             shippingWeight: null,
             images: [],
             isDefault: true,

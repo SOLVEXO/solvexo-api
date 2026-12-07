@@ -2505,7 +2505,9 @@ export class StoreService {
         variantId:           variant?._id ?? null,
         stock:               variant?.stock ?? null,
         compareAtPrice:      variant?.compareAtPrice ?? null,
-        inStock:             (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0),
+        // Shopify: a digital product doesn't track quantity, so the shop list never says "Sold out" for it
+        // (same answer as the product page). Key-stock products are checked against their keys at checkout.
+        inStock:             p.type === 'digital' || (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0),
       };
       return base;
     });
