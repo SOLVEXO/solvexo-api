@@ -32,6 +32,7 @@ import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { StorePagesService } from '@/store-pages/store-pages.service';
 import { AdminFinanceService } from '@/admin-finance/admin-finance.service';
 import { BookingsService } from '@/bookings/bookings.service';
+import { BookingFollowUpService } from '@/bookings/booking-followup.service';
 import { WhatsAppCloudProvider } from '@/integrations/providers/whatsapp-cloud.provider';
 import { StuckGatewayPaymentsService } from '@/integrations/stuck-gateway-payments.service';
 import { decryptCredential } from '@/common/credential-encryption.util';
@@ -76,6 +77,7 @@ export class SchedulerService {
     private readonly storePagesService: StorePagesService,
     private readonly adminFinanceService: AdminFinanceService,
     private readonly bookingsService: BookingsService,
+    private readonly bookingFollowUps: BookingFollowUpService,
     private readonly whatsAppProvider: WhatsAppCloudProvider,
     private readonly abandonedCartService: AbandonedCartService,
     private readonly emailCampaignsService: EmailCampaignsService,
@@ -762,6 +764,14 @@ export class SchedulerService {
       if (result.expired > 0) {
         this.logger.log(`Bookings: ${result.expired} package purchase(s) expired`);
       }
+    });
+  }
+
+  // Hourly: the optional "thank you + book again" mail for appointments completed yesterday (the store must have switched it on).
+  @Cron('40 * * * *')
+  async sendBookingFollowUps() {
+    await this.runLocked('bookings-follow-ups', 20 * 60_000, async () => {
+      await this.bookingFollowUps.sendFollowUps();
     });
   }
 

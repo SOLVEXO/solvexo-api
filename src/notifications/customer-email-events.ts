@@ -43,6 +43,7 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'booking_confirmed',
   'booking_reminder',
   'booking_waitlist_open',
+  'booking_followup',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
@@ -340,6 +341,16 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     defaultBody: 'Hi {{customerName}},\n\nA time just opened up for {{serviceName}} on {{bookingDate}}.\nTimes go fast: book it here before someone else does:\n{{bookingUrl}}',
     variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingUrl'],
     resendable: false,
+  },
+  booking_followup: {
+    group: 'bookings',
+    label: 'Thank you + book again',
+    description: 'Sent a day or two after an appointment is completed: thanks the customer and links straight back to the same service. Off until you switch it on.',
+    defaultSubject: 'Thank you for visiting {{storeName}}',
+    defaultBody: 'Hi {{customerName}},\n\nThank you for your {{serviceName}} appointment on {{bookingDate}}. We hope everything went well.\n\nWhen you are ready for the next one, you can book it here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingUrl'],
+    resendable: false,
+    defaultEnabled: false,
   },
   digital_file_updated: {
     group: 'digital',

@@ -17,7 +17,7 @@ export class BookingMailerService {
   private readonly logger = new Logger(BookingMailerService.name);
   constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService) {}
 
-  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open'>, booking: any, service: { name?: string } | null): Promise<void> {
+  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup'>, booking: any, service: { name?: string } | null): Promise<void> {
     try {
       const { storeModel, userModel } = this.db.repositories as any;
       const [store, user] = await Promise.all([
@@ -41,9 +41,9 @@ export class BookingMailerService {
           bookingTime: booking.startTime,
           bookingLocation: where,
           bookingNote: note,
-          bookingUrl: event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
+          bookingUrl: event === 'booking_followup' ? `${base}/book?service=${booking.serviceId}` : event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
         },
-        cta: base ? (event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
+        cta: base ? (event === 'booking_followup' ? { label: 'Book again', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
       } as any);
     } catch (e: any) {
       this.logger.warn(`${event} email failed: ${e?.message}`);

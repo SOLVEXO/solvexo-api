@@ -72,6 +72,8 @@ export class Booking {
 
   // Reminder-notification dedupe — set once the "starts in ~24h" reminder fires.
   @Prop({ type: Date, default: null }) reminderSentAt: Date | null;
+  /** The optional "thank you + book again" mail was handled for this booking (sent or switched off). */
+  @Prop({ type: Date, default: null }) followUpSentAt: Date | null;
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);
