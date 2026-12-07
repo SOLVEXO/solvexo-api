@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+import { DigitalKeyStock, DigitalKeyStockSchema } from '../licenses/key-stock.schema';
 import { DigitalAccessModule } from '../digital-access/digital-access.module';
 import { productController } from './products.controller';
 import { ImportJobsController } from './import-jobs.controller';
@@ -16,6 +18,8 @@ import { ProductVariantsModule } from '@/product-variants/product-variants.modul
 
 @Module({
   imports: [
+    // Read-only: the product page asks "does this key-stock product still have an unsold key".
+    MongooseModule.forFeature([{ name: DigitalKeyStock.name, schema: DigitalKeyStockSchema }]),
     DigitalAccessModule,
     AuthModule,
     RedisModule,
