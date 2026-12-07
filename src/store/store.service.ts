@@ -16,7 +16,9 @@ import { availableStock, AVAILABLE_STOCK_EXPR } from '@/common/stock-availabilit
 import { importCustomersCsv } from './customer-bulk-import';
 import { isSupportedLanguage } from '@/common/supported-languages.const';
 import { ConfigService } from '@nestjs/config';
-import { isValidObjectId } from 'mongoose';
+import { isValidObjectId, type Model } from 'mongoose';
+import { InjectModel } from '@nestjs/mongoose';
+import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
 import { listRegisteredCustomerIds, isRegisteredStoreCustomer, toObjectIds } from './store-customer-identity';
 import { promises as dns } from 'dns';
 import * as bcrypt from 'bcrypt';
@@ -123,6 +125,8 @@ export class StoreService {
     private readonly marketPricingService: MarketPricingService,
     @Optional() private readonly searchDiscovery?: SearchDiscoveryService,
     @Optional() private readonly sellerTrust?: SellerTrustService,
+    // Read-only: the shop list needs "does this key-stock product still have an unsold key".
+    @Optional() @InjectModel(DigitalKeyStock.name) private readonly keyStockModel?: Model<DigitalKeyStockDocument>,
   ) {}
 
   /** Thin passthrough — AdminConfigService is already injected here for
@@ -2491,6 +2495,16 @@ export class StoreService {
       for (const c of cats) cardCategoryNames.set(String(c._id), c.name);
     }
 
+    // A digital product sold from loaded keys is the one digital kind that CAN run out: sold out when no unsold key is left.
+    const keyProductIds = products.filter((p: any) => p.type === 'digital' && p.digital?.keyStock?.enabled).map((p: any) => String(p._id));
+    const keyProductsWithKeys = new Set<string>();
+    if (keyProductIds.length && this.keyStockModel) {
+      const rows: any[] = await this.keyStockModel.distinct('productId', { storeId, productId: { $in: keyProductIds }, status: 'available' }).catch(() => keyProductIds);
+      for (const id of rows) keyProductsWithKeys.add(String(id));
+    } else {
+      for (const id of keyProductIds) keyProductsWithKeys.add(id);
+    }
+
     const enrichedProducts = products.map((p: any) => {
       const variant = cheapestByProduct.get(p._id.toString());
       const base: any = {
@@ -2506,8 +2520,8 @@ export class StoreService {
         stock:               variant?.stock ?? null,
         compareAtPrice:      variant?.compareAtPrice ?? null,
         // Shopify: a digital product doesn't track quantity, so the shop list never says "Sold out" for it
-        // (same answer as the product page). Key-stock products are checked against their keys at checkout.
-        inStock:             p.type === 'digital' || (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0),
+        // (same answer as the product page). Key-stock products are sold out when every key is sold.
+        inStock:             (p.type === 'digital' && (!p.digital?.keyStock?.enabled || keyProductsWithKeys.has(String(p._id)))) || (p.type !== 'digital' && (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0)),
       };
       return base;
     });
