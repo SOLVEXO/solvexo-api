@@ -3,11 +3,12 @@ import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
 import { normalizeDigital, publicDigitalView } from './digital-input.util';
-import { DigitalKeyStock } from '../licenses/key-stock.schema';
+import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
 
 const pickNewFile = (b: any) => ({ url: b?.url, name: b?.name, size: b?.size, mimeType: b?.mimeType });
 import {
   Injectable,
+  Optional,
   UnauthorizedException,
   BadRequestException,
   ForbiddenException,
@@ -17,8 +18,8 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { translatedHandleClause } from '../common/translated-handle.util';
-import { InjectConnection } from '@nestjs/mongoose';
-import { ClientSession, Connection, Types, isValidObjectId } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { ClientSession, Connection, Model, Types, isValidObjectId } from 'mongoose';
 import {
   PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
   normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
@@ -65,6 +66,7 @@ export class ProductsService {
     private uploadService: UploadService,
     private redisService: RedisService,
     @InjectConnection() private readonly connection: Connection,
+    @Optional() @InjectModel(DigitalKeyStock.name) private readonly keyStockModel?: Model<DigitalKeyStockDocument>,
   ) {}
 
   /**
@@ -90,10 +92,10 @@ export class ProductsService {
   // only ever reachable through OrdersService's signed download flow after
   // payment, regardless of this — but the manifest shouldn't leak either.
   /** True when a product sold from loaded keys has no unsold key left (the one digital kind that can run out).
-   *  Reads the key-stock model through the connection so this service needs no new module wiring; no model = false. */
+   *  A failed lookup answers false (the product stays buyable; checkout still refuses when there is no key). */
   private async keysSoldOut(product: any): Promise<boolean> {
     if (product?.type !== 'digital' || !product?.digital?.keyStock?.enabled) return false;
-    const model: any = this.connection.models?.[DigitalKeyStock.name];
+    const model = this.keyStockModel;
     if (!model) return false;
     try {
       return (await model.countDocuments({ storeId: String(product.storeId), productId: String(product._id), status: 'available' })) === 0;
