@@ -494,6 +494,18 @@ export async function importProductsCsv(
     if (missing.length) await d.editProduct(sellerId, { productId, images: [...current, ...missing] });
   };
 
+  /** "Field: before → after" lines for the preview (scalar fields only; lists are shown as changed). */
+  const show = (x: unknown) => {
+    const t = Array.isArray(x) ? `${x.length} item(s)` : x && typeof x === 'object' ? 'changed' : String(x ?? '—');
+    return t.length > 40 ? t.slice(0, 37) + '…' : t === '' ? '—' : t;
+  };
+  const describeChanges = (pp: Record<string, any>, p: any, vp: Record<string, any>, v: any) => {
+    const out: string[] = [];
+    for (const [k, val] of Object.entries(pp)) if (k !== 'productId') out.push(`${k}: ${show(p?.[k])} → ${show(val)}`);
+    for (const [k, val] of Object.entries(vp)) out.push(`variant ${k}: ${show(v?.[k])} → ${show(val)}`);
+    return out.slice(0, 12);
+  };
+
   const handler = async (r: Record<string, string>) => {
     const row = parseRow(r);
     // Product details apply from the first row of a handle (or every row without a handle).
@@ -517,12 +529,13 @@ export async function importProductsCsv(
       if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length && !(carriesProduct && (row.collectionIds.length || row.removeCollectionIds.length))) {
         return { outcome: 'skipped' as const, note: `No changes (SKU ${row.sku})` };
       }
+      const changes = describeChanges(productPatch, p, variantPatch, v);
       if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: existing.productId, ...productPatch });
       if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
       await applySpecs(existing.productId, specs);
       await ensureGallery(existing.productId, row.variantImages);
       if (carriesProduct) await applyCollections(existing.productId, row.collectionIds, row.removeCollectionIds);
-      return { outcome: 'updated' as const };
+      return { outcome: 'updated' as const, changes };
     }
 
     // 2. The handle's product exists (earlier in this file, or already in the store): match or add a variant.
