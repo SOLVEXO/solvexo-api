@@ -1,4 +1,5 @@
 import { preorderCanFill } from '../common/preorder.util';
+import { copiesLeft } from '../common/digital-copies.util';
 import { solvexoEmail } from '../notifications/templates/notification-email.template';
 import { stockLinesForItem } from '../common/bundle.util';
 import { sellerAppUrl } from '@/common/app-urls.util';
@@ -2616,6 +2617,15 @@ export class PaymentService {
     // Guard is `stock - committedStock >= quantity` (i.e. real availability),
     // via `$expr` since Mongo can't compare two of a document's own fields
     // in a plain query filter.
+    // "Limit the number of copies" (digital): the buyer may already have paid, so a product whose copies ran out in the
+    // meantime is refused here and the caller refunds it (same path as a physical item that sold out).
+    for (const item of digitalItems) {
+      const product: any = await productModel.findOne({ _id: item.productId, isDelete: false }).select('type storeId name digital.copiesLimit').lean();
+      if (!product?.digital?.copiesLimit) continue;
+      const left = await copiesLeft(orderModel, product);
+      if (left !== null && item.quantity > left) throw new StockUnavailableException(`No copies left for item: ${item.name}`);
+    }
+
     const reserved: { variantId: string; quantity: number; preorder?: boolean }[] = [];
     // Pre-order (common/preorder.util.ts): variants reserved beyond stock under an active pre-order, with snapshots for the order line.
     const preorderVariantIds = new Set<string>();

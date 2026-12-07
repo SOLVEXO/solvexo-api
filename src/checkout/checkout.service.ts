@@ -9,6 +9,7 @@ import { CustomerSegmentsService } from '../customer-segments/customer-segments.
 import { assertOrderQuantity } from '@/products/selling-options.util';
 import { LicensesService } from '@/licenses/licenses.service';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
+import { copiesLeft } from '@/common/digital-copies.util';
 import { isValidObjectId } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
 import { meetsMinOrderAmount, postcodeMatch } from '@/shipping-zones/shipping-zone-match.util';
@@ -511,6 +512,14 @@ export class CheckoutService {
         if (cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
         if (!(await this.licenses.availableKeys(String(product.storeId), String(product._id)))) {
           throw new BadRequestException(`"${product.name}" is out of stock right now.`);
+        }
+      }
+
+      // "Limit the number of copies" (digital): refuse more than what is left.
+      if ((product as any).type === 'digital' && (product as any).digital?.copiesLimit) {
+        const left = await copiesLeft(this.databaseService.repositories.orderModel as any, product);
+        if (left !== null && cartItem.quantity > left) {
+          throw new BadRequestException(left === 0 ? `"${product.name}" is sold out.` : `Only ${left} ${left === 1 ? 'copy' : 'copies'} of "${product.name}" left.`);
         }
       }
 

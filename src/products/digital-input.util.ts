@@ -46,6 +46,7 @@ export function publicDigitalView(digital: any): any {
   return {
     ...safe,
     soldFromKeyStock: !!keyStock?.enabled,
+    limitedCopies: !!safe.copiesLimit,
     fileCount: Array.isArray(files) ? files.filter((f: any) => !f?.archived).length : 0,
     linkCount: Array.isArray(accessLinks) ? accessLinks.length : 0,
     previewAvailable: !!preview?.enabled,
@@ -72,6 +73,19 @@ export function normalizeAccessLinks(input: any, existing?: any[]): { label: str
     }
     return { label, url: u.toString(), position: pos };
   });
+}
+
+export const MAX_COPIES_LIMIT = 10_000_000;
+
+/** Seller setting "Limit the number of copies": a whole number of at least 1, or null (unlimited). Not sent = unchanged. */
+export function normalizeCopiesLimit(input: any, existing?: number | null): number | null {
+  if (input === undefined) return existing ?? null;
+  if (input === null || input === '') return null;
+  const n = Number(input);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_COPIES_LIMIT) {
+    throw new BadRequestException(`copiesLimit must be a whole number between 1 and ${MAX_COPIES_LIMIT}`);
+  }
+  return n;
 }
 
 function normalizeLicenseKeys(input: any, existing?: any) {
@@ -169,6 +183,7 @@ export function normalizeDigital(input: any, existing?: any): any {
     keyStock: { enabled: input.keyStock === undefined ? !!existing?.keyStock?.enabled : !!input.keyStock?.enabled },
     downloadLimit: limit,
     linkExpiryDays,
+    copiesLimit: normalizeCopiesLimit(input.copiesLimit, existing?.copiesLimit),
     pdfStampingEnabled: input.pdfStampingEnabled === undefined ? !!existing?.pdfStampingEnabled : !!input.pdfStampingEnabled,
     licenseType: input.licenseType ?? existing?.licenseType ?? undefined,
     buyerDeliveryMessage: input.buyerDeliveryMessage === undefined ? existing?.buyerDeliveryMessage ?? null : clean(input.buyerDeliveryMessage, 2000),
