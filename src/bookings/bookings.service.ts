@@ -631,7 +631,7 @@ export class BookingsService {
     const booking = await this.bookingFromToken(token);
     const [service, store] = await Promise.all([
       this.serviceModel.findById(booking.serviceId).select('name cancellationWindowHours durationMinutes').lean(),
-      this.storeModel.findById(booking.storeId).select('name').lean(),
+      this.storeModel.findById(booking.storeId).select('name timezone country').lean(),
     ]);
     const providerName = booking.providerId && this.slots ? (await this.slots.providerNames([booking.providerId]))[booking.providerId] ?? null : null;
     let canChange = ['confirmed', 'pending_payment'].includes(booking.status);
@@ -641,6 +641,7 @@ export class BookingsService {
       success: true,
       data: {
         id: String(booking._id), storeId: booking.storeId, serviceId: booking.serviceId, storeName: (store as any)?.name ?? '',
+        timeZone: resolveStoreTimeZone(store as any),
         serviceName: (service as any)?.name ?? 'Appointment', durationMinutes: (service as any)?.durationMinutes ?? null, providerName,
         date: b.date, startTime: b.startTime, endTime: b.endTime, status: b.status, locationType: b.locationType,
         meetingLink: b.meetingLink ?? null, price: b.price, currency: b.currency, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0,

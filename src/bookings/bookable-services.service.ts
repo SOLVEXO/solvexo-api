@@ -5,6 +5,7 @@ import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util'
 import { computeAvailableSlots } from './utils/slot-calculator.util';
 import { BookingSlotsService } from './booking-slots.service';
 import { Optional } from '@nestjs/common';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { UpdateAvailabilityDto } from './dto/update-availability.dto';
@@ -285,7 +286,9 @@ export class BookableServicesService {
       .sort({ createdAt: -1 })
       .lean();
 
-    return { success: true, data: services };
+    // The store's clock: the page needs it to put an appointment in the customer's calendar at the right hour.
+    const timeZone = resolveStoreTimeZone(store as any);
+    return { success: true, data: services.map((sv: any) => ({ ...sv, timeZone })) };
   }
 
   async getServiceDetail(storeId: string, serviceId: string) {
@@ -294,7 +297,8 @@ export class BookableServicesService {
 
     const packages = await this.packageModel.find({ serviceId, status: 'active' }).lean();
     const providers = this.engine ? await this.engine.publicProviders(service) : [];
-    return { success: true, data: { ...service, packages, providers } };
+    const store = await this.storeModel.findById(storeId).select('timezone country').lean();
+    return { success: true, data: { ...service, packages, providers, timeZone: resolveStoreTimeZone(store as any) } };
   }
 
   async getSlots(storeId: string, serviceId: string, dateStr: string, providerId?: string) {
