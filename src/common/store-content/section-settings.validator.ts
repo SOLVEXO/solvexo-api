@@ -686,6 +686,23 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       }
       break;
     }
+    case 'booking': {
+      maxLen(settings.intro, 300, 'settings.intro');
+      maxLen(settings.buttonLabel, 30, 'settings.buttonLabel');
+      oneOf(settings.layout, ['grid', 'list', 'banner', 'quick'] as const, 'settings.layout');
+      if (settings.limit !== undefined && (!Number.isInteger(settings.limit) || settings.limit < 1 || settings.limit > 12)) {
+        throw new BadRequestException('settings.limit must be a whole number from 1 to 12');
+      }
+      if (settings.serviceIds !== undefined) {
+        if (!Array.isArray(settings.serviceIds) || settings.serviceIds.length > 12 || settings.serviceIds.some((x: unknown) => typeof x !== 'string' || !/^[a-f0-9]{24}$/i.test(x))) {
+          throw new BadRequestException('settings.serviceIds must be up to 12 service ids');
+        }
+      }
+      for (const k of ['showPrice', 'showDuration'] as const) {
+        if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
+      break;
+    }
     case 'contact_form': {
       maxLen(settings.intro, 300, 'settings.intro');
       maxLen(settings.buttonLabel, 30, 'settings.buttonLabel');
@@ -1595,6 +1612,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   recently_viewed: [],
   store_locations: ['location_item'],
   contact_form: [],
+  booking: [],
   related_products: [],
   product_main: ['product_media', 'product_title', 'product_price', 'product_variant_picker', 'product_quantity', 'product_buy_buttons', 'product_description', 'product_rating', 'product_sku', 'product_wishlist', 'product_share', 'product_specs', 'product_buy_now', 'product_collapsible_tab', 'product_size_chart', 'product_text', 'product_pickup', 'product_trust_badges', 'product_questions', 'product_frequently_bought'],
   search_results: [],

@@ -68,6 +68,7 @@ export const SECTION_TYPES = [
   'recently_viewed',
   'store_locations',
   'contact_form',
+  'booking',
   'related_products',
   // Core/locked sections — Phase 4 of the Online Store theme-editor rebuild.
   // Every one of these is ALWAYS pre-seeded into its owning

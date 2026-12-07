@@ -293,6 +293,17 @@ export interface RelatedProductsSectionSettings extends BaseSectionSettings {
   /** How many related products (2-12). */
   limit?: number;
 }
+export interface BookingSectionSettings extends BaseSectionSettings {
+  intro?: string;
+  /** How the services are laid out; each theme draws every one of them in its own style. */
+  layout?: 'grid' | 'list' | 'banner' | 'quick';
+  /** Services to show (empty = all active ones, up to `limit`). */
+  serviceIds?: string[];
+  limit?: number;
+  buttonLabel?: string;
+  showPrice?: boolean;
+  showDuration?: boolean;
+}
 export interface ContactFormSectionSettings extends BaseSectionSettings {
   /** A line of text above the form. */
   intro?: string;
@@ -493,6 +504,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   recently_viewed: BaseSectionSettings & { limit?: number; columns?: number };
   store_locations: StoreLocationsSectionSettings;
   contact_form: ContactFormSectionSettings;
+  booking: BookingSectionSettings;
   related_products: RelatedProductsSectionSettings;
   product_main: ProductMainSectionSettings;
   search_results: SearchResultsSectionSettings;
