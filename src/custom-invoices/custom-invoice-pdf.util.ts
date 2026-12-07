@@ -12,6 +12,8 @@ export interface CustomInvoicePdfData {
   currency: InvoiceCurrency;
   issueDate: Date | null;
   dueDate: Date | null;
+  /** For a draft, which has no due date yet: printed as "14 days after issue". */
+  daysUntilDue?: number | null;
   paidAt: Date | null;
   client: ClientSnapshot;
   lines: InvoiceLine[];
@@ -25,13 +27,17 @@ export interface CustomInvoiceIssuer {
   accent: string; logo: InvoiceStore['logo'];
 }
 
-const safe = (s: unknown) => repairMojibake(String(s ?? '')).replace(/[^\x20-\x7E -ÿ]/g, '?');
+/** The extra characters the standard PDF fonts can print (WinAnsi): dashes, curly quotes, bullet, ellipsis, euro, trade mark. */
+const WIN_ANSI_EXTRA = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
+/** One line of text the PDF font can print: tabs and line breaks become spaces, anything it cannot print becomes "?". */
+const safe = (s: unknown) => [...repairMojibake(String(s ?? '')).replace(/[\t\r\n]+/g, ' ')]
+  .map((ch) => (/[\x20-\x7E\xA0-\xFF]/.test(ch) || WIN_ANSI_EXTRA.includes(ch) ? ch : '?')).join('');
 const PAGE_W = 595.28, PAGE_H = 841.89, M = 44;
 const fmtDate = (d: Date | null) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Karachi' }) : '');
 
 function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
   const out: string[] = [];
-  for (const para of safe(text).split(/\r?\n/)) {
+  for (const para of repairMojibake(String(text ?? '')).split(/\r?\n/).map(safe)) {
     let line = '';
     for (const word of para.split(/\s+/).filter(Boolean)) {
       const next = line ? `${line} ${word}` : word;
@@ -91,16 +97,17 @@ export async function buildCustomInvoicePdf(d: CustomInvoicePdfData, issuer: Cus
 
   // ── header: logo / name (left), INVOICE + status (right) ──
   const top = y;
-  let nameX = M;
+  let logoDrawn = false;
   if (issuer.logo) {
     try {
       const img = issuer.logo.kind === 'png' ? await doc.embedPng(issuer.logo.bytes) : await doc.embedJpg(issuer.logo.bytes);
       const k = Math.min(150 / img.width, 40 / img.height, 1);
       page.drawImage(img, { x: M, y: top - img.height * k, width: img.width * k, height: img.height * k });
-      nameX = M + img.width * k + 12;
-    } catch { nameX = M; }
+      logoDrawn = true;
+    } catch { logoDrawn = false; }
   }
-  y = top - 24; text(issuer.name, nameX, 18, bold, accent);
+  // The logo already carries the name: the name is printed only when there is no logo (or it could not be read).
+  if (!logoDrawn) { y = top - 24; text(issuer.name, M, 18, bold, accent); }
   y = top - 18; text('Invoice', right, 22, bold, ink, true);
   const badge = BADGE[d.status];
   const bw = bold.widthOfTextAtSize(badge, 8.5) + 14;
@@ -111,7 +118,7 @@ export async function buildCustomInvoicePdf(d: CustomInvoicePdfData, issuer: Cus
   y = top - 70;
 
   // ── invoice facts ──
-  const facts: [string, string][] = [['Invoice number', d.number], ['Date of issue', fmtDate(d.issueDate) || 'Not issued yet'], ['Date due', fmtDate(d.dueDate) || '—']];
+  const facts: [string, string][] = [['Invoice number', d.number], ['Date of issue', fmtDate(d.issueDate) || 'Not issued yet'], ['Date due', fmtDate(d.dueDate) || (d.daysUntilDue != null ? (d.daysUntilDue === 0 ? 'On issue' : `${d.daysUntilDue} day${d.daysUntilDue === 1 ? '' : 's'} after issue`) : '—')]];
   if (d.paidAt) facts.push(['Date paid', fmtDate(d.paidAt)]);
   for (const [k, v] of facts) { text(k, M, 9.5, font, muted); text(v, M + 100, 9.5, bold); y -= 14; }
   for (const f of d.customFields) { text(f.name, M, 9.5, font, muted); text(f.value, M + 100, 9.5, bold); y -= 14; }
