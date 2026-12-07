@@ -232,6 +232,14 @@ export class BookingsController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')
+  @Get(':storeId/services/:serviceId/slots')
+  sellerSlots(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Query('date') date: string, @Query('providerId') providerId?: string) {
+    return this.servicesService.getSellerSlots(req.user.userId, storeId, serviceId, date, providerId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
   @Get(':storeId/services/:serviceId/availability')
   getAvailability(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
     return this.servicesService.getAvailability(req.user.userId, storeId, serviceId);

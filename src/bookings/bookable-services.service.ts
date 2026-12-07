@@ -314,6 +314,16 @@ export class BookableServicesService {
     return { success: true, data: { ...service, packages, providers, timeZone: resolveStoreTimeZone(store as any) } };
   }
 
+  /** Free times for the OWNER (walk-in / phone bookings): no "book N hours ahead" or "at most N days ahead" limits, past times still refused. */
+  async getSellerSlots(sellerId: string, storeId: string, serviceId: string, dateStr: string, providerId?: string) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const service = await this.verifyServiceInStore(storeId, serviceId);
+    const d = new Date(dateStr);
+    if (!dateStr || isNaN(d.getTime())) throw new BadRequestException('date query parameter is required (YYYY-MM-DD)');
+    if (!this.engine) return { success: true, data: [] };
+    return { success: true, data: await this.engine.slots(service.toObject ? service.toObject() : service, d, { providerId: providerId || null, skipNotice: true }) };
+  }
+
   async getSlots(storeId: string, serviceId: string, dateStr: string, providerId?: string) {
     if (!dateStr) throw new BadRequestException('date query parameter is required (YYYY-MM-DD)');
 
