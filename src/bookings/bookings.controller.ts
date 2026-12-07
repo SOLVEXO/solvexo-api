@@ -22,6 +22,8 @@ import { PurchasePackageDto } from './dto/purchase-package.dto';
 import { RescheduleBookingDto } from './dto/reschedule-booking.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
+import { BookingProvidersService } from './booking-providers.service';
+import { ProviderInputDto } from './dto/provider.dto';
 
 @ApiTags('Bookings')
 @AuditStoreWrites('booking', 'products')
@@ -30,6 +32,7 @@ export class BookingsController {
   constructor(
     private readonly servicesService: BookableServicesService,
     private readonly bookingsService: BookingsService,
+    private readonly providersService: BookingProvidersService,
   ) {}
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -52,8 +55,28 @@ export class BookingsController {
     @Param('storeId') storeId: string,
     @Param('serviceId') serviceId: string,
     @Query('date') date: string,
+    @Query('providerId') providerId?: string,
   ) {
-    return this.servicesService.getSlots(storeId, serviceId, date);
+    return this.servicesService.getSlots(storeId, serviceId, date, providerId);
+  }
+
+  // Manage-my-booking link from the email: no login, the signed token IS the access (see booking-manage-token.util).
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('manage/:token')
+  manageView(@Param('token') token: string) {
+    return this.bookingsService.manageView(token);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Patch('manage/:token/cancel')
+  manageCancel(@Param('token') token: string, @Body() body: CancelBookingDto) {
+    return this.bookingsService.manageCancel(token, body?.reason);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Patch('manage/:token/reschedule')
+  manageReschedule(@Param('token') token: string, @Body() dto: RescheduleBookingDto) {
+    return this.bookingsService.manageReschedule(token, dto);
   }
 
   @ApiBearerAuth()
@@ -288,6 +311,54 @@ export class BookingsController {
     @Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() dto: RescheduleBookingDto,
   ) {
     return this.bookingsService.sellerRescheduleBooking(req.user.userId, storeId, id, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch(':storeId/bookings/:id/no-show')
+  markNoShow(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    return this.bookingsService.markNoShow(req.user.userId, storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch(':storeId/bookings/:id/balance-paid')
+  markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    return this.bookingsService.markBalancePaid(req.user.userId, storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get(':storeId/providers')
+  listProviders(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.providersService.list(req.user.userId, storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Post(':storeId/providers')
+  createProvider(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: ProviderInputDto) {
+    return this.providersService.create(req.user.userId, storeId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch(':storeId/providers/:providerId')
+  updateProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string, @Body() dto: ProviderInputDto) {
+    return this.providersService.update(req.user.userId, storeId, providerId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Delete(':storeId/providers/:providerId')
+  removeProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string) {
+    return this.providersService.remove(req.user.userId, storeId, providerId);
   }
 
   @ApiBearerAuth()

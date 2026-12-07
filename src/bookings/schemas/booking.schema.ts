@@ -28,6 +28,12 @@ export class Booking {
   // Seller-provided video-call link — only meaningful for locationType==='virtual'.
   @Prop({ type: String, default: null }) meetingLink: string | null;
 
+  // The staff member (ServiceProvider) who takes this appointment; null when the service has no staff list.
+  @Prop({ type: String, default: null }) providerId: string | null;
+  // Money already collected by card / still to collect at the appointment (deposit or pay-later).
+  @Prop({ type: Number, default: 0 }) amountPaid: number;
+  @Prop({ type: Number, default: 0 }) balanceDue: number;
+
   // Snapshot of the service's price at booking time; 0 when redeemed against a package.
   @Prop({ type: Number, required: true }) price: number;
   @Prop({ type: String, default: 'USD' }) currency: string;

@@ -56,6 +56,12 @@ export class BookableService {
   // Hours before the appointment the customer is reminded (in-app + email). 0 = no reminder.
   @Prop({ type: Number, default: 24, min: 0, max: 72 }) reminderHours: number;
 
+  // Scheduling rules: free minutes after each appointment, earliest/latest a customer may book, and an advance paid by card.
+  @Prop({ type: Number, default: 0, min: 0, max: 120 }) bufferMinutes: number;
+  @Prop({ type: Number, default: 0, min: 0, max: 720 }) minNoticeHours: number;
+  @Prop({ type: Number, default: 90, min: 1, max: 365 }) maxAdvanceDays: number;
+  @Prop({ type: Number, default: 0, min: 0, max: 90 }) depositPercent: number;
+
   @Prop({ type: String, enum: ['active', 'inactive', 'draft'], default: 'draft' }) status: string;
   @Prop({ default: false }) isDelete: boolean;
 }

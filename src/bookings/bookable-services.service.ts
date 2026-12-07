@@ -3,6 +3,8 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { computeAvailableSlots } from './utils/slot-calculator.util';
+import { BookingSlotsService } from './booking-slots.service';
+import { Optional } from '@nestjs/common';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { UpdateAvailabilityDto } from './dto/update-availability.dto';
@@ -18,7 +20,7 @@ import { UpdatePackageDto } from './dto/update-package.dto';
  */
 @Injectable()
 export class BookableServicesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, @Optional() private readonly engine?: BookingSlotsService) {}
 
   // ── Shorthand getters ────────────────────────────────────────────────────
   private get serviceModel()      { return this.db.repositories.bookableServiceModel; }
@@ -88,6 +90,10 @@ export class BookableServicesService {
       inPersonAddress: dto.inPersonAddress ?? null,
       paymentMode: dto.paymentMode ?? 'online',
       reminderHours: dto.reminderHours ?? 24,
+      bufferMinutes: dto.bufferMinutes ?? 0,
+      minNoticeHours: dto.minNoticeHours ?? 0,
+      maxAdvanceDays: dto.maxAdvanceDays ?? 90,
+      depositPercent: dto.paymentMode === 'pay_later' ? 0 : (dto.depositPercent ?? 0),
       status: dto.status ?? 'draft',
     });
 
@@ -135,6 +141,11 @@ export class BookableServicesService {
     if (dto.status !== undefined) service.status = dto.status;
     if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
     if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
+    if (dto.bufferMinutes !== undefined) service.bufferMinutes = dto.bufferMinutes;
+    if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;
+    if (dto.maxAdvanceDays !== undefined) service.maxAdvanceDays = dto.maxAdvanceDays;
+    if (dto.depositPercent !== undefined) service.depositPercent = dto.depositPercent;
+    if (service.paymentMode === 'pay_later') service.depositPercent = 0; // a deposit only makes sense for card-paid services
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);
 
@@ -282,14 +293,20 @@ export class BookableServicesService {
     if (!service) throw new NotFoundException('Service not found');
 
     const packages = await this.packageModel.find({ serviceId, status: 'active' }).lean();
-    return { success: true, data: { ...service, packages } };
+    const providers = this.engine ? await this.engine.publicProviders(service) : [];
+    return { success: true, data: { ...service, packages, providers } };
   }
 
-  async getSlots(storeId: string, serviceId: string, dateStr: string) {
+  async getSlots(storeId: string, serviceId: string, dateStr: string, providerId?: string) {
     if (!dateStr) throw new BadRequestException('date query parameter is required (YYYY-MM-DD)');
 
     const service = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found');
+    if (this.engine) {
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) throw new BadRequestException('Invalid date');
+      return { success: true, data: await this.engine.slots(service, d, { providerId: providerId || null }) };
+    }
 
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');

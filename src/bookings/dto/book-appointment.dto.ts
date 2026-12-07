@@ -44,4 +44,9 @@ export class BookAppointmentDto {
   @IsOptional()
   @IsString()
   buyerNote?: string;
+
+  @ApiProperty({ required: false, description: 'Staff member to book with; leave empty for anyone who is free' })
+  @IsOptional()
+  @IsString()
+  providerId?: string;
 }

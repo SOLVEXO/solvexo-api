@@ -69,6 +69,7 @@ export function computeAvailableSlots(
   capacityPerSlot: number,
   date: Date,
   existingBookingsForDate: ExistingBookingLike[],
+  bufferMinutes = 0,
 ): AvailableSlot[] {
   if (!availability || !durationMinutes || durationMinutes <= 0) return [];
 
@@ -99,7 +100,9 @@ export function computeAvailableSlots(
   }
 
   const slots: AvailableSlot[] = [];
-  for (let cursor = startMinutes; cursor + durationMinutes <= endMinutes; cursor += durationMinutes) {
+  // Each appointment is followed by `bufferMinutes` of free time, so the next slot starts that much later.
+  const step = durationMinutes + Math.max(0, Math.floor(bufferMinutes || 0));
+  for (let cursor = startMinutes; cursor + durationMinutes <= endMinutes; cursor += step) {
     const slotStart = minutesToTime(cursor);
     const slotEnd = minutesToTime(cursor + durationMinutes);
     const booked = bookedCountByStart.get(slotStart) ?? 0;

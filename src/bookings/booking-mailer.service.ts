@@ -4,6 +4,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { NotificationsService } from '../notifications/notifications.service';
 import { storePublicUrl } from '../newsletter/marketing-email.util';
 import type { CustomerEmailEvent } from '../notifications/customer-email-events';
+import { signBookingManageToken } from '../common/booking-manage-token.util';
 
 const LOCATION_LABEL: Record<string, string> = { in_person: 'At the store', virtual: 'Online (video call)', customer_address: 'At your address' };
 
@@ -38,9 +39,9 @@ export class BookingMailerService {
           bookingTime: booking.startTime,
           bookingLocation: where,
           bookingNote: note,
-          bookingUrl: `${base}/book`,
+          bookingUrl: `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
         },
-        cta: base ? { label: 'Manage my appointment', url: `${base}/book` } : null,
+        cta: base ? { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` } : null,
       } as any);
     } catch (e: any) {
       this.logger.warn(`${event} email failed: ${e?.message}`);

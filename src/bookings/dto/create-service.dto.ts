@@ -99,6 +99,34 @@ export class CreateServiceDto {
   @Max(72)
   reminderHours?: number;
 
+  @ApiProperty({ required: false, minimum: 0, maximum: 120, description: 'Free minutes left after every appointment (cleaning, travel)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(120)
+  bufferMinutes?: number;
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 720, description: 'Customers must book at least this many hours ahead' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(720)
+  minNoticeHours?: number;
+
+  @ApiProperty({ required: false, minimum: 1, maximum: 365, description: 'Customers can book at most this many days ahead' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  maxAdvanceDays?: number;
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 90, description: 'Percent charged by card when booking (0 = the full price). Only for card-paid services' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(90)
+  depositPercent?: number;
+
   @ApiProperty({ required: false, enum: ['active', 'inactive', 'draft'] })
   @IsOptional()
   @IsEnum(['active', 'inactive', 'draft'])

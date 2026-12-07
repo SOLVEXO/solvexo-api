@@ -5,6 +5,8 @@ import { PaymentGatewayService } from '../subscriptions/payment-gateway/payment-
 import { FinanceService } from '../finance/finance.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BookingMailerService } from './booking-mailer.service';
+import { BookingSlotsService } from './booking-slots.service';
+import { verifyBookingManageToken } from '../common/booking-manage-token.util';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
@@ -34,6 +36,7 @@ export class BookingsService {
     private readonly stripeConnectService: StripeConnectService,
     private readonly commissionRulesService: CommissionRulesService,
     @Optional() private readonly mailer?: BookingMailerService,
+    @Optional() private readonly slots?: BookingSlotsService,
   ) {}
 
   /**
@@ -102,6 +105,13 @@ export class BookingsService {
     return slots.find((s) => s.startTime === startTime) ?? null;
   }
 
+  /** The free slot at `startTime` (with the staff member who takes it). Falls back to the plain service hours when the slots engine is not wired (unit tests). */
+  private async pickSlot(service: any, date: Date, startTime: string, opts: { providerId?: string | null; excludeBookingId?: string; preferProviderId?: string | null; skipNotice?: boolean } = {}): Promise<any> {
+    if (this.slots) return this.slots.findSlot(service, date, startTime, opts);
+    const s = await this.findAvailableSlot(String(service._id), service.durationMinutes, service.capacityPerSlot, date, startTime, opts.excludeBookingId);
+    return s ? { ...s, providerIds: [], providerId: null } : null;
+  }
+
   private assertWithinCancellationWindow(booking: any, cancellationWindowHours: number) {
     const [h, m] = booking.startTime.split(':').map((n: string) => parseInt(n, 10));
     const bookingDateTime = new Date(booking.date);
@@ -155,7 +165,7 @@ export class BookingsService {
       throw new BadRequestException('serviceAddress is required when booking a "customer_address" appointment');
     }
 
-    const slot = await this.findAvailableSlot(dto.serviceId, service.durationMinutes, service.capacityPerSlot, date, dto.startTime);
+    const slot = await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null });
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     // ── Redeem against a purchased package instead of charging ──────────────
@@ -173,7 +183,10 @@ export class BookingsService {
     // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
     const payLater = !dto.packagePurchaseId && (service as any).paymentMode === 'pay_later';
     if (!payLater && !dto.packagePurchaseId) await this.assertNotGuestForCard(buyerId);
-    const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), price);
+    // A deposit: only part of the price is charged now by card, the rest is collected at the appointment.
+    const depositPct = !dto.packagePurchaseId && !payLater ? Math.min(90, Math.max(0, Number((service as any).depositPercent) || 0)) : 0;
+    const chargeNow = depositPct > 0 ? this.round(price * depositPct / 100) : price;
+    const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), chargeNow);
 
     let booking: any;
     try {
@@ -194,6 +207,9 @@ export class BookingsService {
         paymentProvider: dto.packagePurchaseId ? null : payLater ? 'pay_later' : this.gateway.providerName,
         status: payLater ? 'confirmed' : 'pending_payment',
         buyerNote: dto.buyerNote ?? null,
+        providerId: slot.providerId ?? null,
+        amountPaid: 0,
+        balanceDue: payLater ? price : this.round(price - chargeNow),
       });
     } catch (err: any) {
       if (err?.code === 11000) throw new ConflictException('You already have a booking for this time slot');
@@ -233,7 +249,7 @@ export class BookingsService {
 
     // ── Direct charge path ───────────────────────────────────────────────────
     const providerCustomerId = await this.ensureProviderCustomerId(buyerId);
-    const charge = await this.gateway.chargeOneTime(String(booking._id), price, { providerCustomerId, idempotencyKey, ...(connectRoute ?? {}) });
+    const charge = await this.gateway.chargeOneTime(String(booking._id), chargeNow, { providerCustomerId, idempotencyKey, ...(connectRoute ?? {}) });
 
     if (!charge.success) {
       // Release the slot — a failed charge must not hold a phantom pending booking.
@@ -243,12 +259,13 @@ export class BookingsService {
 
     booking.status = 'confirmed';
     booking.providerChargeId = charge.providerChargeId;
+    booking.amountPaid = chargeNow;
     await booking.save();
 
     // Connect-settled: the money is already in the seller's own account — a ledger credit would let them withdraw it twice.
     if (!connectRoute) {
       await this.financeService.recordBookingRevenue(
-        service.storeId, service.sellerId, price, String(booking._id), 'booking',
+        service.storeId, service.sellerId, chargeNow, String(booking._id), 'booking',
         `Booking revenue — "${service.name}" on ${date.toDateString()}`,
       );
     }
@@ -397,7 +414,8 @@ export class BookingsService {
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
-    const slot = await this.findAvailableSlot(booking.serviceId, service.durationMinutes, service.capacityPerSlot, date, dto.startTime, String(booking._id));
+    const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId });
+    if (slot) booking.providerId = slot.providerId ?? null;
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     booking.date = date;
@@ -453,12 +471,17 @@ export class BookingsService {
     await this.verifyStoreOwnership(sellerId, storeId);
 
     const page  = Math.max(1, parseInt(query.page) || 1);
-    const limit = Math.min(100, parseInt(query.limit) || 20);
+    // The calendar asks for a whole week or month at once (from/to), so it may read more rows per call.
+    const limit = Math.min(query.from && query.to ? 500 : 100, parseInt(query.limit) || 20);
     const skip  = (page - 1) * limit;
 
     const filter: any = { storeId };
     if (query.status) filter.status = query.status;
     if (query.serviceId) filter.serviceId = query.serviceId;
+    if (query.providerId) filter.providerId = String(query.providerId);
+    if (query.from && query.to && /^\d{4}-\d{2}-\d{2}$/.test(String(query.from)) && /^\d{4}-\d{2}-\d{2}$/.test(String(query.to))) {
+      filter.date = { $gte: new Date(`${query.from}T00:00:00.000Z`), $lte: new Date(`${query.to}T23:59:59.999Z`) };
+    }
     if (query.date) {
       const { dayStart, dayEnd } = this.dayBounds(new Date(query.date));
       filter.date = { $gte: dayStart, $lte: dayEnd };
@@ -477,7 +500,8 @@ export class BookingsService {
     const services = await this.serviceModel.find({ _id: { $in: serviceIds } }).select('name').lean();
     const serviceNames = Object.fromEntries(services.map((sv: any) => [sv._id.toString(), sv.name]));
 
-    const rows = bookings.map((b: any) => ({ ...b, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ?? { name: 'Unknown', email: 'N/A' } }));
+    const providerNames = this.slots ? await this.slots.providerNames(bookings.map((b: any) => b.providerId)) : {};
+    const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ?? { name: 'Unknown', email: 'N/A' } }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 
@@ -544,7 +568,8 @@ export class BookingsService {
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
-    const slot = await this.findAvailableSlot(booking.serviceId, service.durationMinutes, service.capacityPerSlot, date, dto.startTime, String(booking._id));
+    const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, skipNotice: true });
+    if (slot) booking.providerId = slot.providerId ?? null;
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     booking.date = date;
@@ -564,6 +589,74 @@ export class BookingsService {
     void this.mailer?.send('booking_confirmed', booking, service as any);
 
     return { success: true, message: 'Booking rescheduled', data: booking };
+  }
+
+  /** The customer did not come. Allowed once the appointment time has passed (also after the automatic "completed"). A used package session stays used. */
+  async markNoShow(sellerId: string, storeId: string, id: string) {
+    const booking = await this.verifySellerBooking(sellerId, storeId, id);
+    if (!['confirmed', 'completed'].includes(booking.status)) {
+      throw new BadRequestException(`Cannot mark a booking with status "${booking.status}" as no-show`);
+    }
+    const store = await this.storeModel.findById(booking.storeId).select('timezone country').lean();
+    const startsAt = zonedLocalToUtc(new Date(booking.date).toISOString().slice(0, 10), booking.startTime, resolveStoreTimeZone(store as any));
+    if (startsAt.getTime() > Date.now()) throw new BadRequestException('The appointment has not started yet.');
+    booking.status = 'no_show';
+    await booking.save();
+    return { success: true, message: 'Marked as no-show', data: booking };
+  }
+
+  /** The seller collected the rest of the price (deposit balance or pay-at-appointment). */
+  async markBalancePaid(sellerId: string, storeId: string, id: string) {
+    const booking = await this.verifySellerBooking(sellerId, storeId, id);
+    if (!['confirmed', 'completed'].includes(booking.status)) throw new BadRequestException(`Cannot do this for a booking with status "${booking.status}"`);
+    if (!(booking.balanceDue > 0)) throw new BadRequestException('Nothing is left to collect for this booking.');
+    booking.amountPaid = this.round((booking.amountPaid ?? 0) + booking.balanceDue);
+    booking.balanceDue = 0;
+    await booking.save();
+    return { success: true, message: 'Balance marked as paid', data: booking };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // MANAGE LINK — a signed link from the email: see / move / cancel ONE booking without logging in
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  private async bookingFromToken(token: string) {
+    const id = verifyBookingManageToken(token);
+    const booking = id ? await this.bookingModel.findById(id) : null;
+    if (!booking) throw new NotFoundException('This link is not valid any more.');
+    return booking;
+  }
+
+  async manageView(token: string) {
+    const booking = await this.bookingFromToken(token);
+    const [service, store] = await Promise.all([
+      this.serviceModel.findById(booking.serviceId).select('name cancellationWindowHours durationMinutes').lean(),
+      this.storeModel.findById(booking.storeId).select('name').lean(),
+    ]);
+    const providerName = booking.providerId && this.slots ? (await this.slots.providerNames([booking.providerId]))[booking.providerId] ?? null : null;
+    let canChange = ['confirmed', 'pending_payment'].includes(booking.status);
+    if (canChange) { try { this.assertWithinCancellationWindow(booking, (service as any)?.cancellationWindowHours ?? 24); } catch { canChange = false; } }
+    const b: any = booking.toObject();
+    return {
+      success: true,
+      data: {
+        id: String(booking._id), storeId: booking.storeId, serviceId: booking.serviceId, storeName: (store as any)?.name ?? '',
+        serviceName: (service as any)?.name ?? 'Appointment', durationMinutes: (service as any)?.durationMinutes ?? null, providerName,
+        date: b.date, startTime: b.startTime, endTime: b.endTime, status: b.status, locationType: b.locationType,
+        meetingLink: b.meetingLink ?? null, price: b.price, currency: b.currency, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0,
+        cancellationWindowHours: (service as any)?.cancellationWindowHours ?? 24, canChange,
+      },
+    };
+  }
+
+  async manageCancel(token: string, reason?: string) {
+    const booking = await this.bookingFromToken(token);
+    return this.cancelMyBooking(booking.buyerId, String(booking._id), reason, booking.storeId);
+  }
+
+  async manageReschedule(token: string, dto: RescheduleBookingDto) {
+    const booking = await this.bookingFromToken(token);
+    return this.rescheduleMyBooking(booking.buyerId, String(booking._id), dto, booking.storeId);
   }
 
   async setMeetingLink(sellerId: string, storeId: string, id: string, meetingLink: string) {
