@@ -65,7 +65,7 @@ export class BookingProvidersService {
     if (!name) throw new BadRequestException('Give the staff member a name.');
     const serviceIds = await this.cleanServiceIds(storeId, dto.serviceIds ?? []);
     const doc = await this.providerModel.create({
-      storeId, sellerId, name, image: dto.image || null, serviceIds, staffId: await this.cleanStaffId(storeId, dto.staffId), status: dto.status ?? 'active', ...this.rules(dto),
+      storeId, sellerId, name, image: dto.image || null, serviceIds, staffId: await this.cleanStaffId(storeId, dto.staffId), commissionPercent: dto.commissionPercent ?? 0, status: dto.status ?? 'active', ...this.rules(dto),
     });
     return { success: true, data: doc };
   }
@@ -80,6 +80,7 @@ export class BookingProvidersService {
     }
     if (dto.image !== undefined) doc.image = dto.image || null;
     if (dto.serviceIds !== undefined) doc.serviceIds = await this.cleanServiceIds(storeId, dto.serviceIds);
+    if (dto.commissionPercent !== undefined) doc.commissionPercent = dto.commissionPercent;
     if (dto.status !== undefined) doc.status = dto.status;
     if (dto.staffId !== undefined) doc.staffId = await this.cleanStaffId(storeId, dto.staffId, String(doc._id));
     if (dto.weeklyRules !== undefined || dto.exceptions !== undefined) {

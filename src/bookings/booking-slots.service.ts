@@ -9,7 +9,11 @@ import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { ServiceProvider, ServiceProviderDocument } from './schemas/service-provider.schema';
 import { BookingSettingsService } from './booking-settings.service';
 
-export type SlotWithProviders = AvailableSlot & { providerIds: string[] };
+export type SlotWithProviders = AvailableSlot & { providerIds: string[]; resourceIds?: string[] };
+
+const toMin = (t: string) => { const [h, m] = String(t).split(':').map((n) => parseInt(n, 10)); return h * 60 + m; };
+/** Two appointments on the same day overlap when each starts before the other ends. */
+export const timesOverlap = (aStart: string, aEnd: string, bStart: string, bEnd: string) => toMin(aStart) < toMin(bEnd) && toMin(bStart) < toMin(aEnd);
 
 export interface SlotOptions {
   /** Only this staff member's times. */
@@ -47,6 +51,14 @@ export class BookingSlotsService {
     return (await this.providersOf(service)).map((p: any) => ({ _id: String(p._id), name: p.name, image: p.image ?? null }));
   }
 
+  /** Commission percent of each staff member (for the earnings report). */
+  async providerCommissions(ids: string[]): Promise<Record<string, number>> {
+    const clean = [...new Set(ids.filter(Boolean))];
+    if (!clean.length) return {};
+    const rows = await this.providerModel.find({ _id: { $in: clean } }).select('commissionPercent').lean();
+    return Object.fromEntries(rows.map((p: any) => [String(p._id), Number(p.commissionPercent) || 0]));
+  }
+
   async providerNames(ids: string[]): Promise<Record<string, string>> {
     const clean = [...new Set(ids.filter(Boolean))];
     if (!clean.length) return {};
@@ -62,7 +74,9 @@ export class BookingSlotsService {
     const dayEnd = new Date(`${dateStr}T23:59:59.999Z`);
     const duration = Number(service.durationMinutes);
     const capacity = Number(service.capacityPerSlot) || 1;
-    const buffer = Number(service.bufferMinutes) || 0;
+    // Travel time only applies to visit-only services (the person always goes to the customer).
+    const visitOnly = Array.isArray(service.locationTypes) && service.locationTypes.length > 0 && service.locationTypes.every((l: string) => l === 'customer_address');
+    const buffer = (Number(service.bufferMinutes) || 0) + (visitOnly ? (Number(service.travelMinutes) || 0) : 0);
     const party = Math.max(1, opts.partySize || 1);
 
     const filter: any = { serviceId: String(service._id), date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } };
@@ -90,6 +104,32 @@ export class BookingSlotsService {
     let list = [...merged.values()].sort((a, b) => a.startTime.localeCompare(b.startTime));
     if (!list.length) return list;
 
+    // The same person / room is also taken by appointments of OTHER services (and rooms by this one too), which the per-service
+    // count above cannot see. A class (same service, same start) may share its room, so that case is not a clash.
+    const resourceIds: string[] = Array.isArray(service.resourceIds) ? service.resourceIds.map(String) : [];
+    const hasStaff = providers.length > 0;
+    if (hasStaff || resourceIds.length) {
+      const dayFilter: any = { storeId: String(service.storeId), date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } };
+      if (opts.excludeBookingId) dayFilter._id = { $ne: opts.excludeBookingId };
+      const day: any[] = await this.bookingModel.find(dayFilter).select('serviceId startTime endTime providerId resourceId').lean();
+      const sid = String(service._id);
+      const clash = (b: any, s: AvailableSlot, sameServiceShares: boolean) => timesOverlap(b.startTime, b.endTime, s.startTime, s.endTime) && !(sameServiceShares && String(b.serviceId) === sid && b.startTime === s.startTime);
+      list = list.flatMap((s) => {
+        let providerIds = s.providerIds;
+        if (hasStaff) {
+          providerIds = providerIds.filter((pid) => !day.some((b) => String(b.providerId ?? '') === pid && String(b.serviceId) !== sid && clash(b, s, false)));
+          if (!providerIds.length) return [];
+        }
+        if (resourceIds.length) {
+          const free = resourceIds.filter((rid) => !day.some((b) => String(b.resourceId ?? '') === rid && clash(b, s, capacity > 1)));
+          if (!free.length) return [];
+          return [{ ...s, providerIds, resourceIds: free }];
+        }
+        return [{ ...s, providerIds }];
+      });
+      if (!list.length) return list;
+    }
+
     const store: any = await this.storeModel.findById(service.storeId).select('timezone country').lean();
     const tz = resolveStoreTimeZone(store);
     const now = Date.now();
@@ -103,10 +143,10 @@ export class BookingSlotsService {
   }
 
   /** The slot starting at `startTime`, with the staff member who will take it (the preferred one when free, else the first free). */
-  async findSlot(service: any, date: Date, startTime: string, opts: SlotOptions & { preferProviderId?: string | null } = {}): Promise<(SlotWithProviders & { providerId: string | null }) | null> {
+  async findSlot(service: any, date: Date, startTime: string, opts: SlotOptions & { preferProviderId?: string | null } = {}): Promise<(SlotWithProviders & { providerId: string | null; resourceId?: string | null }) | null> {
     const slot = (await this.slots(service, date, opts)).find((s) => s.startTime === startTime);
     if (!slot) return null;
     const prefer = opts.preferProviderId && slot.providerIds.includes(String(opts.preferProviderId)) ? String(opts.preferProviderId) : null;
-    return { ...slot, providerId: slot.providerIds.length ? (prefer ?? slot.providerIds[0]) : null };
+    return { ...slot, providerId: slot.providerIds.length ? (prefer ?? slot.providerIds[0]) : null, resourceId: slot.resourceIds?.length ? slot.resourceIds[0] : null } as any;
   }
 }

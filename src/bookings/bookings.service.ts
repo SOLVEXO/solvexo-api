@@ -289,7 +289,7 @@ export class BookingsService {
         customerPhone: dto.phone ? String(dto.phone).trim().slice(0, 30) : null,
         clientKey: buyerId,
         createdBy: 'customer',
-        providerId: slot.providerId ?? null,
+        providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null,
         amountPaid: 0,
         balanceDue: payLater ? price : this.round(price - chargeNow),
       });
@@ -524,7 +524,7 @@ export class BookingsService {
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
     const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, partySize: booking.partySize || 1 });
-    if (slot) booking.providerId = slot.providerId ?? null;
+    if (slot) { booking.providerId = slot.providerId ?? null; booking.resourceId = (slot as any).resourceId ?? null; }
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     const oldDate = booking.date;
@@ -638,12 +638,30 @@ export class BookingsService {
     return { success: true, message: 'Booking confirmed', data: booking };
   }
 
-  async completeBooking(sellerId: string, storeId: string, id: string) {
+  /** A tip is a plain amount the seller records; it never moves money through the platform. */
+  private cleanTip(tip: unknown): number | null {
+    if (tip === undefined || tip === null || tip === '') return null;
+    const n = Number(tip);
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000) throw new BadRequestException('The tip must be a positive amount.');
+    return Math.round(n * 100) / 100;
+  }
+
+  async setTip(sellerId: string, storeId: string, id: string, tip: unknown) {
+    const booking = await this.verifySellerBooking(sellerId, storeId, id);
+    if (booking.status !== 'completed') throw new BadRequestException('A tip can be recorded once the appointment is completed.');
+    booking.tipAmount = this.cleanTip(tip) ?? 0;
+    await booking.save();
+    return { success: true, data: booking };
+  }
+
+  async completeBooking(sellerId: string, storeId: string, id: string, tip?: unknown) {
     const booking = await this.verifySellerBooking(sellerId, storeId, id);
     if (booking.status !== 'confirmed') {
       throw new BadRequestException(`Cannot complete a booking with status "${booking.status}"`);
     }
+    const tipAmount = this.cleanTip(tip);
     booking.status = 'completed';
+    if (tipAmount !== null) booking.tipAmount = tipAmount;
     await booking.save();
     return { success: true, message: 'Booking marked completed', data: booking };
   }
@@ -681,7 +699,7 @@ export class BookingsService {
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
     const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, skipNotice: true, partySize: booking.partySize || 1 });
-    if (slot) booking.providerId = slot.providerId ?? null;
+    if (slot) { booking.providerId = slot.providerId ?? null; booking.resourceId = (slot as any).resourceId ?? null; }
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     const oldDate = booking.date;
@@ -748,7 +766,7 @@ export class BookingsService {
         for (const k of ['_id', 'createdAt', 'updatedAt', '__v', 'seriesId']) delete copy[k];
         // eslint-disable-next-line no-await-in-loop
         await this.bookingModel.create({
-          ...copy, serviceId: String(svc._id), startTime: slot.startTime ?? start, endTime: slot.endTime, providerId: slot.providerId ?? null, locationType, groupId,
+          ...copy, serviceId: String(svc._id), startTime: slot.startTime ?? start, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, locationType, groupId,
           price: svc.price, currency: svc.currency, balanceDue: svc.price, amountPaid: 0, addons: [], answers: [], partySize: 1, reminderSentAt: null, followUpSentAt: null,
           status: 'confirmed', providerChargeId: null, policyAcceptedAt: null,
         });
@@ -793,7 +811,7 @@ export class BookingsService {
         const copy = first.toObject ? first.toObject() : { ...first };
         for (const k of ['_id', 'createdAt', 'updatedAt', '__v']) delete copy[k];
         // eslint-disable-next-line no-await-in-loop
-        await this.bookingModel.create({ ...copy, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
+        await this.bookingModel.create({ ...copy, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
         booked.push(iso);
       } catch { skipped.push(iso); }
     }
@@ -835,7 +853,7 @@ export class BookingsService {
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
         partySize: party, addons, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
-        createdBy: 'seller', providerId: slot.providerId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
+        createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {
       if (err?.code === 11000) throw new ConflictException('This client already has a booking at that time.');

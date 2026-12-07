@@ -23,6 +23,8 @@ export class ServiceProvider {
   @Prop({ type: [Object], default: [] }) exceptions: ProviderException[];
   /** Optional link to a login-enabled staff member of this store: that person then sees only this provider's appointments. */
   @Prop({ type: String, default: null }) staffId: string | null;
+  // Share of each completed appointment's price that this person earns (the seller pays it out themselves).
+  @Prop({ type: Number, default: 0, min: 0, max: 100 }) commissionPercent: number;
   @Prop({ type: String, enum: ['active', 'inactive'], default: 'active' }) status: string;
   @Prop({ default: false }) isDelete: boolean;
 }

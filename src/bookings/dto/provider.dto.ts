@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsOptional, IsArray, IsEnum, ValidateNested, MaxLength, ArrayMaxSize, Matches } from 'class-validator';
+import { IsString, IsOptional, IsArray, IsEnum, ValidateNested, MaxLength, ArrayMaxSize, Matches, IsNumber, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 import { WeeklyRuleDto, AvailabilityExceptionDto } from './update-availability.dto';
 
@@ -24,6 +24,8 @@ export class ProviderInputDto {
 
   @ApiProperty({ required: false, description: 'Login-enabled staff member this person is; empty string unlinks' })
   @IsOptional() @IsString() @MaxLength(40) staffId?: string;
+
+  @ApiProperty({ required: false, description: 'Percent of each completed appointment this person earns' }) @IsOptional() @IsNumber() @Min(0) @Max(100) commissionPercent?: number;
 
   @ApiProperty({ required: false, enum: ['active', 'inactive'] }) @IsOptional() @IsEnum(['active', 'inactive']) status?: string;
 }

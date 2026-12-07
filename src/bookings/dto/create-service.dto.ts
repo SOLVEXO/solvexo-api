@@ -106,6 +106,20 @@ export class CreateServiceDto {
   @Max(120)
   bufferMinutes?: number;
 
+  @ApiProperty({ required: false, minimum: 0, maximum: 180, description: 'Travel minutes added after each visit at the customer address' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  travelMinutes?: number;
+
+  @ApiProperty({ required: false, type: [String], description: 'Rooms / equipment this service needs' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  resourceIds?: string[];
+
   @ApiProperty({ required: false, minimum: 0, maximum: 720, description: 'Customers must book at least this many hours ahead' })
   @IsOptional()
   @IsInt()

@@ -26,6 +26,7 @@ import { RescheduleBookingDto } from './dto/reschedule-booking.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
+import { BookingResourcesService } from './booking-resources.service';
 import { ProviderInputDto } from './dto/provider.dto';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { BookingClientsService } from './booking-clients.service';
@@ -49,6 +50,7 @@ export class BookingsController {
     private readonly settingsService: BookingSettingsService,
     private readonly startersService: BookingStartersService,
     private readonly reviewsService: BookingReviewsService,
+    private readonly resourcesService: BookingResourcesService,
   ) {}
 
   /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
@@ -427,9 +429,19 @@ export class BookingsController {
   @Roles('seller', 'staff')
   @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/complete')
-  async completeBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+  async completeBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body?: { tipAmount?: number }) {
     await this.ownBooking(req, storeId, id);
-    return this.bookingsService.completeBooking(actingSellerId(req.user), storeId, id);
+    return this.bookingsService.completeBooking(actingSellerId(req.user), storeId, id, body?.tipAmount);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/tip')
+  async setTip(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { tipAmount?: number }) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.setTip(actingSellerId(req.user), storeId, id, body?.tipAmount);
   }
 
   @ApiBearerAuth()
@@ -554,6 +566,45 @@ export class BookingsController {
   async markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
     return this.bookingsService.markBalancePaid(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/resources')
+  listResources(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.resourcesService.list(actingSellerId(req.user), storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/resources')
+  async createResource(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { name?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.resourcesService.create(actingSellerId(req.user), storeId, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/resources/:resourceId')
+  async updateResource(@Req() req: any, @Param('storeId') storeId: string, @Param('resourceId') resourceId: string, @Body() body: { name?: string; status?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.resourcesService.update(actingSellerId(req.user), storeId, resourceId, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/resources/:resourceId')
+  async removeResource(@Req() req: any, @Param('storeId') storeId: string, @Param('resourceId') resourceId: string) {
+    await this.ownerArea(req, storeId);
+    return this.resourcesService.remove(actingSellerId(req.user), storeId, resourceId);
   }
 
   @ApiBearerAuth()

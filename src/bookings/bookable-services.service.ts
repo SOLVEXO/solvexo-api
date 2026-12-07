@@ -1,5 +1,8 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { ServiceResource, ServiceResourceDocument } from './schemas/service-resource.schema';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { computeAvailableSlots } from './utils/slot-calculator.util';
@@ -22,10 +25,20 @@ import { UpdatePackageDto } from './dto/update-package.dto';
  */
 @Injectable()
 export class BookableServicesService {
-  constructor(private readonly db: DatabaseService, @Optional() private readonly engine?: BookingSlotsService) {}
+  constructor(private readonly db: DatabaseService, @Optional() private readonly engine?: BookingSlotsService, @Optional() @InjectModel(ServiceResource.name) private readonly resourceModel?: Model<ServiceResourceDocument>) {}
 
   // ── Shorthand getters ────────────────────────────────────────────────────
   private get serviceModel()      { return this.db.repositories.bookableServiceModel; }
+
+  /** Every resource id must be a live room/equipment of THIS store. */
+  private async cleanResourceIds(storeId: string, ids?: string[]): Promise<string[]> {
+    const unique = [...new Set((ids ?? []).map(String))];
+    if (!unique.length) return [];
+    if (!this.resourceModel) return [];
+    const ok = await this.resourceModel.countDocuments({ _id: { $in: unique }, storeId, isDelete: false });
+    if (ok !== unique.length) throw new BadRequestException('One of the chosen rooms or equipment does not belong to this store.');
+    return unique;
+  }
   private get availabilityModel() { return this.db.repositories.serviceAvailabilityModel; }
   private get packageModel()      { return this.db.repositories.servicePackageModel; }
   private get bookingModel()      { return this.db.repositories.bookingModel; }
@@ -93,6 +106,8 @@ export class BookableServicesService {
       paymentMode: dto.paymentMode ?? 'online',
       reminderHours: dto.reminderHours ?? 24,
       bufferMinutes: dto.bufferMinutes ?? 0,
+      travelMinutes: dto.travelMinutes ?? 0,
+      resourceIds: await this.cleanResourceIds(storeId, dto.resourceIds),
       minNoticeHours: dto.minNoticeHours ?? 0,
       maxAdvanceDays: dto.maxAdvanceDays ?? 90,
       depositPercent: dto.paymentMode === 'pay_later' ? 0 : (dto.depositPercent ?? 0),
@@ -150,6 +165,8 @@ export class BookableServicesService {
     if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
     if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
     if (dto.bufferMinutes !== undefined) service.bufferMinutes = dto.bufferMinutes;
+    if (dto.travelMinutes !== undefined) service.travelMinutes = dto.travelMinutes;
+    if (dto.resourceIds !== undefined) service.resourceIds = await this.cleanResourceIds(String(service.storeId), dto.resourceIds);
     if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;
     if (dto.maxAdvanceDays !== undefined) service.maxAdvanceDays = dto.maxAdvanceDays;
     if (dto.depositPercent !== undefined) service.depositPercent = dto.depositPercent;

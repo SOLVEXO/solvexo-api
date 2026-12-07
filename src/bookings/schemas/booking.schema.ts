@@ -30,6 +30,10 @@ export class Booking {
 
   // The staff member (ServiceProvider) who takes this appointment; null when the service has no staff list.
   @Prop({ type: String, default: null }) providerId: string | null;
+  // The room / equipment this appointment occupies (when the service needs one).
+  @Prop({ type: String, default: null }) resourceId: string | null;
+  // A tip the customer gave the staff member (recorded by the seller when the visit is done; money never passes through Solvexo).
+  @Prop({ type: Number, default: 0, min: 0 }) tipAmount: number;
   // Money already collected by card / still to collect at the appointment (deposit or pay-later).
   @Prop({ type: Number, default: 0 }) amountPaid: number;
   @Prop({ type: Number, default: 0 }) balanceDue: number;

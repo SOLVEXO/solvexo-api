@@ -58,6 +58,10 @@ export class BookableService {
 
   // Scheduling rules: free minutes after each appointment, earliest/latest a customer may book, and an advance paid by card.
   @Prop({ type: Number, default: 0, min: 0, max: 120 }) bufferMinutes: number;
+  // Travel time added after each visit at the customer's address (only for services that are visit-only).
+  @Prop({ type: Number, default: 0, min: 0, max: 180 }) travelMinutes: number;
+  // Rooms / chairs / machines this service needs: a time is only bookable while at least one of them is free.
+  @Prop({ type: [String], default: [] }) resourceIds: string[];
   @Prop({ type: Number, default: 0, min: 0, max: 720 }) minNoticeHours: number;
   @Prop({ type: Number, default: 90, min: 1, max: 365 }) maxAdvanceDays: number;
   @Prop({ type: Number, default: 0, min: 0, max: 90 }) depositPercent: number;

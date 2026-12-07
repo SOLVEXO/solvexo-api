@@ -24,11 +24,11 @@ export class BookingReportsService {
     const to = /^\d{4}-\d{2}-\d{2}$/.test(String(query.to ?? '')) ? String(query.to) : isoDay(new Date());
     const from = /^\d{4}-\d{2}-\d{2}$/.test(String(query.from ?? '')) ? String(query.from) : isoDay(new Date(Date.now() - 29 * DAY));
     const rows: any[] = await this.bookingModel.find({ storeId, date: { $gte: new Date(`${from}T00:00:00.000Z`), $lte: new Date(`${to}T23:59:59.999Z`) } })
-      .limit(20000).select('serviceId providerId buyerId clientKey customerEmail customerPhone date startTime status price amountPaid balanceDue partySize').lean();
+      .limit(20000).select('serviceId providerId buyerId clientKey customerEmail customerPhone date startTime status price amountPaid balanceDue partySize tipAmount').lean();
 
     const status: Record<string, number> = {};
     const bySvc = new Map<string, { count: number; revenue: number; noShows: number }>();
-    const byProv = new Map<string, { count: number; revenue: number }>();
+    const byProv = new Map<string, { count: number; revenue: number; completedValue: number; tips: number }>();
     const weekday = Array.from({ length: 7 }, () => 0);
     const hour = Array.from({ length: 24 }, () => 0);
     const clients = new Map<string, number>();
@@ -43,7 +43,13 @@ export class BookingReportsService {
       held += 1;
       const s = bySvc.get(b.serviceId) ?? { count: 0, revenue: 0, noShows: 0 };
       s.count += 1; s.revenue += paid; if (b.status === 'no_show') s.noShows += 1; bySvc.set(b.serviceId, s);
-      if (b.providerId) { const p = byProv.get(b.providerId) ?? { count: 0, revenue: 0 }; p.count += 1; p.revenue += paid; byProv.set(b.providerId, p); }
+      if (b.providerId) {
+        const p = byProv.get(b.providerId) ?? { count: 0, revenue: 0, completedValue: 0, tips: 0 };
+        p.count += 1; p.revenue += paid;
+        // Commission is earned on the price of a visit that really took place; tips are what the customer gave on top.
+        if (b.status === 'completed') { p.completedValue += Number(b.price) || 0; p.tips += Number(b.tipAmount) || 0; }
+        byProv.set(b.providerId, p);
+      }
       weekday[new Date(b.date).getUTCDay()] += 1;
       hour[Math.min(23, parseInt(String(b.startTime).slice(0, 2), 10) || 0)] += 1;
       const key = BookingClientsService.keyOf(b);
@@ -55,6 +61,7 @@ export class BookingReportsService {
     const services: any[] = await this.db.repositories.bookableServiceModel.find({ _id: { $in: [...bySvc.keys()] } }).select('name').lean();
     const sName = Object.fromEntries(services.map((s) => [String(s._id), s.name]));
     const provNames = this.slots ? await this.slots.providerNames([...byProv.keys()]) : {};
+    const provPct = this.slots ? await this.slots.providerCommissions([...byProv.keys()]) : {};
     const round = (n: number) => Math.round(n * 100) / 100;
     return {
       success: true,
@@ -69,7 +76,10 @@ export class BookingReportsService {
         },
         byStatus: status,
         byService: [...bySvc.entries()].map(([id, v]) => ({ id, name: sName[id] ?? 'Deleted service', ...v, revenue: round(v.revenue) })).sort((a, b) => b.count - a.count),
-        byProvider: [...byProv.entries()].map(([id, v]) => ({ id, name: provNames[id] ?? 'Removed', ...v, revenue: round(v.revenue) })).sort((a, b) => b.count - a.count),
+        byProvider: [...byProv.entries()].map(([id, v]) => ({
+          id, name: provNames[id] ?? 'Removed', count: v.count, revenue: round(v.revenue),
+          commissionPercent: provPct[id] ?? 0, completedValue: round(v.completedValue), commission: round((v.completedValue * (provPct[id] ?? 0)) / 100), tips: round(v.tips),
+        })).sort((a, b) => b.count - a.count),
         byWeekday: weekday,
         byHour: hour,
       },
