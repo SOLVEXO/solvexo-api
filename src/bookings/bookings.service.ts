@@ -740,14 +740,15 @@ export class BookingsService {
       if (!svc || svc.paymentMode !== 'pay_later') { skipped.push(svc?.name ?? 'Unknown service'); continue; }
       const locationType = svc.locationTypes.includes(first.locationType) ? first.locationType : svc.locationTypes[0];
       // eslint-disable-next-line no-await-in-loop
-      const slot = await this.pickSlot(svc, new Date(first.date), start, { preferProviderId: first.providerId, skipNotice: true });
+      // The slot grid has gaps (buffers), so take the first free slot that starts right after the previous one (within an hour).
+      const slot = await this.nextSlotAfter(svc, new Date(first.date), start, first.providerId);
       if (!slot || (locationType === 'customer_address' && !first.serviceAddress)) { skipped.push(svc.name); continue; }
       try {
         const copy = first.toObject ? first.toObject() : { ...first };
         for (const k of ['_id', 'createdAt', 'updatedAt', '__v', 'seriesId']) delete copy[k];
         // eslint-disable-next-line no-await-in-loop
         await this.bookingModel.create({
-          ...copy, serviceId: String(svc._id), startTime: start, endTime: slot.endTime, providerId: slot.providerId ?? null, locationType, groupId,
+          ...copy, serviceId: String(svc._id), startTime: slot.startTime ?? start, endTime: slot.endTime, providerId: slot.providerId ?? null, locationType, groupId,
           price: svc.price, currency: svc.currency, balanceDue: svc.price, amountPaid: 0, addons: [], answers: [], partySize: 1, reminderSentAt: null, followUpSentAt: null,
           status: 'confirmed', providerChargeId: null, policyAcceptedAt: null,
         });
@@ -756,6 +757,17 @@ export class BookingsService {
       } catch { skipped.push(svc.name); }
     }
     return { booked, skipped };
+  }
+
+  /** First free slot that starts at or after  (HH:mm) but not more than an hour later. */
+  private async nextSlotAfter(service: any, date: Date, after: string, preferProviderId?: string | null) {
+    const mins = (t: string) => { const [h, m] = t.split(':').map((n) => parseInt(n, 10)); return h * 60 + m; };
+    if (!this.slots) return this.pickSlot(service, date, after, { preferProviderId, skipNotice: true });
+    const from = mins(after);
+    const list = (await this.slots.slots(service, date, { skipNotice: true } as any)).filter((x) => mins(x.startTime) >= from && mins(x.startTime) - from <= 60).sort((x, y) => mins(x.startTime) - mins(y.startTime));
+    const hit = list[0];
+    if (!hit) return null;
+    return this.slots.findSlot(service, date, hit.startTime, { preferProviderId, skipNotice: true } as any);
   }
 
   /** The booking a signed manage link points at (used for reviews). */
