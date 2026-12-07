@@ -65,6 +65,7 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Variant Customs Description', aliases: ['Customs Description'], description: 'Short goods description for customs forms (max 200 characters).', example: 'Cotton t-shirt' },
   { key: 'Variant Taxable', aliases: ['Charge Tax'], description: 'yes / no — charge tax on this variant. Blank = yes for new variants.', example: 'yes' },
   { key: 'Image Src', aliases: ['Image URL'], description: 'https link(s) to product photos; separate several with a semicolon (;). The first one is also the photo of this row\'s variant unless Variant Image is set.', example: 'https://example.com/photo1.jpg' },
+  { key: 'Variant Video', description: "Video shown when this variant is chosen (YouTube, Vimeo or an https link). Blank = the product's own video.", example: 'https://www.youtube.com/watch?v=abc123' },
   { key: 'Variant Image', description: 'https link(s) to the photos shown when this variant is chosen; separate several with a semicolon (;). They are also added to the product gallery.', example: 'https://example.com/red-1.jpg; https://example.com/red-2.jpg' },
   { key: 'Subcategory', description: "Name of a subcategory inside the chosen Product Category (optional).", example: 'T-Shirts' },
   { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them. Put a minus in front (-Summer Sale) to take it out of that collection.', example: 'Summer Sale; New Arrivals' },
@@ -366,6 +367,8 @@ export async function importProductsCsv(
 
     const images = parseListCell(r['Image Src'] ?? '');
     if (images.some((u) => !HTTPS.test(u))) throw new BulkRowError('Image Src must be https links (separate several with ;)');
+    let variantVideo = '';
+    try { variantVideo = normalizeVideoUrl((r['Variant Video'] ?? '').trim()); } catch (e: any) { throw new BulkRowError(`Variant Video: ${e?.message ?? 'invalid link'}`); }
     const variantImages = parseListCell(r['Variant Image'] ?? '');
     if (variantImages.some((u) => !HTTPS.test(u))) throw new BulkRowError('Variant Image must be https links (separate several with ;)');
 
@@ -399,7 +402,7 @@ export async function importProductsCsv(
     return {
       handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId, subCategoryId,
       collectionIds, removeCollectionIds, vendor, supplierId, shippingProfileId,
-      images, variantImages, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
+      images, variantImages, variantVideo, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
   };
@@ -419,6 +422,7 @@ export async function importProductsCsv(
     ...row.customs,
     taxable: row.taxable ?? true,
     images: row.variantImages.length ? row.variantImages : row.images.slice(0, 1),
+    ...(row.variantVideo ? { videoUrl: row.variantVideo } : {}),
     unlimitedStock: false,
     ...(isDefault ? { isDefault: true } : {}),
   });
@@ -437,6 +441,7 @@ export async function importProductsCsv(
     if (row.taxable !== undefined && row.taxable !== (v.taxable !== false)) patch.taxable = row.taxable;
     const photos = row.variantImages.length ? row.variantImages : row.images.slice(0, 1);
     if (photos.length && JSON.stringify(photos) !== JSON.stringify(v.images ?? [])) patch.images = photos;
+    if (row.variantVideo && row.variantVideo !== (v.videoUrl ?? '')) patch.videoUrl = row.variantVideo;
     return patch;
   };
 
