@@ -1,9 +1,12 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, Logger, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Logger, Optional, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { PaymentGatewayService } from '../subscriptions/payment-gateway/payment-gateway.service';
 import { FinanceService } from '../finance/finance.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { BookingMailerService } from './booking-mailer.service';
+import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
 import { CommissionRulesService } from '../commission-rules/commission-rules.service';
@@ -30,6 +33,7 @@ export class BookingsService {
     private readonly notificationsService: NotificationsService,
     private readonly stripeConnectService: StripeConnectService,
     private readonly commissionRulesService: CommissionRulesService,
+    @Optional() private readonly mailer?: BookingMailerService,
   ) {}
 
   /**
@@ -168,6 +172,7 @@ export class BookingsService {
 
     // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
     const payLater = !dto.packagePurchaseId && (service as any).paymentMode === 'pay_later';
+    if (!payLater && !dto.packagePurchaseId) await this.assertNotGuestForCard(buyerId);
     const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), price);
 
     let booking: any;
@@ -203,10 +208,12 @@ export class BookingsService {
       body: `Your booking for "${service.name}" on ${date.toDateString()} at ${dto.startTime} is confirmed.`,
       data: { bookingId: String(booking._id) },
     }).catch(() => {});
+    const confirmedMail = () => this.mailer?.send('booking_confirmed', booking, service as any);
 
     // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
     if (payLater) {
       await notifyConfirmed();
+      void confirmedMail();
       return { success: true, data: { booking } };
     }
 
@@ -220,6 +227,7 @@ export class BookingsService {
       await booking.save();
 
       await notifyConfirmed();
+      void confirmedMail();
       return { success: true, data: { booking } };
     }
 
@@ -246,10 +254,12 @@ export class BookingsService {
     }
 
     await notifyConfirmed();
+      void confirmedMail();
     return { success: true, data: { booking } };
   }
 
   async purchasePackage(buyerId: string, packageId: string, idempotencyKey?: string, storeId?: string) {
+    await this.assertNotGuestForCard(buyerId);
     const pkg = await this.packageModel.findOne({ _id: packageId, status: 'active' });
     if (!pkg) throw new NotFoundException('Package not found or inactive');
     if (storeId && String(pkg.storeId) !== storeId) {
@@ -316,6 +326,13 @@ export class BookingsService {
   // ═══════════════════════════════════════════════════════════════════════════
   // BUYER — MY BOOKINGS / MY PACKAGES
   // ═══════════════════════════════════════════════════════════════════════════
+
+  /** A guest (no account) can only book services paid at the appointment: a card charge needs a real customer record. */
+  private async assertNotGuestForCard(buyerId: string) {
+    const users: any = (this.db.repositories as any).userModel;
+    const u = users?.findById ? await users.findById(buyerId).select('isGuest').lean() : null;
+    if (u?.isGuest) throw new BadRequestException('Please sign in to pay by card — or choose a service that is paid at the appointment.');
+  }
 
   private async verifyMyBooking(buyerId: string, id: string, storeId?: string) {
     const booking = await this.bookingModel.findOne({
@@ -403,6 +420,7 @@ export class BookingsService {
       body: `Your booking for "${service.name}" was moved to ${date.toDateString()} at ${dto.startTime}.`,
       data: { bookingId: String(booking._id) },
     }).catch(() => {});
+    void this.mailer?.send('booking_confirmed', booking, service as any);
 
     return { success: true, message: 'Booking rescheduled', data: booking };
   }
@@ -479,6 +497,8 @@ export class BookingsService {
     }
     booking.status = 'confirmed';
     await booking.save();
+    const svc = await this.serviceModel.findById(booking.serviceId).select('name').lean();
+    void this.mailer?.send('booking_confirmed', booking, svc as any);
     return { success: true, message: 'Booking confirmed', data: booking };
   }
 
@@ -541,6 +561,7 @@ export class BookingsService {
       body: `Your booking was moved to ${date.toDateString()} at ${dto.startTime} by the seller.`,
       data: { bookingId: String(booking._id) },
     }).catch(() => {});
+    void this.mailer?.send('booking_confirmed', booking, service as any);
 
     return { success: true, message: 'Booking rescheduled', data: booking };
   }
@@ -633,30 +654,57 @@ export class BookingsService {
   }
 
   /** Mirrors sendSubscriptionReminders — notifies buyers with a confirmed booking in the next ~24h, deduped via `reminderSentAt`. */
+  /**
+   * Reminds customers of confirmed appointments: each service has its own "hours before" (default 24, 0 = off), measured from
+   * the real start (the booking date + start time in the STORE's time zone). Runs every 15 minutes; `reminderSentAt` makes it once.
+   */
   async sendBookingReminders(): Promise<{ sent: number }> {
     const now = new Date();
-    const in24h = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const horizon = new Date(now.getTime() + 73 * 3_600_000);
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
 
     const candidates = await this.bookingModel.find({
       status: 'confirmed',
       reminderSentAt: null,
-      date: { $gte: now, $lte: in24h },
-    }).lean();
+      date: { $gte: dayStart, $lte: horizon },
+    }).limit(500).lean();
 
+    const services = new Map<string, any>();
+    const zones = new Map<string, string>();
     let sent = 0;
     for (const b of candidates as any[]) {
-      const service = await this.serviceModel.findById(b.serviceId).select('name').lean();
+      let service = services.get(b.serviceId);
+      if (!service) {
+        // eslint-disable-next-line no-await-in-loop
+        service = await this.serviceModel.findById(b.serviceId).select('name reminderHours').lean();
+        services.set(b.serviceId, service ?? {});
+      }
+      const hours = Number(service?.reminderHours ?? 24);
+      if (!hours) continue;
+      let tz = zones.get(b.storeId);
+      if (!tz) {
+        // eslint-disable-next-line no-await-in-loop
+        const store = await this.storeModel.findById(b.storeId).select('timezone country').lean();
+        tz = resolveStoreTimeZone(store as any);
+        zones.set(b.storeId, tz);
+      }
+      const startsAt = zonedLocalToUtc(new Date(b.date).toISOString().slice(0, 10), b.startTime, tz);
+      if (startsAt.getTime() <= now.getTime()) continue; // already started: no reminder any more
+      if (now.getTime() < reminderDueAt(startsAt, hours).getTime()) continue; // not due yet
+      // Claim first so two runs never remind twice.
+      // eslint-disable-next-line no-await-in-loop
+      const claim = await this.bookingModel.updateOne({ _id: b._id, reminderSentAt: null }, { $set: { reminderSentAt: new Date() } });
+      if (!claim.modifiedCount) continue;
       // eslint-disable-next-line no-await-in-loop
       await this.notificationsService.notify({
         recipientId: b.buyerId,
         recipientRole: 'user',
         type: NOTIFICATION_TYPES.BOOKING_REMINDER,
         title: 'Upcoming booking reminder',
-        body: `Reminder: your booking for "${(service as any)?.name ?? 'your service'}" is on ${new Date(b.date).toDateString()} at ${b.startTime}.`,
+        body: `Reminder: your booking for "${service?.name ?? 'your service'}" is on ${new Date(b.date).toDateString()} at ${b.startTime}.`,
         data: { bookingId: b._id.toString() },
       }).catch(() => {});
-      // eslint-disable-next-line no-await-in-loop
-      await this.bookingModel.updateOne({ _id: b._id }, { $set: { reminderSentAt: new Date() } });
+      void this.mailer?.send('booking_reminder', b, service);
       sent++;
     }
 

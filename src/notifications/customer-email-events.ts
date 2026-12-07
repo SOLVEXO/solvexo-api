@@ -40,11 +40,13 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'membership_expired',
   'membership_proof_rejected',
   'membership_renewal_approved',
+  'booking_confirmed',
+  'booking_reminder',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
 
-export type CustomerEmailGroup = 'orders' | 'returns' | 'invoices' | 'digital';
+export type CustomerEmailGroup = 'orders' | 'returns' | 'invoices' | 'digital' | 'bookings';
 
 export interface CustomerEmailEventDef {
   /** Where the email is listed on the seller's Customer emails page. */
@@ -309,6 +311,26 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     resendable: false,
     canDisable: false,
   },
+  booking_confirmed: {
+    group: 'bookings',
+    label: 'Appointment confirmed',
+    description: 'Sent when an appointment is booked, confirmed by the store or moved to a new time.',
+    defaultSubject: 'Your appointment with {{storeName}} is confirmed',
+    defaultBody:
+      'Hi {{customerName}},\n\nYour appointment is confirmed:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nYou can see, change or cancel it here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingLocation', 'bookingNote', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_reminder: {
+    group: 'bookings',
+    label: 'Appointment reminder',
+    description: 'Sent before an appointment. How long before is set per service (Appointments > Services > Reminder).',
+    defaultSubject: 'Reminder: {{serviceName}} on {{bookingDate}}',
+    defaultBody:
+      'Hi {{customerName}},\n\nA reminder of your appointment with {{storeName}}:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nNeed to change it?\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingLocation', 'bookingNote', 'bookingUrl'],
+    resendable: false,
+  },
   digital_file_updated: {
     group: 'digital',
     label: "Digital file updated",
@@ -468,6 +490,12 @@ export const CUSTOMER_EMAIL_SAMPLE_VARS: Record<string, string> = {
   planName: 'Gold',
   membershipUrl: 'https://example.com/memberships',
   renewalDate: '30 Oct 2026',
+  serviceName: 'Haircut',
+  bookingDate: 'Thu, 10 Dec 2026',
+  bookingTime: '14:30',
+  bookingLocation: 'Main store, 12 Market Road, Karachi',
+  bookingNote: 'Video link: https://meet.example.com/abc',
+  bookingUrl: 'https://example.com/book',
   rejectionReason: 'The amount on the receipt does not match.',
   periodEnd: '2026-12-01',
 };

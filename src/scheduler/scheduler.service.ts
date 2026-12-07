@@ -765,9 +765,8 @@ export class SchedulerService {
     });
   }
 
-  // Runs every 6 hours — mirrors sendSubscriptionReminders: notifies buyers
-  // with a confirmed booking in the next ~24h (deduped via reminderSentAt).
-  @Cron('0 */6 * * *')
+  // Runs every 15 minutes: each service has its own "remind N hours before" (deduped via reminderSentAt).
+  @Cron('*/15 * * * *')
   async sendBookingReminders() {
     await this.runLocked('bookings-send-reminders', 20 * 60_000, async () => {
       const result = await this.bookingsService.sendBookingReminders();

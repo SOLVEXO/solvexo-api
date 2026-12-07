@@ -53,6 +53,9 @@ export class BookableService {
   // appointment happens, so it works for stores in any country. No money passes through the platform either way.
   @Prop({ type: String, enum: ['online', 'pay_later'], default: 'online' }) paymentMode: string;
 
+  // Hours before the appointment the customer is reminded (in-app + email). 0 = no reminder.
+  @Prop({ type: Number, default: 24, min: 0, max: 72 }) reminderHours: number;
+
   @Prop({ type: String, enum: ['active', 'inactive', 'draft'], default: 'draft' }) status: string;
   @Prop({ default: false }) isDelete: boolean;
 }

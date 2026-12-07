@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { BookingsController } from './bookings.controller';
 import { BookableServicesService } from './bookable-services.service';
 import { BookingsService } from './bookings.service';
+import { BookingMailerService } from './booking-mailer.service';
 import { AuthModule } from '../auth/auth.module';
 import { RedisModule } from '../redis/redis.module';
 import { FinanceModule } from '../finance/finance.module';
@@ -15,7 +16,7 @@ import { StripeConnectModule } from '../stripe-connect/stripe-connect.module';
 @Module({
   imports: [AuthModule, RedisModule, FinanceModule, StripeConnectModule],
   controllers: [BookingsController],
-  providers: [BookableServicesService, BookingsService],
+  providers: [BookableServicesService, BookingsService, BookingMailerService],
   // Exported so SchedulerModule can inject BookingsService for the
   // completePastBookings/expirePackagePurchases/sendBookingReminders cron jobs.
   exports: [BookingsService],

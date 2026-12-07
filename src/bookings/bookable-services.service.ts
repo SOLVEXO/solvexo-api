@@ -87,6 +87,7 @@ export class BookableServicesService {
       locationTypes: dto.locationTypes,
       inPersonAddress: dto.inPersonAddress ?? null,
       paymentMode: dto.paymentMode ?? 'online',
+      reminderHours: dto.reminderHours ?? 24,
       status: dto.status ?? 'draft',
     });
 
@@ -133,6 +134,7 @@ export class BookableServicesService {
     if (dto.inPersonAddress !== undefined) service.inPersonAddress = dto.inPersonAddress ?? null;
     if (dto.status !== undefined) service.status = dto.status;
     if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
+    if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);
 
@@ -184,7 +186,18 @@ export class BookableServicesService {
       { upsert: true, new: true },
     );
 
-    return { success: true, data: availability };
+    // Days marked closed that already have appointments: the seller must move or cancel those (nothing is changed here).
+    const conflicts: { date: string; count: number }[] = [];
+    for (const e of dto.exceptions ?? []) {
+      if (e.type !== 'closed') continue;
+      const start = new Date(e.date);
+      const end = new Date(start.getTime() + 24 * 3_600_000);
+      // eslint-disable-next-line no-await-in-loop
+      const count = await this.bookingModel.countDocuments({ serviceId, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: start, $lt: end } });
+      if (count > 0) conflicts.push({ date: start.toISOString().slice(0, 10), count });
+    }
+
+    return { success: true, data: availability, conflicts };
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
