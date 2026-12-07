@@ -28,6 +28,22 @@ export class BookingProvidersService {
     return unique;
   }
 
+  /** The staff id must be an active staff member of THIS store and not already linked to another provider. */
+  private async cleanStaffId(storeId: string, staffId: string | undefined, selfId?: string): Promise<string | null> {
+    if (!staffId) return null;
+    const staff = await this.db.repositories.staffMemberModel.findOne({ _id: staffId, storeId }).select('_id').lean();
+    if (!staff) throw new BadRequestException('That staff login does not belong to this store.');
+    const taken = await this.providerModel.findOne({ storeId, staffId, isDelete: false, ...(selfId ? { _id: { $ne: selfId } } : {}) }).select('name').lean();
+    if (taken) throw new BadRequestException(`That staff login is already linked to ${taken.name}.`);
+    return String(staffId);
+  }
+
+  /** The provider a staff login is linked to (null = the login is not restricted to one person's calendar). */
+  async providerIdForStaff(storeId: string, staffId: string): Promise<string | null> {
+    const p = await this.providerModel.findOne({ storeId, staffId, isDelete: false }).select('_id').lean();
+    return p ? String(p._id) : null;
+  }
+
   private rules(dto: ProviderInputDto) {
     for (const r of dto.weeklyRules ?? []) if (r.endTime <= r.startTime) throw new BadRequestException('Each working day must end after it starts.');
     for (const e of dto.exceptions ?? []) if (e.type === 'custom' && (!e.customStart || !e.customEnd || e.customEnd <= e.customStart)) throw new BadRequestException('Special hours need a start and a later end time.');
@@ -49,7 +65,7 @@ export class BookingProvidersService {
     if (!name) throw new BadRequestException('Give the staff member a name.');
     const serviceIds = await this.cleanServiceIds(storeId, dto.serviceIds ?? []);
     const doc = await this.providerModel.create({
-      storeId, sellerId, name, image: dto.image || null, serviceIds, status: dto.status ?? 'active', ...this.rules(dto),
+      storeId, sellerId, name, image: dto.image || null, serviceIds, staffId: await this.cleanStaffId(storeId, dto.staffId), status: dto.status ?? 'active', ...this.rules(dto),
     });
     return { success: true, data: doc };
   }
@@ -65,6 +81,7 @@ export class BookingProvidersService {
     if (dto.image !== undefined) doc.image = dto.image || null;
     if (dto.serviceIds !== undefined) doc.serviceIds = await this.cleanServiceIds(storeId, dto.serviceIds);
     if (dto.status !== undefined) doc.status = dto.status;
+    if (dto.staffId !== undefined) doc.staffId = await this.cleanStaffId(storeId, dto.staffId, String(doc._id));
     if (dto.weeklyRules !== undefined || dto.exceptions !== undefined) {
       const r = this.rules({ weeklyRules: dto.weeklyRules ?? (doc.weeklyRules as any), exceptions: dto.exceptions ?? (doc.exceptions as any) } as ProviderInputDto);
       if (dto.weeklyRules !== undefined) doc.weeklyRules = r.weeklyRules;

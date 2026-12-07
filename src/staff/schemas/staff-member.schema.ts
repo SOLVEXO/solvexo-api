@@ -85,6 +85,8 @@ export const STAFF_PERMISSIONS = [
   'activity_log.view',
   // Digital commerce (downloads, memberships, courses, license keys)
   'digital.view', 'digital.manage', 'members.manage', 'courses.manage', 'licenses.manage',
+  // Appointments (services people can book)
+  'bookings.view', 'bookings.manage',
   // Wholesale / B2B (companies, catalogs, applications)
   'b2b.view', 'b2b.manage',
   // Khata (customer ledger)

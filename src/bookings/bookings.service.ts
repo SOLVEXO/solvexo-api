@@ -64,6 +64,12 @@ export class BookingsService {
 
   // ── Shorthand getters ────────────────────────────────────────────────────
   private get bookingModel()      { return this.db.repositories.bookingModel; }
+
+  /** A staff login linked to one provider may only act on that provider's own bookings. */
+  async assertProviderOwns(storeId: string, bookingId: string, providerId: string): Promise<void> {
+    const ok = await this.bookingModel.exists({ _id: bookingId, storeId, providerId });
+    if (!ok) throw new ForbiddenException('This appointment belongs to someone else.');
+  }
   private get serviceModel()      { return this.db.repositories.bookableServiceModel; }
   private get availabilityModel() { return this.db.repositories.serviceAvailabilityModel; }
   private get packageModel()      { return this.db.repositories.servicePackageModel; }

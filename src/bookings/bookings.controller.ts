@@ -2,13 +2,16 @@
 import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
 import {
   Controller, Get, Post, Patch, Delete, Put,
-  Param, Body, Query, Req, UseGuards, UseInterceptors, Header, NotFoundException,
+  Param, Body, Query, Req, UseGuards, UseInterceptors, Header, NotFoundException, ForbiddenException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { RequirePermission } from '../auth/decorators/require-permission.decorator';
+import { actingSellerId } from '../common/acting-seller-id.util';
 import { IdempotencyInterceptor } from '../common/idempotency.interceptor';
 import { BookableServicesService } from './bookable-services.service';
 import { BookingsService } from './bookings.service';
@@ -41,6 +44,20 @@ export class BookingsController {
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
   ) {}
+
+  /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
+  private async ownProvider(req: any, storeId: string): Promise<string | null> {
+    if (req.user?.role !== 'staff') return null;
+    return this.providersService.providerIdForStaff(storeId, String(req.user.userId));
+  }
+  /** Owner-level areas (clients, reports, team, settings) are closed to a staff login limited to one person's calendar. */
+  private async ownerArea(req: any, storeId: string): Promise<void> {
+    if (await this.ownProvider(req, storeId)) throw new ForbiddenException('This area is only for the store owner and unrestricted staff.');
+  }
+  private async ownBooking(req: any, storeId: string, id: string): Promise<void> {
+    const p = await this.ownProvider(req, storeId);
+    if (p) await this.bookingsService.assertProviderOwns(storeId, id, p);
+  }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // BUYER — static routes registered first (same "static before parameterized"
@@ -188,300 +205,365 @@ export class BookingsController {
   // ═══════════════════════════════════════════════════════════════════════════
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Post(':storeId/services')
-  createService(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: CreateServiceDto) {
-    return this.servicesService.createService(req.user.userId, storeId, dto);
+  async createService(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: CreateServiceDto) {
+    await this.ownerArea(req, storeId);
+    return this.servicesService.createService(actingSellerId(req.user), storeId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/services')
   listServices(@Req() req: any, @Param('storeId') storeId: string) {
-    return this.servicesService.listServices(req.user.userId, storeId);
+    return this.servicesService.listServices(actingSellerId(req.user), storeId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/services/:serviceId')
-  getService(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
-    return this.servicesService.getService(req.user.userId, storeId, serviceId);
+  async getService(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
+    await this.ownerArea(req, storeId);
+    return this.servicesService.getService(actingSellerId(req.user), storeId, serviceId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/services/:serviceId')
-  updateService(
+  async updateService(
     @Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Body() dto: UpdateServiceDto,
   ) {
-    return this.servicesService.updateService(req.user.userId, storeId, serviceId, dto);
+    await this.ownerArea(req, storeId);
+    return this.servicesService.updateService(actingSellerId(req.user), storeId, serviceId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Delete(':storeId/services/:serviceId')
-  archiveService(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
-    return this.servicesService.archiveService(req.user.userId, storeId, serviceId);
+  async archiveService(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
+    await this.ownerArea(req, storeId);
+    return this.servicesService.archiveService(actingSellerId(req.user), storeId, serviceId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/services/:serviceId/slots')
   sellerSlots(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Query('date') date: string, @Query('providerId') providerId?: string) {
-    return this.servicesService.getSellerSlots(req.user.userId, storeId, serviceId, date, providerId);
+    return this.servicesService.getSellerSlots(actingSellerId(req.user), storeId, serviceId, date, providerId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/services/:serviceId/availability')
-  getAvailability(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
-    return this.servicesService.getAvailability(req.user.userId, storeId, serviceId);
+  async getAvailability(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
+    await this.ownerArea(req, storeId);
+    return this.servicesService.getAvailability(actingSellerId(req.user), storeId, serviceId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Put(':storeId/services/:serviceId/availability')
-  setAvailability(
+  async setAvailability(
     @Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Body() dto: UpdateAvailabilityDto,
   ) {
-    return this.servicesService.setAvailability(req.user.userId, storeId, serviceId, dto);
+    await this.ownerArea(req, storeId);
+    return this.servicesService.setAvailability(actingSellerId(req.user), storeId, serviceId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/services/:serviceId/packages')
-  listPackages(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
-    return this.servicesService.listPackages(req.user.userId, storeId, serviceId);
+  async listPackages(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
+    await this.ownerArea(req, storeId);
+    return this.servicesService.listPackages(actingSellerId(req.user), storeId, serviceId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Post(':storeId/services/:serviceId/packages')
-  createPackage(
+  async createPackage(
     @Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Body() dto: CreatePackageDto,
   ) {
-    return this.servicesService.createPackage(req.user.userId, storeId, serviceId, dto);
+    await this.ownerArea(req, storeId);
+    return this.servicesService.createPackage(actingSellerId(req.user), storeId, serviceId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/services/:serviceId/packages/:packageId')
-  updatePackage(
+  async updatePackage(
     @Req() req: any,
     @Param('storeId') storeId: string,
     @Param('serviceId') serviceId: string,
     @Param('packageId') packageId: string,
     @Body() dto: UpdatePackageDto,
   ) {
-    return this.servicesService.updatePackage(req.user.userId, storeId, serviceId, packageId, dto);
+    await this.ownerArea(req, storeId);
+    return this.servicesService.updatePackage(actingSellerId(req.user), storeId, serviceId, packageId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Delete(':storeId/services/:serviceId/packages/:packageId')
-  archivePackage(
+  async archivePackage(
     @Req() req: any,
     @Param('storeId') storeId: string,
     @Param('serviceId') serviceId: string,
     @Param('packageId') packageId: string,
   ) {
-    return this.servicesService.archivePackage(req.user.userId, storeId, serviceId, packageId);
+    await this.ownerArea(req, storeId);
+    return this.servicesService.archivePackage(actingSellerId(req.user), storeId, serviceId, packageId);
   }
 
   // ── Bookings — "dashboard" is a static suffix and must be registered
   // before the ":id" parameterized routes below it. ──────────────────────
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/bookings/dashboard')
-  getBookingsDashboard(@Req() req: any, @Param('storeId') storeId: string) {
-    return this.bookingsService.getSellerDashboard(req.user.userId, storeId);
+  async getBookingsDashboard(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return this.bookingsService.getSellerDashboard(actingSellerId(req.user), storeId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/bookings')
-  listSellerBookings(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
-    return this.bookingsService.listSellerBookings(req.user.userId, storeId, query);
+  async listSellerBookings(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    const own = await this.ownProvider(req, storeId);
+    return this.bookingsService.listSellerBookings(actingSellerId(req.user), storeId, own ? { ...query, providerId: own } : query);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/bookings/:id')
-  getSellerBookingById(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
-    return this.bookingsService.getSellerBookingById(req.user.userId, storeId, id);
+  async getSellerBookingById(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.getSellerBookingById(actingSellerId(req.user), storeId, id);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/confirm')
-  confirmBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
-    return this.bookingsService.confirmBooking(req.user.userId, storeId, id);
+  async confirmBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.confirmBooking(actingSellerId(req.user), storeId, id);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/complete')
-  completeBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
-    return this.bookingsService.completeBooking(req.user.userId, storeId, id);
+  async completeBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.completeBooking(actingSellerId(req.user), storeId, id);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/cancel')
-  sellerCancelBooking(
+  async sellerCancelBooking(
     @Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: CancelBookingDto,
   ) {
-    return this.bookingsService.sellerCancelBooking(req.user.userId, storeId, id, body.reason);
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.sellerCancelBooking(actingSellerId(req.user), storeId, id, body.reason);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/reschedule')
-  sellerRescheduleBooking(
+  async sellerRescheduleBooking(
     @Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() dto: RescheduleBookingDto,
   ) {
-    return this.bookingsService.sellerRescheduleBooking(req.user.userId, storeId, id, dto);
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.sellerRescheduleBooking(actingSellerId(req.user), storeId, id, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Post(':storeId/bookings')
-  sellerCreateBooking(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: SellerCreateBookingDto) {
-    return this.bookingsService.sellerCreateBooking(req.user.userId, storeId, dto);
+  async sellerCreateBooking(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: SellerCreateBookingDto) {
+    const own = await this.ownProvider(req, storeId);
+    return this.bookingsService.sellerCreateBooking(actingSellerId(req.user), storeId, own ? { ...dto, providerId: own } : dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/cancel-series')
-  cancelSeries(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: CancelBookingDto) {
-    return this.bookingsService.cancelSeries(req.user.userId, storeId, id, body?.reason);
+  async cancelSeries(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: CancelBookingDto) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.cancelSeries(actingSellerId(req.user), storeId, id, body?.reason);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/clients')
-  listClients(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
-    return this.clientsService.list(req.user.userId, storeId, query);
+  async listClients(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    await this.ownerArea(req, storeId);
+    return this.clientsService.list(actingSellerId(req.user), storeId, query);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/clients/:clientKey')
-  clientDetail(@Req() req: any, @Param('storeId') storeId: string, @Param('clientKey') clientKey: string) {
-    return this.clientsService.detail(req.user.userId, storeId, clientKey);
+  async clientDetail(@Req() req: any, @Param('storeId') storeId: string, @Param('clientKey') clientKey: string) {
+    await this.ownerArea(req, storeId);
+    return this.clientsService.detail(actingSellerId(req.user), storeId, clientKey);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Put(':storeId/clients/:clientKey/note')
-  saveClientNote(@Req() req: any, @Param('storeId') storeId: string, @Param('clientKey') clientKey: string, @Body() body: { note?: string }) {
-    return this.clientsService.saveNote(req.user.userId, storeId, clientKey, body?.note ?? '');
+  async saveClientNote(@Req() req: any, @Param('storeId') storeId: string, @Param('clientKey') clientKey: string, @Body() body: { note?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.clientsService.saveNote(actingSellerId(req.user), storeId, clientKey, body?.note ?? '');
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/waitlist')
-  sellerWaitlist(@Req() req: any, @Param('storeId') storeId: string) {
-    return this.waitlistService.listForSeller(req.user.userId, storeId);
+  async sellerWaitlist(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return this.waitlistService.listForSeller(actingSellerId(req.user), storeId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/reports')
-  report(@Req() req: any, @Param('storeId') storeId: string, @Query() query: { from?: string; to?: string }) {
-    return this.reportsService.report(req.user.userId, storeId, query);
+  async report(@Req() req: any, @Param('storeId') storeId: string, @Query() query: { from?: string; to?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.reportsService.report(actingSellerId(req.user), storeId, query);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/calendar-feed')
-  calendarFeedLink(@Req() req: any, @Param('storeId') storeId: string, @Query('providerId') providerId?: string) {
-    return this.reportsService.feedLink(req.user.userId, storeId, providerId);
+  async calendarFeedLink(@Req() req: any, @Param('storeId') storeId: string, @Query('providerId') providerId?: string) {
+    await this.ownerArea(req, storeId);
+    return this.reportsService.feedLink(actingSellerId(req.user), storeId, providerId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/no-show')
-  markNoShow(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
-    return this.bookingsService.markNoShow(req.user.userId, storeId, id);
+  async markNoShow(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.markNoShow(actingSellerId(req.user), storeId, id);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/balance-paid')
-  markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
-    return this.bookingsService.markBalancePaid(req.user.userId, storeId, id);
+  async markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.markBalancePaid(actingSellerId(req.user), storeId, id);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
   @Get(':storeId/providers')
   listProviders(@Req() req: any, @Param('storeId') storeId: string) {
-    return this.providersService.list(req.user.userId, storeId);
+    return this.providersService.list(actingSellerId(req.user), storeId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Post(':storeId/providers')
-  createProvider(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: ProviderInputDto) {
-    return this.providersService.create(req.user.userId, storeId, dto);
+  async createProvider(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: ProviderInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.providersService.create(actingSellerId(req.user), storeId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/providers/:providerId')
-  updateProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string, @Body() dto: ProviderInputDto) {
-    return this.providersService.update(req.user.userId, storeId, providerId, dto);
+  async updateProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string, @Body() dto: ProviderInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.providersService.update(actingSellerId(req.user), storeId, providerId, dto);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Delete(':storeId/providers/:providerId')
-  removeProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string) {
-    return this.providersService.remove(req.user.userId, storeId, providerId);
+  async removeProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string) {
+    await this.ownerArea(req, storeId);
+    return this.providersService.remove(actingSellerId(req.user), storeId, providerId);
   }
 
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/meeting-link')
-  setMeetingLink(
+  async setMeetingLink(
     @Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { meetingLink: string },
   ) {
-    return this.bookingsService.setMeetingLink(req.user.userId, storeId, id, body.meetingLink);
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.setMeetingLink(actingSellerId(req.user), storeId, id, body.meetingLink);
   }
 }

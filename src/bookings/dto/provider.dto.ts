@@ -22,5 +22,8 @@ export class ProviderInputDto {
   @IsOptional() @IsArray() @ArrayMaxSize(400) @ValidateNested({ each: true }) @Type(() => AvailabilityExceptionDto)
   exceptions?: AvailabilityExceptionDto[];
 
+  @ApiProperty({ required: false, description: 'Login-enabled staff member this person is; empty string unlinks' })
+  @IsOptional() @IsString() @MaxLength(40) staffId?: string;
+
   @ApiProperty({ required: false, enum: ['active', 'inactive'] }) @IsOptional() @IsEnum(['active', 'inactive']) status?: string;
 }

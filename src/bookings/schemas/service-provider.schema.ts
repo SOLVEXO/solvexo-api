@@ -21,6 +21,8 @@ export class ServiceProvider {
   @Prop({ type: [String], default: [] }) serviceIds: string[];
   @Prop({ type: [Object], default: [] }) weeklyRules: ProviderWeeklyRule[];
   @Prop({ type: [Object], default: [] }) exceptions: ProviderException[];
+  /** Optional link to a login-enabled staff member of this store: that person then sees only this provider's appointments. */
+  @Prop({ type: String, default: null }) staffId: string | null;
   @Prop({ type: String, enum: ['active', 'inactive'], default: 'active' }) status: string;
   @Prop({ default: false }) isDelete: boolean;
 }

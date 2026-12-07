@@ -55,6 +55,8 @@ const PRESET_ROLES: { name: string; description: string; permissions: string[] }
       'apps.view', 'apps.manage',
       // Added with PRESET_VERSION 10
       'pos.view', 'pos.sales.manage', 'pos.refund', 'pos.cash.manage', 'pos.team.manage', 'pos.devices.manage', 'pos.reports.view', 'pos.settings.manage',
+      // Added with PRESET_VERSION 11
+      'bookings.view', 'bookings.manage',
     ],
   },
   {
@@ -71,12 +73,12 @@ const PRESET_ROLES: { name: string; description: string; permissions: string[] }
   {
     name: 'Support Staff',
     description: 'View and fulfill orders, view customers, and reply to customer messages.',
-    permissions: ['home.view', 'orders.view', 'orders.fulfill', 'orders.return', 'customers.view', 'messaging.view', 'messaging.manage', 'reviews.manage', 'digital.view', 'b2b.view', 'pos.view'],
+    permissions: ['home.view', 'orders.view', 'orders.fulfill', 'orders.return', 'customers.view', 'messaging.view', 'messaging.manage', 'reviews.manage', 'digital.view', 'b2b.view', 'pos.view', 'bookings.view'],
   },
 ];
 
 /** Bump when PRESET_ROLES gains permissions; list what each preset gets in PRESET_ADDITIONS for that version. */
-const PRESET_VERSION = 10;
+const PRESET_VERSION = 11;
 const PRESET_ADDITIONS: Record<number, Record<string, string[]>> = {
   1: {
     'Store Manager': ['products.create', 'collections.manage', 'categories.manage', 'draft_orders.manage', 'reviews.manage', 'activity_log.view'],
@@ -117,6 +119,10 @@ const PRESET_ADDITIONS: Record<number, Record<string, string[]>> = {
   10: {
     'Store Manager': ['pos.view', 'pos.sales.manage', 'pos.refund', 'pos.cash.manage', 'pos.team.manage', 'pos.devices.manage', 'pos.reports.view', 'pos.settings.manage'],
     'Support Staff': ['pos.view'],
+  },
+  11: {
+    'Store Manager': ['bookings.view', 'bookings.manage'],
+    'Support Staff': ['bookings.view'],
   },
 };
 
