@@ -26,6 +26,7 @@ import { memoryStorage } from 'multer';
 import { ProductsService } from './products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { buildTemplatePayload, readUploadedCsv } from '../common/bulk-import/bulk-import.util';
+import { buildXlsxTemplatePayload, readUploadedTable } from '../common/bulk-import/bulk-xlsx.util';
 import { PRODUCT_IMPORT_COLUMNS, SIMPLE_PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
 import { VARIANT_IMPORT_COLUMNS } from '../product-variants/variant-bulk-import';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -276,11 +277,21 @@ export class productController {
     return this.ProductsService.importProductsCsv(
       sellerId,
       storeId,
-      readUploadedCsv(file),
+      await readUploadedTable(file),
       (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto),
       (s, productId, dto) => this.productVariantsService.addVariant(s, productId, dto),
       { dryRun: dryRun === 'true' || dryRun === '1' },
     );
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
+  @Get('store-products/:storeId/import-template-xlsx')
+  getProductsImportTemplateXlsx(@Query('simple') simple?: string) {
+    const columns = simple === 'true' || simple === '1' ? SIMPLE_PRODUCT_IMPORT_COLUMNS : PRODUCT_IMPORT_COLUMNS;
+    return buildXlsxTemplatePayload('products-import-template.xlsx', columns);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
