@@ -123,6 +123,11 @@ export class ProductVariant {
   @Prop({ default: false })
   unlimitedStock: boolean;
 
+  // digital "versions" only — indexes into product.digital.files that this version delivers (Basic / Pro ...).
+  // Empty = every file (products without versions, and all older data). See common/digital-file-scope.util.ts.
+  @Prop({ type: [Number], default: [] })
+  digitalFileIndexes: number[];
+
   // Real business-policy toggle (Shopify's "Continue selling when out of
   // stock" equivalent) — deliberately scoped to the ONLINE CHECKOUT
   // reservation path only (see PaymentService.createOrder's reserve step
