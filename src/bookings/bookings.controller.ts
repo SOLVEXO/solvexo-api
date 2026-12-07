@@ -33,6 +33,7 @@ import { BookingWaitlistService } from './booking-waitlist.service';
 import { BookingReportsService } from './booking-reports.service';
 import { BookingSettingsService } from './booking-settings.service';
 import { BookingStartersService } from './booking-starters.service';
+import { BookingReviewsService } from './booking-reviews.service';
 
 @ApiTags('Bookings')
 @AuditStoreWrites('booking', 'products')
@@ -47,6 +48,7 @@ export class BookingsController {
     private readonly reportsService: BookingReportsService,
     private readonly settingsService: BookingSettingsService,
     private readonly startersService: BookingStartersService,
+    private readonly reviewsService: BookingReviewsService,
   ) {}
 
   /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
@@ -86,6 +88,34 @@ export class BookingsController {
     @Query('providerId') providerId?: string,
   ) {
     return this.servicesService.getSlots(storeId, serviceId, date, providerId);
+  }
+
+  // Ratings of a service (only the visible ones) and the average.
+  @Get('public/:storeId/services/:serviceId/reviews')
+  serviceReviews(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
+    return this.reviewsService.publicList(storeId, serviceId);
+  }
+
+  // Review of a finished appointment from the email link (no login): the signed token is the access.
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('manage/:token/review')
+  async manageReviewState(@Param('token') token: string) {
+    return this.reviewsService.state(await this.bookingsService.bookingForToken(token));
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('manage/:token/review')
+  async manageReview(@Param('token') token: string, @Body() body: { rating?: number; comment?: string }) {
+    return this.reviewsService.create(await this.bookingsService.bookingForToken(token), body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('my/:id/review')
+  async myReview(@Req() req: any, @Param('id') id: string, @Body() body: { storeId?: string; rating?: number; comment?: string }) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, body?.storeId);
+    return this.reviewsService.create(await this.bookingsService.bookingForBuyer(req.user.userId, id, storeId as string), body);
   }
 
   // What the booking page needs: may a visitor book without an account, which details are asked, which days the whole store is closed.
@@ -563,6 +593,26 @@ export class BookingsController {
   async removeProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string) {
     await this.ownerArea(req, storeId);
     return this.providersService.remove(actingSellerId(req.user), storeId, providerId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/reviews/:id')
+  async hideReview(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { hidden?: boolean }) {
+    await this.ownerArea(req, storeId);
+    return this.reviewsService.setHidden(actingSellerId(req.user), storeId, id, body?.hidden);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/reviews')
+  async listReviews(@Req() req: any, @Param('storeId') storeId: string, @Query('page') page?: string) {
+    await this.ownerArea(req, storeId);
+    return { success: true, data: await this.reviewsService.sellerList(actingSellerId(req.user), storeId, Number(page) || 1) };
   }
 
   @ApiBearerAuth()

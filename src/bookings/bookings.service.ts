@@ -200,6 +200,10 @@ export class BookingsService {
         const service = await this.serviceModel.findById(booking.serviceId).lean();
         if (service) res.data.repeats = await this.createRepeats(booking, service, dto.repeatWeeks);
       }
+      // More services right after this one (a haircut and then a facial): same day, same person when possible, one after the other.
+      if (dto.extraServiceIds?.length && booking.paymentProvider === 'pay_later' && !dto.packagePurchaseId && (booking.partySize || 1) === 1) {
+        res.data.extras = await this.createCompanions(booking, dto.extraServiceIds);
+      }
     }
     return res;
   }
@@ -723,6 +727,42 @@ export class BookingsService {
   }
 
   /** Books the same time again on the following weeks. Weeks where that time is taken are skipped and reported. */
+  /** Books each extra service starting where the previous one ends. A service that does not fit is skipped and reported, never half-booked. */
+  private async createCompanions(first: any, serviceIds: string[]): Promise<{ booked: string[]; skipped: string[] }> {
+    const groupId = first.groupId || randomBytes(8).toString('hex');
+    if (!first.groupId) await this.bookingModel.updateOne({ _id: first._id }, { $set: { groupId } });
+    const booked: string[] = []; const skipped: string[] = [];
+    let start = first.endTime as string;
+    for (const id of [...new Set(serviceIds.map(String))].slice(0, 3)) {
+      if (id === String(first.serviceId)) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const svc: any = await this.serviceModel.findOne({ _id: id, storeId: first.storeId, status: 'active', isDelete: false });
+      if (!svc || svc.paymentMode !== 'pay_later') { skipped.push(svc?.name ?? 'Unknown service'); continue; }
+      const locationType = svc.locationTypes.includes(first.locationType) ? first.locationType : svc.locationTypes[0];
+      // eslint-disable-next-line no-await-in-loop
+      const slot = await this.pickSlot(svc, new Date(first.date), start, { preferProviderId: first.providerId, skipNotice: true });
+      if (!slot || (locationType === 'customer_address' && !first.serviceAddress)) { skipped.push(svc.name); continue; }
+      try {
+        const copy = first.toObject ? first.toObject() : { ...first };
+        for (const k of ['_id', 'createdAt', 'updatedAt', '__v', 'seriesId']) delete copy[k];
+        // eslint-disable-next-line no-await-in-loop
+        await this.bookingModel.create({
+          ...copy, serviceId: String(svc._id), startTime: start, endTime: slot.endTime, providerId: slot.providerId ?? null, locationType, groupId,
+          price: svc.price, currency: svc.currency, balanceDue: svc.price, amountPaid: 0, addons: [], answers: [], partySize: 1, reminderSentAt: null, followUpSentAt: null,
+          status: 'confirmed', providerChargeId: null, policyAcceptedAt: null,
+        });
+        booked.push(svc.name);
+        start = slot.endTime;
+      } catch { skipped.push(svc.name); }
+    }
+    return { booked, skipped };
+  }
+
+  /** The booking a signed manage link points at (used for reviews). */
+  async bookingForToken(token: string) { return this.bookingFromToken(token); }
+  /** A booking of this signed-in customer. */
+  async bookingForBuyer(buyerId: string, id: string, storeId?: string) { return this.verifyMyBooking(buyerId, id, storeId); }
+
   private async createRepeats(first: any, service: any, weeks: number): Promise<{ booked: string[]; skipped: string[] }> {
     const count = Math.min(12, Math.max(2, Math.floor(weeks)));
     const seriesId = first.seriesId || randomBytes(8).toString('hex');

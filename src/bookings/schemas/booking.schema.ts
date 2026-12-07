@@ -40,11 +40,13 @@ export class Booking {
   @Prop({ type: String, default: null }) customerEmail: string | null;
   @Prop({ type: String, default: null }) customerPhone: string | null;
   @Prop({ type: String, default: null }) clientKey: string | null;
-  @Prop({ type: [Object], default: [] }) answers: { questionId: string; label: string; answer: string }[];
+  @Prop({ type: [Object], default: [] }) answers: { questionId: string; label: string; answer: string; signedAt?: string }[];
   @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
   @Prop({ type: Number, default: 1, min: 1 }) partySize: number;
   @Prop({ type: Date, default: null }) policyAcceptedAt: Date | null;
   @Prop({ type: String, default: null }) seriesId: string | null;
+  /** Several services booked back to back in one go share a group id. */
+  @Prop({ type: String, default: null }) groupId: string | null;
   @Prop({ type: String, enum: ['customer', 'seller'], default: 'customer' }) createdBy: string;
   // true when the amount left to collect is a no-show / late-cancel fee rather than the normal price.
   @Prop({ type: Boolean, default: false }) feeDue: boolean;

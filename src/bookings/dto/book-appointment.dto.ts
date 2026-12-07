@@ -80,6 +80,13 @@ export class BookAppointmentDto {
   @MaxLength(30)
   phone?: string;
 
+  @ApiProperty({ required: false, type: [String], description: 'More services to book right after this one (pay-at-appointment services only, up to 3)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsString({ each: true })
+  extraServiceIds?: string[];
+
   @ApiProperty({ required: false, minimum: 2, maximum: 12, description: 'Repeat every week for this many weeks (pay-at-appointment services only)' })
   @IsOptional()
   @IsInt()

@@ -15,6 +15,8 @@ import { BookingReportsService } from './booking-reports.service';
 import { BookingSettingsService } from './booking-settings.service';
 import { BookingStartersService } from './booking-starters.service';
 import { BookingFollowUpService } from './booking-followup.service';
+import { BookingReviewsService } from './booking-reviews.service';
+import { BookingReview, BookingReviewSchema } from './schemas/booking-review.schema';
 import { BookingSettings, BookingSettingsSchema } from './schemas/booking-settings.schema';
 import { AuthModule } from '../auth/auth.module';
 import { RedisModule } from '../redis/redis.module';
@@ -26,9 +28,9 @@ import { StripeConnectModule } from '../stripe-connect/stripe-connect.module';
 // or guarded routes 500 at runtime. PaymentGatewayService is injected
 // straight from the @Global() SubscriptionsModule (no import needed here).
 @Module({
-  imports: [AuthModule, RedisModule, FinanceModule, StripeConnectModule, MongooseModule.forFeature([{ name: ServiceProvider.name, schema: ServiceProviderSchema }, { name: ClientNote.name, schema: ClientNoteSchema }, { name: WaitlistEntry.name, schema: WaitlistEntrySchema }, { name: BookingSettings.name, schema: BookingSettingsSchema }])],
+  imports: [AuthModule, RedisModule, FinanceModule, StripeConnectModule, MongooseModule.forFeature([{ name: ServiceProvider.name, schema: ServiceProviderSchema }, { name: ClientNote.name, schema: ClientNoteSchema }, { name: WaitlistEntry.name, schema: WaitlistEntrySchema }, { name: BookingSettings.name, schema: BookingSettingsSchema }, { name: BookingReview.name, schema: BookingReviewSchema }])],
   controllers: [BookingsController],
-  providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService, BookingClientsService, BookingWaitlistService, BookingReportsService, BookingSettingsService, BookingStartersService, BookingFollowUpService],
+  providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService, BookingClientsService, BookingWaitlistService, BookingReportsService, BookingSettingsService, BookingStartersService, BookingFollowUpService, BookingReviewsService],
   // Exported so SchedulerModule can inject BookingsService for the
   // completePastBookings/expirePackagePurchases/sendBookingReminders cron jobs.
   exports: [BookingsService, BookingFollowUpService],
