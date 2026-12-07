@@ -458,7 +458,7 @@ export class CustomInvoicesService {
     const bank = showBank ? await this.bankAccount() : null;
     const discountLabel = inv.discount?.type === 'percent' ? `Discount (${inv.discount.value}%)` : 'Discount';
     const buffer = await buildCustomInvoicePdf({
-      number: inv.number ?? 'Draft', status: inv.status, currency: inv.currency, issueDate: inv.issueDate, dueDate: inv.dueDate, paidAt: inv.paidAt,
+      number: inv.number ?? 'Draft', status: inv.status, currency: inv.currency, issueDate: inv.issueDate, dueDate: inv.dueDate, daysUntilDue: inv.daysUntilDue ?? null, paidAt: inv.paidAt,
       client: inv.client, lines: inv.lines ?? [], subtotal: inv.subtotal, discountAmount: inv.discountAmount, discountLabel, taxAmount: inv.taxAmount,
       taxLabel: inv.taxAmount > 0 ? `${inv.taxLabel || 'Tax'} (${inv.taxRatePercent}%)` : '', total: inv.total, memo: inv.memo ?? '', footer: inv.footer ?? '',
       customFields: inv.customFields ?? [], payUrl: this.payUrl(inv.publicToken), bank,
