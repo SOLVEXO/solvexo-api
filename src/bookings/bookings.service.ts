@@ -1,6 +1,9 @@
 /* eslint-disable prettier/prettier */
 import { ModuleRef } from '@nestjs/core';
 import { WhatsAppSenderService } from '../integrations/whatsapp-sender.service';
+import { SmsGatewayService } from '../messaging-channels/sms-gateway.service';
+import { UploadService } from '../upload/upload.service';
+import { assertIntakeFile, intakeFolder } from './utils/intake-file.util';
 import { Injectable, Logger, Optional, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { PaymentGatewayService } from '../subscriptions/payment-gateway/payment-gateway.service';
@@ -48,6 +51,7 @@ export class BookingsService {
     @Optional() private readonly waitlist?: BookingWaitlistService,
     @Optional() private readonly moduleRef?: ModuleRef,
     @Optional() private readonly bookingSettings?: BookingSettingsService,
+    @Optional() private readonly upload?: UploadService,
   ) {}
 
   /**
@@ -226,7 +230,7 @@ export class BookingsService {
     const party = Math.max(1, Math.floor(Number(dto.partySize) || 1));
     if (party > Math.max(1, Number((service as any).maxPartySize) || 1)) throw new BadRequestException('This booking cannot cover that many people.');
     if (party > 1 && dto.packagePurchaseId) throw new BadRequestException('A package session covers one person.');
-    const answers = answersFor((service as any).questions, dto.answers);
+    const answers = answersFor((service as any).questions, dto.answers, { storeId: String((service as any).storeId) });
     const policy = String((service as any).cancellationPolicy || '').trim();
     if (policy && !dto.acceptPolicy) throw new BadRequestException('Please accept the cancellation policy to book.');
     const addons = pickAddons((service as any).addons, dto.addonIds);
@@ -788,6 +792,30 @@ export class BookingsService {
     return this.slots.findSlot(service, date, hit.startTime, { preferProviderId, skipNotice: true } as any);
   }
 
+  /**
+   * A customer (signed in or not) attaches a file to a booking question. Only possible while this store has an active service that
+   * really asks for a file, so the seller decides whether uploads exist at all; the file goes to private storage.
+   */
+  async uploadIntakeFile(storeId: string, file: Express.Multer.File | undefined) {
+    if (!this.upload) throw new BadRequestException('File upload is not available.');
+    const asks = await this.serviceModel.exists({ storeId: String(storeId), status: 'active', isDelete: false, 'questions.type': 'file' });
+    if (!asks) throw new BadRequestException('This store does not take attached files.');
+    assertIntakeFile(file);
+    const up = await this.upload.uploadPrivateFile(file as Express.Multer.File, intakeFolder(String(storeId)));
+    return { success: true, data: { id: up.publicId, name: String(file!.originalname).slice(0, 80), t: String(up.mimeType).startsWith('image/') ? 'image' : 'raw', size: up.fileSize } };
+  }
+
+  /** Short-lived signed link for the seller to open a file the customer attached (only files that belong to this very booking). */
+  async intakeFileUrl(sellerId: string, storeId: string, bookingId: string, fileId: string) {
+    const booking = await this.verifySellerBooking(sellerId, storeId, bookingId);
+    let ref: any = null;
+    for (const a of (booking as any).answers ?? []) {
+      try { const list = JSON.parse(String(a.answer)); if (Array.isArray(list)) ref = list.find((f: any) => f?.id === fileId) ?? ref; } catch { /* a plain text answer */ }
+    }
+    if (!ref || !this.upload) throw new NotFoundException('File not found');
+    return { success: true, data: { url: this.upload.generateSignedUrl(ref.id, ref.t === 'image' ? 'image' : 'raw', 120, ref.name), expiresInSeconds: 120 } };
+  }
+
   /** The booking a signed manage link points at (used for reviews). */
   async bookingForToken(token: string) { return this.bookingFromToken(token); }
   /** A booking of this signed-in customer. */
@@ -1056,6 +1084,8 @@ export class BookingsService {
 
     const services = new Map<string, any>();
     const zones = new Map<string, string>();
+    const smsOn = new Map<string, boolean>();
+    const storeNames = new Map<string, string>();
     let sent = 0;
     for (const b of candidates as any[]) {
       let service = services.get(b.serviceId);
@@ -1095,6 +1125,20 @@ export class BookingsService {
         void this.moduleRef.get(WhatsAppSenderService, { strict: false }).sendOrderTemplate(String(b.storeId), String(b.customerPhone), '', 'en_US', undefined, 'booking_reminder', {
           customer_name: b.customerName ?? '', service_name: service?.name ?? '', appointment_date: new Date(b.date).toISOString().slice(0, 10), appointment_time: b.startTime,
         }).catch((e: any) => this.logger.warn(`Booking WhatsApp reminder failed: ${e?.message}`));
+      }
+      // SMS too, when the seller switched it on and connected their own SMS gateway (nothing is sent otherwise).
+      if (b.customerPhone && this.moduleRef && this.bookingSettings) {
+        // eslint-disable-next-line no-await-in-loop
+        if (smsOn.get(b.storeId) === undefined) smsOn.set(b.storeId, !!(await this.bookingSettings.get(String(b.storeId)).catch(() => null))?.smsReminders);
+        if (smsOn.get(b.storeId)) {
+          // eslint-disable-next-line no-await-in-loop
+          if (!storeNames.has(b.storeId)) storeNames.set(b.storeId, String(((await this.storeModel.findById(b.storeId).select('name').lean()) as any)?.name ?? ''));
+          const when = `${new Date(b.date).toISOString().slice(0, 10)} ${b.startTime}`;
+          const text = `${storeNames.get(b.storeId) || 'Reminder'}: your appointment for ${service?.name ?? 'your service'} is on ${when}.`.slice(0, 300);
+          void this.moduleRef.get(SmsGatewayService, { strict: false }).sendTransactional(String(b.storeId), String(b.customerPhone), text)
+            .then((r: any) => { if (!r?.success) this.logger.warn(`Booking SMS reminder not sent: ${r?.error}`); })
+            .catch((e: any) => this.logger.warn(`Booking SMS reminder failed: ${e?.message}`));
+        }
       }
       sent++;
     }

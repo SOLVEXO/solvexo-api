@@ -2,7 +2,7 @@
 import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
 import {
   Controller, Get, Post, Patch, Delete, Put,
-  Param, Body, Query, Req, UseGuards, UseInterceptors, Header, NotFoundException, ForbiddenException,
+  Param, Body, Query, Req, UseGuards, UseInterceptors, UploadedFile, Header, NotFoundException, ForbiddenException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
@@ -27,6 +27,10 @@ import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
 import { BookingResourcesService } from './booking-resources.service';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { privateUploadFileFilter } from '../upload/upload-file-validation';
+import { INTAKE_MAX_BYTES } from './utils/intake-file.util';
 import { ProviderInputDto } from './dto/provider.dto';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { BookingClientsService } from './booking-clients.service';
@@ -93,6 +97,13 @@ export class BookingsController {
   }
 
   // Ratings of a service (only the visible ones) and the average.
+  @Throttle({ default: { limit: 6, ttl: 600_000 } })
+  @Post('public/:storeId/intake-upload')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: INTAKE_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  intakeUpload(@Param('storeId') storeId: string, @UploadedFile() file?: Express.Multer.File) {
+    return this.bookingsService.uploadIntakeFile(storeId, file);
+  }
+
   @Get('public/:storeId/services/:serviceId/reviews')
   serviceReviews(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
     return this.reviewsService.publicList(storeId, serviceId);
@@ -566,6 +577,20 @@ export class BookingsController {
   async markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
     return this.bookingsService.markBalancePaid(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/bookings/:id/intake-file')
+  async intakeFile(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Query('fileId') fileId: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.intakeFileUrl(actingSellerId(req.user), storeId, id, String(fileId ?? ''));
   }
 
   @ApiBearerAuth()

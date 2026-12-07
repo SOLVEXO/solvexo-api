@@ -21,6 +21,8 @@ export class BookingSettings {
   @Prop({ type: String, enum: GUEST_FIELD_RULES, default: 'required' }) guestPhone: GuestFieldRule;
   @Prop({ type: String, enum: GUEST_FIELD_RULES, default: 'required' }) guestEmail: GuestFieldRule;
   @Prop({ type: String, enum: GUEST_FIELD_RULES, default: 'optional' }) guestNote: GuestFieldRule;
+  /** Send the booking reminder as an SMS too (through the store's own SMS gateway; costs the seller their SMS credit). Off by default. */
+  @Prop({ type: Boolean, default: false }) smsReminders: boolean;
   /** Store-wide days off, "YYYY-MM-DD" in the store's own calendar. */
   @Prop({ type: [{ _id: false, date: { type: String, required: true }, reason: { type: String, default: '' } }], default: [] })
   closedDays: { date: string; reason: string }[];

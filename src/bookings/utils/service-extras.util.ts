@@ -1,15 +1,16 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { normalizeIntakeAnswer } from './intake-file.util';
 
 /** Questions a customer answers while booking (patient age, hair length, what is wrong...). */
-export interface ServiceQuestion { id: string; label: string; type: 'text' | 'longtext' | 'choice' | 'yesno' | 'consent'; required: boolean; options: string[] }
+export interface ServiceQuestion { id: string; label: string; type: 'text' | 'longtext' | 'choice' | 'yesno' | 'consent' | 'file'; required: boolean; options: string[] }
 /** A paid extra the customer can add to a booking (wash, test, express). */
 export interface ServiceAddon { id: string; name: string; price: number }
 /** `signedAt` is set for a consent question: the customer typed their full name as a signature. */
 export interface BookingAnswer { questionId: string; label: string; answer: string; signedAt?: string }
 
-const TYPES = ['text', 'longtext', 'choice', 'yesno', 'consent'];
+const TYPES = ['text', 'longtext', 'choice', 'yesno', 'consent', 'file'];
 const newId = () => randomBytes(5).toString('hex');
 const clip = (v: unknown, n: number) => String(v ?? '').trim().slice(0, n);
 
@@ -41,10 +42,18 @@ export function sanitizeAddons(raw: unknown): ServiceAddon[] {
 }
 
 /** Checks the customer's answers against the service's questions (required, valid choice) and snapshots the question text. */
-export function answersFor(questions: ServiceQuestion[] | undefined, given: Record<string, unknown> | undefined, opts: { skipRequired?: boolean } = {}): BookingAnswer[] {
+export function answersFor(questions: ServiceQuestion[] | undefined, given: Record<string, unknown> | undefined, opts: { skipRequired?: boolean; storeId?: string } = {}): BookingAnswer[] {
   const out: BookingAnswer[] = [];
   for (const q of questions ?? []) {
     const raw = given?.[q.id];
+    if (q.type === 'file') {
+      const empty = raw === undefined || raw === null || raw === '' || raw === '[]';
+      if (empty) { if (q.required && !opts.skipRequired) throw new BadRequestException(`Please attach a file: ${q.label}`); continue; }
+      if (!opts.storeId) throw new BadRequestException('Files cannot be attached here.');
+      const files = normalizeIntakeAnswer(opts.storeId, raw);
+      if (files.length) out.push({ questionId: q.id, label: q.label, answer: JSON.stringify(files) });
+      continue;
+    }
     let answer = clip(raw, q.type === 'longtext' ? 1000 : 300);
     if (q.type === 'yesno' && answer && !['yes', 'no'].includes(answer.toLowerCase())) throw new BadRequestException(`Please answer "${q.label}" with yes or no.`);
     if (q.type === 'choice' && answer && !q.options.includes(answer)) throw new BadRequestException(`Please pick one of the choices for "${q.label}".`);

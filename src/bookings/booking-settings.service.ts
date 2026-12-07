@@ -12,10 +12,11 @@ export interface EffectiveBookingSettings {
   guestPhone: GuestFieldRule;
   guestEmail: GuestFieldRule;
   guestNote: GuestFieldRule;
+  smsReminders: boolean;
   closedDays: { date: string; reason: string }[];
 }
 
-const DEFAULTS: EffectiveBookingSettings = { allowGuest: false, guestName: 'required', guestPhone: 'required', guestEmail: 'required', guestNote: 'optional', closedDays: [] };
+const DEFAULTS: EffectiveBookingSettings = { allowGuest: false, guestName: 'required', guestPhone: 'required', guestEmail: 'required', guestNote: 'optional', smsReminders: false, closedDays: [] };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_CLOSED_DAYS = 400;
 
@@ -36,6 +37,7 @@ export class BookingSettingsService {
       guestPhone: row.guestPhone ?? DEFAULTS.guestPhone,
       guestEmail: row.guestEmail ?? DEFAULTS.guestEmail,
       guestNote: row.guestNote ?? DEFAULTS.guestNote,
+      smsReminders: !!row.smsReminders,
       closedDays: (row.closedDays ?? []).map((d: any) => ({ date: d.date, reason: d.reason ?? '' })),
     };
   }
@@ -62,6 +64,10 @@ export class BookingSettingsService {
     if (body?.allowGuest !== undefined) {
       if (typeof body.allowGuest !== 'boolean') throw new BadRequestException('allowGuest must be true or false');
       set.allowGuest = body.allowGuest;
+    }
+    if (body?.smsReminders !== undefined) {
+      if (typeof body.smsReminders !== 'boolean') throw new BadRequestException('smsReminders must be true or false');
+      set.smsReminders = body.smsReminders;
     }
     for (const k of ['guestName', 'guestPhone'] as const) {
       if (body?.[k] === undefined) continue;
