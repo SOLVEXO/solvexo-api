@@ -31,6 +31,8 @@ import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { BookingClientsService } from './booking-clients.service';
 import { BookingWaitlistService } from './booking-waitlist.service';
 import { BookingReportsService } from './booking-reports.service';
+import { BookingSettingsService } from './booking-settings.service';
+import { BookingStartersService } from './booking-starters.service';
 
 @ApiTags('Bookings')
 @AuditStoreWrites('booking', 'products')
@@ -43,6 +45,8 @@ export class BookingsController {
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
+    private readonly settingsService: BookingSettingsService,
+    private readonly startersService: BookingStartersService,
   ) {}
 
   /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
@@ -82,6 +86,12 @@ export class BookingsController {
     @Query('providerId') providerId?: string,
   ) {
     return this.servicesService.getSlots(storeId, serviceId, date, providerId);
+  }
+
+  // What the booking page needs: may a visitor book without an account, which details are asked, which days the whole store is closed.
+  @Get('public/:storeId/settings')
+  publicSettings(@Param('storeId') storeId: string) {
+    return this.settingsService.publicView(storeId);
   }
 
   // Read-only calendar feed a seller subscribes to in Google / Apple / Outlook calendar (the signed token is the access).
@@ -553,6 +563,46 @@ export class BookingsController {
   async removeProvider(@Req() req: any, @Param('storeId') storeId: string, @Param('providerId') providerId: string) {
     await this.ownerArea(req, storeId);
     return this.providersService.remove(actingSellerId(req.user), storeId, providerId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Put(':storeId/settings')
+  async updateSettings(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
+    await this.ownerArea(req, storeId);
+    return this.settingsService.update(actingSellerId(req.user), storeId, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/settings')
+  async getSettings(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return { success: true, data: await this.settingsService.get(storeId) };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/starters')
+  async listStarters(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return { success: true, data: this.startersService.list() };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/starters/:key')
+  async applyStarter(@Req() req: any, @Param('storeId') storeId: string, @Param('key') key: string) {
+    await this.ownerArea(req, storeId);
+    return this.startersService.apply(actingSellerId(req.user), storeId, key);
   }
 
   @ApiBearerAuth()

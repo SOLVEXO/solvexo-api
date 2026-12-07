@@ -1,0 +1,116 @@
+/* eslint-disable prettier/prettier */
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { DatabaseService } from '../database/databaseservice';
+import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
+import { BookingSettings, BookingSettingsDocument, GUEST_FIELD_RULES, GuestFieldRule } from './schemas/booking-settings.schema';
+
+export interface EffectiveBookingSettings {
+  allowGuest: boolean;
+  guestName: GuestFieldRule;
+  guestPhone: GuestFieldRule;
+  guestEmail: GuestFieldRule;
+  guestNote: GuestFieldRule;
+  closedDays: { date: string; reason: string }[];
+}
+
+const DEFAULTS: EffectiveBookingSettings = { allowGuest: false, guestName: 'required', guestPhone: 'required', guestEmail: 'required', guestNote: 'optional', closedDays: [] };
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_CLOSED_DAYS = 400;
+
+/** Store-wide booking rules the seller controls: guest booking (and which contact details to ask) and holidays for every service. */
+@Injectable()
+export class BookingSettingsService {
+  constructor(
+    private readonly db: DatabaseService,
+    @InjectModel(BookingSettings.name) private readonly model: Model<BookingSettingsDocument>,
+  ) {}
+
+  async get(storeId: string): Promise<EffectiveBookingSettings> {
+    const row: any = await this.model.findOne({ storeId: String(storeId) }).lean();
+    if (!row) return { ...DEFAULTS, closedDays: [] };
+    return {
+      allowGuest: !!row.allowGuest,
+      guestName: row.guestName ?? DEFAULTS.guestName,
+      guestPhone: row.guestPhone ?? DEFAULTS.guestPhone,
+      guestEmail: row.guestEmail ?? DEFAULTS.guestEmail,
+      guestNote: row.guestNote ?? DEFAULTS.guestNote,
+      closedDays: (row.closedDays ?? []).map((d: any) => ({ date: d.date, reason: d.reason ?? '' })),
+    };
+  }
+
+  /** What the booking page needs to know (no reasons for the days off, those are the seller's business). */
+  async publicView(storeId: string) {
+    const s = await this.get(storeId);
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      allowGuest: s.allowGuest,
+      fields: { name: s.guestName, phone: s.guestPhone, email: s.guestEmail, note: s.guestNote },
+      closedDays: s.closedDays.map((d) => d.date).filter((d) => d >= today),
+    };
+  }
+
+  async isClosed(storeId: string, dateStr: string): Promise<boolean> {
+    const row: any = await this.model.findOne({ storeId: String(storeId), 'closedDays.date': dateStr }).select('_id').lean();
+    return !!row;
+  }
+
+  async update(sellerId: string, storeId: string, body: any) {
+    await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
+    const set: any = {};
+    if (body?.allowGuest !== undefined) {
+      if (typeof body.allowGuest !== 'boolean') throw new BadRequestException('allowGuest must be true or false');
+      set.allowGuest = body.allowGuest;
+    }
+    for (const k of ['guestName', 'guestPhone', 'guestEmail', 'guestNote'] as const) {
+      if (body?.[k] === undefined) continue;
+      if (!GUEST_FIELD_RULES.includes(body[k])) throw new BadRequestException(`${k} must be required, optional or hidden`);
+      set[k] = body[k];
+    }
+    // A guest booking needs some way to reach the customer: at least a phone or an email must be asked for.
+    const cur = await this.get(storeId);
+    const next = { ...cur, ...set } as EffectiveBookingSettings;
+    if (next.allowGuest && next.guestPhone === 'hidden' && next.guestEmail === 'hidden') {
+      throw new BadRequestException('Ask for at least a phone number or an email so you can reach the customer.');
+    }
+    let conflicts: { date: string; count: number }[] = [];
+    if (body?.closedDays !== undefined) {
+      if (!Array.isArray(body.closedDays) || body.closedDays.length > MAX_CLOSED_DAYS) throw new BadRequestException('closedDays must be a list of at most 400 days');
+      const seen = new Map<string, string>();
+      for (const d of body.closedDays) {
+        const date = typeof d?.date === 'string' ? d.date : '';
+        if (!DATE_RE.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) throw new BadRequestException('Every closed day needs a valid date (YYYY-MM-DD)');
+        seen.set(date, typeof d?.reason === 'string' ? d.reason.trim().slice(0, 100) : '');
+      }
+      set.closedDays = [...seen.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, reason]) => ({ date, reason }));
+      const today = new Date().toISOString().slice(0, 10);
+      for (const day of set.closedDays) {
+        if (day.date < today) continue;
+        const start = new Date(`${day.date}T00:00:00.000Z`);
+        const end = new Date(start.getTime() + 24 * 3_600_000);
+        // eslint-disable-next-line no-await-in-loop
+        const count = await this.db.repositories.bookingModel.countDocuments({ storeId: String(storeId), status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: start, $lt: end } });
+        if (count > 0) conflicts.push({ date: day.date, count });
+      }
+    }
+    if (Object.keys(set).length) await this.model.updateOne({ storeId: String(storeId) }, { $set: set, $setOnInsert: { storeId: String(storeId) } }, { upsert: true });
+    return { success: true, data: await this.get(storeId), conflicts };
+  }
+
+  /**
+   * Called by BookingsService.book for a guest session: refuses when the seller has not allowed guests and checks the
+   * details the seller asked for. `have` = what the guest actually supplied.
+   */
+  async assertGuestMayBook(storeId: string, have: { name?: string | null; phone?: string | null; email?: string | null; note?: string | null }) {
+    const s = await this.get(storeId);
+    if (!s.allowGuest) throw new ForbiddenException('Please sign in to book. This store does not take guest bookings.');
+    const missing: string[] = [];
+    const check = (rule: GuestFieldRule, value: string | null | undefined, label: string) => { if (rule === 'required' && !String(value ?? '').trim()) missing.push(label); };
+    check(s.guestName, have.name && have.name !== 'Guest' ? have.name : '', 'your name');
+    check(s.guestPhone, have.phone, 'your phone number');
+    check(s.guestEmail, have.email, 'your email');
+    check(s.guestNote, have.note, 'a note');
+    if (missing.length) throw new BadRequestException(`Please add ${missing.join(', ')} to book.`);
+  }
+}

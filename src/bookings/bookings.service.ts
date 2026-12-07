@@ -8,6 +8,7 @@ import { FinanceService } from '../finance/finance.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BookingMailerService } from './booking-mailer.service';
 import { BookingSlotsService } from './booking-slots.service';
+import { BookingSettingsService } from './booking-settings.service';
 import { verifyBookingManageToken } from '../common/booking-manage-token.util';
 import { randomBytes } from 'crypto';
 import { BookingWaitlistService } from './booking-waitlist.service';
@@ -46,6 +47,7 @@ export class BookingsService {
     @Optional() private readonly slots?: BookingSlotsService,
     @Optional() private readonly waitlist?: BookingWaitlistService,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() private readonly bookingSettings?: BookingSettingsService,
   ) {}
 
   /**
@@ -251,6 +253,7 @@ export class BookingsService {
     // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
     const payLater = !dto.packagePurchaseId && (service as any).paymentMode === 'pay_later';
     if (!payLater && !dto.packagePurchaseId) await this.assertNotGuestForCard(buyerId);
+    await this.assertGuestRules(buyerId, String(service.storeId), dto);
     // A deposit: only part of the price is charged now by card, the rest is collected at the appointment.
     const depositPct = !dto.packagePurchaseId && !payLater ? Math.min(90, Math.max(0, Number((service as any).depositPercent) || 0)) : 0;
     const chargeNow = depositPct > 0 ? this.round(price * depositPct / 100) : price;
@@ -419,6 +422,16 @@ export class BookingsService {
   // ═══════════════════════════════════════════════════════════════════════════
   // BUYER — MY BOOKINGS / MY PACKAGES
   // ═══════════════════════════════════════════════════════════════════════════
+
+  /** A guest session may only book when the seller allows it, and must give the contact details the seller asked for. */
+  private async assertGuestRules(buyerId: string, storeId: string, dto: BookAppointmentDto) {
+    const users: any = (this.db.repositories as any).userModel;
+    const u = users?.findById ? await users.findById(buyerId).select('isGuest name contactEmail').lean() : null;
+    if (!u?.isGuest) return;
+    if (!this.bookingSettings) throw new ForbiddenException('Please sign in to book.');
+    if (dto.packagePurchaseId) throw new BadRequestException('Please sign in to use a package.');
+    await this.bookingSettings.assertGuestMayBook(storeId, { name: u.name, phone: dto.phone, email: u.contactEmail, note: dto.buyerNote });
+  }
 
   /** A guest (no account) can only book services paid at the appointment: a card charge needs a real customer record. */
   private async assertNotGuestForCard(buyerId: string) {

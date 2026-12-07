@@ -1,0 +1,98 @@
+/* eslint-disable prettier/prettier */
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { DatabaseService } from '../database/databaseservice';
+import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
+import { BookableServicesService } from './bookable-services.service';
+
+type StarterService = { name: string; description: string; minutes: number; usd: number; buffer?: number };
+type Starter = { label: string; days: number[]; start: string; end: string; services: StarterService[] };
+
+const MON_SAT = [1, 2, 3, 4, 5, 6];
+const MON_FRI = [1, 2, 3, 4, 5];
+
+/** Ready-made starting points. Everything is a normal editable service: the seller changes or deletes any of it. */
+export const STARTERS: Record<string, Starter> = {
+  salon: {
+    label: 'Salon & beauty', days: MON_SAT, start: '10:00', end: '19:00',
+    services: [
+      { name: 'Haircut', description: 'Wash, cut and style.', minutes: 45, usd: 15, buffer: 10 },
+      { name: 'Hair colour', description: 'Full colour with a consultation first.', minutes: 120, usd: 50, buffer: 10 },
+      { name: 'Facial', description: 'Deep cleansing facial.', minutes: 60, usd: 30, buffer: 10 },
+      { name: 'Manicure & pedicure', description: 'Nail shaping, care and polish.', minutes: 60, usd: 25, buffer: 10 },
+    ],
+  },
+  clinic: {
+    label: 'Clinic & doctor', days: MON_SAT, start: '09:00', end: '17:00',
+    services: [
+      { name: 'Consultation', description: 'A first visit to discuss your concern.', minutes: 30, usd: 20, buffer: 5 },
+      { name: 'Follow-up visit', description: 'A short visit to review your progress.', minutes: 15, usd: 10, buffer: 5 },
+      { name: 'Online consultation', description: 'A video call with the doctor.', minutes: 20, usd: 15 },
+    ],
+  },
+  tutor: {
+    label: 'Tutor & classes', days: MON_SAT, start: '15:00', end: '21:00',
+    services: [
+      { name: 'One-to-one lesson', description: 'A private lesson, online or in person.', minutes: 60, usd: 12 },
+      { name: 'Trial lesson', description: 'A short first lesson to meet the teacher.', minutes: 30, usd: 5 },
+      { name: 'Exam preparation', description: 'A focused session for an upcoming exam.', minutes: 90, usd: 18 },
+    ],
+  },
+  repair: {
+    label: 'Repair & home service', days: MON_SAT, start: '09:00', end: '18:00',
+    services: [
+      { name: 'Inspection visit', description: 'We look at the problem and give you a quote.', minutes: 30, usd: 8 },
+      { name: 'Standard repair', description: 'A repair of up to one hour.', minutes: 60, usd: 20, buffer: 15 },
+      { name: 'Installation', description: 'Installing a new item at your place.', minutes: 90, usd: 30, buffer: 15 },
+    ],
+  },
+  fitness: {
+    label: 'Fitness & wellness', days: MON_FRI, start: '07:00', end: '20:00',
+    services: [
+      { name: 'Personal training', description: 'A one-to-one session with a trainer.', minutes: 60, usd: 20 },
+      { name: 'Massage', description: 'Relaxing full-body massage.', minutes: 60, usd: 25, buffer: 10 },
+      { name: 'Group class', description: 'A class where several people join the same time.', minutes: 60, usd: 8 },
+    ],
+  },
+};
+
+// Rough price scale so the placeholder prices look sensible in the store's own currency. The seller sets the real prices.
+const RATE: Record<string, number> = { USD: 1, EUR: 0.9, GBP: 0.8, PKR: 280, INR: 83, AED: 3.7, SAR: 3.75, BDT: 110, CAD: 1.35, AUD: 1.5, TRY: 32, NGN: 1500, EGP: 48 };
+const priceIn = (usd: number, cur: string) => { const r = RATE[cur] ?? 1; const v = usd * r; return v >= 100 ? Math.round(v / 50) * 50 : Math.max(1, Math.round(v)); };
+
+@Injectable()
+export class BookingStartersService {
+  constructor(private readonly db: DatabaseService, private readonly services: BookableServicesService) {}
+
+  list() {
+    return Object.entries(STARTERS).map(([key, s]) => ({ key, label: s.label, services: s.services.map((x) => x.name) }));
+  }
+
+  /**
+   * Adds the starter's services (and weekly hours) to the store. Services come in as DRAFTS paid at the appointment, so nothing
+   * goes live with placeholder prices until the seller has looked at it and published it. A name the store already has is skipped.
+   */
+  async apply(sellerId: string, storeId: string, key: string) {
+    const starter = STARTERS[key];
+    if (!starter) throw new BadRequestException('Unknown setup. Pick one from the list.');
+    const store: any = await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
+    const currency = String(store?.baseCurrency || 'USD').toUpperCase();
+    const existing: any[] = await this.db.repositories.bookableServiceModel.find({ storeId, isDelete: false }).select('name').lean();
+    const have = new Set(existing.map((e) => String(e.name).trim().toLowerCase()));
+    const created: string[] = []; const skipped: string[] = [];
+    for (const s of starter.services) {
+      if (have.has(s.name.toLowerCase())) { skipped.push(s.name); continue; }
+      // eslint-disable-next-line no-await-in-loop
+      const res: any = await this.services.createService(sellerId, storeId, {
+        name: s.name, description: s.description, durationMinutes: s.minutes, price: priceIn(s.usd, currency), currency,
+        locationTypes: ['in_person'], inPersonAddress: { addressLine1: 'Add your address', city: '-', phone: '-' },
+        paymentMode: 'pay_later', bufferMinutes: s.buffer ?? 0, status: 'draft',
+      } as any);
+      // eslint-disable-next-line no-await-in-loop
+      await this.services.setAvailability(sellerId, storeId, String(res.data._id), {
+        weeklyRules: starter.days.map((d) => ({ dayOfWeek: d, startTime: starter.start, endTime: starter.end })), exceptions: [],
+      } as any);
+      created.push(s.name);
+    }
+    return { success: true, data: { created, skipped, currency } };
+  }
+}

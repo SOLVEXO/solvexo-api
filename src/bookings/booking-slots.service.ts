@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -7,6 +7,7 @@ import { computeAvailableSlots, AvailableSlot } from './utils/slot-calculator.ut
 import { zonedLocalToUtc } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { ServiceProvider, ServiceProviderDocument } from './schemas/service-provider.schema';
+import { BookingSettingsService } from './booking-settings.service';
 
 export type SlotWithProviders = AvailableSlot & { providerIds: string[] };
 
@@ -30,6 +31,7 @@ export class BookingSlotsService {
   constructor(
     private readonly db: DatabaseService,
     @InjectModel(ServiceProvider.name) private readonly providerModel: Model<ServiceProviderDocument>,
+    @Optional() private readonly settings?: BookingSettingsService,
   ) {}
 
   private get bookingModel() { return this.db.repositories.bookingModel; }
@@ -54,6 +56,8 @@ export class BookingSlotsService {
 
   async slots(service: any, date: Date, opts: SlotOptions = {}): Promise<SlotWithProviders[]> {
     const dateStr = date.toISOString().slice(0, 10);
+    // A store-wide holiday closes every service and every staff member for that day.
+    if (this.settings && await this.settings.isClosed(String(service.storeId), dateStr)) return [];
     const dayStart = new Date(`${dateStr}T00:00:00.000Z`);
     const dayEnd = new Date(`${dateStr}T23:59:59.999Z`);
     const duration = Number(service.durationMinutes);
