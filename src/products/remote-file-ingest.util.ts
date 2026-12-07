@@ -1,5 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { lookup } from 'dns/promises';
+import { lookup as dnsLookup } from 'dns';
+import { request as httpsRequest } from 'https';
+import type { IncomingMessage } from 'http';
 import { isIP } from 'net';
 import { isPrivateIp } from '../notifications/smtp-host-guard.util';
 import { assertAllowedDigitalFile } from './digital-input.util';
@@ -34,40 +37,56 @@ function fileNameFrom(u: URL, disposition: string | null): string {
   return name;
 }
 
+/** DNS lookup used for the real connection: the address that is checked is the address that is connected to (no DNS-rebinding gap). */
+function safeLookup(hostname: string, options: any, cb: (...args: any[]) => void) {
+  dnsLookup(hostname, { all: true }, (err, addrs) => {
+    if (err) return cb(err);
+    if (!addrs.length || addrs.some((x) => isPrivateIp(x.address))) return cb(new Error('This link points to a private address'));
+    if (options && options.all) return cb(null, addrs);
+    return cb(null, addrs[0].address, addrs[0].family);
+  });
+}
+
+function httpsGet(url: URL, timeoutMs: number): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(url, { method: 'GET', lookup: safeLookup as any, headers: { 'User-Agent': 'SolvexoImport/1.0' }, timeout: timeoutMs }, resolve);
+    req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { name: 'AbortError' })));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 /** Downloads a public https file with a size cap, a timeout and manual (re-checked) redirects. */
 export async function fetchRemoteFile(rawUrl: string, maxBytes = MAX_REMOTE_FILE_BYTES): Promise<{ buffer: Buffer; name: string; mimeType: string }> {
   let url = await assertPublicHttpsUrl(rawUrl);
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const tooBig = () => new BadRequestException(`The file is larger than ${Math.round(maxBytes / 1048576)} MB — upload it from the product form instead`);
   try {
     for (let hop = 0; ; hop++) {
-      const res = await fetch(url, { redirect: 'manual', signal: ctl.signal, headers: { 'User-Agent': 'SolvexoImport/1.0' } });
-      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+      const res = await httpsGet(url, TIMEOUT_MS);
+      const status = res.statusCode ?? 0;
+      const location = res.headers.location;
+      if (status >= 300 && status < 400 && location) {
+        res.resume();
         if (hop >= MAX_REDIRECTS) throw new BadRequestException('Too many redirects');
-        url = await assertPublicHttpsUrl(new URL(res.headers.get('location') as string, url).toString());
+        url = await assertPublicHttpsUrl(new URL(location, url).toString());
         continue;
       }
-      if (!res.ok || !res.body) throw new BadRequestException(`The link could not be downloaded (HTTP ${res.status})`);
-      const declared = Number(res.headers.get('content-length') ?? 0);
-      if (declared > maxBytes) throw new BadRequestException(`The file is larger than ${Math.round(maxBytes / 1048576)} MB — upload it from the product form instead`);
+      if (status < 200 || status >= 300) { res.resume(); throw new BadRequestException(`The link could not be downloaded (HTTP ${status})`); }
+      if (Number(res.headers['content-length'] ?? 0) > maxBytes) { res.destroy(); throw tooBig(); }
       const chunks: Buffer[] = [];
       let total = 0;
-      const reader = (res.body as any).getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.length;
-        if (total > maxBytes) { try { await reader.cancel(); } catch { /* ignore */ } throw new BadRequestException(`The file is larger than ${Math.round(maxBytes / 1048576)} MB — upload it from the product form instead`); }
-        chunks.push(Buffer.from(value));
+      for await (const chunk of res) {
+        total += (chunk as Buffer).length;
+        if (total > maxBytes) { res.destroy(); throw tooBig(); }
+        chunks.push(chunk as Buffer);
       }
-      const name = fileNameFrom(url, res.headers.get('content-disposition'));
-      return { buffer: Buffer.concat(chunks), name, mimeType: (res.headers.get('content-type') ?? '').split(';')[0].trim() };
+      const name = fileNameFrom(url, (res.headers['content-disposition'] as string) ?? null);
+      return { buffer: Buffer.concat(chunks), name, mimeType: String(res.headers['content-type'] ?? '').split(';')[0].trim() };
     }
   } catch (e: any) {
     if (e instanceof BadRequestException) throw e;
+    if (/private address/.test(String(e?.message))) throw new BadRequestException('This link points to a private address');
     throw new BadRequestException(e?.name === 'AbortError' ? 'The download took too long' : 'The link could not be downloaded');
-  } finally {
-    clearTimeout(timer);
   }
 }
 

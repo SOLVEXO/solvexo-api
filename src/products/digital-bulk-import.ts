@@ -15,12 +15,14 @@ import { assertPublicHttpsUrl, ingestPrivateFile, IngestedFile } from './remote-
 export const DIGITAL_IMPORT_MAX_ROWS = 100; // each row can download files, so the cap is lower than for physical products
 
 export const DIGITAL_IMPORT_COLUMNS: BulkColumn[] = [
-  { key: 'Title', required: true, description: 'Product name (required). A product with the same name or Handle that already exists is skipped.', example: 'Photoshop Brush Pack' },
+  { key: 'Title', required: true, description: 'Product name (required). A product with the same name or Handle that already exists is UPDATED from the non-blank cells (price, description, tags, status, vendor, collections); files and links are never changed by an import.', example: 'Photoshop Brush Pack' },
   { key: 'Handle', description: 'Optional. Only used to recognise a product that already exists (it is skipped). The web address is made from the Title.', example: 'photoshop-brush-pack' },
   { key: 'Price', required: true, aliases: ['Variant Price'], description: 'Selling price (required). With Pay What You Want this is the suggested price.', example: '19.00' },
   { key: 'Compare At Price', description: 'Old price shown struck through (optional).', example: '29.00' },
   { key: 'Description', aliases: ['Body (HTML)'], description: 'Product description. Defaults to the name when blank.', example: '120 hand-made brushes.' },
   { key: 'Short Description', description: 'One or two lines shown under the price (max 500 characters).', example: 'Instant download.' },
+  { key: 'Vendor', description: 'Brand / author name shown on the product (max 100 characters).', example: 'Studio North' },
+  { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them.', example: 'Summer Sale; New Arrivals' },
   { key: 'Category', description: "Name of one of your store's categories. Blank = your store's default category.", example: 'Design' },
   { key: 'Tags', description: 'Separate tags with a semicolon (;).', example: 'brushes; design' },
   { key: 'Status', description: 'active, draft or archived. Blank = draft.', example: 'active' },
@@ -37,8 +39,10 @@ export const DIGITAL_IMPORT_COLUMNS: BulkColumn[] = [
 ];
 
 export interface DigitalImportDeps {
-  repos: { storeModel: any; categoryModel: any; productModel: any };
+  repos: { storeModel: any; categoryModel: any; productModel: any; productVariantModel?: any; collectionModel?: any };
   addDigitalProduct: (sellerId: string, body: any) => Promise<any>;
+  editProduct?: (sellerId: string, body: any) => Promise<any>;
+  updateVariant?: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>;
   upload: { uploadPrivateFile: (file: any, folder?: string) => Promise<any> };
   /** Throws when the store's plan does not include the feature. */
   assertFeature: (storeId: string, feature: string, label: string) => Promise<void>;
@@ -56,7 +60,17 @@ export async function importDigitalProductsCsvRows(
   opts: { dryRun?: boolean } = {},
 ) {
   const dryRun = !!opts.dryRun;
-  const { storeModel, categoryModel, productModel } = deps.repos;
+  const { storeModel, categoryModel, productModel, productVariantModel, collectionModel } = deps.repos;
+  const collectionIdByName = new Map<string, string>();
+  if (collectionModel) {
+    const cols: any[] = await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('_id title name').lean();
+    for (const c of cols) { const n = String(c.title ?? c.name ?? '').trim().toLowerCase(); if (n) collectionIdByName.set(n, String(c._id)); }
+  }
+  const addToCollections = async (productId: string, ids: string[]) => {
+    if (!ids.length || !collectionModel) return;
+    await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+  };
+  const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
   await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
 
   const cats: any[] = await categoryModel.find({ storeId, isDelete: false, status: 'active' }).select('_id name').lean();
@@ -84,8 +98,43 @@ export async function importDigitalProductsCsvRows(
     if (catName && !categoryId) throw new BulkRowError(`Category "${r['Category']}" not found — use one of your store's categories`);
 
     const handle = (r['Handle'] ?? '').trim().toLowerCase();
-    const dup = await productModel.findOne({ storeId, isDelete: false, $or: [{ name: new RegExp(`^${esc(title)}$`, 'i') }, ...(handle ? [{ slug: handle }] : [])] }).select('_id').lean();
-    if (dup) return { outcome: 'skipped' as const, note: `"${title}" already exists` };
+    const vendor = (r['Vendor'] ?? '').trim();
+    if (vendor.length > 100) throw new BulkRowError('Vendor must be 100 characters or less');
+    const collectionIds: string[] = [];
+    for (const cn of parseListCell(r['Collections'] ?? '')) {
+      const id = collectionIdByName.get(cn.toLowerCase());
+      if (!id) throw new BulkRowError(`Collection "${cn}" not found — pick one of your manual collections`);
+      if (!collectionIds.includes(id)) collectionIds.push(id);
+    }
+
+    const dup = await productModel.findOne({ storeId, isDelete: false, $or: [{ name: new RegExp(`^${esc(title)}$`, 'i') }, ...(handle ? [{ slug: handle }] : [])] }).select('_id description shortDescription tags status vendor').lean();
+    if (dup) {
+      // Existing product: update from the non-blank cells (never touches files, links, keys or licence settings).
+      const patch: Record<string, unknown> = {};
+      const changes: string[] = [];
+      const note = (field: string, from: unknown, to: unknown) => changes.push(`${field}: ${String(from ?? '—').slice(0, 30) || '—'} → ${String(to).slice(0, 30)}`);
+      const desc = (r['Description'] ?? '').trim();
+      if (desc && desc !== dup.description) { patch.description = desc; note('description', dup.description, desc); }
+      const shortD = (r['Short Description'] ?? '').trim();
+      if (shortD && shortD !== dup.shortDescription) { patch.shortDescription = shortD; note('short description', dup.shortDescription, shortD); }
+      const tags = parseListCell(r['Tags'] ?? '');
+      if (tags.length && !sameSet(tags, dup.tags ?? [])) { patch.tags = tags; note('tags', (dup.tags ?? []).join(', '), tags.join(', ')); }
+      const st = status === 'archived' ? 'inactive' : status;
+      if (st && st !== dup.status) { patch.status = st; note('status', dup.status, st); }
+      if (vendor && vendor !== (dup.vendor ?? '')) { patch.vendor = vendor; note('vendor', dup.vendor, vendor); }
+      const variant = productVariantModel ? await productVariantModel.findOne({ productId: String(dup._id), isDelete: false }).sort({ isDefault: -1 }).lean() : null;
+      const variantPatch: Record<string, unknown> = {};
+      if (variant && Number(variant.price) !== price) { variantPatch.price = price; note('price', variant.price, price); }
+      if (variant && compareAt !== undefined && Number(variant.compareAtPrice ?? 0) !== compareAt) { variantPatch.compareAtPrice = compareAt; note('compare-at price', variant.compareAtPrice, compareAt); }
+      if (collectionIds.length) note('collections', '', `+${collectionIds.length}`);
+      if (!changes.length) return { outcome: 'skipped' as const, note: `No changes ("${title}")` };
+      if (!dryRun) {
+        if (Object.keys(patch).length && deps.editProduct) await deps.editProduct(sellerId, { productId: String(dup._id), ...patch });
+        if (Object.keys(variantPatch).length && variant && deps.updateVariant) await deps.updateVariant(sellerId, String(dup._id), String(variant._id), variantPatch);
+        await addToCollections(String(dup._id), collectionIds);
+      }
+      return { outcome: 'updated' as const, changes };
+    }
 
     const images = parseListCell(r['Image Src'] ?? '');
     const fileUrls = parseListCell(r['File URL'] ?? '');
@@ -111,8 +160,9 @@ export async function importDigitalProductsCsvRows(
     }
     if (dryRun) return { outcome: 'created' as const, ...(fileUrls.length ? { note: `${fileUrls.length} file(s) will be downloaded on import` } : {}) };
 
-    await deps.addDigitalProduct(sellerId, {
+    const made = await deps.addDigitalProduct(sellerId, {
       storeId,
+      vendor,
       productType: 'digital',
       name: title,
       description: (r['Description'] ?? '').trim() || title,
@@ -133,6 +183,8 @@ export async function importDigitalProductsCsvRows(
         licenseKeys: { enabled: licenses, activationLimit: devices },
       },
     });
+    const newId = made?.data?.product?._id ?? made?.data?.created?.product?._id;
+    if (newId) await addToCollections(String(newId), collectionIds);
     return { outcome: 'created' as const };
   };
 

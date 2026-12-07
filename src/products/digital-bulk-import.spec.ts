@@ -19,12 +19,16 @@ describe('remote file links', () => {
 });
 
 describe('digital products import', () => {
+  const edits: any[] = [];
   const make = (existing: any[] = [], created: any[] = []) => ({
     repos: {
       storeModel: { findOne: () => ({ lean: async () => ({ _id: 's1', sellerId: 'u1', status: 'active' }), select: () => ({ lean: async () => ({ _id: 's1', sellerId: 'u1' }) }) }) },
       categoryModel: { find: () => chain([{ _id: 'c1', name: 'Design' }]) },
       productModel: { findOne: () => chain(existing.length ? existing[0] : null) },
+      productVariantModel: { findOne: () => ({ sort: () => chain({ _id: 'v1', price: 5 }) }) },
     },
+    editProduct: async (_s: string, b: any) => { edits.push(['product', b]); },
+    updateVariant: async (_s: string, _p: string, _v: string, d: any) => { edits.push(['variant', d]); },
     addDigitalProduct: async (_s: string, body: any) => { created.push(body); return { success: true }; },
     upload: { uploadPrivateFile: async () => { throw new Error('must not upload in a preview'); } },
     assertFeature: async () => undefined,
@@ -54,6 +58,22 @@ describe('digital products import', () => {
     const res: any = await importDigitalProductsCsvRows(make([], created) as any, 'u1', 's1', csv, { dryRun: true });
     expect(res.data.failedCount).toBe(1);
     expect(created.length).toBe(0);
+  });
+
+  it('an existing product is updated from the non-blank cells and shows before/after', async () => {
+    edits.length = 0;
+    const res: any = await importDigitalProductsCsvRows(make([{ _id: 'p1', description: 'old' }]) as any, 'u1', 's1', 'Title,Price,Description\nA,9,new text\n');
+    expect(res.data.updated).toBe(1);
+    expect(res.data.changedRows[0].changes.join(' | ')).toContain('price: 5 → 9');
+    expect(edits.some((e) => e[0] === 'product' && e[1].description === 'new text')).toBe(true);
+    expect(edits.some((e) => e[0] === 'variant' && e[1].price === 9)).toBe(true);
+  });
+
+  it('a preview of an update changes nothing', async () => {
+    edits.length = 0;
+    const res: any = await importDigitalProductsCsvRows(make([{ _id: 'p1' }]) as any, 'u1', 's1', 'Title,Price\nA,9\n', { dryRun: true });
+    expect(res.data.updated).toBe(1);
+    expect(edits.length).toBe(0);
   });
 
   it('skips a product that already exists', async () => {

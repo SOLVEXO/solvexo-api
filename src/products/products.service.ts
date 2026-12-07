@@ -1395,6 +1395,7 @@ export class ProductsService {
             videoFirst: body.videoFirst === true,
             tags,
             digital: digitalPayload,
+            ...parseSellingOptions({ vendor: body.vendor }),
             payWhatYouWant: normalizePayWhatYouWant(body.payWhatYouWant),
             isListedOnSolvexo: isListedOnSolvexo ?? false,
             status,
@@ -1962,12 +1963,20 @@ export class ProductsService {
   }
 
   /** Bulk import of DIGITAL products (files are downloaded from public https links into private storage). */
-  async importDigitalProductsCsv(sellerId: string, storeId: string, csvText: string, opts: { dryRun?: boolean } = {}) {
-    const { storeModel, categoryModel, productModel } = this.databaseService.repositories;
+  async importDigitalProductsCsv(
+    sellerId: string,
+    storeId: string,
+    csvText: string,
+    updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
+    opts: { dryRun?: boolean } = {},
+  ) {
+    const { storeModel, categoryModel, productModel, productVariantModel, collectionModel } = this.databaseService.repositories;
     return importDigitalProductsCsvRows(
       {
-        repos: { storeModel, categoryModel, productModel },
+        repos: { storeModel, categoryModel, productModel, productVariantModel, collectionModel },
         addDigitalProduct: (s, body) => this.addDigitalProduct(s, body),
+        editProduct: (s, body) => this.editProduct(s, body),
+        updateVariant,
         upload: this.uploadService,
         assertFeature: (sid, feature, label) => this.entitlementsService.assertFeatureAllowed(sid, feature as any, label),
       },

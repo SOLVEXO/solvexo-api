@@ -289,6 +289,15 @@ export class productController {
   @Roles('seller', 'staff')
   @RequirePermission('products.create')
   @RequireActiveBilling()
+  @Get('store-products/:storeId/digital-import-template-xlsx')
+  getDigitalImportTemplateXlsx() {
+    return buildXlsxTemplatePayload('digital-products-import-template.xlsx', DIGITAL_IMPORT_COLUMNS);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
   @Get('store-products/:storeId/digital-import-template')
   getDigitalImportTemplate() {
     return buildTemplatePayload('digital-products-import-template.csv', DIGITAL_IMPORT_COLUMNS);
@@ -303,7 +312,7 @@ export class productController {
   @Post('store-products/:storeId/digital-import')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
   async importDigitalProductsCsv(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: Express.Multer.File, @Body('dryRun') dryRun?: string) {
-    return this.ProductsService.importDigitalProductsCsv(actingSellerId(req.user), storeId, await readUploadedTable(file), { dryRun: dryRun === 'true' || dryRun === '1' });
+    return this.ProductsService.importDigitalProductsCsv(actingSellerId(req.user), storeId, await readUploadedTable(file), (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto), { dryRun: dryRun === 'true' || dryRun === '1' });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
