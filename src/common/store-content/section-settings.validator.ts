@@ -206,7 +206,7 @@ function assertVideoSource(settings: Record<string, any>, where: string): void {
 // category/collection actually belongs to this store before saving — this
 // validator has no DB access and never invents ownership guarantees it can't
 // actually check.
-export const LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone', 'document'] as const;
+export const LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'bookings', 'email', 'phone', 'document'] as const;
 /** Menu items only: a label that opens its dropdown on hover and goes nowhere on click. */
 export const NAV_LINK_TYPES = [...LINK_TYPES, 'none'] as const;
 

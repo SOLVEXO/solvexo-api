@@ -1,4 +1,6 @@
 /* eslint-disable prettier/prettier */
+import { ModuleRef } from '@nestjs/core';
+import { WhatsAppSenderService } from '../integrations/whatsapp-sender.service';
 import { Injectable, Logger, Optional, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { PaymentGatewayService } from '../subscriptions/payment-gateway/payment-gateway.service';
@@ -43,6 +45,7 @@ export class BookingsService {
     @Optional() private readonly mailer?: BookingMailerService,
     @Optional() private readonly slots?: BookingSlotsService,
     @Optional() private readonly waitlist?: BookingWaitlistService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   /**
@@ -141,10 +144,33 @@ export class BookingsService {
     }
   }
 
+  /**
+   * Returns the card money of a cancelled booking. Only when the charge went straight to the seller's own Stripe account (the
+   * platform never held it): the refund reverses that transfer. Anything else, or a Stripe refusal, is flagged for the seller to
+   * return by hand. `keepAmount` is a late-cancel fee the seller keeps. Never throws: the cancellation itself must still go through.
+   */
+  private async refundCardPayment(booking: any, keepAmount: number): Promise<void> {
+    const paid = Number(booking.amountPaid ?? 0);
+    const owed = this.round(paid - Number(booking.refundedAmount ?? 0) - Math.max(0, keepAmount));
+    if (!booking.providerChargeId || paid <= 0 || owed <= 0 || booking.paymentProvider === 'pay_later') return;
+    try {
+      let routed = booking.connectRouted;
+      if (routed === null || routed === undefined) routed = !!(await this.stripeConnectService.getEligibleConnectAccountForStore(String(booking.storeId)).catch(() => null));
+      if (!routed) { booking.refundStatus = 'manual'; return; }
+      const r = await this.gateway.refund(booking.providerChargeId, owed, 'requested_by_customer', { reverseTransfer: true });
+      if (r.success) { booking.refundedAmount = this.round(Number(booking.refundedAmount ?? 0) + owed); booking.refundStatus = 'refunded'; }
+      else { booking.refundStatus = 'failed'; this.logger.warn(`Booking ${booking._id} refund failed: ${r.failureReason}`); }
+    } catch (e: any) {
+      booking.refundStatus = 'failed';
+      this.logger.warn(`Booking ${booking._id} refund error: ${e?.message}`);
+    }
+  }
+
   /** Shared cancel-state transition — releases a redeemed package session back to the purchase, if any. No real-money refund is issued (matches this codebase's existing "no live Stripe charge-refund flow in the app path" limitation — see CLAUDE.md). */
-  private async releaseBookingSlot(booking: any, status: string, reason?: string) {
+  private async releaseBookingSlot(booking: any, status: string, reason?: string, keepAmount = 0) {
     booking.status = status;
     booking.cancellationReason = reason ?? null;
+    await this.refundCardPayment(booking, keepAmount);
     await booking.save();
     void this.waitlist?.onSlotFreed(booking.serviceId, booking.date);
 
@@ -308,6 +334,7 @@ export class BookingsService {
 
     booking.status = 'confirmed';
     booking.providerChargeId = charge.providerChargeId;
+    booking.connectRouted = !!connectRoute;
     booking.amountPaid = chargeNow;
     await booking.save();
 
@@ -459,7 +486,9 @@ export class BookingsService {
       }
     }
 
-    await this.releaseBookingSlot(booking, 'cancelled_by_buyer', reason);
+    const keep = booking.feeDue || (service?.lateCancelPolicy === 'allow' && this.hoursUntilStart(booking) < (service?.cancellationWindowHours ?? 24))
+      ? Math.min(Number(booking.amountPaid ?? 0), this.round((booking.price * (service?.noShowFeePercent ?? 0)) / 100)) : 0;
+    await this.releaseBookingSlot(booking, 'cancelled_by_buyer', reason, keep);
     void this.notifySeller(booking, 'cancelled');
     return { success: true, message: 'Booking cancelled', data: booking };
   }
@@ -978,6 +1007,12 @@ export class BookingsService {
         data: { bookingId: b._id.toString() },
       }).catch(() => {});
       void this.mailer?.send('booking_reminder', b, service);
+      // WhatsApp too, when the store connected its own number and switched this message on (needs an approved template).
+      if (b.customerPhone && this.moduleRef) {
+        void this.moduleRef.get(WhatsAppSenderService, { strict: false }).sendOrderTemplate(String(b.storeId), String(b.customerPhone), '', 'en_US', undefined, 'booking_reminder', {
+          customer_name: b.customerName ?? '', service_name: service?.name ?? '', appointment_date: new Date(b.date).toISOString().slice(0, 10), appointment_time: b.startTime,
+        }).catch((e: any) => this.logger.warn(`Booking WhatsApp reminder failed: ${e?.message}`));
+      }
       sent++;
     }
 

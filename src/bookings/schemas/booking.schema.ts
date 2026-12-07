@@ -54,6 +54,11 @@ export class Booking {
   @Prop({ type: String, default: 'USD' }) currency: string;
   @Prop({ type: String, default: null }) paymentProvider: string | null;
   @Prop({ type: String, default: null }) providerChargeId: string | null;
+  /** True when the card charge went straight to the seller's own Stripe account (so a refund must reverse that transfer). null = unknown (older bookings). */
+  @Prop({ type: Boolean, default: null }) connectRouted: boolean | null;
+  @Prop({ type: Number, default: 0 }) refundedAmount: number;
+  /** 'refunded' = money returned by card, 'failed' / 'manual' = the seller must return it by hand. */
+  @Prop({ type: String, enum: ['refunded', 'failed', 'manual', null], default: null }) refundStatus: string | null;
 
   @Prop({
     type: String,
