@@ -34,6 +34,21 @@ export class Booking {
   @Prop({ type: Number, default: 0 }) amountPaid: number;
   @Prop({ type: Number, default: 0 }) balanceDue: number;
 
+  // Who the client is (for bookings the seller made by phone / walk-in there is no account), a stable key to group their history,
+  // what they answered, the extras and head-count they chose, and the booking series (weekly repeats) it belongs to.
+  @Prop({ type: String, default: null }) customerName: string | null;
+  @Prop({ type: String, default: null }) customerEmail: string | null;
+  @Prop({ type: String, default: null }) customerPhone: string | null;
+  @Prop({ type: String, default: null }) clientKey: string | null;
+  @Prop({ type: [Object], default: [] }) answers: { questionId: string; label: string; answer: string }[];
+  @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
+  @Prop({ type: Number, default: 1, min: 1 }) partySize: number;
+  @Prop({ type: Date, default: null }) policyAcceptedAt: Date | null;
+  @Prop({ type: String, default: null }) seriesId: string | null;
+  @Prop({ type: String, enum: ['customer', 'seller'], default: 'customer' }) createdBy: string;
+  // true when the amount left to collect is a no-show / late-cancel fee rather than the normal price.
+  @Prop({ type: Boolean, default: false }) feeDue: boolean;
+
   // Snapshot of the service's price at booking time; 0 when redeemed against a package.
   @Prop({ type: Number, required: true }) price: number;
   @Prop({ type: String, default: 'USD' }) currency: string;
@@ -64,4 +79,6 @@ BookingSchema.index(
   { unique: true, partialFilterExpression: { status: { $in: ['pending_payment', 'confirmed'] } } },
 );
 BookingSchema.index({ storeId: 1, date: 1, status: 1 });
+BookingSchema.index({ storeId: 1, clientKey: 1 });
+BookingSchema.index({ seriesId: 1 });
 BookingSchema.index({ serviceId: 1, date: 1, status: 1 });

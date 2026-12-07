@@ -26,6 +26,8 @@ export interface ServiceAvailabilityLike {
 
 export interface ExistingBookingLike {
   startTime: string;
+  /** How many people this booking takes (a class booking can cover several). Default 1. */
+  partySize?: number;
 }
 
 export interface AvailableSlot {
@@ -76,41 +78,35 @@ export function computeAvailableSlots(
   const exception = (availability.exceptions ?? []).find((e) => isSameCalendarDate(new Date(e.date), date));
   if (exception?.type === 'closed') return [];
 
-  let startTime: string | undefined;
-  let endTime: string | undefined;
-
+  // A day can have several working ranges (morning clinic 09:00-13:00 and evening 16:00-20:00 = a break in between).
+  let ranges: { startTime: string; endTime: string }[];
   if (exception?.type === 'custom' && exception.customStart && exception.customEnd) {
-    startTime = exception.customStart;
-    endTime = exception.customEnd;
+    ranges = [{ startTime: exception.customStart, endTime: exception.customEnd }];
   } else {
     const dayOfWeek = date.getDay();
-    const rule = (availability.weeklyRules ?? []).find((r) => r.dayOfWeek === dayOfWeek);
-    if (!rule) return [];
-    startTime = rule.startTime;
-    endTime = rule.endTime;
+    ranges = (availability.weeklyRules ?? []).filter((r) => r.dayOfWeek === dayOfWeek).map((r) => ({ startTime: r.startTime, endTime: r.endTime }));
+    if (!ranges.length) return [];
   }
-
-  const startMinutes = timeToMinutes(startTime);
-  const endMinutes = timeToMinutes(endTime);
-  if (!(endMinutes > startMinutes)) return [];
 
   const bookedCountByStart = new Map<string, number>();
   for (const booking of existingBookingsForDate) {
-    bookedCountByStart.set(booking.startTime, (bookedCountByStart.get(booking.startTime) ?? 0) + 1);
+    bookedCountByStart.set(booking.startTime, (bookedCountByStart.get(booking.startTime) ?? 0) + Math.max(1, booking.partySize ?? 1));
   }
 
-  const slots: AvailableSlot[] = [];
+  const slots = new Map<string, AvailableSlot>();
   // Each appointment is followed by `bufferMinutes` of free time, so the next slot starts that much later.
   const step = durationMinutes + Math.max(0, Math.floor(bufferMinutes || 0));
-  for (let cursor = startMinutes; cursor + durationMinutes <= endMinutes; cursor += step) {
-    const slotStart = minutesToTime(cursor);
-    const slotEnd = minutesToTime(cursor + durationMinutes);
-    const booked = bookedCountByStart.get(slotStart) ?? 0;
-    const spotsLeft = capacityPerSlot - booked;
-    if (spotsLeft > 0) {
-      slots.push({ startTime: slotStart, endTime: slotEnd, spotsLeft });
+  for (const range of ranges) {
+    const startMinutes = timeToMinutes(range.startTime);
+    const endMinutes = timeToMinutes(range.endTime);
+    if (!(endMinutes > startMinutes)) continue;
+    for (let cursor = startMinutes; cursor + durationMinutes <= endMinutes; cursor += step) {
+      const slotStart = minutesToTime(cursor);
+      if (slots.has(slotStart)) continue;
+      const spotsLeft = capacityPerSlot - (bookedCountByStart.get(slotStart) ?? 0);
+      if (spotsLeft > 0) slots.set(slotStart, { startTime: slotStart, endTime: minutesToTime(cursor + durationMinutes), spotsLeft });
     }
   }
 
-  return slots;
+  return [...slots.values()].sort((a, b) => a.startTime.localeCompare(b.startTime));
 }

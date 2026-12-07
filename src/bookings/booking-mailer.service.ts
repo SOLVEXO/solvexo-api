@@ -17,14 +17,15 @@ export class BookingMailerService {
   private readonly logger = new Logger(BookingMailerService.name);
   constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService) {}
 
-  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder'>, booking: any, service: { name?: string } | null): Promise<void> {
+  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open'>, booking: any, service: { name?: string } | null): Promise<void> {
     try {
       const { storeModel, userModel } = this.db.repositories as any;
       const [store, user] = await Promise.all([
         storeModel.findOne({ _id: booking.storeId }).select('slug customDomain customDomainStatus name inPersonAddress').lean(),
-        userModel.findOne({ _id: booking.buyerId }).select('name email contactEmail').lean(),
+        String(booking.buyerId).startsWith('walkin:') || !/^[a-f0-9]{24}$/i.test(String(booking.buyerId)) ? null : userModel.findOne({ _id: booking.buyerId }).select('name email contactEmail').lean(),
       ]);
-      const to = String(user?.contactEmail || user?.email || '');
+      // A client the seller entered by hand (no account) has the e-mail on the booking itself.
+      const to = String(booking.customerEmail || user?.contactEmail || user?.email || '');
       if (!store || !to.includes('@') || to.endsWith('.invalid')) return; // guests with a synthetic login email have no real address
       const base = storePublicUrl(store) ?? '';
       const date = new Date(booking.date);
@@ -33,15 +34,16 @@ export class BookingMailerService {
       await this.notifications.sendCustomerEmail({
         to, storeId: String(booking.storeId), event,
         vars: {
-          customerName: user?.name ?? '',
+          customerName: booking.customerName || user?.name || '',
+          storeName: store.name ?? '',
           serviceName: service?.name ?? 'Appointment',
           bookingDate: date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }),
           bookingTime: booking.startTime,
           bookingLocation: where,
           bookingNote: note,
-          bookingUrl: `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
+          bookingUrl: event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
         },
-        cta: base ? { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` } : null,
+        cta: base ? (event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
       } as any);
     } catch (e: any) {
       this.logger.warn(`${event} email failed: ${e?.message}`);

@@ -2,7 +2,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString, IsNotEmpty, IsOptional, IsNumber, IsInt,
-  IsPositive, Min, Max, IsArray, IsEnum, ValidateNested,
+  IsPositive, Min, Max, IsArray, IsEnum, ValidateNested, ArrayMaxSize, MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -126,6 +126,43 @@ export class CreateServiceDto {
   @Min(0)
   @Max(90)
   depositPercent?: number;
+
+  @ApiProperty({ required: false, description: 'Questions asked while booking (max 8)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(8)
+  questions?: any[];
+
+  @ApiProperty({ required: false, description: 'Paid extras (max 10)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  addons?: any[];
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  cancellationPolicy?: string;
+
+  @ApiProperty({ required: false, enum: ['block', 'allow'] })
+  @IsOptional()
+  @IsEnum(['block', 'allow'])
+  lateCancelPolicy?: string;
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 100, description: 'Percent of the price owed after a no-show or late cancel' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  noShowFeePercent?: number;
+
+  @ApiProperty({ required: false, minimum: 1, maximum: 50, description: 'How many people one booking may cover' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxPartySize?: number;
 
   @ApiProperty({ required: false, enum: ['active', 'inactive', 'draft'] })
   @IsOptional()

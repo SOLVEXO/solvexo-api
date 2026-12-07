@@ -42,6 +42,7 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'membership_renewal_approved',
   'booking_confirmed',
   'booking_reminder',
+  'booking_waitlist_open',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
@@ -329,6 +330,15 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     defaultBody:
       'Hi {{customerName}},\n\nA reminder of your appointment with {{storeName}}:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nNeed to change it?\n{{bookingUrl}}',
     variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingLocation', 'bookingNote', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_waitlist_open: {
+    group: 'bookings',
+    label: 'A time opened up (waiting list)',
+    description: 'Sent once to a customer on the waiting list when a time becomes free on the day they wanted.',
+    defaultSubject: 'A time opened up at {{storeName}}',
+    defaultBody: 'Hi {{customerName}},\n\nA time just opened up for {{serviceName}} on {{bookingDate}}.\nTimes go fast: book it here before someone else does:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingUrl'],
     resendable: false,
   },
   digital_file_updated: {

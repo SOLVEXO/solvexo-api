@@ -36,3 +36,28 @@ export function verifyBookingManageToken(token: string): string | null {
     return p.b;
   } catch { return null; }
 }
+
+/**
+ * The link a seller subscribes to in Google / Apple / Outlook calendar: a signed token for one store (optionally one team member).
+ * Read-only, never expires on its own (calendar apps re-fetch it for months); own `p` purpose so it opens nothing else.
+ */
+export function signIcalToken(storeId: string, providerId: string): string {
+  const body = b64(JSON.stringify({ s: String(storeId), v: String(providerId || ''), p: 'booking_ical' }));
+  const sig = b64(createHmac('sha256', secret()).update(body).digest());
+  return `${body}.${sig}`;
+}
+
+export function verifyIcalToken(token: string): { storeId: string; providerId: string } | null {
+  if (typeof token !== 'string' || token.length > 600) return null;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const expected = createHmac('sha256', secret()).update(body).digest();
+  let given: Buffer;
+  try { given = Buffer.from(sig, 'base64url'); } catch { return null; }
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (p?.p !== 'booking_ical' || typeof p.s !== 'string') return null;
+    return { storeId: p.s, providerId: typeof p.v === 'string' ? p.v : '' };
+  } catch { return null; }
+}

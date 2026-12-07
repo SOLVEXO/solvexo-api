@@ -5,6 +5,7 @@ import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util'
 import { computeAvailableSlots } from './utils/slot-calculator.util';
 import { BookingSlotsService } from './booking-slots.service';
 import { Optional } from '@nestjs/common';
+import { sanitizeQuestions, sanitizeAddons } from './utils/service-extras.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -95,6 +96,12 @@ export class BookableServicesService {
       minNoticeHours: dto.minNoticeHours ?? 0,
       maxAdvanceDays: dto.maxAdvanceDays ?? 90,
       depositPercent: dto.paymentMode === 'pay_later' ? 0 : (dto.depositPercent ?? 0),
+      questions: sanitizeQuestions(dto.questions),
+      addons: sanitizeAddons(dto.addons),
+      cancellationPolicy: (dto.cancellationPolicy ?? '').trim(),
+      lateCancelPolicy: dto.lateCancelPolicy ?? 'block',
+      noShowFeePercent: dto.noShowFeePercent ?? 0,
+      maxPartySize: dto.maxPartySize ?? 1,
       status: dto.status ?? 'draft',
     });
 
@@ -146,6 +153,12 @@ export class BookableServicesService {
     if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;
     if (dto.maxAdvanceDays !== undefined) service.maxAdvanceDays = dto.maxAdvanceDays;
     if (dto.depositPercent !== undefined) service.depositPercent = dto.depositPercent;
+    if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
+    if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
+    if (dto.cancellationPolicy !== undefined) service.cancellationPolicy = dto.cancellationPolicy.trim();
+    if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;
+    if (dto.noShowFeePercent !== undefined) service.noShowFeePercent = dto.noShowFeePercent;
+    if (dto.maxPartySize !== undefined) service.maxPartySize = dto.maxPartySize;
     if (service.paymentMode === 'pay_later') service.depositPercent = 0; // a deposit only makes sense for card-paid services
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);

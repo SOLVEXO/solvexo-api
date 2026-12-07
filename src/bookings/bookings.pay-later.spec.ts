@@ -40,7 +40,7 @@ describe('bookings: pay at the appointment', () => {
     expect(calls.charge).toBe(0);
     expect(calls.ledger).toBe(0);
     expect(calls.connect).toBe(0);
-    expect(calls.notify).toBe(1);
+    expect(calls.notify).toBe(2); // the client and the owner
   });
 
   it('an online service still needs the seller card account (a store without one is refused, nothing is saved)', async () => {

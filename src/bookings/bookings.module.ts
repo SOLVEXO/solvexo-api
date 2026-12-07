@@ -8,6 +8,10 @@ import { BookingSlotsService } from './booking-slots.service';
 import { BookingProvidersService } from './booking-providers.service';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ServiceProvider, ServiceProviderSchema } from './schemas/service-provider.schema';
+import { ClientNote, ClientNoteSchema, WaitlistEntry, WaitlistEntrySchema } from './schemas/booking-extras.schema';
+import { BookingClientsService } from './booking-clients.service';
+import { BookingWaitlistService } from './booking-waitlist.service';
+import { BookingReportsService } from './booking-reports.service';
 import { AuthModule } from '../auth/auth.module';
 import { RedisModule } from '../redis/redis.module';
 import { FinanceModule } from '../finance/finance.module';
@@ -18,9 +22,9 @@ import { StripeConnectModule } from '../stripe-connect/stripe-connect.module';
 // or guarded routes 500 at runtime. PaymentGatewayService is injected
 // straight from the @Global() SubscriptionsModule (no import needed here).
 @Module({
-  imports: [AuthModule, RedisModule, FinanceModule, StripeConnectModule, MongooseModule.forFeature([{ name: ServiceProvider.name, schema: ServiceProviderSchema }])],
+  imports: [AuthModule, RedisModule, FinanceModule, StripeConnectModule, MongooseModule.forFeature([{ name: ServiceProvider.name, schema: ServiceProviderSchema }, { name: ClientNote.name, schema: ClientNoteSchema }, { name: WaitlistEntry.name, schema: WaitlistEntrySchema }])],
   controllers: [BookingsController],
-  providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService],
+  providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService, BookingClientsService, BookingWaitlistService, BookingReportsService],
   // Exported so SchedulerModule can inject BookingsService for the
   // completePastBookings/expirePackagePurchases/sendBookingReminders cron jobs.
   exports: [BookingsService],

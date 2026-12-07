@@ -17,6 +17,8 @@ export interface SlotOptions {
   excludeBookingId?: string;
   /** Seller actions ignore "book at least N hours ahead" and the advance limit (past times are still refused). */
   skipNotice?: boolean;
+  /** How many people the booking covers (a class): only times with that many free places are returned. */
+  partySize?: number;
 }
 
 /**
@@ -57,22 +59,23 @@ export class BookingSlotsService {
     const duration = Number(service.durationMinutes);
     const capacity = Number(service.capacityPerSlot) || 1;
     const buffer = Number(service.bufferMinutes) || 0;
+    const party = Math.max(1, opts.partySize || 1);
 
     const filter: any = { serviceId: String(service._id), date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } };
     if (opts.excludeBookingId) filter._id = { $ne: opts.excludeBookingId };
-    const existing: any[] = await this.bookingModel.find(filter).select('startTime providerId').lean();
+    const existing: any[] = await this.bookingModel.find(filter).select('startTime providerId partySize').lean();
 
     const merged = new Map<string, SlotWithProviders>();
     const providers = await this.providersOf(service);
     if (!providers.length) {
       const availability = await this.availabilityModel.findOne({ serviceId: String(service._id) }).lean();
-      for (const s of computeAvailableSlots(availability as any, duration, capacity, dayStart, existing, buffer)) merged.set(s.startTime, { ...s, providerIds: [] });
+      for (const s of computeAvailableSlots(availability as any, duration, capacity, dayStart, existing, buffer)) if (s.spotsLeft >= party) merged.set(s.startTime, { ...s, providerIds: [] });
     } else {
       const chosen = opts.providerId ? providers.filter((p: any) => String(p._id) === String(opts.providerId)) : providers;
       for (const p of chosen) {
         const mine = existing.filter((b) => String(b.providerId ?? '') === String(p._id));
         const found = computeAvailableSlots({ weeklyRules: p.weeklyRules ?? [], exceptions: p.exceptions ?? [] }, duration, capacity, dayStart, mine, buffer);
-        for (const s of found) {
+        for (const s of found.filter((x) => x.spotsLeft >= party)) {
           const cur = merged.get(s.startTime);
           if (cur) { cur.spotsLeft += s.spotsLeft; cur.providerIds.push(String(p._id)); }
           else merged.set(s.startTime, { ...s, providerIds: [String(p._id)] });

@@ -94,6 +94,7 @@ describe('no-show and balance', () => {
     const db: any = { repositories: {
       storeModel: { findOne: () => ({ lean: async () => ({ _id: 'st1', sellerId: 'sel', isDelete: false }) }), findById: () => ({ select: () => ({ lean: async () => store }) }) },
       bookingModel: { findOne: async () => doc },
+      bookableServiceModel: { findById: () => ({ select: () => ({ lean: async () => ({ noShowFeePercent: 50 }) }) }) },
     } };
     const svc: any = new (BookingsService as any)(db, {}, {}, { notify: async () => undefined }, {}, {});
     svc.verifyStoreOwnership = async () => undefined;
@@ -105,6 +106,11 @@ describe('no-show and balance', () => {
     const past = make({ status: 'confirmed', storeId: 'st1', ...hoursFromNow(-3) });
     await past.svc.markNoShow('sel', 'st1', 'b1');
     expect(past.doc.status).toBe('no_show');
+    // 50% no-show fee of a 100 price, nothing paid yet = 50 left to collect
+    const fee = make({ status: 'confirmed', storeId: 'st1', price: 100, amountPaid: 20, ...hoursFromNow(-3) });
+    await fee.svc.markNoShow('sel', 'st1', 'b1');
+    expect(fee.doc.balanceDue).toBe(30);
+    expect(fee.doc.feeDue).toBe(true);
     const future = make({ status: 'confirmed', storeId: 'st1', ...hoursFromNow(5) });
     await expect(future.svc.markNoShow('sel', 'st1', 'b1')).rejects.toThrow();
     const cancelled = make({ status: 'cancelled_by_buyer', storeId: 'st1', ...hoursFromNow(-3) });

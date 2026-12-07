@@ -2,7 +2,7 @@
 import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
 import {
   Controller, Get, Post, Patch, Delete, Put,
-  Param, Body, Query, Req, UseGuards, UseInterceptors,
+  Param, Body, Query, Req, UseGuards, UseInterceptors, Header, NotFoundException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
@@ -24,6 +24,10 @@ import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
 import { ProviderInputDto } from './dto/provider.dto';
+import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
+import { BookingClientsService } from './booking-clients.service';
+import { BookingWaitlistService } from './booking-waitlist.service';
+import { BookingReportsService } from './booking-reports.service';
 
 @ApiTags('Bookings')
 @AuditStoreWrites('booking', 'products')
@@ -33,6 +37,9 @@ export class BookingsController {
     private readonly servicesService: BookableServicesService,
     private readonly bookingsService: BookingsService,
     private readonly providersService: BookingProvidersService,
+    private readonly clientsService: BookingClientsService,
+    private readonly waitlistService: BookingWaitlistService,
+    private readonly reportsService: BookingReportsService,
   ) {}
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -58,6 +65,41 @@ export class BookingsController {
     @Query('providerId') providerId?: string,
   ) {
     return this.servicesService.getSlots(storeId, serviceId, date, providerId);
+  }
+
+  // Read-only calendar feed a seller subscribes to in Google / Apple / Outlook calendar (the signed token is the access).
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('feed/:token')
+  @Header('Content-Type', 'text/calendar; charset=utf-8')
+  @Header('Cache-Control', 'private, max-age=300')
+  async calendarFeed(@Param('token') token: string) {
+    const ics = await this.reportsService.feed(token);
+    if (!ics) throw new NotFoundException('This calendar link is not valid.');
+    return ics;
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('waitlist')
+  joinWaitlist(@Req() req: any, @Body() body: { storeId?: string; serviceId: string; date: string; providerId?: string }) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, body.storeId);
+    return this.waitlistService.join(req.user.userId, { storeId: storeId as string, serviceId: body.serviceId, date: body.date, providerId: body.providerId });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('waitlist/my')
+  myWaitlist(@Req() req: any, @Query('storeId') storeIdQuery?: string) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, storeIdQuery);
+    return this.waitlistService.mine(req.user.userId, storeId as string);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Delete('waitlist/:id')
+  leaveWaitlist(@Req() req: any, @Param('id') id: string) {
+    return this.waitlistService.leave(req.user.userId, id);
   }
 
   // Manage-my-booking link from the email: no login, the signed token IS the access (see booking-manage-token.util).
@@ -311,6 +353,70 @@ export class BookingsController {
     @Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() dto: RescheduleBookingDto,
   ) {
     return this.bookingsService.sellerRescheduleBooking(req.user.userId, storeId, id, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Post(':storeId/bookings')
+  sellerCreateBooking(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: SellerCreateBookingDto) {
+    return this.bookingsService.sellerCreateBooking(req.user.userId, storeId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch(':storeId/bookings/:id/cancel-series')
+  cancelSeries(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: CancelBookingDto) {
+    return this.bookingsService.cancelSeries(req.user.userId, storeId, id, body?.reason);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get(':storeId/clients')
+  listClients(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.clientsService.list(req.user.userId, storeId, query);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get(':storeId/clients/:clientKey')
+  clientDetail(@Req() req: any, @Param('storeId') storeId: string, @Param('clientKey') clientKey: string) {
+    return this.clientsService.detail(req.user.userId, storeId, clientKey);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Put(':storeId/clients/:clientKey/note')
+  saveClientNote(@Req() req: any, @Param('storeId') storeId: string, @Param('clientKey') clientKey: string, @Body() body: { note?: string }) {
+    return this.clientsService.saveNote(req.user.userId, storeId, clientKey, body?.note ?? '');
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get(':storeId/waitlist')
+  sellerWaitlist(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.waitlistService.listForSeller(req.user.userId, storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get(':storeId/reports')
+  report(@Req() req: any, @Param('storeId') storeId: string, @Query() query: { from?: string; to?: string }) {
+    return this.reportsService.report(req.user.userId, storeId, query);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get(':storeId/calendar-feed')
+  calendarFeedLink(@Req() req: any, @Param('storeId') storeId: string, @Query('providerId') providerId?: string) {
+    return this.reportsService.feedLink(req.user.userId, storeId, providerId);
   }
 
   @ApiBearerAuth()

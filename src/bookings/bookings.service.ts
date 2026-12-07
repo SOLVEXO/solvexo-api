@@ -7,6 +7,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { BookingMailerService } from './booking-mailer.service';
 import { BookingSlotsService } from './booking-slots.service';
 import { verifyBookingManageToken } from '../common/booking-manage-token.util';
+import { randomBytes } from 'crypto';
+import { BookingWaitlistService } from './booking-waitlist.service';
+import { BookingClientsService } from './booking-clients.service';
+import { answersFor, pickAddons, feeAfterMiss } from './utils/service-extras.util';
+import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
@@ -37,6 +42,7 @@ export class BookingsService {
     private readonly commissionRulesService: CommissionRulesService,
     @Optional() private readonly mailer?: BookingMailerService,
     @Optional() private readonly slots?: BookingSlotsService,
+    @Optional() private readonly waitlist?: BookingWaitlistService,
   ) {}
 
   /**
@@ -106,10 +112,17 @@ export class BookingsService {
   }
 
   /** The free slot at `startTime` (with the staff member who takes it). Falls back to the plain service hours when the slots engine is not wired (unit tests). */
-  private async pickSlot(service: any, date: Date, startTime: string, opts: { providerId?: string | null; excludeBookingId?: string; preferProviderId?: string | null; skipNotice?: boolean } = {}): Promise<any> {
+  private async pickSlot(service: any, date: Date, startTime: string, opts: { providerId?: string | null; excludeBookingId?: string; preferProviderId?: string | null; skipNotice?: boolean; partySize?: number } = {}): Promise<any> {
     if (this.slots) return this.slots.findSlot(service, date, startTime, opts);
     const s = await this.findAvailableSlot(String(service._id), service.durationMinutes, service.capacityPerSlot, date, startTime, opts.excludeBookingId);
     return s ? { ...s, providerIds: [], providerId: null } : null;
+  }
+
+  private hoursUntilStart(booking: any): number {
+    const [h, m] = String(booking.startTime).split(':').map((n: string) => parseInt(n, 10));
+    const at = new Date(booking.date);
+    at.setHours(h, m, 0, 0);
+    return (at.getTime() - Date.now()) / 3_600_000;
   }
 
   private assertWithinCancellationWindow(booking: any, cancellationWindowHours: number) {
@@ -127,6 +140,7 @@ export class BookingsService {
     booking.status = status;
     booking.cancellationReason = reason ?? null;
     await booking.save();
+    void this.waitlist?.onSlotFreed(booking.serviceId, booking.date);
 
     if (booking.packagePurchaseId) {
       const purchase = await this.purchaseModel.findById(booking.packagePurchaseId);
@@ -143,6 +157,20 @@ export class BookingsService {
   // ═══════════════════════════════════════════════════════════════════════════
 
   async book(buyerId: string, dto: BookAppointmentDto, idempotencyKey?: string, storeId?: string) {
+    const res: any = await this.bookCore(buyerId, dto, idempotencyKey, storeId);
+    const booking = res?.data?.booking;
+    if (booking) {
+      void this.notifySeller(booking, 'new');
+      // Weekly repeats are only for services paid at the appointment (a card would be charged several times otherwise).
+      if (dto.repeatWeeks && dto.repeatWeeks > 1 && booking.paymentProvider === 'pay_later') {
+        const service = await this.serviceModel.findById(booking.serviceId).lean();
+        if (service) res.data.repeats = await this.createRepeats(booking, service, dto.repeatWeeks);
+      }
+    }
+    return res;
+  }
+
+  private async bookCore(buyerId: string, dto: BookAppointmentDto, idempotencyKey?: string, storeId?: string) {
     const service = await this.serviceModel.findOne({ _id: dto.serviceId, status: 'active', isDelete: false });
     if (!service) throw new NotFoundException('Service not found or inactive');
     if (storeId && String(service.storeId) !== storeId) {
@@ -157,6 +185,14 @@ export class BookingsService {
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
+    const party = Math.max(1, Math.floor(Number(dto.partySize) || 1));
+    if (party > Math.max(1, Number((service as any).maxPartySize) || 1)) throw new BadRequestException('This booking cannot cover that many people.');
+    if (party > 1 && dto.packagePurchaseId) throw new BadRequestException('A package session covers one person.');
+    const answers = answersFor((service as any).questions, dto.answers);
+    const policy = String((service as any).cancellationPolicy || '').trim();
+    if (policy && !dto.acceptPolicy) throw new BadRequestException('Please accept the cancellation policy to book.');
+    const addons = pickAddons((service as any).addons, dto.addonIds);
+
     const locationType = dto.locationType ?? service.locationTypes[0];
     if (!locationType || !service.locationTypes.includes(locationType)) {
       throw new BadRequestException(`This service does not support location type "${locationType}"`);
@@ -165,12 +201,12 @@ export class BookingsService {
       throw new BadRequestException('serviceAddress is required when booking a "customer_address" appointment');
     }
 
-    const slot = await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null });
+    const slot = await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null, partySize: party });
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     // ── Redeem against a purchased package instead of charging ──────────────
     let packagePurchase: any = null;
-    let price = service.price;
+    let price = this.round((service.price + addons.reduce((sum, a) => sum + a.price, 0)) * party);
     if (dto.packagePurchaseId) {
       packagePurchase = await this.purchaseModel.findOne({ _id: dto.packagePurchaseId, buyerId, serviceId: dto.serviceId });
       if (!packagePurchase) throw new NotFoundException('Package purchase not found for this service');
@@ -207,6 +243,13 @@ export class BookingsService {
         paymentProvider: dto.packagePurchaseId ? null : payLater ? 'pay_later' : this.gateway.providerName,
         status: payLater ? 'confirmed' : 'pending_payment',
         buyerNote: dto.buyerNote ?? null,
+        partySize: party,
+        addons,
+        answers,
+        policyAcceptedAt: policy ? new Date() : null,
+        customerPhone: dto.phone ? String(dto.phone).trim().slice(0, 30) : null,
+        clientKey: buyerId,
+        createdBy: 'customer',
         providerId: slot.providerId ?? null,
         amountPaid: 0,
         balanceDue: payLater ? price : this.round(price - chargeNow),
@@ -394,10 +437,24 @@ export class BookingsService {
       throw new BadRequestException(`Cannot cancel a booking with status "${booking.status}"`);
     }
 
-    const service = await this.serviceModel.findById(booking.serviceId).lean();
-    if (service) this.assertWithinCancellationWindow(booking, (service as any).cancellationWindowHours ?? 24);
+    const service: any = await this.serviceModel.findById(booking.serviceId).lean();
+    booking.balanceDue = 0; // a cancelled booking owes nothing, unless it is cancelled late under an "allow, with a fee" policy
+    booking.feeDue = false;
+    if (service) {
+      const window = service.cancellationWindowHours ?? 24;
+      if (service.lateCancelPolicy === 'allow') {
+        if (this.hoursUntilStart(booking) < window) {
+          const due = feeAfterMiss(booking.price, service.noShowFeePercent ?? 0, booking.amountPaid ?? 0);
+          booking.balanceDue = due;
+          booking.feeDue = due > 0;
+        }
+      } else {
+        this.assertWithinCancellationWindow(booking, window);
+      }
+    }
 
     await this.releaseBookingSlot(booking, 'cancelled_by_buyer', reason);
+    void this.notifySeller(booking, 'cancelled');
     return { success: true, message: 'Booking cancelled', data: booking };
   }
 
@@ -414,10 +471,11 @@ export class BookingsService {
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
-    const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId });
+    const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, partySize: booking.partySize || 1 });
     if (slot) booking.providerId = slot.providerId ?? null;
     if (!slot) throw new BadRequestException('This time slot is not available');
 
+    const oldDate = booking.date;
     booking.date = date;
     booking.startTime = dto.startTime;
     booking.endTime = slot.endTime;
@@ -430,6 +488,8 @@ export class BookingsService {
       throw err;
     }
 
+    void this.waitlist?.onSlotFreed(booking.serviceId, oldDate);
+    void this.notifySeller(booking, 'moved');
     this.notificationsService.notify({
       recipientId: buyerId,
       recipientRole: 'user',
@@ -493,7 +553,7 @@ export class BookingsService {
     ]);
 
     const buyerIds = [...new Set(bookings.map((b: any) => b.buyerId))];
-    const buyers = await this.db.repositories.userModel.find({ _id: { $in: buyerIds } }).select('name email profileImage').lean();
+    const buyers = await this.db.repositories.userModel.find({ _id: { $in: buyerIds } }).select('name email phone profileImage').lean();
     const buyerMap = Object.fromEntries(buyers.map((u: any) => [u._id.toString(), u]));
 
     const serviceIds = [...new Set(bookings.map((b: any) => b.serviceId))];
@@ -501,7 +561,7 @@ export class BookingsService {
     const serviceNames = Object.fromEntries(services.map((sv: any) => [sv._id.toString(), sv.name]));
 
     const providerNames = this.slots ? await this.slots.providerNames(bookings.map((b: any) => b.providerId)) : {};
-    const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ?? { name: 'Unknown', email: 'N/A' } }));
+    const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 
@@ -568,16 +628,18 @@ export class BookingsService {
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
-    const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, skipNotice: true });
+    const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, skipNotice: true, partySize: booking.partySize || 1 });
     if (slot) booking.providerId = slot.providerId ?? null;
     if (!slot) throw new BadRequestException('This time slot is not available');
 
+    const oldDate = booking.date;
     booking.date = date;
     booking.startTime = dto.startTime;
     booking.endTime = slot.endTime;
     booking.reminderSentAt = null;
     await booking.save();
 
+    void this.waitlist?.onSlotFreed(booking.serviceId, oldDate);
     this.notificationsService.notify({
       recipientId: booking.buyerId,
       recipientRole: 'user',
@@ -591,6 +653,113 @@ export class BookingsService {
     return { success: true, message: 'Booking rescheduled', data: booking };
   }
 
+  /** Tells the owner about a booking a customer made, cancelled or moved. Never throws into the customer's action. */
+  private async notifySeller(booking: any, kind: 'new' | 'cancelled' | 'moved'): Promise<void> {
+    try {
+      if (booking.createdBy === 'seller') return;
+      const svc: any = await this.serviceModel.findById?.(booking.serviceId)?.select?.('name')?.lean?.();
+      const when = `${new Date(booking.date).toDateString()} at ${booking.startTime}`;
+      const word = kind === 'new' ? 'New appointment' : kind === 'cancelled' ? 'Appointment cancelled' : 'Appointment moved';
+      await this.notificationsService.notify({
+        recipientId: booking.sellerId,
+        recipientRole: 'seller',
+        storeId: String(booking.storeId),
+        type: kind === 'new' ? NOTIFICATION_TYPES.NEW_BOOKING : NOTIFICATION_TYPES.BOOKING_CHANGED,
+        title: word,
+        body: `${svc?.name ?? 'An appointment'} on ${when}.`,
+        data: { bookingId: String(booking._id), storeId: String(booking.storeId) },
+      });
+    } catch (e: any) {
+      this.logger.warn(`seller notification failed: ${e?.message}`);
+    }
+  }
+
+  /** Books the same time again on the following weeks. Weeks where that time is taken are skipped and reported. */
+  private async createRepeats(first: any, service: any, weeks: number): Promise<{ booked: string[]; skipped: string[] }> {
+    const count = Math.min(12, Math.max(2, Math.floor(weeks)));
+    const seriesId = first.seriesId || randomBytes(8).toString('hex');
+    if (!first.seriesId) await this.bookingModel.updateOne({ _id: first._id }, { $set: { seriesId } });
+    const booked: string[] = [];
+    const skipped: string[] = [];
+    const base = new Date(first.date);
+    for (let i = 1; i < count; i++) {
+      const d = new Date(base);
+      d.setUTCDate(d.getUTCDate() + 7 * i);
+      const iso = d.toISOString().slice(0, 10);
+      // eslint-disable-next-line no-await-in-loop
+      const slot = await this.pickSlot(service, d, first.startTime, { preferProviderId: first.providerId, partySize: first.partySize || 1, skipNotice: first.createdBy === 'seller' });
+      if (!slot) { skipped.push(iso); continue; }
+      try {
+        const copy = first.toObject ? first.toObject() : { ...first };
+        for (const k of ['_id', 'createdAt', 'updatedAt', '__v']) delete copy[k];
+        // eslint-disable-next-line no-await-in-loop
+        await this.bookingModel.create({ ...copy, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
+        booked.push(iso);
+      } catch { skipped.push(iso); }
+    }
+    return { booked, skipped };
+  }
+
+  /** The owner books a client who phoned or walked in: no account needed, the time must still be free, notice rules are skipped. */
+  async sellerCreateBooking(sellerId: string, storeId: string, dto: SellerCreateBookingDto) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const service: any = await this.serviceModel.findOne({ _id: dto.serviceId, storeId, isDelete: false });
+    if (!service) throw new NotFoundException('Service not found');
+    const date = new Date(dto.date);
+    if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
+    const name = String(dto.customerName ?? '').trim().slice(0, 100);
+    const email = String(dto.customerEmail ?? '').trim().toLowerCase().slice(0, 200);
+    const phone = String(dto.customerPhone ?? '').trim().slice(0, 30);
+    if (!name) throw new BadRequestException("Enter the client's name.");
+    if (!email && !phone) throw new BadRequestException('Enter an email or a phone number so you can find this client again.');
+    const party = Math.max(1, Math.floor(Number(dto.partySize) || 1));
+    if (party > Math.max(1, Number(service.maxPartySize) || 1)) throw new BadRequestException('This service cannot take that many people in one booking.');
+    const locationType = dto.locationType ?? service.locationTypes[0];
+    if (!locationType || !service.locationTypes.includes(locationType)) throw new BadRequestException('Choose where the appointment happens.');
+    const slot = await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null, skipNotice: true, partySize: party });
+    if (!slot) throw new BadRequestException('That time is not free. Pick another time or person.');
+    const answers = answersFor(service.questions, dto.answers, { skipRequired: true });
+    const addons = pickAddons(service.addons, dto.addonIds);
+    const price = this.round((service.price + addons.reduce((sum, a) => sum + a.price, 0)) * party);
+
+    // A client who already has an account in this store keeps one history; everyone else is a walk-in client.
+    const users: any = (this.db.repositories as any).userModel;
+    const existing = email && users?.findOne ? await users.findOne({ email, storeId: String(storeId) }).select('_id').lean() : null;
+    const buyerId = existing ? String(existing._id) : `walkin:${randomBytes(6).toString('hex')}`;
+    const clientKey = BookingClientsService.keyOf({ buyerId, customerEmail: email, customerPhone: phone });
+
+    let booking: any;
+    try {
+      booking = await this.bookingModel.create({
+        serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
+        locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
+        price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
+        partySize: party, addons, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
+        createdBy: 'seller', providerId: slot.providerId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) throw new ConflictException('This client already has a booking at that time.');
+      throw err;
+    }
+    if (email) void this.mailer?.send('booking_confirmed', booking, service);
+    const repeats = dto.repeatWeeks && dto.repeatWeeks > 1 ? await this.createRepeats(booking, service, dto.repeatWeeks) : undefined;
+    return { success: true, data: { booking, repeats } };
+  }
+
+  /** Cancels every FUTURE appointment of the same weekly series (the seller stops a recurring client). */
+  async cancelSeries(sellerId: string, storeId: string, id: string, reason?: string) {
+    const first = await this.verifySellerBooking(sellerId, storeId, id);
+    if (!first.seriesId) throw new BadRequestException('This booking is not part of a weekly series.');
+    const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    const rows = await this.bookingModel.find({ storeId, seriesId: first.seriesId, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: today } });
+    for (const b of rows) {
+      b.balanceDue = 0;
+      // eslint-disable-next-line no-await-in-loop
+      await this.releaseBookingSlot(b, 'cancelled_by_seller', reason);
+    }
+    return { success: true, message: `${rows.length} appointment(s) cancelled`, data: { cancelled: rows.length } };
+  }
+
   /** The customer did not come. Allowed once the appointment time has passed (also after the automatic "completed"). A used package session stays used. */
   async markNoShow(sellerId: string, storeId: string, id: string) {
     const booking = await this.verifySellerBooking(sellerId, storeId, id);
@@ -600,6 +769,10 @@ export class BookingsService {
     const store = await this.storeModel.findById(booking.storeId).select('timezone country').lean();
     const startsAt = zonedLocalToUtc(new Date(booking.date).toISOString().slice(0, 10), booking.startTime, resolveStoreTimeZone(store as any));
     if (startsAt.getTime() > Date.now()) throw new BadRequestException('The appointment has not started yet.');
+    const svc: any = await this.serviceModel.findById(booking.serviceId).select('noShowFeePercent').lean();
+    const due = feeAfterMiss(booking.price, svc?.noShowFeePercent ?? 0, booking.amountPaid ?? 0);
+    booking.balanceDue = due; // what the client still owes after missing it (0 when no fee is set)
+    booking.feeDue = due > 0;
     booking.status = 'no_show';
     await booking.save();
     return { success: true, message: 'Marked as no-show', data: booking };
@@ -790,7 +963,7 @@ export class BookingsService {
       const claim = await this.bookingModel.updateOne({ _id: b._id, reminderSentAt: null }, { $set: { reminderSentAt: new Date() } });
       if (!claim.modifiedCount) continue;
       // eslint-disable-next-line no-await-in-loop
-      await this.notificationsService.notify({
+      if (!String(b.buyerId).startsWith('walkin:')) await this.notificationsService.notify({
         recipientId: b.buyerId,
         recipientRole: 'user',
         type: NOTIFICATION_TYPES.BOOKING_REMINDER,

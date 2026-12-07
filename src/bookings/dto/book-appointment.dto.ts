@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsOptional, IsDateString, IsEnum, ValidateNested, Matches } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsDateString, IsEnum, ValidateNested, Matches, IsInt, Min, Max, IsBoolean, IsArray, ArrayMaxSize, IsObject, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 import { InPersonAddressDto } from './create-service.dto';
 
@@ -49,4 +49,41 @@ export class BookAppointmentDto {
   @IsOptional()
   @IsString()
   providerId?: string;
+
+  @ApiProperty({ required: false, description: 'Answers to the service questions, by question id' })
+  @IsOptional()
+  @IsObject()
+  answers?: Record<string, string>;
+
+  @ApiProperty({ required: false, description: 'Must be true when the service shows a cancellation policy' })
+  @IsOptional()
+  @IsBoolean()
+  acceptPolicy?: boolean;
+
+  @ApiProperty({ required: false, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  partySize?: number;
+
+  @ApiProperty({ required: false, type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  addonIds?: string[];
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  phone?: string;
+
+  @ApiProperty({ required: false, minimum: 2, maximum: 12, description: 'Repeat every week for this many weeks (pay-at-appointment services only)' })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(12)
+  repeatWeeks?: number;
 }

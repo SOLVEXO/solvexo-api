@@ -15,7 +15,7 @@ export class ProviderInputDto {
   @ApiProperty({ required: false, type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) serviceIds?: string[];
 
   @ApiProperty({ required: false, type: [WeeklyRuleDto] })
-  @IsOptional() @IsArray() @ArrayMaxSize(14) @ValidateNested({ each: true }) @Type(() => WeeklyRuleDto)
+  @IsOptional() @IsArray() @ArrayMaxSize(28) @ValidateNested({ each: true }) @Type(() => WeeklyRuleDto)
   weeklyRules?: WeeklyRuleDto[];
 
   @ApiProperty({ required: false, type: [AvailabilityExceptionDto] })

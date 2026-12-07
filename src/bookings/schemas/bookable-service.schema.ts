@@ -62,6 +62,16 @@ export class BookableService {
   @Prop({ type: Number, default: 90, min: 1, max: 365 }) maxAdvanceDays: number;
   @Prop({ type: Number, default: 0, min: 0, max: 90 }) depositPercent: number;
 
+  // Questions asked while booking, paid extras, the cancellation policy shown (and accepted) at booking, what happens to a late
+  // cancel / no-show, and how many people one booking may cover (a class).
+  @Prop({ type: [Object], default: [] }) questions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
+  @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
+  @Prop({ type: String, default: '' }) cancellationPolicy: string;
+  // 'block' = no cancelling inside the free-cancellation window; 'allow' = allowed, but the fee below is recorded for the seller to collect.
+  @Prop({ type: String, enum: ['block', 'allow'], default: 'block' }) lateCancelPolicy: string;
+  @Prop({ type: Number, default: 0, min: 0, max: 100 }) noShowFeePercent: number;
+  @Prop({ type: Number, default: 1, min: 1, max: 50 }) maxPartySize: number;
+
   @Prop({ type: String, enum: ['active', 'inactive', 'draft'], default: 'draft' }) status: string;
   @Prop({ default: false }) isDelete: boolean;
 }
