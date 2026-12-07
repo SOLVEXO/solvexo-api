@@ -19,6 +19,7 @@ import { ConfigService } from '@nestjs/config';
 import { isValidObjectId, type Model } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
+import { copiesLeft } from '../common/digital-copies.util';
 import { listRegisteredCustomerIds, isRegisteredStoreCustomer, toObjectIds } from './store-customer-identity';
 import { promises as dns } from 'dns';
 import * as bcrypt from 'bcrypt';
@@ -2505,6 +2506,14 @@ export class StoreService {
       for (const id of keyProductIds) keyProductsWithKeys.add(id);
     }
 
+    // A digital product with a "copies limit" is sold out once every copy is sold (counted from the orders).
+    const copiesGone = new Set<string>();
+    for (const p of products as any[]) {
+      if (p.type !== 'digital' || p.digital?.keyStock?.enabled || !p.digital?.copiesLimit) continue;
+      const left = await copiesLeft(this.databaseService.repositories.orderModel as any, p).catch(() => null);
+      if (left === 0) copiesGone.add(String(p._id));
+    }
+
     const enrichedProducts = products.map((p: any) => {
       const variant = cheapestByProduct.get(p._id.toString());
       const base: any = {
@@ -2521,7 +2530,7 @@ export class StoreService {
         compareAtPrice:      variant?.compareAtPrice ?? null,
         // Shopify: a digital product doesn't track quantity, so the shop list never says "Sold out" for it
         // (same answer as the product page). Key-stock products are sold out when every key is sold.
-        inStock:             (p.type === 'digital' && (!p.digital?.keyStock?.enabled || keyProductsWithKeys.has(String(p._id)))) || (p.type !== 'digital' && (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0)),
+        inStock:             (p.type === 'digital' && !copiesGone.has(String(p._id)) && (!p.digital?.keyStock?.enabled || keyProductsWithKeys.has(String(p._id)))) || (p.type !== 'digital' && (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0)),
       };
       return base;
     });

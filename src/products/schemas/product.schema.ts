@@ -144,6 +144,10 @@ export class DigitalConfig {
   @Prop({ type: { enabled: { type: Boolean, default: false } }, _id: false, default: () => ({ enabled: false }) })
   keyStock: { enabled: boolean };
 
+  // "Only N copies will be sold" (Payhip / Sellfy "limited releases"). null = unlimited. Copies sold are counted from the orders.
+  @Prop({ type: Number, default: null })
+  copiesLimit: number | null;
+
   // per-sale license keys (M7)
   @Prop({ type: { enabled: { type: Boolean, default: false }, activationLimit: { type: Number, default: 1 } }, _id: false, default: () => ({ enabled: false, activationLimit: 1 }) })
   licenseKeys: { enabled: boolean; activationLimit: number };
