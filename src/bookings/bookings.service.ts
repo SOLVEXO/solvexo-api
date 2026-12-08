@@ -391,18 +391,6 @@ export class BookingsService {
       return { success: true, data: { booking } };
     }
 
-    // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
-    if (payLater) {
-      await notifyConfirmed();
-      return { success: true, data: { booking } };
-    }
-
-    // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
-    if (payLater) {
-      await notifyConfirmed();
-      return { success: true, data: { booking } };
-    }
-
     // ── Package redemption path — no charge, no finance ledger entry ────────
     if (dto.packagePurchaseId) {
       packagePurchase.sessionsRemaining -= 1;
@@ -1003,7 +991,8 @@ export class BookingsService {
         const copy = first.toObject ? first.toObject() : { ...first };
         for (const k of ['_id', 'createdAt', 'updatedAt', '__v']) delete copy[k];
         // eslint-disable-next-line no-await-in-loop
-        await this.bookingModel.create({ ...copy, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
+        const made: any = await this.bookingModel.create({ ...copy, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
+        if (Number(made?.amountPaid) > 0) await this.recordDirectBookingSale(made, Number(made.amountPaid), 'paid', false);
         booked.push(iso);
       } catch { skipped.push(iso); }
     }
@@ -1081,6 +1070,8 @@ export class BookingsService {
       if (err?.code === 11000) throw new ConflictException('This client already has a booking at that time.');
       throw err;
     }
+    // Paid in full when the seller made the booking: it counts in Finance like any other direct (cash / transfer) sale.
+    if (dto.paid) await this.recordDirectBookingSale(booking, price, 'paid', false);
     if (email) void this.mailer?.send('booking_confirmed', booking, service);
     else void this.mailer?.syncCalendar?.(booking, service);
     const repeats = dto.repeatWeeks && dto.repeatWeeks > 1 ? await this.createRepeats(booking, service, dto.repeatWeeks) : undefined;
