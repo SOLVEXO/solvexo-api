@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { ServiceDeparture, ServiceDepartureDocument } from './schemas/service-departure.schema';
@@ -166,9 +166,15 @@ export class BookingDeparturesService {
   }
 
   /** After the booking is saved: more people than seats means two customers raced. The newer booking gives way. */
-  async isOverbooked(departureId: string): Promise<boolean> {
+  async isOverbooked(departureId: string, bookingId?: string): Promise<boolean> {
     const dep: any = await this.model.findById(departureId).select('capacity').lean();
     if (!dep) return false;
-    return ((await this.seatsTaken([departureId]))[departureId] ?? 0) > dep.capacity;
+    if (!bookingId) return ((await this.seatsTaken([departureId]))[departureId] ?? 0) > dep.capacity;
+    // Only the bookings made before (or as) this one count against it, so when two customers race exactly one keeps the seats.
+    const rows: any[] = await this.bookings.aggregate([
+      { $match: { departureId, status: { $in: ACTIVE }, _id: { $lte: new Types.ObjectId(bookingId) } } },
+      { $group: { _id: null, seats: { $sum: { $ifNull: ['$partySize', 1] } } } },
+    ]);
+    return (Number(rows[0]?.seats) || 0) > dep.capacity;
   }
 }

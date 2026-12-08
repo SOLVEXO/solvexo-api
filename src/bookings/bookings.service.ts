@@ -329,8 +329,9 @@ export class BookingsService {
       throw err;
     }
     // Two customers can race for the last seats: the booking that went over the limit gives way.
-    if (departure && (await this.departures!.isOverbooked(String(departure._id)))) {
-      await this.bookingModel.updateOne({ _id: booking._id }, { $set: { status: 'cancelled_by_seller', balanceDue: 0 } });
+    if (departure && (await this.departures!.isOverbooked(String(departure._id), String(booking._id)))) {
+      // Nothing was charged yet, so the losing attempt is simply removed (it must not show up as "cancelled by seller").
+      await this.bookingModel.deleteOne({ _id: booking._id });
       throw new ConflictException('Someone just booked the last seats on this date. Please choose another date.');
     }
 
@@ -728,7 +729,7 @@ export class BookingsService {
       this.bookingModel.countDocuments(filter),
     ]);
 
-    const buyerIds = [...new Set(bookings.map((b: any) => b.buyerId))];
+    const buyerIds = [...new Set(bookings.map((b: any) => String(b.buyerId)))].filter((x) => /^[a-f0-9]{24}$/i.test(x));
     const buyers = await this.db.repositories.userModel.find({ _id: { $in: buyerIds } }).select('name email phone profileImage').lean();
     const buyerMap = Object.fromEntries(buyers.map((u: any) => [u._id.toString(), u]));
 
@@ -745,7 +746,7 @@ export class BookingsService {
     const booking = await this.verifySellerBooking(sellerId, storeId, id);
     const [service, buyer] = await Promise.all([
       this.serviceModel.findById(booking.serviceId).lean(),
-      this.db.repositories.userModel.findById(booking.buyerId).select('name email phone profileImage').lean(),
+      /^[a-f0-9]{24}$/i.test(String(booking.buyerId)) ? this.db.repositories.userModel.findById(booking.buyerId).select('name email phone profileImage').lean() : Promise.resolve(null),
     ]);
     return { success: true, data: { ...booking.toObject(), service: service ?? null, buyer: buyer ?? null } };
   }

@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsOptional, IsDateString, IsEnum, ValidateNested, Matches, IsInt, Min, Max, IsBoolean, IsArray, ArrayMaxSize, IsObject, MaxLength } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsDateString, IsEnum, ValidateNested, Matches, IsInt, Min, Max, IsBoolean, IsArray, ArrayMaxSize, IsObject, MaxLength, ValidateIf } from 'class-validator';
 import { Type } from 'class-transformer';
 import { InPersonAddressDto } from './create-service.dto';
 
@@ -12,11 +12,13 @@ export class BookAppointmentDto {
   @IsNotEmpty()
   serviceId: string;
 
-  @ApiProperty({ example: '2026-09-01' })
+  @ApiProperty({ example: '2026-09-01', required: false, description: 'Not needed when departureId is given' })
+  @ValidateIf((o) => !o.departureId)
   @IsDateString()
   date: string;
 
-  @ApiProperty({ example: '10:00' })
+  @ApiProperty({ example: '10:00', required: false, description: 'Not needed when departureId is given' })
+  @ValidateIf((o) => !o.departureId)
   @IsString()
   @Matches(HHMM_REGEX, { message: 'startTime must be in "HH:mm" 24h format' })
   startTime: string;
