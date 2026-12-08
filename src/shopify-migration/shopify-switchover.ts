@@ -43,25 +43,8 @@ export function redirectPairs(rows: { kind: LinkedKind; handle: string | null; s
   return out;
 }
 
-const esc = (s: string) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]!));
-
-/** The invite: the store has moved; set a password with "Forgot password" (the store's normal one-time-code reset). */
-export function inviteEmail(p: { storeName: string; origin: string; name: string | null; email: string }) {
-  const store = esc(p.storeName || 'our store');
-  const link = `${p.origin.replace(/\/+$/, '')}/forgot-password`;
-  const hello = p.name && !p.name.includes('@') ? `Hi ${esc(p.name.split(' ')[0])},` : 'Hello,';
-  const subject = `${p.storeName || 'Our store'} has a new home: set your password`;
-  const html = `
-<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#222;max-width:560px">
-  <p>${hello}</p>
-  <p>${store} has moved to a new online store. Your account came with us, including your past orders and saved address.</p>
-  <p>For your security, passwords could not be moved. To sign in, set a new password:</p>
-  <p style="margin:24px 0"><a href="${esc(link)}" style="background:#222;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;display:inline-block">Set your password</a></p>
-  <p>On that page, enter <b>${esc(p.email)}</b> and we will email you a code.</p>
-  <p style="color:#666;font-size:13px">Didn’t shop with ${store}? You can ignore this email; nothing changes unless you set a password.</p>
-</div>`;
-  return { subject, html, link };
-}
+/** The invite e-mail is shared with the other store moves. */
+export { inviteEmail } from '../common/store-move/store-move-switchover';
 
 /** Adds one Shopify order to the run's totals (test orders are not sales). */
 export function tallyOrder(t: { orders: number; sales: Record<string, number> }, o: { test?: boolean; currencyCode?: string; totalPriceSet?: any }) {

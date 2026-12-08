@@ -168,6 +168,17 @@ import { QUEUE_NAMES } from './queue.constants';
         },
       },
       {
+        // A store's move from WooCommerce (WooMigrationProcessor). Long-running; re-running it is safe because every
+        // record is linked to its WooCommerce id, so a restart updates instead of duplicating.
+        name: QUEUE_NAMES.WOO_MIGRATION,
+        defaultJobOptions: {
+          attempts: 2,
+          backoff: { type: 'fixed', delay: 60_000 },
+          removeOnComplete: { count: 200 },
+          removeOnFail: { count: 200 },
+        },
+      },
+      {
         // A product import (Visual Bulk Editor) survives a deploy/restart mid-job:
         // the job only carries `{jobId}` and the CSV lives on ImportJob.csv in Mongo,
         // so a fresh worker picks the same job back up (see ProductImportProcessor).

@@ -1,0 +1,219 @@
+/* eslint-disable prettier/prettier */
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Types } from 'mongoose';
+import { WooClient, WooConnectError } from './woo-client';
+import { WOO_CSV, WXR } from './woo-fixtures.testspec';
+
+jest.mock('./woo-importer', () => {
+  const step = () => jest.fn(async () => undefined);
+  return {
+    importWooProducts: step(), importWooCategories: step(), importWooCustomers: step(), importWooOrders: step(),
+    importWooPages: step(), importWooPosts: step(), importWooRedirects: step(), importWooCoupons: step(),
+  };
+});
+import * as importer from './woo-importer';
+import { WooMigrationService, sourcesFor } from './woo-migration.service';
+
+process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY = 'k'.repeat(64);
+
+const storeId = new Types.ObjectId().toString();
+const lean = (v: any) => ({ lean: async () => v, select: () => ({ lean: async () => v }) });
+const seller = { kind: 'seller' as const, sellerId: 'seller1' };
+const admin = { kind: 'admin' as const, adminId: 'adm', name: 'Sara' };
+const KEY = 'ck_0123456789abcdef0123456789abcdef01234567';
+const SECRET = 'cs_0123456789abcdef0123456789abcdef01234567';
+
+function setup(store: any = { _id: storeId, sellerId: 'seller1', status: 'active', baseCurrency: 'PKR' }, initial: any = null) {
+  let saved: any = initial;
+  const sets: any[] = [];
+  const merge = (u: any) => {
+    const next = { ...(saved ?? {}), ...(saved ? {} : u.$setOnInsert ?? {}) };
+    for (const [k, v] of Object.entries(u.$set ?? {})) {
+      if (k.includes('.')) { const [a, b] = k.split('.'); next[a] = { ...(next[a] ?? {}), [b]: v }; } else next[k] = v;
+    }
+    return next;
+  };
+  const migrations: any = {
+    exists: jest.fn(async () => (saved && ['queued', 'running'].includes(saved.status) ? { _id: 1 } : null)),
+    findOne: jest.fn(() => lean(saved)),
+    findOneAndUpdate: jest.fn((_f: any, u: any) => { saved = merge(u); return lean(saved); }),
+    updateOne: jest.fn(async (_f: any, u: any) => { sets.push(u.$set); if (u.$set) saved = merge(u); }),
+    deleteOne: jest.fn(async () => { saved = null; }),
+  };
+  const records: any[] = [];
+  const uploadRecords: any = {
+    deleteMany: jest.fn(async (q: any) => { for (let i = records.length - 1; i >= 0; i--) if (!q.file || records[i].file === q.file) records.splice(i, 1); }),
+    insertMany: jest.fn(async (rows: any[]) => { records.push(...rows); }),
+  };
+  const db: any = { repositories: { storeModel: { findOne: jest.fn(() => lean(store)) } } };
+  const queue: any = { add: jest.fn(async () => undefined) };
+  const svc = new WooMigrationService(migrations, {} as any, uploadRecords, db, {} as any, queue);
+  return { svc, migrations, queue, records, sets, saved: () => saved };
+}
+
+const describeOk = { name: 'Pens & Co', currency: 'PKR', wcVersion: '9.4.1', wpVersion: '6.7', weightUnit: 'kg', dimensionUnit: 'cm', counts: { products: 10, customers: 5, orders: 40, coupons: 2, pages: 3, posts: 4 } };
+const file = (name: string, text: string) => ({ originalname: name, buffer: Buffer.from(text), size: text.length });
+
+describe('WooCommerce move: connecting with REST API keys', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('checks the keys, stores them encrypted and never returns them', async () => {
+    jest.spyOn(WooClient.prototype, 'describe').mockResolvedValue(describeOk);
+    const { svc, saved } = setup();
+    const view: any = await svc.connect(storeId, seller, { siteUrl: 'Shop.Example.com/', consumerKey: KEY, consumerSecret: SECRET });
+    expect(view).toMatchObject({
+      connected: true, siteUrl: 'https://shop.example.com', status: 'connected', storeCurrency: 'PKR',
+      api: { siteUrl: 'https://shop.example.com', keyHint: 'ck_…4567', authMode: 'header', routeMode: 'pretty', site: describeOk },
+      uploads: { productsCsv: null, wordpressXml: null },
+      sources: { products: 'api', customers: 'api', orders: 'api', pages: 'api', discounts: 'api', redirects: 'links' },
+    });
+    expect(view.uploadCannotBring.map((x: any) => x.step)).toEqual(['customers', 'orders', 'discounts', 'redirects']);
+    const json = JSON.stringify(view);
+    expect(json).not.toContain(SECRET);
+    expect(json).not.toContain(KEY);
+    expect(saved().secretEnc).toBeTruthy();
+    expect(saved().secretEnc).not.toContain(SECRET.slice(3));
+    expect(saved().keyEnc).not.toContain(KEY.slice(3));
+  });
+
+  it('refuses another seller’s store, plain http, and keys that are not WooCommerce keys', async () => {
+    const { svc } = setup();
+    await expect(svc.connect(storeId, { kind: 'seller', sellerId: 'someone-else' }, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc.connect(storeId, seller, { siteUrl: 'http://shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/https/);
+    await expect(svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: 'hello', consumerSecret: SECRET })).rejects.toThrow(/ck_/);
+    await expect(svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: SECRET, consumerSecret: KEY })).rejects.toThrow(/swapped/);
+  });
+
+  it('passes on the site’s problem in plain words', async () => {
+    jest.spyOn(WooClient.prototype, 'describe').mockRejectedValue(new WooConnectError('WooCommerce did not accept these keys. Check the Consumer key and Consumer secret, and that the key has not been revoked.'));
+    const { svc } = setup();
+    await expect(svc.connect(storeId, admin, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/did not accept these keys/);
+  });
+});
+
+describe('WooCommerce move: uploading export files', () => {
+  it('reads the product CSV and the WordPress export, keeps their records, and explains what files cannot bring', async () => {
+    const { svc, records } = setup();
+    const v1: any = await svc.upload(storeId, seller, file('wc-product-export.csv', WOO_CSV), 'products_csv');
+    expect(v1).toMatchObject({ connected: true, api: null, uploads: { productsCsv: { fileName: 'wc-product-export.csv', counts: { products: 3, variations: 2, categories: 4 } } } });
+    expect(v1.sources).toEqual({ products: 'upload', collections: 'upload', customers: null, orders: null, pages: null, blogs: null, redirects: 'links', discounts: null });
+    expect(records.filter((r) => r.kind === 'product')).toHaveLength(3);
+    const v2: any = await svc.upload(storeId, seller, file('site.WordPress.2026-01-01.xml', WXR), 'wordpress_xml');
+    expect(v2.uploads.wordpressXml).toMatchObject({ counts: { pages: 1, posts: 1, categories: 1 } });
+    expect(v2.sources).toMatchObject({ pages: 'upload', blogs: 'upload' });
+    // A new product file replaces the last one; the WordPress export stays.
+    await svc.upload(storeId, seller, file('again.csv', WOO_CSV), 'products_csv');
+    expect(records.filter((r) => r.kind === 'product')).toHaveLength(3);
+    expect(records.filter((r) => r.kind === 'page')).toHaveLength(1);
+  });
+
+  it('refuses the wrong file, the wrong kind, and another seller', async () => {
+    const { svc } = setup();
+    await expect(svc.upload(storeId, seller, file('x.xml', WXR), 'products_csv')).rejects.toThrow(/\.csv/);
+    await expect(svc.upload(storeId, seller, file('x.csv', 'Handle,Title\na,b'), 'products_csv')).rejects.toThrow(/not a WooCommerce product export/);
+    await expect(svc.upload(storeId, seller, file('x.csv', WOO_CSV), 'customers_csv')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.upload(storeId, seller, undefined, 'products_csv')).rejects.toThrow(/Choose a file/);
+    await expect(svc.upload(storeId, { kind: 'seller', sellerId: 'x' }, file('x.csv', WOO_CSV), 'products_csv')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+describe('WooCommerce move: starting and running', () => {
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
+
+  it('an admin can start it for the store; it runs in the background with every step pending', async () => {
+    jest.spyOn(WooClient.prototype, 'describe').mockResolvedValue(describeOk);
+    const { svc, queue, saved } = setup();
+    await svc.connect(storeId, admin, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET });
+    await svc.start(storeId, admin);
+    expect(queue.add).toHaveBeenCalledWith('move-woo-store', { storeId, catchUp: false }, expect.anything());
+    expect(saved()).toMatchObject({ status: 'queued', startedBy: { kind: 'admin', id: 'adm', name: 'Sara' } });
+    expect(Object.keys(saved().steps)).toEqual(['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts']);
+  });
+
+  it('will not start with nothing to bring, on an inactive store, or a catch-up without keys or a full run', async () => {
+    await expect(setup().svc.start(storeId, seller)).rejects.toThrow(/Connect/);
+    await expect(setup({ _id: storeId, sellerId: 'seller1', status: 'pending' }).svc.start(storeId, seller)).rejects.toBeInstanceOf(BadRequestException);
+    const filesOnly = setup();
+    await filesOnly.svc.upload(storeId, seller, file('p.csv', WOO_CSV), 'products_csv');
+    await expect(filesOnly.svc.start(storeId, seller, { catchUp: true })).rejects.toThrow(/needs the REST API keys/);
+    jest.spyOn(WooClient.prototype, 'describe').mockResolvedValue(describeOk);
+    const keys = setup();
+    await keys.svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET });
+    await expect(keys.svc.start(storeId, seller, { catchUp: true })).rejects.toThrow(/full move/);
+  });
+
+  it('a files-only run brings what the files hold and explains the rest; it sets no catch-up point', async () => {
+    const m = { storeId, status: 'queued', uploads: { products_csv: { counts: {} } }, steps: {}, startedAt: new Date() };
+    const { svc, sets } = setup(undefined, m);
+    const progress = jest.fn(async () => undefined);
+    jest.spyOn(svc, 'depsFor').mockReturnValue({ progress } as any);
+    await svc.run(storeId, false);
+    expect(importer.importWooProducts).toHaveBeenCalledTimes(1);
+    expect(importer.importWooCategories).toHaveBeenCalledTimes(1);
+    expect(importer.importWooRedirects).toHaveBeenCalledTimes(1);
+    expect(importer.importWooCustomers).not.toHaveBeenCalled();
+    expect(importer.importWooOrders).not.toHaveBeenCalled();
+    expect(progress).toHaveBeenCalledWith('orders', { status: 'skipped', note: expect.stringMatching(/Only with the REST API keys/) });
+    expect(progress).toHaveBeenCalledWith('products', { status: 'running', note: 'From the uploaded file.' });
+    const done = sets.find((s) => s?.status === 'done');
+    expect(done.syncedFrom).toBeUndefined();
+  });
+
+  it('picks up after a restart: finished steps are skipped and the catch-up point stays the original start', async () => {
+    const startedAt = new Date('2026-12-01T10:00:00Z');
+    const m = { storeId, status: 'running', keyEnc: 'x', secretEnc: 'y', siteUrl: 'https://shop.example.com', startedAt, steps: { products: { status: 'done' }, collections: { status: 'done' }, customers: { status: 'running' } } };
+    const { svc, sets } = setup(undefined, m);
+    jest.spyOn(svc as any, 'clientFor').mockReturnValue({});
+    const progress = jest.fn(async () => undefined);
+    jest.spyOn(svc, 'depsFor').mockReturnValue({ progress } as any);
+    await svc.run(storeId, false);
+    expect(importer.importWooProducts).not.toHaveBeenCalled();
+    expect(importer.importWooCustomers).toHaveBeenCalledTimes(1);
+    expect(importer.importWooCoupons).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledWith('customers', { note: 'Picked up again after a restart.' });
+    expect(sets.find((s) => s?.status === 'done').syncedFrom).toEqual(startedAt);
+  });
+
+  it('uses an uploaded WordPress export for pages and posts even with keys (it also has drafts)', () => {
+    expect(sourcesFor({ keyEnc: 'x', uploads: { wordpress_xml: {} } })).toMatchObject({ products: 'api', pages: 'upload', blogs: 'upload', orders: 'api' });
+    expect(sourcesFor(null)).toMatchObject({ products: null, orders: null, redirects: 'links' });
+  });
+});
+
+describe('WooCommerce move: Sales Ops list and report', () => {
+  it('sums each move and flags one that has gone quiet', async () => {
+    const quiet = new Date(Date.now() - 45 * 60_000);
+    const rows = [
+      { storeId: new Types.ObjectId(), siteUrl: 'https://a.example', siteInfo: { name: 'A' }, keyEnc: 'x', uploads: { wordpress_xml: {} }, status: 'running', updatedAt: quiet, steps: { products: { created: 10, updated: 2, failed: 1 } }, problems: [{}], startedBy: { kind: 'admin', id: 'adm', name: 'Sara' } },
+      { storeId: new Types.ObjectId(), siteUrl: null, uploads: { products_csv: {} }, status: 'done', updatedAt: quiet, steps: {} },
+    ];
+    const migrations: any = { find: () => ({ sort: () => ({ limit: () => ({ lean: async () => rows }) }) }) };
+    const db: any = { repositories: { storeModel: { find: () => ({ select: () => ({ lean: async () => [{ _id: rows[0].storeId, name: 'Paper Mill' }] }) }) } } };
+    const list = await new WooMigrationService(migrations, {} as any, {} as any, db, {} as any).listAll();
+    expect(list[0]).toMatchObject({ storeName: 'Paper Mill', siteUrl: 'https://a.example', siteName: 'A', via: { api: true, uploads: ['wordpress_xml'] }, brought: 12, notBrought: 1, problems: 1, stuck: true, startedBy: { kind: 'admin', name: 'Sara' } });
+    expect(list[1]).toMatchObject({ storeName: null, via: { api: false, uploads: ['products_csv'] }, stuck: false });
+  });
+
+  it('puts WooCommerce’s counts and sales next to what came over', async () => {
+    const counts: Record<string, number> = { product: 118, customer: 40, collection: 5, page: 3, blogPost: 7, coupon: 2 };
+    const links: any = { countDocuments: jest.fn(async (q: any) => counts[q.kind] ?? 0), find: () => lean([{ handle: '/product/a/' }, { handle: '/about' }]) };
+    const migrations: any = { findOne: () => lean({ storeId, siteUrl: 'https://shop.example.com', keyEnc: 'x', siteInfo: { counts: { products: 120, customers: 40, orders: 901, coupons: 3, pages: 3, posts: 7 } }, wooTotals: { orders: 900, sales: { PKR: 1250.5 } }, problems: [{}, {}] }) };
+    const repos: any = {
+      storeModel: { findOne: () => lean({ _id: storeId, sellerId: 's1', status: 'active' }) },
+      seoRedirectModel: { countDocuments: jest.fn(async () => 2) },
+      orderModel: { aggregate: jest.fn(async () => [{ _id: 'PKR', orders: 900, sales: 1250.5 }]) },
+    };
+    const svc = new WooMigrationService(migrations, links, {} as any, { repositories: repos } as any, {} as any);
+    jest.spyOn(svc as any, 'clientFor').mockReturnValue({ describe: async () => { throw new Error('offline'); } }); // falls back to the counts from connecting
+    const r: any = await svc.report(storeId, { kind: 'seller', sellerId: 's1' });
+    expect(r.rows.find((x: any) => x.id === 'products')).toMatchObject({ woocommerce: 120, solvexo: 118 });
+    expect(r.rows.find((x: any) => x.id === 'orders')).toMatchObject({ woocommerce: 900, solvexo: 900 });
+    expect(r.rows.find((x: any) => x.id === 'discounts')).toMatchObject({ woocommerce: 3, solvexo: 2 });
+    expect(r.rows.find((x: any) => x.id === 'redirects')).toMatchObject({ solvexo: 2 });
+    expect(r.sales).toEqual({ woocommerce: { PKR: 1250.5 }, solvexo: { PKR: 1250.5 } });
+    expect(r).toMatchObject({ problems: 2, notAvailable: [] });
+    expect(repos.seoRedirectModel.countDocuments.mock.calls[0][0]).toEqual({ storeId, isDelete: false, sourceKey: { $in: ['/product/a', '/about'] } });
+    expect(repos.orderModel.aggregate.mock.calls[0][0][0].$match).toEqual({ 'sellerOrders.storeId': storeId, 'importedFrom.source': 'woocommerce' });
+  });
+});

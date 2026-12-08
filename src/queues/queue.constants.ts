@@ -13,6 +13,7 @@ export const QUEUE_NAMES = {
   MESSAGING_SEND: 'messaging-send',
   FULFILLMENT_SEND: 'fulfillment-send',
   SHOPIFY_MIGRATION: 'shopify-migration',
+  WOO_MIGRATION: 'woo-migration',
 } as const;
 
 export const STRIPE_WEBHOOK_JOB = 'process-stripe-event';
@@ -31,5 +32,7 @@ export const SEO_AI_GENERATE_BULK_JOB = 'generate-suggestion-bulk';
 export const THEME_IMPORT_JOB = 'import-theme-zip';
 export const SHOPIFY_MIGRATION_JOB = 'move-shopify-store';
 export const SHOPIFY_INVITES_JOB = 'invite-shopify-customers';
+export const WOO_MIGRATION_JOB = 'move-woo-store';
+export const WOO_INVITES_JOB = 'invite-woo-customers';
 export const PRODUCT_IMPORT_JOB = 'import-products-csv';
 export const MEMBERSHIP_BILLING_JOB = 'run-membership-billing';
