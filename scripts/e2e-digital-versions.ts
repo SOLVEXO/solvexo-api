@@ -22,6 +22,8 @@ import { AccessPlan, AccessPlanSchema, MemberSubscription, MemberSubscriptionSch
 import { RenewalInvoice, RenewalInvoiceSchema } from '../src/memberships/renewal-invoice.schema';
 import { MembershipsService } from '../src/memberships/memberships.service';
 import { ProductsService } from '../src/products/products.service';
+import { TicketsService } from '../src/tickets/tickets.service';
+import { Ticket, TicketSchema } from '../src/tickets/ticket.schema';
 import { FakeRedis } from '../src/digital-access/testing/fake-db.kit-spec';
 
 const uri = process.env.MONGO_URI ?? '';
@@ -41,9 +43,9 @@ async function main() {
     imports: [DatabaseModule, MongooseModule.forFeature([
       { name: DigitalAccess.name, schema: DigitalAccessSchema }, { name: DeliveryLog.name, schema: DeliveryLogSchema },
       { name: AccessPlan.name, schema: AccessPlanSchema }, { name: MemberSubscription.name, schema: MemberSubscriptionSchema },
-      { name: RenewalInvoice.name, schema: RenewalInvoiceSchema },
+      { name: RenewalInvoice.name, schema: RenewalInvoiceSchema }, { name: Ticket.name, schema: TicketSchema },
     ])],
-    providers: [DigitalAccessService, DigitalDeliveryService, MembershipsService,
+    providers: [DigitalAccessService, DigitalDeliveryService, MembershipsService, TicketsService,
       { provide: RedisService, useValue: new FakeRedis() }, { provide: UploadService, useValue: upload }, { provide: DigitalMailerService, useValue: mailer }],
   }).compile();
 
@@ -147,6 +149,36 @@ async function main() {
   await r.orderModel.updateOne({ _id: bo._id }, { $set: { 'sellerOrders.0.items.0.status': 'refunded' } });
   await wait(900);
   ok(!(await delivery.mintToken(S, bb, m1, 0, ctx).then(() => true, () => false)) && !(await delivery.mintToken(S, bb, bundleId, 0, ctx).then(() => true, () => false)), 'refunding the bundle revokes the bundle and its members');
+
+  // ---- 7. event tickets: one per unit, QR code check-in once, voided by a refund ----
+  const tickets = mod.get(TicketsService);
+  const evId = await mkProduct('Launch Night', { ticket: { enabled: true, startsAt: new Date(Date.now() + 7 * 86400000), venue: 'Hall 1' } });
+  const evVar: any = await r.productVariantModel.findOne({ productId: evId }).lean();
+  const guest = String(new Types.ObjectId());
+  await r.userModel.collection.insertOne({ _id: new Types.ObjectId(guest), name: 'Sana', email: 's@example.com', storeId: S, isDelete: false });
+  const evOrder = await new r.orderModel({ orderNumber: 'V-T1', userId: guest, isPaid: true, isDelete: false,
+    sellerOrders: [{ storeId: S, sellerId: SELL, items: [{ productId: evId, variantId: String(evVar._id), type: 'digital', status: 'pending', quantity: 3, price: 20, totalPrice: 60 }] }] }).save({ validateBeforeSave: false });
+  await wait(1200);
+  const tk: any[] = await (tickets as any).ticketModel.find({ storeId: S, productId: evId }).sort({ seq: 1 }).lean();
+  ok(tk.length === 3 && tk.map((t) => t.seq).join() === '1,2,3', 'quantity 3 => three tickets (seq 1..3)');
+  ok(new Set(tk.map((t) => t.code)).size === 3 && tk.every((t) => /^TK-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(t.code)), 'codes are unique and well formed');
+  await tickets.issueForOrder(String(evOrder._id)); await tickets.issueForOrder(String(evOrder._id));
+  ok((await (tickets as any).ticketModel.countDocuments({ storeId: S, productId: evId })) === 3, 'issuing again creates no duplicates');
+  const mine: any[] = await tickets.listMine(S, guest);
+  ok(mine.length === 3 && mine.every((t) => t.status === 'issued' && t.productName === 'Launch Night' && t.venue === 'Hall 1'), 'buyer sees 3 valid tickets with event details');
+  ok((await tickets.listMine(S, String(new Types.ObjectId()))).length === 0, 'another customer sees none');
+  const first = await tickets.checkIn(S, tk[0].code.toLowerCase().replace(/-/g, ' '), 'door1');
+  ok(first.result === 'ok' && first.ticket?.holder === 'Sana', 'check-in works (typed lowercase / spaces) and shows the holder');
+  ok((await tickets.checkIn(S, tk[0].code, 'door2')).result === 'already_used', 'second scan of the same ticket is refused');
+  const race = await Promise.all([tickets.checkIn(S, tk[1].code, 'a'), tickets.checkIn(S, tk[1].code, 'b')]);
+  ok(race.filter((x) => x.result === 'ok').length === 1, 'two simultaneous scans: exactly one is admitted');
+  ok((await tickets.checkIn(String(new Types.ObjectId()), tk[2].code, 'x')).result === 'not_found', 'a ticket does not work at another store');
+  ok((await tickets.checkIn(S, 'TK-NOPE-NOPE-NOPE', 'x')).result === 'not_found', 'unknown code: not found');
+  ok((await tickets.stats(S, evId)).checkedIn === 2 && (await tickets.stats(S, evId)).notYetUsed === 1, 'stats: 2 checked in, 1 not yet used');
+  ok(await tickets.undoCheckIn(S, String(tk[0]._id)) && (await tickets.checkIn(S, tk[0].code, 'door1')).result === 'ok', 'undo allows the ticket to be scanned again');
+  await r.orderModel.updateOne({ _id: evOrder._id }, { $set: { 'sellerOrders.0.items.0.status': 'refunded' } });
+  ok((await tickets.checkIn(S, tk[2].code, 'door1')).result === 'void', 'a refunded order voids its tickets at the door');
+  ok((await tickets.listMine(S, guest)).every((t: any) => t.status === 'void'), 'buyer sees refunded tickets as void');
 
   await conn.dropDatabase();
   await mod.close();

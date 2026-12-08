@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { DigitalAccess, DigitalAccessDocument, DeliveryLog, DeliveryDocument } from './digital-access.schema';
 import { DigitalMailerService } from './digital-mailer.service';
 import { LicensesService } from '../licenses/licenses.service';
+import { TicketsService } from '../tickets/tickets.service';
 import { ORDER_CHANGED, ORDER_DISPUTED, orderEvents } from '../common/order-events';
 import { unionScopes, variantFileScope } from '../common/digital-file-scope.util';
 
@@ -29,6 +30,7 @@ export class DigitalAccessService implements OnModuleInit {
     @InjectModel(DeliveryLog.name) readonly logModel: Model<DeliveryDocument>,
     @Optional() private readonly mailer?: DigitalMailerService,
     @Optional() private readonly licenses?: LicensesService,
+    @Optional() private readonly tickets?: TicketsService,
   ) {}
 
   onModuleInit() {
@@ -63,6 +65,10 @@ export class DigitalAccessService implements OnModuleInit {
     // License keys are issued at payment time too (not only when the buyer first opens /licenses). A failure here must not stop the revoke pass below.
     if (order.isPaid && this.licenses) {
       await this.licenses.issueForOrder(orderId).catch((e) => this.logger.warn(`license issue for order ${orderId} failed: ${e?.message}`));
+    }
+    // Event tickets (one per unit) are made at payment time too; they are voided live when the order is cancelled / refunded.
+    if (order.isPaid && this.tickets) {
+      await this.tickets.issueForOrder(orderId).catch((e) => this.logger.warn(`ticket issue for order ${orderId} failed: ${e?.message}`));
     }
     await this.reconcileOrder(orderId);
   }

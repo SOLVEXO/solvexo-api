@@ -103,6 +103,20 @@ export function normalizeCopiesLimit(input: any, existing?: number | null): numb
   return n;
 }
 
+/** "Sell as event ticket": on/off, optional start (a real date) and venue text. Not sent = unchanged. */
+export function normalizeTicket(input: any, existing?: any): { enabled: boolean; startsAt: Date | null; venue: string } {
+  const src = input === undefined ? existing : input;
+  const enabled = !!src?.enabled;
+  let startsAt: Date | null = null;
+  if (src?.startsAt !== undefined && src?.startsAt !== null && src?.startsAt !== '') {
+    const d = new Date(src.startsAt);
+    if (Number.isNaN(d.getTime())) throw new BadRequestException('ticket.startsAt must be a valid date');
+    startsAt = d;
+  }
+  const venue = String(src?.venue ?? '').trim().slice(0, 200);
+  return { enabled, startsAt, venue };
+}
+
 function normalizeLicenseKeys(input: any, existing?: any) {
   const src = input === undefined ? existing : input;
   const enabled = !!src?.enabled;
@@ -205,5 +219,6 @@ export function normalizeDigital(input: any, existing?: any): any {
     buyerDeliveryMessage: input.buyerDeliveryMessage === undefined ? existing?.buyerDeliveryMessage ?? null : clean(input.buyerDeliveryMessage, 2000),
     preview: { enabled: !!prev.enabled, sourceFileIndex: idx },
     licenseKeys: normalizeLicenseKeys(input.licenseKeys, existing?.licenseKeys),
+    ticket: normalizeTicket(input.ticket, existing?.ticket),
   };
 }
