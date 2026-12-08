@@ -27,6 +27,8 @@ export class Booking {
   @Prop({ type: Object, default: null }) serviceAddress: InPersonAddress | null;
   // Seller-provided video-call link — only meaningful for locationType==='virtual'.
   @Prop({ type: String, default: null }) meetingLink: string | null;
+  /** The id of the matching event in the seller's Google Calendar (when connected). */
+  @Prop({ type: String, default: null }) googleEventId: string | null;
 
   // The staff member (ServiceProvider) who takes this appointment; null when the service has no staff list.
   @Prop({ type: String, default: null }) providerId: string | null;

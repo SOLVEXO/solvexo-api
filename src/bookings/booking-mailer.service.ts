@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BookingGoogleCalendarService } from './booking-google-calendar.service';
 import { DatabaseService } from '../database/databaseservice';
 import { NotificationsService } from '../notifications/notifications.service';
 import { storePublicUrl } from '../newsletter/marketing-email.util';
@@ -15,10 +16,19 @@ const LOCATION_LABEL: Record<string, string> = { in_person: 'At the store', virt
 @Injectable()
 export class BookingMailerService {
   private readonly logger = new Logger(BookingMailerService.name);
-  constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService) {}
+  constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService, @Optional() private readonly calendar?: BookingGoogleCalendarService) {}
+
+  /** Keeps the seller's Google Calendar in step with a booking that sends no customer mail (a walk-in without an e-mail). Never throws. */
+  async syncCalendar(booking: any, service: { name?: string } | null): Promise<void> {
+    await this.calendar?.syncBooking(booking, service);
+  }
 
   async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled'>, booking: any, service: { name?: string } | null, reason?: string): Promise<void> {
     try {
+      if (this.calendar) {
+        if (event === 'booking_cancelled') await this.calendar.removeBooking(booking);
+        else if (event === 'booking_confirmed') await this.calendar.syncBooking(booking, service);
+      }
       const { storeModel, userModel } = this.db.repositories as any;
       const [store, user] = await Promise.all([
         storeModel.findOne({ _id: booking.storeId }).select('slug customDomain customDomainStatus name inPersonAddress').lean(),

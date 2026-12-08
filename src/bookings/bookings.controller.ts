@@ -2,7 +2,7 @@
 import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
 import {
   Controller, Get, Post, Patch, Delete, Put,
-  Param, Body, Query, Req, UseGuards, UseInterceptors, UploadedFile, Header, NotFoundException, ForbiddenException,
+  Param, Body, Query, Req, Res, UseGuards, UseInterceptors, UploadedFile, Header, NotFoundException, ForbiddenException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
@@ -27,6 +27,9 @@ import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
 import { BookingResourcesService } from './booking-resources.service';
+import { BookingGoogleCalendarService } from './booking-google-calendar.service';
+import { sellerAppUrl } from '../common/app-urls.util';
+import { verifyCalendarState } from './utils/google-calendar-state.util';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { privateUploadFileFilter } from '../upload/upload-file-validation';
@@ -55,6 +58,7 @@ export class BookingsController {
     private readonly startersService: BookingStartersService,
     private readonly reviewsService: BookingReviewsService,
     private readonly resourcesService: BookingResourcesService,
+    private readonly calendarService: BookingGoogleCalendarService,
   ) {}
 
   /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
@@ -97,6 +101,19 @@ export class BookingsController {
   }
 
   // Ratings of a service (only the visible ones) and the average.
+  /** Google sends the seller back here after the consent screen. Public on purpose: the signed state says who is connecting. */
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('google-calendar/callback')
+  async googleCalendarCallback(@Query('code') code: string, @Query('state') state: string, @Query('error') error: string, @Res() res: any) {
+    const out = error ? { storeId: this.calendarStoreOf(state), ok: false, reason: 'denied' } : await this.calendarService.handleCallback(String(code ?? ''), String(state ?? ''));
+    const target = out.storeId ? `${sellerAppUrl()}/store/${encodeURIComponent(out.storeId)}/appointments?google=${out.ok ? 'connected' : 'error'}${out.ok ? '' : `&reason=${encodeURIComponent((out as any).reason ?? 'failed')}`}` : `${sellerAppUrl()}/`;
+    return res.redirect(302, target);
+  }
+
+  private calendarStoreOf(state: string): string | null {
+    try { return verifyCalendarState(String(state ?? ''))?.storeId ?? null; } catch { return null; }
+  }
+
   @Throttle({ default: { limit: 6, ttl: 600_000 } })
   @Post('public/:storeId/intake-upload')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: INTAKE_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
@@ -621,6 +638,46 @@ export class BookingsController {
   async intakeFile(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Query('fileId') fileId: string) {
     await this.ownBooking(req, storeId, id);
     return this.bookingsService.intakeFileUrl(actingSellerId(req.user), storeId, id, String(fileId ?? ''));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/google-calendar')
+  async googleCalendarStatus(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return { success: true, data: await this.calendarService.status(actingSellerId(req.user), storeId) };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/google-calendar/connect')
+  async googleCalendarConnect(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return { success: true, data: await this.calendarService.authUrl(actingSellerId(req.user), storeId) };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/google-calendar')
+  async googleCalendarSettings(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { blockBusy?: boolean; createMeet?: boolean }) {
+    await this.ownerArea(req, storeId);
+    return { success: true, data: await this.calendarService.updateSettings(actingSellerId(req.user), storeId, body ?? {}) };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/google-calendar')
+  async googleCalendarDisconnect(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.ownerArea(req, storeId);
+    return this.calendarService.disconnect(actingSellerId(req.user), storeId);
   }
 
   @ApiBearerAuth()

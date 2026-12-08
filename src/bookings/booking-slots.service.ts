@@ -8,6 +8,7 @@ import { zonedLocalToUtc } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { ServiceProvider, ServiceProviderDocument } from './schemas/service-provider.schema';
 import { BookingSettingsService } from './booking-settings.service';
+import { BookingGoogleCalendarService } from './booking-google-calendar.service';
 
 export type SlotWithProviders = AvailableSlot & { providerIds: string[]; resourceIds?: string[] };
 
@@ -36,6 +37,7 @@ export class BookingSlotsService {
     private readonly db: DatabaseService,
     @InjectModel(ServiceProvider.name) private readonly providerModel: Model<ServiceProviderDocument>,
     @Optional() private readonly settings?: BookingSettingsService,
+    @Optional() private readonly calendar?: BookingGoogleCalendarService,
   ) {}
 
   private get bookingModel() { return this.db.repositories.bookingModel; }
@@ -139,6 +141,17 @@ export class BookingSlotsService {
       const at = zonedLocalToUtc(dateStr, s.startTime, tz).getTime();
       return at > earliest && at <= latest;
     });
+    // Busy in the seller's Google Calendar: not offered to customers (the seller booking someone by hand may still override it).
+    if (this.calendar && !opts.skipNotice && list.length) {
+      const busy = await this.calendar.busyRanges(String(service.storeId), dateStr, tz);
+      if (busy.length) {
+        const len = duration * 60_000;
+        list = list.filter((s) => {
+          const at = zonedLocalToUtc(dateStr, s.startTime, tz).getTime();
+          return !busy.some(([bs, be]) => at < be && at + len > bs);
+        });
+      }
+    }
     // A group class shows how many seats are left; a one-to-one service never does.
     if (capacity > 1) list = list.map((s) => ({ ...s, capacity }));
     return list;

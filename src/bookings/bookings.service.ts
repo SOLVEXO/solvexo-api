@@ -966,6 +966,7 @@ export class BookingsService {
       throw err;
     }
     if (email) void this.mailer?.send('booking_confirmed', booking, service);
+    else void this.mailer?.syncCalendar?.(booking, service);
     const repeats = dto.repeatWeeks && dto.repeatWeeks > 1 ? await this.createRepeats(booking, service, dto.repeatWeeks) : undefined;
     return { success: true, data: { booking, repeats } };
   }
