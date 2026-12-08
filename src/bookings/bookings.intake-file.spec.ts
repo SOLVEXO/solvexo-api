@@ -51,7 +51,7 @@ describe('uploading', () => {
   const make = (asks: boolean) => {
     const uploads: any[] = [];
     const svc: any = Object.create(BookingsService.prototype);
-    svc.serviceModel = { exists: async (f: any) => (asks && f['questions.type'] === 'file' && f.storeId === 's1' ? { _id: 'x' } : null) };
+    Object.defineProperty(svc, 'serviceModel', { get: () => ({ exists: async (f: any) => (asks && f['questions.type'] === 'file' && f.storeId === 's1' ? { _id: 'x' } : null) }) });
     svc.upload = { uploadPrivateFile: async (f: any, folder: string) => { uploads.push(folder); return { publicId: `${folder}/abc`, mimeType: 'application/pdf', fileSize: 10 }; } };
     return { svc, uploads };
   };
