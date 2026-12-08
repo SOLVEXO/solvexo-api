@@ -1964,6 +1964,8 @@ export class StoreService {
         sellerType: store.sellerType ?? null,
         // lets the storefront show Library / Courses / Memberships / Licenses links only where they matter
         sellsDigital: (store.productTypes ?? []).some((p: string) => p === 'digital_downloads' || p === 'educational_resources'),
+        // lets the storefront show a "My bookings" link only for stores that take appointments
+        sellsBookings: (store.productTypes ?? []).includes('services_bookings'),
         badges: store.badges ?? [],
         createdAt: store.createdAt,
         // Not sensitive (never the hash) — the storefront needs it up front
