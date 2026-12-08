@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import type { CustomerEmailEvent } from './customer-email-events';
+import { BOOKING_EMAIL_TEXTS } from './customer-email-locales-bookings';
 
 /**
  * Built-in customer-email text per language. English lives in the catalog (`customer-email-events.ts`); a language
@@ -383,7 +384,7 @@ export const EMAIL_UI_STRINGS: Record<string, EmailUiStrings> = {
   },
 };
 
-export const CUSTOMER_EMAIL_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent, { subject: string; body: string }>>> = {
+const BASE_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent, { subject: string; body: string }>>> = {
   ur: {
     digital_purchase_delivered: {
       subject: "{{storeName}} سے آپ کی ڈاؤن لوڈز تیار ہیں",
@@ -494,3 +495,8 @@ export function isRtlLocale(locale: string | null | undefined): boolean {
 export function emailUiStrings(locale: string | null | undefined): EmailUiStrings {
   return EMAIL_UI_STRINGS[String(locale ?? '').toLowerCase().split('-')[0]] ?? EMAIL_UI_STRINGS.en;
 }
+
+/** The hand-written texts plus the appointment texts of every language. */
+export const CUSTOMER_EMAIL_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent, { subject: string; body: string }>>> = Object.fromEntries(
+  [...new Set([...Object.keys(BASE_DEFAULTS_BY_LOCALE), ...Object.keys(BOOKING_EMAIL_TEXTS)])].map((l) => [l, { ...BASE_DEFAULTS_BY_LOCALE[l], ...BOOKING_EMAIL_TEXTS[l] }]),
+);
