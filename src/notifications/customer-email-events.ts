@@ -44,6 +44,7 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'booking_reminder',
   'booking_waitlist_open',
   'booking_followup',
+  'booking_cancelled',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
@@ -340,6 +341,16 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     defaultSubject: 'A time opened up at {{storeName}}',
     defaultBody: 'Hi {{customerName}},\n\nA time just opened up for {{serviceName}} on {{bookingDate}}.\nTimes go fast: book it here before someone else does:\n{{bookingUrl}}',
     variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_cancelled: {
+    group: 'bookings',
+    label: 'Appointment cancelled',
+    description: 'Sent when an appointment is cancelled, by the customer or by the store, with a link to book another time.',
+    defaultSubject: 'Your appointment with {{storeName}} was cancelled',
+    defaultBody:
+      'Hi {{customerName}},\n\nThis appointment was cancelled:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n\n{{bookingNote}}\nYou can book another time here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingNote', 'bookingUrl'],
     resendable: false,
   },
   booking_followup: {

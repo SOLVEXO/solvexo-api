@@ -17,7 +17,7 @@ export class BookingMailerService {
   private readonly logger = new Logger(BookingMailerService.name);
   constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService) {}
 
-  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup'>, booking: any, service: { name?: string } | null): Promise<void> {
+  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled'>, booking: any, service: { name?: string } | null, reason?: string): Promise<void> {
     try {
       const { storeModel, userModel } = this.db.repositories as any;
       const [store, user] = await Promise.all([
@@ -30,7 +30,9 @@ export class BookingMailerService {
       const base = storePublicUrl(store) ?? '';
       const date = new Date(booking.date);
       const where = [LOCATION_LABEL[booking.locationType] ?? '', booking.locationType === 'customer_address' ? [booking.serviceAddress?.addressLine1, booking.serviceAddress?.city].filter(Boolean).join(', ') : ''].filter(Boolean).join(' — ');
-      const note = booking.meetingLink ? `Video link: ${booking.meetingLink}\n` : '';
+      const note = event === 'booking_cancelled'
+        ? (reason ? `Reason: ${String(reason).slice(0, 300)}\n` : '')
+        : booking.meetingLink ? `Video link: ${booking.meetingLink}\n` : '';
       await this.notifications.sendCustomerEmail({
         to, storeId: String(booking.storeId), event,
         vars: {
@@ -41,9 +43,9 @@ export class BookingMailerService {
           bookingTime: booking.startTime,
           bookingLocation: where,
           bookingNote: note,
-          bookingUrl: event === 'booking_followup' ? `${base}/book?service=${booking.serviceId}` : event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
+          bookingUrl: event === 'booking_followup' || event === 'booking_cancelled' ? `${base}/book?service=${booking.serviceId}` : event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
         },
-        cta: base ? (event === 'booking_followup' ? { label: 'Book again', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
+        cta: base ? (event === 'booking_cancelled' ? { label: 'Book another time', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_followup' ? { label: 'Book again', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
       } as any);
     } catch (e: any) {
       this.logger.warn(`${event} email failed: ${e?.message}`);

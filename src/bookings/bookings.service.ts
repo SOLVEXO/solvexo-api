@@ -512,6 +512,7 @@ export class BookingsService {
       ? Math.min(Number(booking.amountPaid ?? 0), this.round((booking.price * (service?.noShowFeePercent ?? 0)) / 100)) : 0;
     await this.releaseBookingSlot(booking, 'cancelled_by_buyer', reason, keep);
     void this.notifySeller(booking, 'cancelled');
+    void this.mailer?.send('booking_cancelled', booking, service, reason);
     return { success: true, message: 'Booking cancelled', data: booking };
   }
 
@@ -687,6 +688,8 @@ export class BookingsService {
       body: `Your booking on ${new Date(booking.date).toDateString()} at ${booking.startTime} was cancelled by the seller${reason ? ` (${reason})` : ''}.`,
       data: { bookingId: String(booking._id) },
     }).catch(() => {});
+    // A guest or a walk-in has no app account: the e-mail is how they hear about it.
+    void this.mailer?.send('booking_cancelled', booking, await this.serviceModel.findById(booking.serviceId).select('name').lean() as any, reason);
 
     return { success: true, message: 'Booking cancelled', data: booking };
   }
