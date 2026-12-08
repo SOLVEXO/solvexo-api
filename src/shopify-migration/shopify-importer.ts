@@ -11,6 +11,7 @@ import { gidTail } from './shopify-client';
 import { MigrationStep } from './shopify-migration.schemas';
 import { CouponInput, MappedAddress, htmlToTextBlocks, mapCustomer, mapDiscount, mapOrder, mapProduct } from './shopify-mappers';
 import { tallyOrder } from './shopify-switchover';
+import { errText, stepCounter } from '../common/store-move/store-move.util';
 
 export type LinkKind = 'product' | 'variant' | 'collection' | 'customer' | 'order' | 'page' | 'blogPost' | 'coupon';
 
@@ -72,22 +73,8 @@ export interface ImporterDeps {
   redirects?(): Promise<{ created: number; kept: number; problems: { ref: string; message: string }[] }>;
 }
 
-const errText = (e: any) => String(e?.response?.message ?? e?.message ?? e ?? 'failed').slice(0, 300);
-
 /** Counts for one step, saved every 25 records. */
-function counter(deps: ImporterDeps, step: MigrationStep) {
-  const c = { seen: 0, created: 0, updated: 0, failed: 0 };
-  let sinceSave = 0;
-  return {
-    c,
-    async tick(outcome: 'created' | 'updated' | 'failed' | 'skipped') {
-      c.seen++;
-      if (outcome !== 'skipped') c[outcome]++;
-      if (++sinceSave >= 25) { sinceSave = 0; await deps.progress(step, { ...c }); }
-    },
-    flush: () => deps.progress(step, { ...c }),
-  };
-}
+const counter = (deps: ImporterDeps, step: MigrationStep) => stepCounter(deps.progress, step);
 
 export async function importProducts(deps: ImporterDeps, since: Date | null) {
   const step: MigrationStep = 'products';

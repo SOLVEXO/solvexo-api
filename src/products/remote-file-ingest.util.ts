@@ -38,7 +38,7 @@ function fileNameFrom(u: URL, disposition: string | null): string {
 }
 
 /** DNS lookup used for the real connection: the address that is checked is the address that is connected to (no DNS-rebinding gap). */
-function safeLookup(hostname: string, options: any, cb: (...args: any[]) => void) {
+export function safeLookup(hostname: string, options: any, cb: (...args: any[]) => void) {
   dnsLookup(hostname, { all: true }, (err, addrs) => {
     if (err) return cb(err);
     if (!addrs.length || addrs.some((x) => isPrivateIp(x.address))) return cb(new Error('This link points to a private address'));

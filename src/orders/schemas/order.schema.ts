@@ -793,11 +793,11 @@ export class Order {
   @Prop({ default: false })
   isDelete: boolean;
 
-  /** Set only on orders brought over from another platform (the Shopify move): sales history, shown in Orders, customer
+  /** Set only on orders brought over from another platform (the Shopify / WooCommerce move): sales history, shown in Orders, customer
    *  history and sales reports, but never paid out, posted to the seller's books, sent to a fulfilment service or
    *  announced to webhooks. `id` is the order's id there and `name` its number as the seller knew it (e.g. "#1001"). */
   @Prop({ type: Object, default: null })
-  importedFrom: { source: 'shopify'; id: string; name: string; financialStatus?: string | null; fulfillmentStatus?: string | null; gateways?: string[] } | null;
+  importedFrom: { source: 'shopify' | 'woocommerce'; id: string; name: string; financialStatus?: string | null; fulfillmentStatus?: string | null; gateways?: string[] } | null;
 
   createdAt?: Date;
   updatedAt?: Date;
