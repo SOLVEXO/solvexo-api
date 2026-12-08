@@ -902,10 +902,12 @@ export class BookingsService {
     if (!first.seriesId) throw new BadRequestException('This booking is not part of a weekly series.');
     const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
     const rows = await this.bookingModel.find({ storeId, seriesId: first.seriesId, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: today } });
+    const svc: any = await this.serviceModel.findById(first.serviceId).select('name').lean();
     for (const b of rows) {
       b.balanceDue = 0;
       // eslint-disable-next-line no-await-in-loop
       await this.releaseBookingSlot(b, 'cancelled_by_seller', reason);
+      void this.mailer?.send('booking_cancelled', b, svc, reason);
     }
     return { success: true, message: `${rows.length} appointment(s) cancelled`, data: { cancelled: rows.length } };
   }
