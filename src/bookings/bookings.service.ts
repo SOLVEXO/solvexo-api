@@ -155,6 +155,40 @@ export class BookingsService {
   }
 
   /**
+   * Shopify-style reporting: money a booking brought in appears in the seller's Finance (revenue, tax and sales reports) like any
+   * other sale. Informational only for money that never passes through Solvexo (card routed to the seller's own Stripe account,
+   * or cash / transfer collected by the seller): nothing is credited and no sale commission is taken. Idempotent per booking and
+   * part ("balance" for what is collected later). Never throws: reporting must not break a booking.
+   */
+  private async recordDirectBookingSale(booking: any, amount: number, part: 'paid' | 'balance', viaConnect: boolean): Promise<void> {
+    try {
+      if (!(amount > 0)) return;
+      const ref = part === 'balance' ? `${booking._id}:balance` : String(booking._id);
+      const svc: any = await this.serviceModel.findById(booking.serviceId).select('name').lean();
+      await this.financeService.recordSale(
+        String(booking.storeId), String(booking.sellerId), ref, this.round(amount),
+        `Booking — "${svc?.name ?? 'Appointment'}"${part === 'balance' ? ' (balance collected)' : ''}`,
+        0, null, String(booking.currency || 'USD').toUpperCase(), viaConnect ? 'stripe' : 'manual', viaConnect, 0, true,
+      );
+    } catch (e: any) {
+      this.logger.warn(`Finance record failed for booking ${booking._id}: ${e?.message}`);
+    }
+  }
+
+  /** The card refund of a cancelled booking also shows in Finance (informational row, capped at what was recorded). */
+  private async recordDirectBookingRefund(booking: any, amount: number): Promise<void> {
+    try {
+      if (!(amount > 0)) return;
+      await this.financeService.recordRefund(
+        String(booking.storeId), String(booking.sellerId), String(booking._id), this.round(amount), undefined, undefined,
+        { description: 'Booking cancelled — refunded to the customer', currency: String(booking.currency || 'USD').toUpperCase() },
+      );
+    } catch (e: any) {
+      this.logger.warn(`Finance refund record failed for booking ${booking._id}: ${e?.message}`);
+    }
+  }
+
+  /**
    * Returns the card money of a cancelled booking. Only when the charge went straight to the seller's own Stripe account (the
    * platform never held it): the refund reverses that transfer. Anything else, or a Stripe refusal, is flagged for the seller to
    * return by hand. `keepAmount` is a late-cancel fee the seller keeps. Never throws: the cancellation itself must still go through.
@@ -180,8 +214,10 @@ export class BookingsService {
   private async releaseBookingSlot(booking: any, status: string, reason?: string, keepAmount = 0) {
     booking.status = status;
     booking.cancellationReason = reason ?? null;
+    const refundedBefore = Number(booking.refundedAmount ?? 0);
     await this.refundCardPayment(booking, keepAmount);
     await booking.save();
+    await this.recordDirectBookingRefund(booking, Number(booking.refundedAmount ?? 0) - refundedBefore);
     void this.waitlist?.onSlotFreed(booking.serviceId, booking.date);
 
     if (booking.packagePurchaseId) {
@@ -395,6 +431,8 @@ export class BookingsService {
     await booking.save();
 
     // Connect-settled: the money is already in the seller's own account — a ledger credit would let them withdraw it twice.
+    // It is still recorded as an informational sale so Finance reports are complete.
+    if (connectRoute) await this.recordDirectBookingSale(booking, chargeNow, 'paid', true);
     if (!connectRoute) {
       await this.financeService.recordBookingRevenue(
         service.storeId, service.sellerId, chargeNow, String(booking._id), 'booking',
@@ -1059,9 +1097,11 @@ export class BookingsService {
     const booking = await this.verifySellerBooking(sellerId, storeId, id);
     if (!['confirmed', 'completed'].includes(booking.status)) throw new BadRequestException(`Cannot do this for a booking with status "${booking.status}"`);
     if (!(booking.balanceDue > 0)) throw new BadRequestException('Nothing is left to collect for this booking.');
-    booking.amountPaid = this.round((booking.amountPaid ?? 0) + booking.balanceDue);
+    const collected = Number(booking.balanceDue);
+    booking.amountPaid = this.round((booking.amountPaid ?? 0) + collected);
     booking.balanceDue = 0;
     await booking.save();
+    await this.recordDirectBookingSale(booking, collected, 'balance', false);
     return { success: true, message: 'Balance marked as paid', data: booking };
   }
 
