@@ -1,6 +1,6 @@
-/* eslint-disable */
-// Copy of solvexo-web/src/i18n/locales/storefront.en.json: the English text new language bundles are translated from.
-// ui-locales.source.spec.ts fails when the two drift apart; refresh with the node one-liner in that spec.
+/* eslint-disable */
+// Copy of solvexo-web/src/i18n/locales/storefront.en.json: the English text new language bundles are translated from.
+// ui-locales.source.spec.ts fails when the two drift apart; refresh with the node one-liner in that spec.
 export const STOREFRONT_EN: Record<string, any> = {
  "account": {
   "addresses": "Addresses",
@@ -1913,7 +1913,9 @@ export const STOREFRONT_EN: Record<string, any> = {
   "wait_email": "Enter your email above first so we can tell you.",
   "with_inline": "with {{name}}",
   "yes_cancel": "Yes, cancel it",
-  "your_appt": "Your appointment"
+  "your_appt": "Your appointment",
+  "answer_person": "Person {{n}}: please answer {{label}}",
+  "err_dates": "Could not load the dates"
  },
  "bk": {
   "accept": "I accept the cancellation policy:",
@@ -2000,6 +2002,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "sessions": "{{n}} sessions",
   "sign_in": "Sign in",
   "sign_in_buy": "Sign in to buy",
+  "sign_in_book": "to book this time.",
   "sign_in_card": "to pay by card and book this time.",
   "sign_in_to_buy": "Sign in to buy",
   "sign_in_to_pay": "to pay by card and book this time.",
@@ -2031,7 +2034,13 @@ export const STOREFRONT_EN: Record<string, any> = {
   "your_bookings": "Your bookings",
   "your_email": "Your email",
   "your_name": "Your name",
-  "your_slot": "Your slot"
+  "your_slot": "Your slot",
+  "person": "Person {{n}}",
+  "no_dates": "No dates are open for booking right now. Please check back soon.",
+  "loading_dates": "Loading dates…",
+  "pick_date": "Choose a date",
+  "full": "Full",
+  "seats_left": "{{n}} seats left"
  },
  "book": {
   "acceptPolicy": "I accept the cancellation policy:",
