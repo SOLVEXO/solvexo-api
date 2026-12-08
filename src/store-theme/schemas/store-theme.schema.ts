@@ -270,6 +270,8 @@ export class StorefrontHeader {
   @Prop({ type: Boolean, default: false }) navUppercase: boolean;
   @Prop({ type: String, enum: ['none', 'underline', 'pill'], default: 'none' }) navHoverStyle: 'none' | 'underline' | 'pill';
   @Prop({ type: String, enum: ['icon', 'bar'], default: 'icon' }) searchStyle: 'icon' | 'bar';
+  @Prop({ type: String, default: null }) iconsPosition: string | null; // where the icons group sits (left / center / right); null = the theme's own
+  @Prop({ type: String, default: null }) ctaPosition: string | null; // where the header button sits (menu / right); null = the theme's own
   @Prop({ type: String, default: 'icons' }) searchPosition: string; // bar only: next to the icons, or centered on its own row
   @Prop({ type: String, default: null }) ctaLabel: string | null;
   @Prop({ type: String, default: null }) ctaLink: string | null;
