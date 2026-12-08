@@ -148,6 +148,10 @@ export class DigitalConfig {
   @Prop({ type: Number, default: null })
   copiesLimit: number | null;
 
+  // Digital bundle: buying THIS product also gives the buyer access to each listed digital product of the same store.
+  @Prop({ type: [String], default: [] })
+  bundleProductIds: string[];
+
   // per-sale license keys (M7)
   @Prop({ type: { enabled: { type: Boolean, default: false }, activationLimit: { type: Number, default: 1 } }, _id: false, default: () => ({ enabled: false, activationLimit: 1 }) })
   licenseKeys: { enabled: boolean; activationLimit: number };

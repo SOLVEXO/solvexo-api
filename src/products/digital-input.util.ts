@@ -42,11 +42,12 @@ export const MAX_ACCESS_LINKS = 10;
 /** What a shopper may see of a product's digital config before buying: never the file manifest, access links or license settings. */
 export function publicDigitalView(digital: any): any {
   if (!digital) return digital;
-  const { files, preview, accessLinks, licenseKeys, keyStock, ...safe } = digital;
+  const { files, preview, accessLinks, licenseKeys, keyStock, bundleProductIds: _bundle, ...safe } = digital;
   return {
     ...safe,
     soldFromKeyStock: !!keyStock?.enabled,
     limitedCopies: !!safe.copiesLimit,
+    bundleCount: Array.isArray(safe.bundleProductIds) ? safe.bundleProductIds.length : 0,
     fileCount: Array.isArray(files) ? files.filter((f: any) => !f?.archived).length : 0,
     linkCount: Array.isArray(accessLinks) ? accessLinks.length : 0,
     previewAvailable: !!preview?.enabled,
@@ -76,6 +77,20 @@ export function normalizeAccessLinks(input: any, existing?: any[]): { label: str
 }
 
 export const MAX_COPIES_LIMIT = 10_000_000;
+export const MAX_BUNDLE_PRODUCTS = 30;
+
+/** Digital bundle members: unique 24-hex product ids, at most MAX_BUNDLE_PRODUCTS. Not sent = unchanged. (Store/type checks happen in ProductsService.) */
+export function normalizeBundleProductIds(input: any, existing?: string[], selfId?: string): string[] {
+  if (input === undefined) return Array.isArray(existing) ? existing.map(String) : [];
+  if (!Array.isArray(input)) throw new BadRequestException('bundleProductIds must be a list');
+  const ids = [...new Set(input.map((x: any) => String(x)))];
+  if (ids.length > MAX_BUNDLE_PRODUCTS) throw new BadRequestException(`A bundle can hold at most ${MAX_BUNDLE_PRODUCTS} products`);
+  for (const id of ids) {
+    if (!/^[a-f0-9]{24}$/i.test(id)) throw new BadRequestException('bundleProductIds holds an invalid product id');
+    if (selfId && id === String(selfId)) throw new BadRequestException('A bundle cannot contain itself');
+  }
+  return ids;
+}
 
 /** Seller setting "Limit the number of copies": a whole number of at least 1, or null (unlimited). Not sent = unchanged. */
 export function normalizeCopiesLimit(input: any, existing?: number | null): number | null {
@@ -184,6 +199,7 @@ export function normalizeDigital(input: any, existing?: any): any {
     downloadLimit: limit,
     linkExpiryDays,
     copiesLimit: normalizeCopiesLimit(input.copiesLimit, existing?.copiesLimit),
+    bundleProductIds: normalizeBundleProductIds(input.bundleProductIds, existing?.bundleProductIds),
     pdfStampingEnabled: input.pdfStampingEnabled === undefined ? !!existing?.pdfStampingEnabled : !!input.pdfStampingEnabled,
     licenseType: input.licenseType ?? existing?.licenseType ?? undefined,
     buyerDeliveryMessage: input.buyerDeliveryMessage === undefined ? existing?.buyerDeliveryMessage ?? null : clean(input.buyerDeliveryMessage, 2000),

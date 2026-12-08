@@ -1059,6 +1059,16 @@ export class ProductsService {
     return this.connection.transaction(fn);
   }
 
+  /** Digital bundle members must be live digital products of THIS store and not bundles themselves (no nesting). */
+  private async assertBundleMembers(storeId: string, ids: string[], selfId: string): Promise<void> {
+    if (!ids.length) return;
+    const found: any[] = await this.databaseService.repositories.productModel
+      .find({ _id: { $in: ids }, storeId, type: 'digital', isDelete: false }).select('digital.bundleProductIds').lean();
+    if (found.length !== ids.length) throw new BadRequestException('A bundle can only hold digital products of your own store');
+    if (ids.includes(String(selfId))) throw new BadRequestException('A bundle cannot contain itself');
+    if (found.some((p) => (p.digital?.bundleProductIds ?? []).length > 0)) throw new BadRequestException('A product that is already a bundle cannot be put inside another bundle');
+  }
+
   /** A Mongo duplicate-key error (a concurrent request won the race) becomes a readable 409 instead of a raw 500. */
   private rethrowDuplicate(err: any): never {
     if (err?.code === 11000) {
@@ -1454,6 +1464,7 @@ export class ProductsService {
     const digitalPayload = normalizedDigital ? await this.prepareDigitalPreview(null, normalizedDigital) : null;
 
     const productId = new Types.ObjectId();
+    await this.assertBundleMembers(String(storeId), normalizedDigital?.bundleProductIds ?? [], String(productId));
     const [sku] = generateSkus(String(productId), 1, []);
     const slug = await generateUniqueSlug(productModel, name, { scope: { storeId } });
 
@@ -1729,6 +1740,11 @@ export class ProductsService {
     }
     if (digital !== undefined && product.type === 'digital') {
       const nextDigital = normalizeDigital(digital, product.digital);
+      await this.assertBundleMembers(String(product.storeId), nextDigital?.bundleProductIds ?? [], String(productId));
+      // A product that other bundles contain cannot itself become a bundle (no nesting).
+      if ((nextDigital?.bundleProductIds ?? []).length > 0 && (await this.databaseService.repositories.productModel.exists({ type: 'digital', isDelete: false, 'digital.bundleProductIds': String(productId) }))) {
+        throw new BadRequestException('This product is part of another bundle, so it cannot be a bundle itself');
+      }
       // Switching license keys ON is a plan feature; leaving them on (or switching off) for a store that downgraded is always allowed.
       if (nextDigital?.licenseKeys?.enabled && !product.digital?.licenseKeys?.enabled) {
         await this.entitlementsService.assertFeatureAllowed(String(product.storeId), 'digitalLicensesAllowed', 'License keys');

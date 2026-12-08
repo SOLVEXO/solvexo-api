@@ -54,7 +54,7 @@ async function main() {
   const delivery = mod.get(DigitalDeliveryService);
   access.onModuleInit();
   await Promise.all(Object.values(conn.models).map((m: any) => m.init().catch(() => undefined)));
-  const products = new (ProductsService as any)(db, null, null, null, null, upload, new FakeRedis(), conn, undefined) as ProductsService;
+  const products = new (ProductsService as any)(db, { log: async () => undefined }, null, null, null, upload, new FakeRedis(), conn, undefined) as ProductsService;
 
   const storeId = new Types.ObjectId(), productId = new Types.ObjectId();
   const S = String(storeId), P = String(productId);
@@ -112,6 +112,41 @@ async function main() {
   await products.setDigitalVersions('seller1', P, { versions: [{ id: proId, price: 30, fileIndexes: [0] }] });
   const one: any = await r.productVariantModel.findOne({ _id: proId }).lean();
   ok(one.options.length === 0 && one.price === 30 && one.digitalFileIndexes.length === 0, 'single row: no option, price updated, files reset to all');
+
+  // ---- 6. digital bundle: one purchase gives several products; a refund takes them all back ----
+  const SELL = String(new Types.ObjectId());
+  await r.sellerModel.collection.insertOne({ _id: new Types.ObjectId(SELL), status: 'active', isDelete: false, email: 'b@example.com' });
+  const mkProduct = async (name: string, extra: any = {}) => {
+    const id = new Types.ObjectId();
+    await r.productModel.collection.insertOne({ _id: id, storeId: S, sellerId: SELL, name, slug: name.toLowerCase().replace(/ /g, '-'), type: 'digital', isDelete: false, status: 'active',
+      digital: { downloadLimit: 'unlimited', linkExpiryDays: null, files: [{ url: `private/digital-products/${name}.pdf`, name: `${name}.pdf`, size: 1, mimeType: 'application/pdf', position: 0, archived: false }], ...extra } });
+    await r.productVariantModel.collection.insertOne({ productId: String(id), storeId: S, sku: 'SKU-' + name, price: 5, currency: 'USD', options: [], stock: 0, unlimitedStock: true, isDefault: true, isDelete: false, status: 'active', images: [] });
+    return String(id);
+  };
+  const m1 = await mkProduct('Member One'), m2 = await mkProduct('Member Two');
+  const otherStore = new Types.ObjectId();
+  await r.productModel.collection.insertOne({ _id: new Types.ObjectId(), storeId: String(otherStore), sellerId: 'x', name: 'Foreign', type: 'digital', isDelete: false, digital: { files: [] } });
+  const bundleId = await mkProduct('Big Bundle');
+  await products.editProduct(SELL, { productId: bundleId, digital: { bundleProductIds: [m1, m2] } } as any);
+  const stored: any = await r.productModel.findOne({ _id: bundleId }).lean();
+  ok(JSON.stringify(stored.digital.bundleProductIds) === JSON.stringify([m1, m2]), 'bundle members saved through editProduct (real validation)');
+  await rejects(products.editProduct(SELL, { productId: bundleId, digital: { bundleProductIds: [bundleId] } } as any), 'a bundle cannot contain itself');
+  await rejects(products.editProduct(SELL, { productId: bundleId, digital: { bundleProductIds: [String(new Types.ObjectId())] } } as any), 'unknown member product refused');
+  await rejects(products.editProduct(SELL, { productId: m1, digital: { bundleProductIds: [m2] } } as any), 'a product inside a bundle cannot become a bundle (no nesting)');
+  const bvar: any = await r.productVariantModel.findOne({ productId: bundleId }).lean();
+  const bb = String(new Types.ObjectId());
+  const bo = await new r.orderModel({ orderNumber: 'V-B1', userId: bb, isPaid: true, isDelete: false,
+    sellerOrders: [{ storeId: S, sellerId: 'seller1', items: [{ productId: bundleId, variantId: String(bvar._id), type: 'digital', status: 'pending', quantity: 1, price: 5, totalPrice: 5 }] }] }).save({ validateBeforeSave: false });
+  await wait(900);
+  ok(await delivery.mintToken(S, bb, bundleId, 0, ctx).then(() => true, () => false), 'bundle buyer gets the bundle file');
+  ok(await delivery.mintToken(S, bb, m1, 0, ctx).then(() => true, () => false) && await delivery.mintToken(S, bb, m2, 0, ctx).then(() => true, () => false), 'bundle buyer also gets both member products');
+  ok(!(await delivery.mintToken(S, String(new Types.ObjectId()), m1, 0, ctx).then(() => true, () => false)), 'a stranger gets no member product');
+  ok((await (access as any).accessModel.countDocuments({ storeId: S, customerId: bb })) === 3, 'three access records (bundle + 2 members)');
+  await (access as any).onOrderChanged(String(bo._id)); await (access as any).onOrderChanged(String(bo._id));
+  ok((await (access as any).accessModel.countDocuments({ storeId: S, customerId: bb })) === 3, 'repeat paid events do not duplicate member access');
+  await r.orderModel.updateOne({ _id: bo._id }, { $set: { 'sellerOrders.0.items.0.status': 'refunded' } });
+  await wait(900);
+  ok(!(await delivery.mintToken(S, bb, m1, 0, ctx).then(() => true, () => false)) && !(await delivery.mintToken(S, bb, bundleId, 0, ctx).then(() => true, () => false)), 'refunding the bundle revokes the bundle and its members');
 
   await conn.dropDatabase();
   await mod.close();

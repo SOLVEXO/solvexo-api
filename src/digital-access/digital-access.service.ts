@@ -149,9 +149,38 @@ export class DigitalAccessService implements OnModuleInit {
           throw e;
         }
         if (res.upsertedCount) granted++;
+        granted += await this.grantBundleMembers(order, storeId, item, product);
       }
     }
     await this.mailPurchase(String(order._id), storeId);
+    return granted;
+  }
+
+  /**
+   * Digital bundle: the bundle's order item also gives access to every member product (own record per member, same
+   * order item id, so a refund / cancel of the bundle revokes them all). Members get no mail of their own: the bundle's
+   * purchase mail is the only one (mailedAt is set on insert).
+   */
+  private async grantBundleMembers(order: any, storeId: string, item: any, bundle: any): Promise<number> {
+    const ids: string[] = (bundle?.digital?.bundleProductIds ?? []).map(String);
+    if (!ids.length) return 0;
+    const members: any[] = await this.db.repositories.productModel.find({ _id: { $in: ids }, storeId, type: 'digital', isDelete: false }).select('_id').lean();
+    let granted = 0;
+    for (const m of members) {
+      try {
+        const res = await this.accessModel.updateOne(
+          { storeId, customerId: order.userId, resourceKind: 'file', resourceRef: String(m._id), sourceOrderItemId: String(item._id) },
+          { $setOnInsert: {
+            grantedBy: 'purchase', sourceOrderId: String(order._id), variantId: null, expiresAt: this.expiryFor(bundle), status: 'active',
+            mailedAt: new Date(), audit: [{ at: new Date(), action: 'granted', by: 'system', note: 'part of a bundle' }],
+          } },
+          { upsert: true },
+        );
+        if (res.upsertedCount) granted++;
+      } catch (e: any) {
+        if (e?.code !== 11000) throw e;
+      }
+    }
     return granted;
   }
 
@@ -179,7 +208,11 @@ export class DigitalAccessService implements OnModuleInit {
   async ensureFromOrders(storeId: string, customerId: string, productId?: string): Promise<void> {
     const { orderModel } = this.db.repositories;
     const filter: any = { userId: customerId, isPaid: true, isDelete: false, 'sellerOrders.storeId': storeId };
-    if (productId) filter['sellerOrders.items.productId'] = productId;
+    if (productId) {
+      // The product may have been bought directly OR as a member of a bundle.
+      const bundles: any[] = await this.db.repositories.productModel.find({ storeId, type: 'digital', isDelete: false, 'digital.bundleProductIds': productId }).select('_id').lean();
+      filter['sellerOrders.items.productId'] = bundles.length ? { $in: [productId, ...bundles.map((b) => String(b._id))] } : productId;
+    }
     const orders = await orderModel.find(filter).limit(200).lean();
     for (const o of orders) await this.grantForOrder(o, storeId);
   }
