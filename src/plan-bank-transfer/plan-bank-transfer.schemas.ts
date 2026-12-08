@@ -34,6 +34,8 @@ export class PlanBankPayment {
   @Prop({ type: Number, required: true }) amountPKR: number;
   /** The plan's USD price at request time: what the invoice records (the books convert it at the day's rate). */
   @Prop({ type: Number, required: true }) amountUSD: number;
+  /** Set when this payment is at the plan's intro price: which intro month it pays for, and the full price it stands in for. */
+  @Prop({ type: Object, default: null }) intro: { month: number; of: number; fullPKR: number; fullUSD: number } | null;
   @Prop({ type: String, required: true, unique: true }) reference: string;
   @Prop({ type: String, enum: PAYMENT_STATUSES, default: 'awaiting_receipt', index: true }) status: PaymentStatus;
   @Prop({ type: Object, default: null }) receipt: { publicId: string; resourceType: string; mimeType: string; fileName: string } | null;
