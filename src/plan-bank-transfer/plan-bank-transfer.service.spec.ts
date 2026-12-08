@@ -65,14 +65,15 @@ const planId = new Types.ObjectId().toString();
 const goodReading = { amountPKR: 4999, transactionId: 'FT2612040001', paidAt: new Date().toISOString(), toAccountHint: 'SOLVEXO 5283', reference: null };
 const receipt = { buffer: Buffer.from('img'), size: 3, mimetype: 'image/png', originalname: 'r.png' } as any;
 
-function setup(opts: { country?: string | null; reading?: any; sub?: any; settings?: any; company?: any } = {}) {
+function setup(opts: { country?: string | null; reading?: any; sub?: any; settings?: any; company?: any; plan?: any; invoices?: any[] } = {}) {
   const settings = collection([{ key: 'default', enabled: true, accountTitle: 'SOLVEXO', bankName: 'Faysal Bank', iban: 'PK36FAYS0000000000005283', accountNumber: '', qrImageUrl: null, pricesPKR: { [planId]: 4999 }, provisionalDays: 3, ...(opts.settings ?? {}) }]);
   const payments = collection([], ['reference', 'txnKey']);
   const reminders = collection([], []);
   const subs = collection([{ _id: 'sub1', storeId, sellerId, status: 'trial_ended', paymentProvider: 'manual', isDelete: false, platformPlanId: null, currentPeriodEnd: null, ...(opts.sub ?? {}) }]);
   const db: any = { repositories: {
     storeModel: collection([{ _id: storeId, sellerId, isDelete: false, name: 'Pens', country: opts.country === undefined ? 'PK' : opts.country, baseCurrency: 'PKR' }]),
-    platformPlanModel: collection([{ _id: planId, name: 'Grow', monthlyPriceUSD: 18, status: 'active' }]),
+    platformPlanModel: collection([{ _id: planId, name: 'Grow', monthlyPriceUSD: 18, status: 'active', ...(opts.plan ?? {}) }]),
+    platformPlanInvoiceModel: collection(opts.invoices ?? []),
     sellerPlatformSubscriptionModel: subs,
     sellerModel: collection([{ _id: sellerId, email: 'seller@example.com' }]),
   } };
@@ -93,7 +94,7 @@ function setup(opts: { country?: string | null; reading?: any; sub?: any; settin
 describe('Plan bank transfer: seller', () => {
   it('is offered to Pakistan stores only, with the PKR price per plan', async () => {
     const pk = await setup().svc.sellerOverview(storeId, sellerId);
-    expect(pk).toEqual(expect.objectContaining({ available: true, plans: [{ platformPlanId: planId, name: 'Grow', monthlyPKR: 4999 }] }));
+    expect(pk).toEqual(expect.objectContaining({ available: true, plans: [{ platformPlanId: planId, name: 'Grow', monthlyPKR: 4999, intro: null }] }));
     expect(await setup({ country: 'US' }).svc.sellerOverview(storeId, sellerId)).toEqual({ available: false });
     expect(await setup({ settings: { enabled: false } }).svc.sellerOverview(storeId, sellerId)).toEqual({ available: false });
     await expect(setup().svc.sellerOverview(storeId, 'someone-else')).rejects.toBeInstanceOf(ForbiddenException);
@@ -199,6 +200,63 @@ describe('Plan bank transfer: finance', () => {
     await expect(svc.saveSettings('adm', { enabled: true })).rejects.toThrow(/before turning/);
     const s: any = await svc.saveSettings('adm', { enabled: true, accountTitle: 'SOLVEXO', iban: 'pk36 fays 0000 0000 0000 5283', pricesPKR: { [planId]: 4999.4 } });
     expect(s).toEqual(expect.objectContaining({ enabled: true, iban: 'PK36FAYS0000000000005283', pricesPKR: { [planId]: 4999 } }));
+  });
+});
+
+describe('Plan bank transfer: intro offer', () => {
+  // Grow: $18 a month, intro $2 a month for the first 2 months. PKR 4,999 full → PKR 555 at the intro price.
+  const intro = { introOfferEnabled: true, introPriceUSD: 2, introDurationCycles: 2 };
+
+  it('a store that never paid gets the intro price, shown on the plan and charged on the request', async () => {
+    const { svc } = setup({ plan: intro });
+    const view: any = await svc.sellerOverview(storeId, sellerId);
+    expect(view.plans[0]).toEqual(expect.objectContaining({ monthlyPKR: 4999, intro: { amountPKR: 555, month: 1, of: 2 } }));
+    const req: any = await svc.requestPayment(storeId, sellerId, planId);
+    expect(req).toEqual(expect.objectContaining({ amountPKR: 555, intro: { month: 1, of: 2, fullPKR: 4999 } }));
+  });
+
+  it('approval books the intro price with the discount on the invoice, and the intro runs out after its months', async () => {
+    const s = setup({ plan: intro, reading: { ...goodReading, amountPKR: 555 } });
+    const first: any = await s.svc.requestPayment(storeId, sellerId, planId);
+    await s.svc.submitReceipt(storeId, sellerId, first._id, receipt, {});
+    await s.svc.approve(first._id, { id: 'adm', name: null });
+    expect(s.subsSvc.applyBankTransferPayment.mock.calls[0][1]).toEqual(expect.objectContaining({ amountPKR: 555, amountUSD: 2, intro: { month: 1, of: 2, fullUSD: 18 } }));
+
+    const second: any = await s.svc.requestPayment(storeId, sellerId, planId);
+    expect(second).toEqual(expect.objectContaining({ amountPKR: 555, intro: expect.objectContaining({ month: 2 }) }));
+    s.payments.rows.find((r: any) => r._id === second._id).status = 'approved';
+    const third: any = await s.svc.requestPayment(storeId, sellerId, planId);
+    expect(third).toEqual(expect.objectContaining({ amountPKR: 4999, intro: null }));
+  });
+
+  it('no intro for a store that already paid by card or at the full price, or when the plan has none', async () => {
+    const card = setup({ plan: intro, invoices: [{ _id: 'i', storeId, status: 'paid', paymentMethodType: 'card', amountUSD: 18 }] });
+    expect(((await card.svc.requestPayment(storeId, sellerId, planId)) as any).amountPKR).toBe(4999);
+
+    const full = setup({ plan: intro });
+    full.payments.rows.push({ _id: 'old', storeId, status: 'approved', intro: null, reference: 'SVX-0001' });
+    expect(((await full.svc.requestPayment(storeId, sellerId, planId)) as any).amountPKR).toBe(4999);
+
+    const none = setup({ plan: { ...intro, introOfferEnabled: false } });
+    expect(((await none.svc.requestPayment(storeId, sellerId, planId)) as any).amountPKR).toBe(4999);
+  });
+
+  it('an open request at a stale price is replaced, and finance sees the intro price in settings', async () => {
+    const s = setup({ plan: intro });
+    s.payments.rows.push({ _id: 'stale', storeId, platformPlanId: planId, status: 'awaiting_receipt', amountPKR: 4999, reference: 'SVX-0002', createdAt: new Date() });
+    const req: any = await s.svc.requestPayment(storeId, sellerId, planId);
+    expect(req._id).not.toBe('stale');
+    expect(s.payments.rows.find((r: any) => r._id === 'stale').status).toBe('cancelled');
+    const admin: any = await s.svc.getSettings();
+    expect(admin.plans[0]).toEqual(expect.objectContaining({ monthlyPKR: 4999, intro: { amountPKR: 555, months: 2 } }));
+  });
+
+  it('the renewal reminder asks for the intro price while intro months are left', async () => {
+    const end = new Date(Date.now() + 6.5 * 86_400_000);
+    const s = setup({ plan: intro, sub: { status: 'active', paymentProvider: 'bank_transfer', currentPeriodEnd: end, platformPlanId: planId } });
+    s.payments.rows.push({ _id: 'm1', storeId, status: 'approved', intro: { month: 1, of: 2 }, reference: 'SVX-0003' });
+    expect(await s.svc.sendRenewalReminders()).toEqual({ sent: 1 });
+    expect(s.email.sendMail).toHaveBeenCalledWith('seller@example.com', expect.anything(), expect.stringContaining('PKR 555'));
   });
 });
 
