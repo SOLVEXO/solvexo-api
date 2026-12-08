@@ -18,6 +18,7 @@ import { BookingWaitlistService } from './booking-waitlist.service';
 import { BookingClientsService } from './booking-clients.service';
 import { answersFor, pickAddons, feeAfterMiss } from './utils/service-extras.util';
 import { priceLinesFor, type BookingPriceLine } from './utils/price-options.util';
+import { personDetailsFor } from './utils/person-details.util';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -236,6 +237,7 @@ export class BookingsService {
     if (party > Math.max(1, Number((service as any).maxPartySize) || 1)) throw new BadRequestException('This booking cannot cover that many people.');
     if (party > 1 && dto.packagePurchaseId) throw new BadRequestException('A package session covers one person.');
     const answers = answersFor((service as any).questions, dto.answers, { storeId: String((service as any).storeId) });
+    const people = personDetailsFor((service as any).personQuestions, dto.people, party);
     const policy = String((service as any).cancellationPolicy || '').trim();
     if (policy && !dto.acceptPolicy) throw new BadRequestException('Please accept the cancellation policy to book.');
     const addons = pickAddons((service as any).addons, dto.addonIds);
@@ -296,6 +298,7 @@ export class BookingsService {
         partySize: party,
         addons,
         priceLines,
+        people,
         answers,
         policyAcceptedAt: policy ? new Date() : null,
         customerPhone: dto.phone ? String(dto.phone).trim().slice(0, 30) : null,
@@ -964,6 +967,7 @@ export class BookingsService {
     const slot = await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null, skipNotice: true, partySize: party });
     if (!slot) throw new BadRequestException('That time is not free. Pick another time or person.');
     const answers = answersFor(service.questions, dto.answers, { skipRequired: true });
+    const people = personDetailsFor((service as any).personQuestions, (dto as any).people, party, { skipRequired: true });
     const addons = pickAddons(service.addons, dto.addonIds);
     const sellerAddons = addons.reduce((sum, a) => sum + a.price, 0);
     const price = sellerPick ? this.round(sellerPick.base + sellerAddons * party) : this.round((service.price + sellerAddons) * party);
@@ -980,7 +984,7 @@ export class BookingsService {
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
-        partySize: party, addons, priceLines: sellerPick?.lines ?? [], answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
+        partySize: party, addons, priceLines: sellerPick?.lines ?? [], people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
         createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {

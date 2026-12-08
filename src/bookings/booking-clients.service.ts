@@ -86,7 +86,7 @@ export class BookingClientsService {
       success: true,
       data: {
         key: clean, ...who, note: note?.note ?? '',
-        bookings: bookings.map((b) => ({ _id: String(b._id), serviceName: names[b.serviceId] ?? 'Deleted service', date: b.date, startTime: b.startTime, status: b.status, price: b.price, currency: b.currency, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0, answers: b.answers ?? [] })),
+        bookings: bookings.map((b) => ({ _id: String(b._id), serviceName: names[b.serviceId] ?? 'Deleted service', date: b.date, startTime: b.startTime, status: b.status, price: b.price, currency: b.currency, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0, answers: b.answers ?? [], people: b.people ?? [] })),
       },
     };
   }

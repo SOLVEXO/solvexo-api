@@ -10,6 +10,7 @@ import { BookingSlotsService } from './booking-slots.service';
 import { Optional } from '@nestjs/common';
 import { sanitizeQuestions, sanitizeAddons } from './utils/service-extras.util';
 import { sanitizePriceOptions } from './utils/price-options.util';
+import { sanitizePersonQuestions } from './utils/person-details.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -115,6 +116,7 @@ export class BookableServicesService {
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
       priceOptions: sanitizePriceOptions(dto.priceOptions),
+      personQuestions: sanitizePersonQuestions(dto.personQuestions),
       cancellationPolicy: (dto.cancellationPolicy ?? '').trim(),
       lateCancelPolicy: dto.lateCancelPolicy ?? 'block',
       noShowFeePercent: dto.noShowFeePercent ?? 0,
@@ -175,6 +177,7 @@ export class BookableServicesService {
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
     if (dto.priceOptions !== undefined) service.priceOptions = sanitizePriceOptions(dto.priceOptions);
+    if (dto.personQuestions !== undefined) service.personQuestions = sanitizePersonQuestions(dto.personQuestions);
     if (dto.cancellationPolicy !== undefined) service.cancellationPolicy = dto.cancellationPolicy.trim();
     if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;
     if (dto.noShowFeePercent !== undefined) service.noShowFeePercent = dto.noShowFeePercent;

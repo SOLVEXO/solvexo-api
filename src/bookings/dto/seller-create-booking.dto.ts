@@ -22,6 +22,7 @@ export class SellerCreateBookingDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(500) note?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) @Max(50) partySize?: number;
   @ApiProperty({ required: false, description: 'When the service has price options: [{ id, qty }]' }) @IsOptional() @IsArray() @ArrayMaxSize(8) options?: { id: string; qty: number }[];
+  @ApiProperty({ required: false, description: 'One { questionId: answer } object per person' }) @IsOptional() @IsArray() @ArrayMaxSize(50) people?: Record<string, string>[];
   @ApiProperty({ required: false, type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) addonIds?: string[];
   @ApiProperty({ required: false }) @IsOptional() @IsObject() answers?: Record<string, string>;
   @ApiProperty({ required: false, description: 'true when the client already paid in full' }) @IsOptional() @IsBoolean() paid?: boolean;

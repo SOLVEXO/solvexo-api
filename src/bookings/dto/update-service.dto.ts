@@ -145,6 +145,12 @@ export class UpdateServiceDto {
   @ArrayMaxSize(10)
   addons?: any[];
 
+  @ApiProperty({ required: false, description: 'Questions asked about each person on the booking (max 8)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(8)
+  personQuestions?: any[];
+
   @ApiProperty({ required: false, description: 'Named prices the customer picks a quantity of (max 8)' })
   @IsOptional()
   @IsArray()

@@ -71,6 +71,8 @@ export class BookableService {
   @Prop({ type: [Object], default: [] }) questions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
   @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
   /** Named prices the customer picks a quantity of (Adult / Child ...). Empty = the one flat `price`. */
+  /** Asked about EACH person on a booking (name, age, passport...). Empty = nothing is asked per person. */
+  @Prop({ type: [Object], default: [] }) personQuestions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
   @Prop({ type: [Object], default: [] }) priceOptions: { id: string; name: string; price: number; min: number; max: number }[];
   @Prop({ type: String, default: '' }) cancellationPolicy: string;
   // 'block' = no cancelling inside the free-cancellation window; 'allow' = allowed, but the fee below is recorded for the seller to collect.
