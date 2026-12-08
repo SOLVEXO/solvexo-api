@@ -17,6 +17,7 @@ import { randomBytes } from 'crypto';
 import { BookingWaitlistService } from './booking-waitlist.service';
 import { BookingClientsService } from './booking-clients.service';
 import { answersFor, pickAddons, feeAfterMiss } from './utils/service-extras.util';
+import { priceLinesFor, type BookingPriceLine } from './utils/price-options.util';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -227,7 +228,11 @@ export class BookingsService {
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
-    const party = Math.max(1, Math.floor(Number(dto.partySize) || 1));
+    // A service with price options: the customer picks a quantity of each, and the people are their sum.
+    const priceOptions: any[] = (service as any).priceOptions ?? [];
+    const optionPick = priceOptions.length && !dto.packagePurchaseId ? priceLinesFor(priceOptions, dto.options) : null;
+    const party = optionPick ? optionPick.people : Math.max(1, Math.floor(Number(dto.partySize) || 1));
+    const priceLines: BookingPriceLine[] = optionPick?.lines ?? [];
     if (party > Math.max(1, Number((service as any).maxPartySize) || 1)) throw new BadRequestException('This booking cannot cover that many people.');
     if (party > 1 && dto.packagePurchaseId) throw new BadRequestException('A package session covers one person.');
     const answers = answersFor((service as any).questions, dto.answers, { storeId: String((service as any).storeId) });
@@ -248,7 +253,8 @@ export class BookingsService {
 
     // ── Redeem against a purchased package instead of charging ──────────────
     let packagePurchase: any = null;
-    let price = this.round((service.price + addons.reduce((sum, a) => sum + a.price, 0)) * party);
+    const addonsTotal = addons.reduce((sum, a) => sum + a.price, 0);
+    let price = optionPick ? this.round(optionPick.base + addonsTotal * party) : this.round((service.price + addonsTotal) * party);
     if (dto.packagePurchaseId) {
       packagePurchase = await this.purchaseModel.findOne({ _id: dto.packagePurchaseId, buyerId, serviceId: dto.serviceId });
       if (!packagePurchase) throw new NotFoundException('Package purchase not found for this service');
@@ -289,6 +295,7 @@ export class BookingsService {
         buyerNote: dto.buyerNote ?? null,
         partySize: party,
         addons,
+        priceLines,
         answers,
         policyAcceptedAt: policy ? new Date() : null,
         customerPhone: dto.phone ? String(dto.phone).trim().slice(0, 30) : null,
@@ -948,7 +955,9 @@ export class BookingsService {
     const phone = String(dto.customerPhone ?? '').trim().slice(0, 30);
     if (!name) throw new BadRequestException("Enter the client's name.");
     if (!email && !phone) throw new BadRequestException('Enter an email or a phone number so you can find this client again.');
-    const party = Math.max(1, Math.floor(Number(dto.partySize) || 1));
+    const sellerOptions: any[] = (service as any).priceOptions ?? [];
+    const sellerPick = sellerOptions.length ? priceLinesFor(sellerOptions, (dto as any).options) : null;
+    const party = sellerPick ? sellerPick.people : Math.max(1, Math.floor(Number(dto.partySize) || 1));
     if (party > Math.max(1, Number(service.maxPartySize) || 1)) throw new BadRequestException('This service cannot take that many people in one booking.');
     const locationType = dto.locationType ?? service.locationTypes[0];
     if (!locationType || !service.locationTypes.includes(locationType)) throw new BadRequestException('Choose where the appointment happens.');
@@ -956,7 +965,8 @@ export class BookingsService {
     if (!slot) throw new BadRequestException('That time is not free. Pick another time or person.');
     const answers = answersFor(service.questions, dto.answers, { skipRequired: true });
     const addons = pickAddons(service.addons, dto.addonIds);
-    const price = this.round((service.price + addons.reduce((sum, a) => sum + a.price, 0)) * party);
+    const sellerAddons = addons.reduce((sum, a) => sum + a.price, 0);
+    const price = sellerPick ? this.round(sellerPick.base + sellerAddons * party) : this.round((service.price + sellerAddons) * party);
 
     // A client who already has an account in this store keeps one history; everyone else is a walk-in client.
     const users: any = (this.db.repositories as any).userModel;
@@ -970,7 +980,7 @@ export class BookingsService {
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
-        partySize: party, addons, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
+        partySize: party, addons, priceLines: sellerPick?.lines ?? [], answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
         createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {

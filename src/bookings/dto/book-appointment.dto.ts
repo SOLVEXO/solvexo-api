@@ -67,6 +67,12 @@ export class BookAppointmentDto {
   @Max(50)
   partySize?: number;
 
+  @ApiProperty({ required: false, description: 'When the service has price options: [{ id, qty }]. The number of people is the sum of the quantities.' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(8)
+  options?: { id: string; qty: number }[];
+
   @ApiProperty({ required: false, type: [String] })
   @IsOptional()
   @IsArray()

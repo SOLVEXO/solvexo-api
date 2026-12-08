@@ -70,6 +70,8 @@ export class BookableService {
   // cancel / no-show, and how many people one booking may cover (a class).
   @Prop({ type: [Object], default: [] }) questions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
   @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
+  /** Named prices the customer picks a quantity of (Adult / Child ...). Empty = the one flat `price`. */
+  @Prop({ type: [Object], default: [] }) priceOptions: { id: string; name: string; price: number; min: number; max: number }[];
   @Prop({ type: String, default: '' }) cancellationPolicy: string;
   // 'block' = no cancelling inside the free-cancellation window; 'allow' = allowed, but the fee below is recorded for the seller to collect.
   @Prop({ type: String, enum: ['block', 'allow'], default: 'block' }) lateCancelPolicy: string;

@@ -48,6 +48,8 @@ export class Booking {
   @Prop({ type: String, default: null }) clientKey: string | null;
   @Prop({ type: [Object], default: [] }) answers: { questionId: string; label: string; answer: string; signedAt?: string }[];
   @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
+  /** What the customer picked from the service's price options, as it was at booking time. */
+  @Prop({ type: [Object], default: [] }) priceLines: { optionId: string; name: string; price: number; qty: number }[];
   @Prop({ type: Number, default: 1, min: 1 }) partySize: number;
   @Prop({ type: Date, default: null }) policyAcceptedAt: Date | null;
   @Prop({ type: String, default: null }) seriesId: string | null;
