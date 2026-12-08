@@ -3267,6 +3267,8 @@ export class StoreService {
 
   /** Appointments of the people on this page (count, what they paid, the latest one), so a customer who books shows it in Customers. */
   private async withBookingStats(storeId: string, rows: any[]): Promise<any[]> {
+    // Clients who gave only a phone number have a placeholder login address (.invalid): never shown.
+    rows = rows.map((r) => (typeof r.email === 'string' && r.email.toLowerCase().endsWith('.invalid') ? { ...r, email: '' } : r));
     const { bookingModel } = this.databaseService.repositories as any;
     const ids = rows.map((r) => String(r._id)).filter((id) => /^[a-f0-9]{24}$/i.test(id));
     if (!ids.length || !bookingModel) return rows;

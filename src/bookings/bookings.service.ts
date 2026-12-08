@@ -38,6 +38,9 @@ import { RescheduleBookingDto } from './dto/reschedule-booking.dto';
  * `BookableServicesService` — split purely to keep each file a manageable
  * size (mirrors how Subscriptions splits plans from subscribers).
  */
+/** A placeholder login address (`.invalid`, used for clients who gave only a phone number) is never shown. */
+const cleanEmail = (e: any): string => (typeof e === 'string' && e.toLowerCase().endsWith('.invalid') ? '' : (e ?? ''));
+
 @Injectable()
 export class BookingsService {
   private readonly logger = new Logger(BookingsService.name);
@@ -776,7 +779,7 @@ export class BookingsService {
     const serviceNames = Object.fromEntries(services.map((sv: any) => [sv._id.toString(), sv.name]));
 
     const providerNames = this.slots ? await this.slots.providerNames(bookings.map((b: any) => b.providerId)) : {};
-    const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
+    const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], email: cleanEmail((buyerMap[b.buyerId] as any).email), phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 
@@ -786,7 +789,7 @@ export class BookingsService {
       this.serviceModel.findById(booking.serviceId).lean(),
       /^[a-f0-9]{24}$/i.test(String(booking.buyerId)) ? this.db.repositories.userModel.findById(booking.buyerId).select('name email phone profileImage').lean() : Promise.resolve(null),
     ]);
-    return { success: true, data: { ...booking.toObject(), service: service ?? null, buyer: buyer ?? null } };
+    return { success: true, data: { ...booking.toObject(), service: service ?? null, buyer: buyer ? { ...buyer, email: cleanEmail((buyer as any).email) } : null } };
   }
 
   async confirmBooking(sellerId: string, storeId: string, id: string) {
@@ -1037,11 +1040,18 @@ export class BookingsService {
     // store (same rule as "Create customer" and draft orders: a password-less account + a customer profile), so they show in
     // Customers, can be tagged, e-mailed and found later. Only a client with just a phone number stays a walk-in.
     const users: any = (this.db.repositories as any).userModel;
-    const existing = email && users?.findOne ? await users.findOne({ email, storeId: String(storeId), isDelete: { $ne: true } }).select('_id').lean() : null;
+    // A client with only a phone number is matched by that number, and gets a placeholder login address (`.invalid`, never mailed,
+    // hidden in the Customers list) so they are still a customer of the store.
+    const phoneDigits = phone.replace(/\D/g, '');
+    const hasEmail = !!email && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 254;
+    const loginEmail = hasEmail ? email : (phoneDigits.length >= 6 ? `phone-${phoneDigits}@walkin.invalid` : '');
+    const existing = (loginEmail || email) && users?.findOne
+      ? await users.findOne({ $or: [{ email: loginEmail || email }, ...(phone && !hasEmail ? [{ phone }] : [])], storeId: String(storeId), isDelete: { $ne: true } }).select('_id').lean()
+      : null;
     let buyerId = existing ? String(existing._id) : '';
-    if (!buyerId && email && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 254 && users?.create) {
+    if (!buyerId && loginEmail && users?.create) {
       try {
-        const made: any = await users.create({ name, email, phone: phone || undefined, storeId: String(storeId), role: 'user', isVerified: false, status: 'active' });
+        const made: any = await users.create({ name, email: loginEmail, phone: phone || undefined, storeId: String(storeId), role: 'user', isVerified: false, status: 'active' });
         buyerId = String(made._id);
       } catch { buyerId = ''; /* e.g. a parallel request just created it: fall back to a walk-in id */ }
     }
