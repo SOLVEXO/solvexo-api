@@ -17,6 +17,7 @@ export type SetupFocusTaskId =
   | 'enable_license_keys'
   | 'load_key_stock'
   | 'first_membership_plan'
+  | 'first_service'
   | 'first_supplier'
   | 'shipping'
   | 'verify'
@@ -39,7 +40,7 @@ export const CAPABILITIES: Capability[] = [
   { id: 'courses', status: 'available' },
   { id: 'suppliers', status: 'available' }, // supplier + purchase-order restocking only, not supplier-to-customer fulfilment
   { id: 'pos', status: 'separate_app' }, // the Solvexo POS Android app, never part of the core store
-  { id: 'services_bookings', status: 'coming_soon' },
+  { id: 'services_bookings', status: 'available' }, // Appointments: services, slots, classes, packages, Google Calendar
   { id: 'dropshipping', status: 'coming_soon' },
 ];
 
@@ -135,6 +136,7 @@ const PRODUCT_TYPE_EFFECTS: Partial<Record<ProductType, { tasks: SetupFocusTaskI
   [ProductType.PHYSICAL_PRODUCTS]: { tasks: ['first_product_physical', 'shipping'], themeCategories: ['general'], apps: [] },
   [ProductType.DIGITAL_DOWNLOADS]: { tasks: ['first_product_digital'], themeCategories: ['digital_products'], apps: [] },
   [ProductType.EDUCATIONAL_RESOURCES]: { tasks: ['first_course', 'first_product_digital'], themeCategories: ['education', 'digital_products'], apps: [] },
+  [ProductType.SERVICES_BOOKINGS]: { tasks: ['first_service'], themeCategories: ['services'], apps: [] },
   [ProductType.IN_PERSON_POS]: { tasks: [], themeCategories: [], apps: ['pos'] },
 };
 
@@ -150,6 +152,7 @@ export interface PersonalizationFacts {
   suppliers: number;
   licenseProducts?: number; // digital products with license keys on
   keyStockProducts?: number; // digital products sold from a stock of keys
+  services?: number; // bookable services that are live (status active)
 }
 
 export interface SellerPersonalization {
@@ -190,6 +193,7 @@ export function buildSellerPersonalization(
     if (id === 'first_supplier') return facts.suppliers > 0;
     if (id === 'enable_license_keys') return (facts.licenseProducts ?? 0) > 0;
     if (id === 'load_key_stock') return (facts.keyStockProducts ?? 0) > 0;
+    if (id === 'first_service') return (facts.services ?? 0) > 0;
     return null; // first_course / shipping / verify / domain already have a real signal in the dashboard itself
   };
 

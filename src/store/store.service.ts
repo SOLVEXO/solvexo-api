@@ -357,15 +357,16 @@ export class StoreService {
   /** Per-store personalization: seller type + selling categories + real counts from the store's own data. Owner-scoped. */
   async getSellerPersonalization(sellerId: string, storeId: string) {
     const store = await this.findOwnedStoreOrThrow(sellerId, storeId);
-    const { productModel, supplierModel } = this.databaseService.repositories;
-    const [physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts] = await Promise.all([
+    const { productModel, supplierModel, bookableServiceModel } = this.databaseService.repositories;
+    const [physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts, services] = await Promise.all([
       productModel.countDocuments({ storeId, isDelete: false, productType: CatalogProductType.PHYSICAL }),
       productModel.countDocuments({ storeId, isDelete: false, productType: { $in: [CatalogProductType.DIGITAL, CatalogProductType.EDUCATIONAL] } }),
       supplierModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
       productModel.countDocuments({ storeId, isDelete: false, type: 'digital', 'digital.licenseKeys.enabled': true }),
       productModel.countDocuments({ storeId, isDelete: false, type: 'digital', 'digital.keyStock.enabled': true }),
+      bookableServiceModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
     ]);
-    return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts }) };
+    return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts, services }) };
   }
 
   /** Documents are stored as Cloudinary private-type publicIds (never a bare

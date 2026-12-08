@@ -53,6 +53,16 @@ describe('seller personalization', () => {
     expect(CAPABILITIES.find(c => c.id === 'pos')?.status).toBe('separate_app');
   });
 
+  it('a services / appointments seller gets the first-service task, done only once a service is live', () => {
+    const type = { sellerType: SellerType.MIX, productTypes: [ProductType.SERVICES_BOOKINGS] };
+    const before = buildSellerPersonalization(type, { ...none, services: 0 });
+    expect(before.focusTasks.find(t => t.id === 'first_service')?.done).toBe(false);
+    expect(before.themeCategories).toContain('services');
+    const after = buildSellerPersonalization(type, { ...none, services: 1 });
+    expect(after.focusTasks.find(t => t.id === 'first_service')?.done).toBe(true);
+    expect(CAPABILITIES.find(c => c.id === 'services_bookings')?.status).toBe('available');
+  });
+
   it('legacy stores with missing values still work', () => {
     const r = buildSellerPersonalization({ sellerType: undefined, productTypes: undefined, enabledTools: undefined }, none);
     expect(r.sellerType).toBeNull();
