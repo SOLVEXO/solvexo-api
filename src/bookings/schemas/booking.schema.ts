@@ -19,6 +19,10 @@ export class Booking {
   @Prop({ type: Date, required: true }) date: Date;
   @Prop({ type: String, required: true }) startTime: string; // "HH:mm"
   @Prop({ type: String, required: true }) endTime: string;   // "HH:mm"
+  /** Set when the booking is for seats on a fixed date (a departure) of a service. */
+  @Prop({ type: String, default: null, index: true }) departureId: string | null;
+  /** Last day of a multi-day departure. */
+  @Prop({ type: Date, default: null }) endDate: Date | null;
 
   @Prop({ type: String, enum: ['in_person', 'virtual', 'customer_address'], required: true })
   locationType: string;

@@ -19,6 +19,7 @@ import { BookingClientsService } from './booking-clients.service';
 import { answersFor, pickAddons, feeAfterMiss } from './utils/service-extras.util';
 import { priceLinesFor, type BookingPriceLine } from './utils/price-options.util';
 import { personDetailsFor } from './utils/person-details.util';
+import { BookingDeparturesService } from './booking-departures.service';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -54,6 +55,7 @@ export class BookingsService {
     @Optional() private readonly moduleRef?: ModuleRef,
     @Optional() private readonly bookingSettings?: BookingSettingsService,
     @Optional() private readonly upload?: UploadService,
+    @Optional() private readonly departures?: BookingDeparturesService,
   ) {}
 
   /**
@@ -226,6 +228,15 @@ export class BookingsService {
       throw new BadRequestException('This store is not currently accepting bookings');
     }
 
+    // A service that sells seats on fixed dates: the day and time come from the date the customer picked, not from the request.
+    const isDeparture = (service as any).bookingMode === 'departures';
+    if (isDeparture) {
+      if (!this.departures) throw new BadRequestException('Dated bookings are not available right now.');
+      if (dto.packagePurchaseId) throw new BadRequestException('A package session cannot be used for a dated booking.');
+      const picked = await this.departures.assertBookable(service, dto.departureId, 1);
+      dto.date = new Date(picked.date).toISOString().slice(0, 10);
+      dto.startTime = picked.startTime;
+    }
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
@@ -234,6 +245,7 @@ export class BookingsService {
     const optionPick = priceOptions.length && !dto.packagePurchaseId ? priceLinesFor(priceOptions, dto.options) : null;
     const party = optionPick ? optionPick.people : Math.max(1, Math.floor(Number(dto.partySize) || 1));
     const priceLines: BookingPriceLine[] = optionPick?.lines ?? [];
+    const departure: any = isDeparture ? await this.departures!.assertBookable(service, dto.departureId, party) : null;
     if (party > Math.max(1, Number((service as any).maxPartySize) || 1)) throw new BadRequestException('This booking cannot cover that many people.');
     if (party > 1 && dto.packagePurchaseId) throw new BadRequestException('A package session covers one person.');
     const answers = answersFor((service as any).questions, dto.answers, { storeId: String((service as any).storeId) });
@@ -250,7 +262,9 @@ export class BookingsService {
       throw new BadRequestException('serviceAddress is required when booking a "customer_address" appointment');
     }
 
-    const slot = await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null, partySize: party });
+    const slot = departure
+      ? { endTime: departure.startTime, providerId: null, providerIds: [], resourceId: null }
+      : await this.pickSlot(service, date, dto.startTime, { providerId: dto.providerId || null, partySize: party });
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     // ── Redeem against a purchased package instead of charging ──────────────
@@ -287,6 +301,8 @@ export class BookingsService {
         date,
         startTime: dto.startTime,
         endTime: slot.endTime,
+        departureId: departure ? String(departure._id) : null,
+        endDate: departure?.endDate ?? null,
         locationType,
         serviceAddress: dto.serviceAddress ?? null,
         meetingLink: null,
@@ -311,6 +327,11 @@ export class BookingsService {
     } catch (err: any) {
       if (err?.code === 11000) throw new ConflictException('You already have a booking for this time slot');
       throw err;
+    }
+    // Two customers can race for the last seats: the booking that went over the limit gives way.
+    if (departure && (await this.departures!.isOverbooked(String(departure._id)))) {
+      await this.bookingModel.updateOne({ _id: booking._id }, { $set: { status: 'cancelled_by_seller', balanceDue: 0 } });
+      throw new ConflictException('Someone just booked the last seats on this date. Please choose another date.');
     }
 
     const notifyConfirmed = () => this.notificationsService.notify({
@@ -618,6 +639,7 @@ export class BookingsService {
       throw new BadRequestException(`Cannot reschedule a booking with status "${booking.status}"`);
     }
 
+    if ((booking as any).departureId) throw new BadRequestException('This booking is for a fixed date. Cancel it and book another date instead.');
     const service = await this.serviceModel.findById(booking.serviceId);
     if (!service) throw new NotFoundException('Service not found');
     this.assertWithinCancellationWindow(booking, service.cancellationWindowHours ?? 24);

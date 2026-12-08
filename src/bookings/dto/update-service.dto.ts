@@ -2,7 +2,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString, IsOptional, IsNumber, IsInt,
-  IsPositive, Min, Max, IsArray, IsEnum, ValidateNested, ArrayMaxSize, MaxLength,
+  IsPositive, Min, Max, IsArray, IsEnum, IsIn, ValidateNested, ArrayMaxSize, MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { InPersonAddressDto } from './create-service.dto';
@@ -150,6 +150,11 @@ export class UpdateServiceDto {
   @IsArray()
   @ArrayMaxSize(8)
   personQuestions?: any[];
+
+@ApiProperty({ required: false, enum: ['slots', 'departures'], description: 'slots = customer picks a free time; departures = customer books seats on a fixed date the seller added' })
+  @IsOptional()
+  @IsIn(['slots', 'departures'])
+  bookingMode?: string;
 
   @ApiProperty({ required: false, description: 'Named prices the customer picks a quantity of (max 8)' })
   @IsOptional()

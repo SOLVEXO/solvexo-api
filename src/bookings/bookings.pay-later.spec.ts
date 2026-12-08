@@ -51,7 +51,7 @@ describe('bookings: pay at the appointment', () => {
     expect(created[0].price).toBe(0);
     expect(calls.charge).toBe(0);
     expect(calls.connect).toBe(0);
-    expect(calls.notify).toBe(1);
+    expect(calls.notify).toBe(2); // the client and the owner, like any other booking
   });
 
   it('an online service still needs the seller card account (a store without one is refused, nothing is saved)', async () => {

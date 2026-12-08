@@ -115,6 +115,7 @@ export class BookableServicesService {
       depositPercent: dto.paymentMode === 'pay_later' ? 0 : (dto.depositPercent ?? 0),
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
+      bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
       priceOptions: sanitizePriceOptions(dto.priceOptions),
       personQuestions: sanitizePersonQuestions(dto.personQuestions),
       cancellationPolicy: (dto.cancellationPolicy ?? '').trim(),
@@ -176,6 +177,7 @@ export class BookableServicesService {
     if (dto.depositPercent !== undefined) service.depositPercent = dto.depositPercent;
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
+    if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';
     if (dto.priceOptions !== undefined) service.priceOptions = sanitizePriceOptions(dto.priceOptions);
     if (dto.personQuestions !== undefined) service.personQuestions = sanitizePersonQuestions(dto.personQuestions);
     if (dto.cancellationPolicy !== undefined) service.cancellationPolicy = dto.cancellationPolicy.trim();

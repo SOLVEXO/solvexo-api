@@ -73,6 +73,11 @@ export class BookAppointmentDto {
   @ArrayMaxSize(8)
   options?: { id: string; qty: number }[];
 
+  @ApiProperty({ required: false, description: 'For a service that sells seats on fixed dates: the date (departure) to book' })
+  @IsOptional()
+  @IsString()
+  departureId?: string;
+
   @ApiProperty({ required: false, description: 'When the service asks about each person: one { questionId: answer } object per person, in order.' })
   @IsOptional()
   @IsArray()
