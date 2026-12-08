@@ -40,7 +40,7 @@ export class UpdateServiceDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  @IsPositive()
+  @Min(0)
   price?: number;
 
   @ApiProperty({ required: false })

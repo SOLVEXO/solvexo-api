@@ -54,7 +54,7 @@ export class CreateServiceDto {
   @ApiProperty({ example: 49.99 })
   @Type(() => Number)
   @IsNumber()
-  @IsPositive()
+  @Min(0)
   price: number;
 
   @ApiProperty({ required: false, default: 'USD' })

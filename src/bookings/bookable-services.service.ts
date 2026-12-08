@@ -103,7 +103,7 @@ export class BookableServicesService {
       cancellationWindowHours: dto.cancellationWindowHours ?? 24,
       locationTypes: dto.locationTypes,
       inPersonAddress: dto.inPersonAddress ?? null,
-      paymentMode: dto.paymentMode ?? 'online',
+      paymentMode: dto.price === 0 ? 'pay_later' : (dto.paymentMode ?? 'online'),
       reminderHours: dto.reminderHours ?? 24,
       bufferMinutes: dto.bufferMinutes ?? 0,
       travelMinutes: dto.travelMinutes ?? 0,
@@ -176,6 +176,7 @@ export class BookableServicesService {
     if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;
     if (dto.noShowFeePercent !== undefined) service.noShowFeePercent = dto.noShowFeePercent;
     if (dto.maxPartySize !== undefined) service.maxPartySize = dto.maxPartySize;
+    if (service.price === 0) service.paymentMode = 'pay_later'; // a free service has nothing to charge by card
     if (service.paymentMode === 'pay_later') service.depositPercent = 0; // a deposit only makes sense for card-paid services
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);
