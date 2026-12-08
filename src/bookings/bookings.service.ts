@@ -364,7 +364,6 @@ export class BookingsService {
   }
 
   async purchasePackage(buyerId: string, packageId: string, idempotencyKey?: string, storeId?: string) {
-    await this.assertNotGuestForCard(buyerId);
     const pkg = await this.packageModel.findOne({ _id: packageId, status: 'active' });
     if (!pkg) throw new NotFoundException('Package not found or inactive');
     if (storeId && String(pkg.storeId) !== storeId) {
@@ -373,6 +372,11 @@ export class BookingsService {
 
     const service = await this.serviceModel.findById(pkg.serviceId);
     if (!service || service.isDelete) throw new NotFoundException('Service not found');
+
+    // The seller chose to collect this package themselves (cash / transfer): nothing is charged, it waits for "Mark as paid".
+    const mode = (pkg as any).paymentMode ?? ((service as any).paymentMode === 'pay_later' ? 'pay_later' : 'online');
+    if (mode === 'pay_later') return this.purchasePackagePayLater(buyerId, pkg);
+    await this.assertNotGuestForCard(buyerId);
 
     const connectRoute = await this.resolveConnectForCharge(String(pkg.storeId), pkg.price);
 
@@ -426,6 +430,76 @@ export class BookingsService {
     }).catch(() => {});
 
     return { success: true, data: { purchase } };
+  }
+
+  /** A package the customer will pay for at the store: no card, no ledger entry. Sessions stay locked until the seller marks it paid. */
+  private async purchasePackagePayLater(buyerId: string, pkg: any) {
+    const users: any = (this.db.repositories as any).userModel;
+    const u = users?.findById ? await users.findById(buyerId).select('isGuest').lean() : null;
+    if (u?.isGuest) throw new BadRequestException('Please sign in to buy a package.');
+    const open = await this.purchaseModel.countDocuments({ buyerId, packageId: String(pkg._id), status: 'awaiting_payment' });
+    if (open >= 2) throw new BadRequestException('You already have this package waiting for payment. Pay the store and ask them to confirm it.');
+    const now = new Date();
+    const purchase = await this.purchaseModel.create({
+      packageId: String(pkg._id), serviceId: pkg.serviceId, sellerId: pkg.sellerId, storeId: pkg.storeId, buyerId,
+      sessionsTotal: pkg.sessionsCount, sessionsRemaining: pkg.sessionsCount,
+      purchasedAt: now, expiresAt: new Date(now.getTime() + pkg.validityDays * 86_400_000),
+      amountPaid: 0, amountDue: pkg.price, currency: pkg.currency, paymentProvider: 'pay_later', providerChargeId: null,
+      status: 'awaiting_payment',
+    });
+    this.notificationsService.notify({
+      recipientId: pkg.sellerId, recipientRole: 'seller', type: NOTIFICATION_TYPES.PACKAGE_PURCHASED,
+      title: 'Package waiting for payment',
+      body: `A client asked for "${pkg.name}" (${pkg.sessionsCount} sessions). Mark it paid in Appointments once you have been paid.`,
+      data: { packagePurchaseId: String(purchase._id), storeId: String(pkg.storeId) },
+    }).catch(() => {});
+    return { success: true, message: 'Package reserved. Pay the store, then it is unlocked.', data: { purchase } };
+  }
+
+  /** The seller's list of package purchases (default: the ones still waiting for payment). */
+  async listStorePackagePurchases(sellerId: string, storeId: string, status?: string) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const q: any = { storeId };
+    if (status && ['awaiting_payment', 'active', 'expired', 'fully_used', 'cancelled'].includes(status)) q.status = status;
+    const rows: any[] = await this.purchaseModel.find(q).sort({ createdAt: -1 }).limit(200).lean();
+    const pkgs: any[] = await this.packageModel.find({ _id: { $in: [...new Set(rows.map((r) => r.packageId))].filter((x) => /^[a-f0-9]{24}$/i.test(String(x))) } }).select('name').lean();
+    const svcs: any[] = await this.serviceModel.find({ _id: { $in: [...new Set(rows.map((r) => r.serviceId))] } }).select('name').lean();
+    const buyerIds = [...new Set(rows.map((r) => String(r.buyerId)))].filter((x) => /^[a-f0-9]{24}$/i.test(x));
+    const users: any[] = buyerIds.length ? await (this.db.repositories as any).userModel.find({ _id: { $in: buyerIds } }).select('name email contactEmail').lean() : [];
+    const pn = Object.fromEntries(pkgs.map((p) => [String(p._id), p.name])); const sn = Object.fromEntries(svcs.map((s) => [String(s._id), s.name]));
+    const un = Object.fromEntries(users.map((u) => [String(u._id), u]));
+    return { success: true, data: rows.map((r) => ({ ...r, packageName: pn[r.packageId] ?? 'Package', serviceName: sn[r.serviceId] ?? 'Service', buyerName: un[String(r.buyerId)]?.name ?? '', buyerEmail: un[String(r.buyerId)]?.contactEmail || un[String(r.buyerId)]?.email || '' })) };
+  }
+
+  /** The seller was paid: unlock the sessions. The validity period starts now, not when the client asked. */
+  async markPackagePaid(sellerId: string, storeId: string, purchaseId: string) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const purchase: any = await this.purchaseModel.findOne({ _id: purchaseId, storeId });
+    if (!purchase) throw new NotFoundException('Package purchase not found');
+    if (purchase.status !== 'awaiting_payment') throw new BadRequestException(`This package is "${purchase.status}", there is nothing to confirm.`);
+    const pkg: any = await this.packageModel.findById(purchase.packageId).select('validityDays name').lean();
+    const now = new Date();
+    // Atomic claim, so a double click or two staff members cannot activate it twice.
+    const claimed = await this.purchaseModel.findOneAndUpdate(
+      { _id: purchaseId, storeId, status: 'awaiting_payment' },
+      { $set: { status: 'active', amountPaid: purchase.amountDue, amountDue: 0, purchasedAt: now, expiresAt: new Date(now.getTime() + (pkg?.validityDays ?? 90) * 86_400_000) } },
+      { new: true },
+    );
+    if (!claimed) throw new BadRequestException('This package was already confirmed.');
+    this.notificationsService.notify({
+      recipientId: String(purchase.buyerId), recipientRole: 'user', type: NOTIFICATION_TYPES.PACKAGE_PURCHASED,
+      title: 'Package unlocked', body: `Your package "${pkg?.name ?? ''}" is paid. You can book your ${purchase.sessionsTotal} session(s) now.`,
+      data: { packagePurchaseId: String(purchase._id) },
+    }).catch(() => {});
+    return { success: true, message: 'Package marked as paid', data: claimed };
+  }
+
+  /** The client never paid: drop the reservation. Only a package that is still waiting for payment can be cancelled this way. */
+  async cancelPendingPackage(sellerId: string, storeId: string, purchaseId: string) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const done = await this.purchaseModel.findOneAndUpdate({ _id: purchaseId, storeId, status: 'awaiting_payment' }, { $set: { status: 'cancelled', amountDue: 0 } }, { new: true });
+    if (!done) throw new BadRequestException('Only a package that is waiting for payment can be cancelled here.');
+    return { success: true, message: 'Package cancelled', data: done };
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

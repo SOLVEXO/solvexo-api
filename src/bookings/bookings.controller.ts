@@ -573,6 +573,36 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('bookings.manage')
+  @Get(':storeId/package-purchases')
+  async listPackagePurchases(@Req() req: any, @Param('storeId') storeId: string, @Query('status') status?: string) {
+    await this.ownerArea(req, storeId);
+    return this.bookingsService.listStorePackagePurchases(actingSellerId(req.user), storeId, status);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/package-purchases/:purchaseId/paid')
+  async markPackagePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('purchaseId') purchaseId: string) {
+    await this.ownerArea(req, storeId);
+    return this.bookingsService.markPackagePaid(actingSellerId(req.user), storeId, purchaseId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/package-purchases/:purchaseId/cancel')
+  async cancelPendingPackage(@Req() req: any, @Param('storeId') storeId: string, @Param('purchaseId') purchaseId: string) {
+    await this.ownerArea(req, storeId);
+    return this.bookingsService.cancelPendingPackage(actingSellerId(req.user), storeId, purchaseId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/balance-paid')
   async markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);

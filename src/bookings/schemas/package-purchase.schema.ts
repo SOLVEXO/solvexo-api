@@ -20,6 +20,8 @@ export class PackagePurchase {
   @Prop({ type: Date, required: true }) expiresAt: Date;
 
   @Prop({ type: Number, required: true }) amountPaid: number;
+  /** What the customer still owes while the purchase waits for the seller to mark it paid. */
+  @Prop({ type: Number, default: 0 }) amountDue: number;
   @Prop({ type: String, default: 'USD' }) currency: string;
 
   @Prop({ type: String, default: null }) paymentProvider: string | null;
@@ -27,7 +29,7 @@ export class PackagePurchase {
 
   @Prop({
     type: String,
-    enum: ['active', 'expired', 'fully_used', 'cancelled'],
+    enum: ['active', 'expired', 'fully_used', 'cancelled', 'awaiting_payment'],
     default: 'active',
   })
   status: string;

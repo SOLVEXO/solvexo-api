@@ -1,7 +1,7 @@
 /* eslint-disable */
 // Copy of solvexo-web/src/i18n/locales/storefront.en.json: the English text new language bundles are translated from.
 // ui-locales.source.spec.ts fails when the two drift apart; refresh with the node one-liner in that spec.
-export const STOREFRONT_EN: Record<string, any> =  {
+export const STOREFRONT_EN: Record<string, any> = {
  "account": {
   "addresses": "Addresses",
   "confirmNewPassword": "Confirm New Password",
@@ -1887,6 +1887,8 @@ export const STOREFRONT_EN: Record<string, any> =  {
   "new_day": "New day",
   "no_times": "No free times on this day. Try another day.",
   "pkg_bought": "Package \"{{name}}\" bought. Pick a time below and tick \"Use a session from my package\".",
+  "pkg_reserve": "Reserve (pay at the store)",
+  "pkg_reserved": "Package \"{{name}}\" reserved. Pay the store, and it is unlocked as soon as they confirm your payment.",
   "rate_comment": "Tell others what you liked (optional)",
   "rate_err": "Could not send your review.",
   "rate_pick": "Pick a rating from 1 to 5.",

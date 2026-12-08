@@ -259,6 +259,7 @@ export class BookableServicesService {
       price: dto.price,
       currency: dto.currency ?? service.currency ?? 'USD',
       validityDays: dto.validityDays,
+      paymentMode: dto.paymentMode ?? null,
       status: 'active',
     });
 
@@ -288,6 +289,7 @@ export class BookableServicesService {
     if (dto.price !== undefined) pkg.price = dto.price;
     if (dto.currency !== undefined) pkg.currency = dto.currency;
     if (dto.validityDays !== undefined) pkg.validityDays = dto.validityDays;
+    if (dto.paymentMode !== undefined) pkg.paymentMode = dto.paymentMode;
     if (dto.status !== undefined) pkg.status = dto.status;
 
     await pkg.save();
@@ -325,7 +327,9 @@ export class BookableServicesService {
     const service = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found');
 
-    const packages = await this.packageModel.find({ serviceId, status: 'active' }).lean();
+    const rawPackages = await this.packageModel.find({ serviceId, status: 'active' }).lean();
+    // Tells the page whether the client pays the store directly (no card) so the button can say so.
+    const packages = rawPackages.map((p: any) => ({ ...p, paysLater: (p.paymentMode ?? ((service as any).paymentMode === 'pay_later' ? 'pay_later' : 'online')) === 'pay_later' }));
     const providers = this.engine ? await this.engine.publicProviders(service) : [];
     const store = await this.storeModel.findById(storeId).select('timezone country').lean();
     return { success: true, data: { ...service, packages, providers, timeZone: resolveStoreTimeZone(store as any) } };
