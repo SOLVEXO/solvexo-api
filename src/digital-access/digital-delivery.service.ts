@@ -7,6 +7,7 @@ import { DigitalAccessService } from './digital-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { DigitalMailerService } from './digital-mailer.service';
 import { fileInScope } from '../common/digital-file-scope.util';
+import { isStreamableMime, signDigitalStreamToken, verifyDigitalStreamToken } from '../common/digital-stream-token.util';
 
 export const TOKEN_TTL_SECONDS = 300;
 export const TOKENS_PER_HOUR = 30; // per customer
@@ -73,6 +74,10 @@ export class DigitalDeliveryService {
       await this.log(storeId, customerId, productId, fileIndex, 'denied', 'file_unavailable', ctx);
       throw new NotFoundException('File not found');
     }
+    if (file.streamOnly) {
+      await this.log(storeId, customerId, productId, fileIndex, 'denied', 'stream_only', ctx);
+      throw new ForbiddenException('This file can only be played in your library, not downloaded');
+    }
     // The bought version may not include this file.
     if (!fileInScope(gate.fileIndexes ?? null, fileIndex)) {
       await this.log(storeId, customerId, productId, fileIndex, 'denied', 'not_in_version', ctx);
@@ -95,6 +100,48 @@ export class DigitalDeliveryService {
       TOKEN_TTL_SECONDS,
     );
     return { token, expiresInSeconds: TOKEN_TTL_SECONDS, fileName: file.name };
+  }
+
+  /** The full gate for playing one file: store switch, access + version scope, plan. Throws; returns the product and file. */
+  private async gateStream(storeId: string, customerId: string, productId: string, fileIndex: number) {
+    await this.assertEnabled(storeId);
+    const gate = await this.access.can(storeId, customerId, { kind: 'file', ref: productId });
+    if (!gate.allowed || !gate.access) throw new ForbiddenException('You do not have access to this file');
+    const product: any = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false }).select('digital').lean();
+    const file = product?.digital?.files?.[fileIndex];
+    if (!file || file.archived) throw new NotFoundException('File not found');
+    if (!isStreamableMime(file.mimeType)) throw new BadRequestException('This file is not a video or audio file');
+    if (!fileInScope(gate.fileIndexes ?? null, fileIndex)) throw new ForbiddenException('This file is not part of the version you bought');
+    if (file.requiresPlan && !(await this.memberships.hasPlanAccess(storeId, customerId, String(file.requiresPlan)))) throw new ForbiddenException('This file requires a membership');
+    return { product, file };
+  }
+
+  /** Player address for a bought video / audio file. Does not count as a download. The stream itself re-checks access on every request. */
+  async mintStream(storeId: string, customerId: string, productId: string, fileIndex: number, ctx: Ctx) {
+    const rl = await this.redis.incrWithTtl(`dl:stream:c:${customerId}`, 3600);
+    if (rl > 120) throw new HttpException('Too many requests, try again later', HttpStatus.TOO_MANY_REQUESTS);
+    try {
+      const { file } = await this.gateStream(storeId, customerId, productId, fileIndex);
+      const origin = String(process.env.API_PUBLIC_URL ?? '').replace(/\/+$/, '');
+      if (!origin) throw new HttpException('Streaming is not configured', HttpStatus.SERVICE_UNAVAILABLE);
+      await this.log(storeId, customerId, productId, fileIndex, 'ok', 'stream', ctx);
+      return { url: `${origin}/api/digital/stream/${signDigitalStreamToken({ storeId, productId, fileIndex, customerId })}`, mimeType: file.mimeType as string, name: file.name as string };
+    } catch (e: any) {
+      if (e instanceof ForbiddenException || e instanceof NotFoundException) await this.log(storeId, customerId, productId, fileIndex, 'denied', 'stream_denied', ctx);
+      throw e;
+    }
+  }
+
+  /** The bytes for a stream token, with a well-formed Range header forwarded so seeking works. Access is checked again every time. */
+  async openStream(token: string, range?: string): Promise<{ res: Response; mimeType: string }> {
+    const t = verifyDigitalStreamToken(token);
+    if (!t) throw new ForbiddenException('This link is not valid any more');
+    const { file } = await this.gateStream(t.storeId, t.customerId, t.productId, t.fileIndex);
+    const headers: Record<string, string> = {};
+    if (typeof range === 'string' && /^bytes=\d*-\d*$/.test(range)) headers.range = range;
+    const res = await fetch(this.upload.generateSignedUrl(file.url, 'video', 300), { headers });
+    if (!res.ok || !res.body) throw new BadRequestException('The file could not be loaded');
+    return { res, mimeType: this.upload.resolveMimeType(file.name, file.mimeType ?? 'application/octet-stream') };
   }
 
   /**
@@ -178,6 +225,7 @@ export class DigitalDeliveryService {
       const product: any = await this.db.repositories.productModel.findOne({ _id: productId, storeId }).select('digital').lean();
       const file = product?.digital?.files?.[fileIndex];
       if (!file || file.archived) throw new NotFoundException('File not found');
+      if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
       // atomic limit claim
       const limit = product.digital.downloadLimit;

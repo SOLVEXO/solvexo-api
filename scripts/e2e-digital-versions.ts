@@ -35,7 +35,7 @@ const rejects = async (p: Promise<unknown>, m: string) => { try { await p; ok(fa
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  const upload: any = { resolveMimeType: () => 'application/pdf', generateSignedUrl: (id: string) => `https://signed.invalid/${id}` };
+  const upload: any = { resolveMimeType: (_n: string, fb?: string) => fb ?? 'application/pdf', generateSignedUrl: (id: string) => `https://signed.invalid/${id}` };
   const mailer: any = { purchaseDelivered: () => undefined, fileUpdated: () => undefined, membership: () => undefined };
   (global as any).fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
 
@@ -179,6 +179,36 @@ async function main() {
   await r.orderModel.updateOne({ _id: evOrder._id }, { $set: { 'sellerOrders.0.items.0.status': 'refunded' } });
   ok((await tickets.checkIn(S, tk[2].code, 'door1')).result === 'void', 'a refunded order voids its tickets at the door');
   ok((await tickets.listMine(S, guest)).every((t: any) => t.status === 'void'), 'buyer sees refunded tickets as void');
+
+  // ---- 8. streaming: play-only video, proxy with Range, access re-checked on every request ----
+  process.env.API_PUBLIC_URL = 'https://api.example.test'; process.env.JWT_SECRET = process.env.JWT_SECRET || 'e2e-secret';
+  const seen: any[] = [];
+  (global as any).fetch = async (url: string, init: any) => { seen.push({ url, headers: init?.headers ?? {} }); return { ok: true, status: init?.headers?.range ? 206 : 200, body: {}, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(8) }; };
+  const vid = await mkProduct('Masterclass', { files: [
+    { url: 'private/digital-products/lesson.mp4', name: 'lesson.mp4', size: 5, mimeType: 'video/mp4', position: 0, archived: false, streamOnly: true },
+    { url: 'private/digital-products/slides.pdf', name: 'slides.pdf', size: 5, mimeType: 'application/pdf', position: 1, archived: false },
+  ] });
+  const vvar: any = await r.productVariantModel.findOne({ productId: vid }).lean();
+  const viewer = String(new Types.ObjectId());
+  const vo = await new r.orderModel({ orderNumber: 'V-S1', userId: viewer, isPaid: true, isDelete: false,
+    sellerOrders: [{ storeId: S, sellerId: SELL, items: [{ productId: vid, variantId: String(vvar._id), type: 'digital', status: 'pending', quantity: 1, price: 9, totalPrice: 9 }] }] }).save({ validateBeforeSave: false });
+  await wait(900);
+  const ms = await delivery.mintStream(S, viewer, vid, 0, ctx);
+  ok(ms.url.startsWith('https://api.example.test/api/digital/stream/') && ms.mimeType === 'video/mp4', 'buyer gets a stream address for the video');
+  const tokenOf = (u: string) => u.split('/').pop() as string;
+  const played = await delivery.openStream(tokenOf(ms.url), 'bytes=100-199');
+  ok(played.res.status === 206 && seen[seen.length - 1].headers.range === 'bytes=100-199' && played.mimeType === 'video/mp4', 'stream forwards the Range header (seeking works)');
+  await delivery.openStream(tokenOf(ms.url), 'garbage; drop table');
+  ok(!seen[seen.length - 1].headers.range, 'a malformed Range header is not forwarded');
+  ok(!(await delivery.mintToken(S, viewer, vid, 0, ctx).then(() => true, () => false)), 'a stream-only video cannot be downloaded');
+  ok(await delivery.mintToken(S, viewer, vid, 1, ctx).then(() => true, () => false), 'the normal PDF in the same product still downloads');
+  await rejects(delivery.mintStream(S, viewer, vid, 1, ctx), 'a PDF is not streamable');
+  await rejects(delivery.mintStream(S, String(new Types.ObjectId()), vid, 0, ctx), 'a stranger gets no stream address');
+  await rejects(delivery.openStream('not-a-token'), 'a forged token is refused');
+  await r.orderModel.updateOne({ _id: vo._id }, { $set: { 'sellerOrders.0.items.0.status': 'refunded' } });
+  await wait(900);
+  await rejects(delivery.openStream(tokenOf(ms.url)), 'after a refund the old stream link stops working');
+  await rejects(products.editProduct(SELL, { productId: vid, digital: { files: [{ url: 'private/digital-products/slides.pdf', name: 'slides.pdf', size: 5, mimeType: 'application/pdf', streamOnly: true }] } } as any), 'stream-only on a PDF is refused when saving the product');
 
   await conn.dropDatabase();
   await mod.close();

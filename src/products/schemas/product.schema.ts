@@ -69,6 +69,10 @@ export class DigitalFile {
   @Prop({ type: String, default: null })
   requiresPlan: string | null;
 
+  // Video / audio that buyers can only PLAY in their library (no download button, no download link).
+  @Prop({ default: false })
+  streamOnly: boolean;
+
   // display order only; the array index is NEVER reordered (orders reference it)
   @Prop({ type: Number, default: 0 })
   position: number;

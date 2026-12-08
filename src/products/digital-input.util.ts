@@ -1,3 +1,4 @@
+import { isStreamableMime } from '../common/digital-stream-token.util';
 import { BadRequestException } from '@nestjs/common';
 const DOWNLOAD_LIMITS = ['unlimited', '1', '3', '5'];
 
@@ -177,6 +178,9 @@ export function normalizeDigital(input: any, existing?: any): any {
       if (size !== null && (!Number.isFinite(size) || size < 0)) throw new BadRequestException('Invalid file size');
       assertAllowedDigitalFile(name, size);
 
+      if (raw.streamOnly && !isStreamableMime(raw.mimeType ?? files.find((f) => f.url === url)?.mimeType)) {
+        throw new BadRequestException('Only video and audio files can be stream-only');
+      }
       const prev = files.findIndex((f) => f.url === url);
       // url, name, size, mimeType stay what was uploaded; only descriptive fields are editable
       const entry = {
@@ -187,6 +191,7 @@ export function normalizeDigital(input: any, existing?: any): any {
         label: clean(raw.label, 100),
         version: clean(raw.version, 30),
         stampPdf: !!raw.stampPdf,
+        streamOnly: !!raw.streamOnly,
         requiresPlan: clean(raw.requiresPlan, 40),
         position: pos,
         archived: false,

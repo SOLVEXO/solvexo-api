@@ -894,7 +894,7 @@ export class OrdersService {
     const isPdfStamping = product.digital.pdfStampingEnabled;
     const fileScope = await this.digitalFileScope(order, productId);
 
-    const result = files.map((file: any, index: number) => ({ file, index })).filter(({ index }) => fileInScope(fileScope, index)).map(({ file, index }) => {
+    const result = files.map((file: any, index: number) => ({ file, index })).filter(({ file, index }) => fileInScope(fileScope, index) && !file.streamOnly).map(({ file, index }) => {
       const resolvedMimeType = this.uploadService.resolveMimeType(
         file.name,
         file.mimeType ?? 'application/octet-stream',
@@ -2695,6 +2695,7 @@ export class OrdersService {
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found');
     await this.assertFileInBoughtVersion(order, productId, fileIndex);
+    if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
     const mimeType = this.uploadService.resolveMimeType(
       file.name,
@@ -2779,6 +2780,7 @@ export class OrdersService {
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found');
     await this.assertFileInBoughtVersion(order, productId, fileIndex);
+    if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
     const user = await userModel
       .findOne({ _id: userId })
@@ -2824,6 +2826,7 @@ export class OrdersService {
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found at this index');
     await this.assertFileInBoughtVersion(order, productId, fileIndex);
+    if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
     const token = this.jwtService.sign(
       { userId, orderId, productId, fileIndex, storeId },
