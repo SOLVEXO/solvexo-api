@@ -125,6 +125,41 @@ export function feeBillEntry(b: FeeBillLike, pkrPerUSD: number, storeName: strin
   ]);
 }
 
+export interface CustomInvoiceLike {
+  _id: string; number?: string | null; currency: 'USD' | 'PKR'; total: number; taxAmount?: number | null; paidAt: Date | string;
+  paymentMethodType?: string | null; client: { kind: 'store' | 'external'; storeId?: string | null; name: string; company?: string | null }; clientId: string;
+}
+/** Who a custom invoice is owed by in the books: the store, or the outside client (`client:<id>`). */
+export const customInvoiceParty = (inv: Pick<CustomInvoiceLike, 'client' | 'clientId'>) =>
+  inv.client.kind === 'store' && inv.client.storeId ? inv.client.storeId : `client:${inv.clientId}`;
+
+/**
+ * A paid custom invoice (services beyond the plan): billed to the client (other revenue + tax), then paid. PKR invoices post
+ * as they are; USD ones at the PKR rate of the payment day. Card money lands in Stripe first.
+ */
+export function customInvoiceEntries(inv: CustomInvoiceLike, pkrPerUSD: number | null): EntryDraft[] {
+  const toPaisa = (n: number) => (inv.currency === 'PKR' ? paisa(n) : usdPaisa(n, pkrPerUSD ?? 0));
+  const gross = toPaisa(inv.total);
+  const tax = Math.min(gross, toPaisa(inv.taxAmount ?? 0));
+  const date = new Date(inv.paidAt);
+  const ref = inv.number || String(inv._id);
+  const who = inv.client.company || inv.client.name;
+  const party = customInvoiceParty(inv);
+  const note = inv.currency === 'USD' ? ` ($${inv.total.toFixed(2)} at ${pkrPerUSD} PKR/USD)` : '';
+  const into = inv.paymentMethodType === 'card' ? 'gateway_clearing' : inv.paymentMethodType === 'cash' ? 'cash' : 'bank';
+  return [
+    draft('service_invoice', String(inv._id), `custom-invoice:${inv._id}`, date, ref, `Services invoice — ${who}${note}`, [
+      dr('receivables', gross, 'Billed', party),
+      cr('other_revenue', gross - tax),
+      cr('sales_tax_payable', tax),
+    ]),
+    draft('service_payment', String(inv._id), `custom-invoice-paid:${inv._id}`, date, ref, `Payment received — ${who}`, [
+      dr(into, gross),
+      cr('receivables', gross, 'Paid', party),
+    ]),
+  ];
+}
+
 // ── Partners ─────────────────────────────────────────────────────────────────
 
 export interface PartnerPayoutLike { _id: string; partnerId?: string; amountPKR: number; whtPKR?: number | null; netPKR?: number | null; method?: string | null; reference?: string | null; paidAt: Date | string }

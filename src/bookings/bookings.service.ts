@@ -328,6 +328,12 @@ export class BookingsService {
       return { success: true, data: { booking } };
     }
 
+    // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
+    if (payLater) {
+      await notifyConfirmed();
+      return { success: true, data: { booking } };
+    }
+
     // ── Package redemption path — no charge, no finance ledger entry ────────
     if (dto.packagePurchaseId) {
       packagePurchase.sessionsRemaining -= 1;

@@ -94,6 +94,8 @@ import { SalesOpsModule } from './sales-ops/sales-ops.module';
 import { PayrollModule } from './payroll/payroll.module';
 import { CompanyBookModule } from './company-book/company-book.module';
 import { ShopifyMigrationModule } from './shopify-migration/shopify-migration.module';
+import { PlanBankTransferModule } from './plan-bank-transfer/plan-bank-transfer.module';
+import { CustomInvoicesModule } from './custom-invoices/custom-invoices.module';
 import { SiteAnalyticsModule } from './site-analytics/site-analytics.module';
 import { AdminMarketingModule } from './admin-marketing/admin-marketing.module';
 import { ShippingZonesModule } from './shipping-zones/shipping-zones.module';
@@ -258,6 +260,8 @@ import { AppI18nModule } from './i18n/i18n.module';
     PayrollModule,
     CompanyBookModule,
     ShopifyMigrationModule,
+    PlanBankTransferModule,
+    CustomInvoicesModule,
     SiteAnalyticsModule,
     AdminMarketingModule,
     ShippingZonesModule,
