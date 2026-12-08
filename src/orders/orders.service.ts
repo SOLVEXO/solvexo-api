@@ -895,6 +895,7 @@ export class OrdersService {
     const fileScope = await this.digitalFileScope(order, productId);
 
     const result = files.map((file: any, index: number) => ({ file, index })).filter(({ file, index }) => fileInScope(fileScope, index) && !file.streamOnly).map(({ file, index }) => {
+    const result = files.map((file: any, index: number) => ({ file, index })).filter(({ index }) => fileInScope(fileScope, index)).map(({ file, index }) => {
       const resolvedMimeType = this.uploadService.resolveMimeType(
         file.name,
         file.mimeType ?? 'application/octet-stream',

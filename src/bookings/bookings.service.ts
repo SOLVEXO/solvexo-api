@@ -267,6 +267,8 @@ export class BookingsService {
     const depositPct = !dto.packagePurchaseId && !payLater ? Math.min(90, Math.max(0, Number((service as any).depositPercent) || 0)) : 0;
     const chargeNow = depositPct > 0 ? this.round(price * depositPct / 100) : price;
     const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), chargeNow);
+    const payLater = !dto.packagePurchaseId && (service as any).paymentMode === 'pay_later';
+    const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), price);
 
     let booking: any;
     try {
@@ -317,6 +319,12 @@ export class BookingsService {
     if (payLater) {
       await notifyConfirmed();
       void confirmedMail();
+      return { success: true, data: { booking } };
+    }
+
+    // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
+    if (payLater) {
+      await notifyConfirmed();
       return { success: true, data: { booking } };
     }
 
@@ -694,6 +702,7 @@ export class BookingsService {
 
     const providerNames = this.slots ? await this.slots.providerNames(bookings.map((b: any) => b.providerId)) : {};
     const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
+    const rows = bookings.map((b: any) => ({ ...b, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ?? { name: 'Unknown', email: 'N/A' } }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 

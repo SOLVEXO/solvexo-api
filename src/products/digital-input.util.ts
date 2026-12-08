@@ -44,6 +44,7 @@ export const MAX_ACCESS_LINKS = 10;
 export function publicDigitalView(digital: any): any {
   if (!digital) return digital;
   const { files, preview, accessLinks, licenseKeys, keyStock, bundleProductIds: _bundle, ...safe } = digital;
+  const { files, preview, accessLinks, licenseKeys, keyStock, ...safe } = digital;
   return {
     ...safe,
     soldFromKeyStock: !!keyStock?.enabled,

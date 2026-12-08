@@ -407,6 +407,7 @@ export class DigitalAccessService implements OnModuleInit {
         accessLinks: (p.digital.accessLinks ?? []).map((l: any) => ({ label: l.label, url: l.url, position: l.position ?? 0 })).sort((a: any, b: any) => a.position - b.position),
         files: (p.digital.files ?? [])
           .map((f: any, fileIndex: number) => ({ fileIndex, mimeType: f.mimeType ?? null, canStream: isStreamableMime(f.mimeType), streamOnly: !!f.streamOnly, name: f.name, label: f.label ?? null, version: f.version ?? null, updatedAt: f.updatedAt ?? null, changelog: f.changelog ?? null, size: f.size ?? null, archived: !!f.archived, position: f.position ?? 0 }))
+          .map((f: any, fileIndex: number) => ({ fileIndex, name: f.name, label: f.label ?? null, version: f.version ?? null, updatedAt: f.updatedAt ?? null, changelog: f.changelog ?? null, size: f.size ?? null, archived: !!f.archived, position: f.position ?? 0 }))
           .filter((f: any) => !f.archived && (scope === null || scope.includes(f.fileIndex)))
           .sort((a: any, b: any) => a.position - b.position),
       });
