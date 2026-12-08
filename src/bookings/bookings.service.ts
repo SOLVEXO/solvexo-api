@@ -259,7 +259,8 @@ export class BookingsService {
     }
 
     // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
-    const payLater = !dto.packagePurchaseId && (service as any).paymentMode === 'pay_later';
+    // A free booking (price 0) has nothing to charge: confirm it at once, no card and no Stripe account needed.
+    const payLater = !dto.packagePurchaseId && ((service as any).paymentMode === 'pay_later' || price <= 0);
     if (!payLater && !dto.packagePurchaseId) await this.assertNotGuestForCard(buyerId);
     await this.assertGuestRules(buyerId, String(service.storeId), dto);
     // A deposit: only part of the price is charged now by card, the rest is collected at the appointment.

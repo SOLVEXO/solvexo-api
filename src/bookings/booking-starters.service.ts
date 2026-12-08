@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { BookableServicesService } from './bookable-services.service';
 
-type StarterService = { name: string; description: string; minutes: number; usd: number; buffer?: number };
+type StarterService = { name: string; description: string; minutes: number; usd: number; buffer?: number; capacity?: number };
 type Starter = { label: string; days: number[]; start: string; end: string; services: StarterService[] };
 
 const MON_SAT = [1, 2, 3, 4, 5, 6];
@@ -43,6 +43,14 @@ export const STARTERS: Record<string, Starter> = {
       { name: 'Inspection visit', description: 'We look at the problem and give you a quote.', minutes: 30, usd: 8 },
       { name: 'Standard repair', description: 'A repair of up to one hour.', minutes: 60, usd: 20, buffer: 15 },
       { name: 'Installation', description: 'Installing a new item at your place.', minutes: 90, usd: 30, buffer: 15 },
+    ],
+  },
+  classes: {
+    label: 'Classes & workshops (group timetable)', days: MON_SAT, start: '09:00', end: '20:00',
+    services: [
+      { name: 'Group class', description: 'A class where several people join at the same time. Seats are limited.', minutes: 60, usd: 8, capacity: 12 },
+      { name: 'Workshop', description: 'A longer hands-on session for a small group.', minutes: 120, usd: 20, capacity: 8 },
+      { name: 'Private session', description: 'A one-to-one session instead of the group class.', minutes: 60, usd: 25 },
     ],
   },
   fitness: {
@@ -85,7 +93,7 @@ export class BookingStartersService {
       const res: any = await this.services.createService(sellerId, storeId, {
         name: s.name, description: s.description, durationMinutes: s.minutes, price: priceIn(s.usd, currency), currency,
         locationTypes: ['in_person'], inPersonAddress: { addressLine1: 'Add your address', city: '-', phone: '-' },
-        paymentMode: 'pay_later', bufferMinutes: s.buffer ?? 0, status: 'draft',
+        paymentMode: 'pay_later', bufferMinutes: s.buffer ?? 0, ...(s.capacity ? { capacityPerSlot: s.capacity } : {}), status: 'draft',
       } as any);
       // eslint-disable-next-line no-await-in-loop
       await this.services.setAvailability(sellerId, storeId, String(res.data._id), {

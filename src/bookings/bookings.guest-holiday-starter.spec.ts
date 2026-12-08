@@ -105,8 +105,8 @@ describe('ready-made setup', () => {
     };
     return { svc: new BookingStartersService(db, services), created, hours };
   }
-  it('knows the five setups', () => {
-    expect(Object.keys(STARTERS).sort()).toEqual(['clinic', 'fitness', 'repair', 'salon', 'tutor']);
+  it('knows the six setups', () => {
+    expect(Object.keys(STARTERS).sort()).toEqual(['classes', 'clinic', 'fitness', 'repair', 'salon', 'tutor']);
   });
   it('rejects an unknown setup', async () => {
     await expect(make([]).svc.apply('sel', 's1', 'nope')).rejects.toThrow('Unknown setup');

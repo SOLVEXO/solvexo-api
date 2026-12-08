@@ -139,6 +139,8 @@ export class BookingSlotsService {
       const at = zonedLocalToUtc(dateStr, s.startTime, tz).getTime();
       return at > earliest && at <= latest;
     });
+    // A group class shows how many seats are left; a one-to-one service never does.
+    if (capacity > 1) list = list.map((s) => ({ ...s, capacity }));
     return list;
   }
 

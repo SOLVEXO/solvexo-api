@@ -43,6 +43,16 @@ describe('bookings: pay at the appointment', () => {
     expect(calls.notify).toBe(2); // the client and the owner
   });
 
+  it('a FREE online service (price 0) is confirmed at once: nothing to charge, no card account needed', async () => {
+    const { svc, created, calls } = setup({ paymentMode: 'online', price: 0 });
+    const res: any = await svc.book('buyer-1', dto);
+    expect(res.success).toBe(true);
+    expect(created[0].status).toBe('confirmed');
+    expect(created[0].price).toBe(0);
+    expect(calls.charge).toBe(0);
+    expect(calls.connect).toBe(0);
+  });
+
   it('an online service still needs the seller card account (a store without one is refused, nothing is saved)', async () => {
     const { svc, created, calls } = setup({ paymentMode: 'online' });
     await expect(svc.book('buyer-1', dto)).rejects.toThrow("hasn't set up online card payments");
