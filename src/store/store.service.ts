@@ -3260,9 +3260,29 @@ export class StoreService {
       data: {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         summary: { totalOrders: totals?.totalOrders ?? 0, totalRevenue: totals?.totalRevenue ?? 0, subscribed: totals?.subscribed ?? 0 },
-        customers,
+        customers: await this.withBookingStats(storeId, customers),
       },
     };
+  }
+
+  /** Appointments of the people on this page (count, what they paid, the latest one), so a customer who books shows it in Customers. */
+  private async withBookingStats(storeId: string, rows: any[]): Promise<any[]> {
+    const { bookingModel } = this.databaseService.repositories as any;
+    const ids = rows.map((r) => String(r._id)).filter((id) => /^[a-f0-9]{24}$/i.test(id));
+    if (!ids.length || !bookingModel) return rows;
+    try {
+      const stats: any[] = await bookingModel.aggregate([
+        { $match: { storeId, buyerId: { $in: ids }, status: { $in: ['confirmed', 'completed', 'pending_payment', 'no_show'] } } },
+        { $group: { _id: '$buyerId', count: { $sum: 1 }, spent: { $sum: { $ifNull: ['$amountPaid', 0] } }, last: { $max: '$date' } } },
+      ]);
+      const by = new Map(stats.map((x) => [String(x._id), x]));
+      return rows.map((r) => {
+        const b: any = by.get(String(r._id));
+        return b ? { ...r, bookingCount: b.count, bookingSpent: Math.round(b.spent * 100) / 100, lastBookingAt: b.last } : { ...r, bookingCount: 0 };
+      });
+    } catch {
+      return rows; // appointment figures are a bonus: never break the customer list over them
+    }
   }
 
   /** Platform-admin variant of `getStoreCustomers` above — same pipeline and

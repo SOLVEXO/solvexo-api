@@ -1033,10 +1033,29 @@ export class BookingsService {
     const sellerAddons = addons.reduce((sum, a) => sum + a.price, 0);
     const price = sellerPick ? this.round(sellerPick.base + sellerAddons * party) : this.round((service.price + sellerAddons) * party);
 
-    // A client who already has an account in this store keeps one history; everyone else is a walk-in client.
+    // A client who already has an account in this store keeps one history. A client with an email becomes a real customer of the
+    // store (same rule as "Create customer" and draft orders: a password-less account + a customer profile), so they show in
+    // Customers, can be tagged, e-mailed and found later. Only a client with just a phone number stays a walk-in.
     const users: any = (this.db.repositories as any).userModel;
-    const existing = email && users?.findOne ? await users.findOne({ email, storeId: String(storeId) }).select('_id').lean() : null;
-    const buyerId = existing ? String(existing._id) : `walkin:${randomBytes(6).toString('hex')}`;
+    const existing = email && users?.findOne ? await users.findOne({ email, storeId: String(storeId), isDelete: { $ne: true } }).select('_id').lean() : null;
+    let buyerId = existing ? String(existing._id) : '';
+    if (!buyerId && email && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 254 && users?.create) {
+      try {
+        const made: any = await users.create({ name, email, phone: phone || undefined, storeId: String(storeId), role: 'user', isVerified: false, status: 'active' });
+        buyerId = String(made._id);
+      } catch { buyerId = ''; /* e.g. a parallel request just created it: fall back to a walk-in id */ }
+    }
+    if (buyerId && /^[a-f0-9]{24}$/i.test(buyerId)) {
+      const metas: any = (this.db.repositories as any).storeCustomerMetaModel;
+      try {
+        await metas?.updateOne(
+          { storeId: String(storeId), userId: buyerId },
+          { $setOnInsert: { storeId: String(storeId), userId: buyerId, tags: [], notes: '', isArchived: false, marketingOptIn: false } },
+          { upsert: true },
+        );
+      } catch { /* the customer profile is a convenience: never block the booking */ }
+    }
+    if (!buyerId) buyerId = `walkin:${randomBytes(6).toString('hex')}`;
     const clientKey = BookingClientsService.keyOf({ buyerId, customerEmail: email, customerPhone: phone });
 
     let booking: any;
