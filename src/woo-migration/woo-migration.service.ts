@@ -1,0 +1,495 @@
+/* eslint-disable prettier/prettier */
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { ModuleRef } from '@nestjs/core';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { Model, Types } from 'mongoose';
+import { DatabaseService } from '../database/databaseservice';
+import { decryptCredential, encryptCredential } from '../common/credential-encryption.util';
+import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
+import { EmailService } from '../otp/services/email.service';
+import { redirectKey } from '../seo/services/seo-redirects.service';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, problemWriter, startedByOf, stepProgressWriter } from '../common/store-move/store-move.util';
+import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
+import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
+import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
+import { UPLOAD_MAX_BYTES, WooCategory, WooFileError, parseWooProductsCsv, parseWxr } from './woo-files';
+import { WooUnits, wooPath, wpEntryFromRest } from './woo-mappers';
+import { WooImporterDeps, WooLinkKind, importWooCategories, importWooCoupons, importWooCustomers, importWooOrders, importWooPages, importWooPosts, importWooProducts, importWooRedirects } from './woo-importer';
+import { wooRedirectPairs } from './woo-switchover';
+import { UPLOAD_KINDS, UploadKind, WOO_STEPS, WooIdLink, WooIdLinkDocument, WooMigration, WooMigrationDocument, WooStep, WooUploadRecord, WooUploadRecordDocument } from './woo-migration.schemas';
+
+export type WooMoveActor = MoveActor;
+type Source = 'api' | 'upload' | null;
+
+/** What the file upload cannot bring (WooCommerce core has no export file for these), for the screen to explain. */
+export const UPLOAD_CANNOT_BRING: { step: WooStep; message: string }[] = [
+  { step: 'customers', message: 'Customers come over only with the REST API keys: WooCommerce has no export file for them.' },
+  { step: 'orders', message: 'Orders come over only with the REST API keys: WooCommerce has no export file for them.' },
+  { step: 'discounts', message: 'Coupons come over only with the REST API keys: WooCommerce has no export file for them.' },
+  { step: 'redirects', message: 'Old product and category links are redirected only with the REST API keys (the product export has no links). Old page and post links from the WordPress export are redirected.' },
+];
+const NO_SOURCE_NOTE: Record<WooStep, string> = {
+  products: 'Connect with REST API keys or upload the product CSV export to bring products.',
+  collections: 'Connect with REST API keys or upload the product CSV export to bring categories.',
+  customers: 'Only with the REST API keys (WooCommerce has no export file for customers).',
+  orders: 'Only with the REST API keys (WooCommerce has no export file for orders).',
+  pages: 'Connect with REST API keys or upload the WordPress export file to bring pages.',
+  blogs: 'Connect with REST API keys or upload the WordPress export file to bring blog posts.',
+  redirects: '',
+  discounts: 'Only with the REST API keys (WooCommerce has no export file for coupons).',
+};
+/** What a catch-up runs again (the rest rarely changes and is cheap to run in full). */
+const CATCH_UP_STEPS: WooStep[] = ['products', 'collections', 'customers', 'orders', 'discounts', 'redirects'];
+/** Upload record kind per step. */
+const UPLOAD_KIND_OF: Partial<Record<WooStep, string>> = { products: 'product', collections: 'category', pages: 'page', blogs: 'post' };
+const INVITE_GAP_MS = 1500;
+
+/** Which source each step uses: the API when connected; pages and posts from an uploaded WordPress export when there is one (it also has drafts). */
+export function sourcesFor(m: any): Record<WooStep, Source | 'links'> {
+  const api = !!m?.keyEnc;
+  const csv = !!m?.uploads?.products_csv;
+  const xml = !!m?.uploads?.wordpress_xml;
+  return {
+    products: api ? 'api' : csv ? 'upload' : null,
+    collections: api ? 'api' : csv ? 'upload' : null,
+    customers: api ? 'api' : null,
+    orders: api ? 'api' : null,
+    pages: xml ? 'upload' : api ? 'api' : null,
+    blogs: xml ? 'upload' : api ? 'api' : null,
+    redirects: 'links',
+    discounts: api ? 'api' : null,
+  };
+}
+
+@Injectable()
+export class WooMigrationService {
+  private readonly log = new Logger(WooMigrationService.name);
+
+  constructor(
+    @InjectModel(WooMigration.name) private readonly migrations: Model<WooMigrationDocument>,
+    @InjectModel(WooIdLink.name) private readonly links: Model<WooIdLinkDocument>,
+    @InjectModel(WooUploadRecord.name) private readonly uploadRecords: Model<WooUploadRecordDocument>,
+    private readonly db: DatabaseService,
+    private readonly moduleRef: ModuleRef,
+    @Optional() @InjectQueue(QUEUE_NAMES.WOO_MIGRATION) private readonly queue?: Queue,
+  ) {}
+
+  private svc<T>(type: new (...args: any[]) => T): T { return this.moduleRef.get(type, { strict: false }); }
+
+  /** The store, checked against who is asking: its own seller, or an admin acting for it (sales / onboarding). */
+  private async storeFor(storeId: string, actor: MoveActor) {
+    if (!Types.ObjectId.isValid(storeId)) throw new NotFoundException('Store not found');
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency').lean();
+    if (!store) throw new NotFoundException('Store not found');
+    if (actor.kind === 'seller' && String(store.sellerId) !== actor.sellerId) throw new ForbiddenException('Not your store');
+    return store;
+  }
+
+  private async assertNotRunning(storeId: string, message = 'A move is running. Wait for it to finish first.') {
+    if (await this.migrations.exists({ storeId, status: { $in: ['queued', 'running'] } })) throw new BadRequestException(message);
+  }
+
+  /** What the screen shows. Keys never leave the server (the consumer key only as ck_…last4). */
+  private view(m: any, store?: any) {
+    const base = { uploadCannotBring: UPLOAD_CANNOT_BRING, storeCurrency: store?.baseCurrency ?? null };
+    if (!m) return { connected: false, api: null, uploads: { productsCsv: null, wordpressXml: null }, sources: sourcesFor(null), ...base };
+    return {
+      connected: true,
+      siteUrl: m.siteUrl ?? null,
+      api: m.keyEnc ? { siteUrl: m.siteUrl, keyHint: m.keyHint, authMode: m.authMode, routeMode: m.routeMode, site: m.siteInfo ?? null, connectedAt: m.connectedAt ?? null } : null,
+      uploads: { productsCsv: m.uploads?.products_csv ?? null, wordpressXml: m.uploads?.wordpress_xml ?? null },
+      sources: sourcesFor(m),
+      status: m.status,
+      steps: m.steps ?? {},
+      problems: (m.problems ?? []).slice(-MAX_PROBLEMS),
+      startedAt: m.startedAt ?? null, finishedAt: m.finishedAt ?? null, syncedFrom: m.syncedFrom ?? null, error: m.error ?? null,
+      startedBy: m.startedBy ? { kind: m.startedBy.kind, name: m.startedBy.name ?? null } : null,
+      wooTotals: m.wooTotals ?? null,
+      invites: m.invites ?? null,
+      canCatchUp: !!(m.keyEnc && m.syncedFrom),
+      ...base,
+    };
+  }
+
+  async get(storeId: string, actor: MoveActor) {
+    const store = await this.storeFor(storeId, actor);
+    return this.view(await this.migrations.findOne({ storeId }).lean(), store);
+  }
+
+  /** Checks the WooCommerce keys work, then saves them (encrypted). Replaces any earlier keys; uploaded files stay. */
+  async connect(storeId: string, actor: MoveActor, body: { siteUrl?: string; consumerKey?: string; consumerSecret?: string }) {
+    const store = await this.storeFor(storeId, actor);
+    await this.assertNotRunning(storeId, 'A move is running. Wait for it to finish before changing the connection.');
+    const site = normalizeSiteUrl(body?.siteUrl ?? '');
+    if ('error' in site) throw new BadRequestException(site.error);
+    const key = String(body?.consumerKey ?? '').trim();
+    const secret = String(body?.consumerSecret ?? '').trim();
+    if (/^cs_/.test(key) && /^ck_/.test(secret)) throw new BadRequestException('The Consumer key and Consumer secret are swapped. The key starts with ck_, the secret with cs_.');
+    if (!/^ck_[A-Za-z0-9]{8,80}$/.test(key)) throw new BadRequestException('Enter the Consumer key from WooCommerce (it starts with ck_).');
+    if (!/^cs_[A-Za-z0-9]{8,80}$/.test(secret)) throw new BadRequestException('Enter the Consumer secret from WooCommerce (it starts with cs_).');
+    let modes: { authMode: WooAuthMode; routeMode: WooRouteMode } = { authMode: 'header', routeMode: 'pretty' };
+    const client = new WooClient(site.url, { consumerKey: key, consumerSecret: secret }, { onModes: (m) => { modes = m; } });
+    let info: Awaited<ReturnType<WooClient['describe']>>;
+    try {
+      info = await client.describe();
+    } catch (e: any) {
+      if (e instanceof WooConnectError) throw new BadRequestException(e.message);
+      throw new BadRequestException(`Your site could not be read: ${String(e?.message ?? e).slice(0, 200)}`);
+    }
+    const doc = await this.migrations.findOneAndUpdate(
+      { storeId },
+      {
+        $set: {
+          siteUrl: site.url,
+          keyEnc: encryptCredential(key, 'INTEGRATIONS'),
+          secretEnc: encryptCredential(secret, 'INTEGRATIONS'),
+          keyHint: `ck_…${key.slice(-4)}`,
+          authMode: modes.authMode, routeMode: modes.routeMode,
+          siteInfo: info, connectedAt: new Date(),
+          status: 'connected', error: null,
+        },
+        $setOnInsert: { storeId: new Types.ObjectId(storeId), steps: {}, problems: [], uploads: {} },
+      },
+      { upsert: true, new: true },
+    ).lean();
+    return this.view(doc, store);
+  }
+
+  /** An export file for the upload path: checked, read, and kept until the move runs (replacing the last file of that kind). */
+  async upload(storeId: string, actor: MoveActor, file: { buffer?: Buffer; originalname?: string; size?: number } | undefined, kindRaw: string) {
+    const store = await this.storeFor(storeId, actor);
+    await this.assertNotRunning(storeId);
+    const kind = String(kindRaw ?? '').trim() as UploadKind;
+    if (!(UPLOAD_KINDS as readonly string[]).includes(kind)) throw new BadRequestException('Choose which file this is: products_csv (the product export) or wordpress_xml (the WordPress export).');
+    if (!file?.buffer?.length) throw new BadRequestException('Choose a file to upload.');
+    if (file.buffer.length > UPLOAD_MAX_BYTES) throw new BadRequestException(`The file is larger than ${UPLOAD_MAX_BYTES / 1048576} MB. Export in smaller parts and upload each.`);
+    const name = String(file.originalname ?? '').slice(0, 200);
+    const ext = name.toLowerCase().split('.').pop();
+    if (kind === 'products_csv' && name && ext !== 'csv') throw new BadRequestException('The product export is a .csv file (WooCommerce → Products → Export).');
+    if (kind === 'wordpress_xml' && name && ext !== 'xml') throw new BadRequestException('The WordPress export is an .xml file (WordPress → Tools → Export).');
+    const text = file.buffer.toString('utf8');
+    const records: { kind: string; data: any }[] = [];
+    let info: { counts: Record<string, number>; warnings: string[]; units?: { weight: string; dimension: string } | null };
+    try {
+      if (kind === 'products_csv') {
+        const r = parseWooProductsCsv(text);
+        if (!r.products.length) throw new WooFileError('The file has no products in it.');
+        r.products.forEach((p) => records.push({ kind: 'product', data: p }));
+        r.categories.forEach((c) => records.push({ kind: 'category', data: c }));
+        info = { counts: r.counts, warnings: r.warnings, units: r.units };
+      } else {
+        const r = parseWxr(text);
+        if (!r.entries.length) throw new WooFileError('The file has no pages or blog posts in it.');
+        r.entries.forEach((e) => records.push({ kind: e.type, data: e }));
+        info = { counts: r.counts, warnings: r.warnings, units: null };
+      }
+    } catch (e: any) {
+      if (e instanceof WooFileError) throw new BadRequestException(e.message);
+      throw new BadRequestException('The file could not be read. Upload the file exactly as WooCommerce or WordPress exported it.');
+    }
+    await this.uploadRecords.deleteMany({ storeId, file: kind });
+    const sid = new Types.ObjectId(storeId);
+    for (let i = 0; i < records.length; i += 500) {
+      await this.uploadRecords.insertMany(records.slice(i, i + 500).map((r, j) => ({ storeId: sid, file: kind, kind: r.kind, seq: i + j, data: r.data })), { ordered: false });
+    }
+    const doc = await this.migrations.findOneAndUpdate(
+      { storeId },
+      {
+        $set: { [`uploads.${kind}`]: { fileName: name || (kind === 'products_csv' ? 'products.csv' : 'wordpress.xml'), uploadedAt: new Date(), ...info } },
+        $setOnInsert: { storeId: sid, status: 'connected', steps: {}, problems: [] },
+      },
+      { upsert: true, new: true },
+    ).lean();
+    return this.view(doc, store);
+  }
+
+  async disconnect(storeId: string, actor: MoveActor) {
+    await this.storeFor(storeId, actor);
+    await this.assertNotRunning(storeId);
+    // The id links stay: connecting again and running updates the records already brought over.
+    await this.migrations.deleteOne({ storeId });
+    await this.uploadRecords.deleteMany({ storeId });
+    return this.view(null);
+  }
+
+  /** Starts the move (all of it, or with `catchUp` only what changed in WooCommerce since the last full run). */
+  async start(storeId: string, actor: MoveActor, opts: { catchUp?: boolean } = {}) {
+    const store = await this.storeFor(storeId, actor);
+    if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
+    const m: any = await this.migrations.findOne({ storeId }).lean();
+    if (!m || (!m.keyEnc && !Object.keys(m.uploads ?? {}).length)) throw new BadRequestException('Connect with WooCommerce REST API keys or upload an export file first.');
+    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('A move is already running.');
+    if (opts.catchUp && !m.keyEnc) throw new BadRequestException('A catch-up needs the REST API keys. Upload fresh export files and run the move again instead.');
+    if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
+    if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
+    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps: freshSteps(WOO_STEPS), problems: [], error: null, startedBy: startedByOf(actor), startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp } });
+    await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `woo-${storeId}-${Date.now()}` });
+    return this.get(storeId, actor);
+  }
+
+  // ── The run (called by the worker) ──────────────────────────────────────────
+
+  async run(storeId: string, catchUp: boolean) {
+    const m: any = await this.migrations.findOne({ storeId }).lean();
+    if (!m) return;
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
+    if (!store) { await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
+    // Still 'running' when the job starts again = the last worker stopped mid-move (a deploy or crash): finished steps
+    // are skipped (everything is linked to its WooCommerce id, so the step that was cut off re-runs safely), problems
+    // found so far stay, and the catch-up point stays the original start.
+    const resuming = m.status === 'running';
+    const runStarted = resuming && m.startedAt ? new Date(m.startedAt) : new Date();
+    await this.migrations.updateOne({ storeId }, { $set: { status: 'running' } });
+    const since = catchUp ? (m.syncedFrom ? new Date(m.syncedFrom) : null) : null;
+    const client = m.keyEnc ? this.clientFor(m) : null;
+    const deps = this.depsFor(storeId, String(store.sellerId), store.baseCurrency || m.siteInfo?.currency || 'USD', client, m);
+    const src = sourcesFor(m);
+    const steps: [WooStep, () => Promise<void>][] = [
+      ['products', () => importWooProducts(deps, since)],
+      ['collections', () => importWooCategories(deps)],
+      ['customers', () => importWooCustomers(deps, since)],
+      ['orders', () => importWooOrders(deps, since)],
+      ['pages', () => importWooPages(deps)],
+      ['blogs', () => importWooPosts(deps)],
+      ['redirects', () => importWooRedirects(deps)],
+      ['discounts', () => importWooCoupons(deps, since)],
+    ];
+    try {
+      for (const [step, fn] of steps) {
+        if (resuming && m.steps?.[step]?.status === 'done') continue;
+        if (resuming && m.steps?.[step]?.status === 'running') await deps.progress(step, { note: 'Picked up again after a restart.' });
+        if (catchUp && !CATCH_UP_STEPS.includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
+        if (!src[step]) { await deps.progress(step, { status: 'skipped', note: NO_SOURCE_NOTE[step] }); continue; }
+        await deps.progress(step, { status: 'running', ...(src[step] === 'upload' ? { note: 'From the uploaded file.' } : {}) });
+        try {
+          await fn();
+          await deps.progress(step, { status: 'done' });
+        } catch (e: any) {
+          this.log.warn(`woo move ${storeId} ${step}: ${e?.message}`);
+          await deps.progress(step, { status: 'failed', note: String(e?.message ?? e).slice(0, 300) });
+          if (e instanceof WooConnectError) throw e; // the connection itself stopped working: nothing else will run
+        }
+      }
+      await this.migrations.updateOne({ storeId }, { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
+    } catch (e: any) {
+      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+    }
+  }
+
+  private clientFor(m: any) {
+    return new WooClient(m.siteUrl, { consumerKey: decryptCredential(m.keyEnc, 'INTEGRATIONS'), consumerSecret: decryptCredential(m.secretEnc, 'INTEGRATIONS') }, {
+      authMode: m.authMode ?? undefined,
+      routeMode: m.routeMode ?? undefined,
+      onModes: (x) => { void this.migrations.updateOne({ storeId: m.storeId }, { $set: x }).catch(() => undefined); },
+    });
+  }
+
+  /** Records of one step from the API (100 a page, in id order). */
+  private async *apiRecords(client: WooClient, step: WooStep, since: Date | null): AsyncGenerator<any> {
+    const changed: Record<string, string> = since ? { modified_after: wooDate(since), dates_are_gmt: 'true' } : {};
+    const sorted = { orderby: 'id', order: 'asc' };
+    const wp = async function* (route: string, params: Record<string, string | number>, type: 'page' | 'post') {
+      try {
+        // WordPress' own routes do not take WooCommerce keys (sending them can count as failed logins), so only published ones.
+        for await (const x of client.list(route, params, { auth: false })) yield wpEntryFromRest(x, type);
+      } catch (e) {
+        if (e instanceof WooAccessError) throw new Error(`Your site does not share its ${type}s over the REST API. Upload the WordPress export file (Tools → Export) instead.`);
+        throw e;
+      }
+    };
+    switch (step) {
+      case 'products':
+        for await (const p of client.list('wc/v3/products', { status: 'any', ...sorted, ...changed })) {
+          if (p?.type === 'variable') {
+            p._variations = [];
+            for await (const v of client.list(`wc/v3/products/${Number(p.id)}/variations`, {})) p._variations.push(v);
+          }
+          yield p;
+        }
+        return;
+      case 'collections': {
+        const links = new Map<string, string | null>();
+        try { for await (const t of client.list('wp/v2/product_cat', { _fields: 'id,link' }, { auth: false })) links.set(String(t.id), wooPath(t.link)); } catch { /* the default address pattern is used */ }
+        const raw: any[] = [];
+        for await (const c of client.list('wc/v3/products/categories', { orderby: 'id', order: 'asc' })) raw.push(c);
+        const byId = new Map(raw.map((c) => [String(c.id), c]));
+        const base = new URL(client.siteUrl).pathname.replace(/\/+$/, '');
+        for (const c of raw) {
+          const chain: string[] = [];
+          for (let x: any = c, d = 0; x && d < 20; x = Number(x.parent) > 0 ? byId.get(String(x.parent)) : null, d++) chain.unshift(String(x.slug ?? ''));
+          const cat: WooCategory = {
+            key: String(c.id), name: decodeEntities(String(c.name ?? '')) || 'Category', slug: String(c.slug ?? ''),
+            parentKey: Number(c.parent) > 0 ? String(c.parent) : null, description: String(c.description ?? ''),
+            imageUrl: c.image?.src ?? null,
+            path: links.get(String(c.id)) ?? (client.routeMode === 'pretty' && chain.every(Boolean) ? `${base}/product-category/${chain.join('/')}` : null),
+          };
+          yield cat;
+        }
+        return;
+      }
+      case 'customers': yield* client.list('wc/v3/customers', { role: 'all', ...sorted, ...changed }); return;
+      case 'orders': yield* client.list('wc/v3/orders', { status: 'any', ...sorted, ...changed }); return;
+      case 'discounts': yield* client.list('wc/v3/coupons', { ...sorted, ...changed }); return;
+      case 'pages': yield* wp('wp/v2/pages', { status: 'publish', ...sorted }, 'page'); return;
+      case 'blogs': yield* wp('wp/v2/posts', { status: 'publish', _embed: 1, ...sorted }, 'post'); return;
+      default: return;
+    }
+  }
+
+  /** Records of one step from the uploaded file, in file order. */
+  private async *uploadedRecords(storeId: string, kind: string): AsyncGenerator<any> {
+    for (let seq = -1; ;) {
+      const rows: any[] = await this.uploadRecords.find({ storeId, kind, seq: { $gt: seq } }).sort({ seq: 1 }).limit(200).lean();
+      if (!rows.length) return;
+      for (const r of rows) yield r.data;
+      seq = rows[rows.length - 1].seq;
+    }
+  }
+
+  /** The importer's hands: the same writers the Shopify move uses (the dashboard's services, as the store's seller). */
+  depsFor(storeId: string, sellerId: string, storeCurrency: string, client: WooClient | null, m: any): WooImporterDeps {
+    const links = this.links;
+    const migrations = this.migrations;
+    const src = sourcesFor(m);
+    const progress = stepProgressWriter(migrations, storeId);
+    const units: WooUnits = src.products === 'upload'
+      ? { weight: m.uploads?.products_csv?.units?.weight ?? 'kg', dimension: m.uploads?.products_csv?.units?.dimension ?? 'cm' }
+      : { weight: m.siteInfo?.weightUnit ?? 'kg', dimension: m.siteInfo?.dimensionUnit ?? 'cm' };
+    const uploaded = (kind: string) => this.uploadedRecords(storeId, kind);
+    const fromApi = (c: WooClient, step: WooStep, since: Date | null) => this.apiRecords(c, step, since);
+    async function* fetch(step: WooStep, since: Date | null) {
+      if (step === 'redirects') return;
+      if (src[step] === 'upload') { yield* uploaded(UPLOAD_KIND_OF[step]!); return; }
+      if (src[step] === 'api' && client) yield* fromApi(client, step, since);
+    }
+    const writers = buildStoreMoveWriters({
+      repos: this.db.repositories, svc: (type) => this.svc(type), storeId, sellerId,
+      label: 'WooCommerce move', imageFolder: `uploads/images/${storeId}/woocommerce`, guestEmailPrefix: 'woo-guest-',
+      onOrderSaved: async (doc, orderId) => {
+        await links.updateOne({ storeId, kind: 'order', wooId: doc.importedFrom.id }, { $set: { localId: new Types.ObjectId(orderId), handle: doc.importedFrom.name } }, { upsert: true });
+      },
+      // WooCommerce order ids repeat across sites: never write over an order of another store that has the same number.
+      mayOverwriteOrder: (existing) => (existing?.sellerOrders ?? []).some((so: any) => String(so?.storeId) === storeId),
+    });
+    return {
+      storeId, sellerId, storeCurrency, units, blogTitle: 'Blog',
+      fetch,
+      links: {
+        get: async (kind: WooLinkKind, wooId: string) => {
+          const l: any = await links.findOne({ storeId, kind, wooId }).select('localId').lean();
+          return l ? String(l.localId) : null;
+        },
+        set: async (kind: WooLinkKind, wooId: string, localId: string, extra: { handle?: string | null; categoryKeys?: string[] } = {}) => {
+          const set: Record<string, unknown> = { localId: new Types.ObjectId(localId) };
+          if (extra.handle !== undefined) set.handle = extra.handle;
+          if (extra.categoryKeys !== undefined) set.categoryKeys = extra.categoryKeys;
+          await links.updateOne({ storeId, kind, wooId }, { $set: set }, { upsert: true });
+        },
+        all: async (kind: WooLinkKind) => {
+          const rows: any[] = await links.find({ storeId, kind }).select('wooId localId').lean();
+          return new Map(rows.map((x) => [x.wooId, String(x.localId)]));
+        },
+        productCategories: async () => {
+          const rows: any[] = await links.find({ storeId, kind: 'product', 'categoryKeys.0': { $exists: true } }).select('localId categoryKeys').lean();
+          return rows.map((x) => ({ localId: String(x.localId), categoryKeys: x.categoryKeys ?? [] }));
+        },
+      },
+      ...writers,
+      progress,
+      problem: problemWriter(migrations, storeId),
+      saveTotals: async (t) => { await migrations.updateOne({ storeId }, { $set: { wooTotals: t } }); },
+      redirects: () => this.createRedirects(storeId),
+    };
+  }
+
+  /** Old WordPress links → 301 redirects to the new pages, through the store's normal redirects. The seller's own redirects are left alone. */
+  async createRedirects(storeId: string) {
+    const rows: any[] = await this.links.find({ storeId, kind: { $in: ['product', 'collection', 'page', 'blogPost'] }, handle: { $ne: null } }).select('kind handle localId').lean();
+    return writeMoveRedirects(this.db.repositories, storeId, rows, wooRedirectPairs);
+  }
+
+  /** Check report: WooCommerce's own counts next to what came over, and the sales WooCommerce sent next to what was saved. */
+  async report(storeId: string, actor: MoveActor) {
+    await this.storeFor(storeId, actor);
+    const m: any = await this.migrations.findOne({ storeId }).lean();
+    if (!m) throw new BadRequestException('Connect with WooCommerce REST API keys or upload an export file first.');
+    let live: Record<string, number | null> | null = null;
+    if (m.keyEnc) { try { live = (await this.clientFor(m).describe()).counts; } catch { live = m.siteInfo?.counts ?? null; } }
+    const up = (k: UploadKind, c: string) => m.uploads?.[k]?.counts?.[c] ?? null;
+    const source = (k: 'products' | 'pages' | 'posts') => (live?.[k] != null ? live[k] : k === 'products' ? up('products_csv', 'products') : up('wordpress_xml', k));
+    const count = (kind: string) => this.links.countDocuments({ storeId, kind });
+    const r: any = this.db.repositories;
+    const handles: any[] = await this.links.find({ storeId, kind: { $in: ['product', 'collection', 'page', 'blogPost'] }, handle: { $ne: null } }).select('handle').lean();
+    const keys = [...new Set(handles.map((h) => redirectKey(h.handle)))];
+    const [products, customers, collections, pages, posts, coupons, redirects] = await Promise.all([
+      ...['product', 'customer', 'collection', 'page', 'blogPost', 'coupon'].map(count),
+      keys.length ? r.seoRedirectModel.countDocuments({ storeId, isDelete: false, sourceKey: { $in: keys } }) : Promise.resolve(0),
+    ]);
+    const orderAgg: any[] = await r.orderModel.aggregate([
+      { $match: { 'sellerOrders.storeId': storeId, 'importedFrom.source': 'woocommerce' } },
+      { $group: { _id: '$currency', orders: { $sum: 1 }, sales: { $sum: '$totalAmount' } } },
+    ]);
+    const imported = { orders: orderAgg.reduce((t, x) => t + x.orders, 0), sales: Object.fromEntries(orderAgg.map((x) => [x._id ?? 'USD', Math.round(x.sales * 100) / 100])) };
+    const src = sourcesFor(m);
+    return {
+      rows: [
+        { id: 'products', label: 'Products', woocommerce: source('products'), solvexo: products },
+        { id: 'customers', label: 'Customers', woocommerce: live?.customers ?? null, solvexo: customers },
+        { id: 'orders', label: 'Orders', woocommerce: m.wooTotals?.orders ?? live?.orders ?? null, solvexo: imported.orders },
+        { id: 'collections', label: 'Categories', woocommerce: m.keyEnc ? null : up('products_csv', 'categories'), solvexo: collections },
+        { id: 'pages', label: 'Pages', woocommerce: source('pages'), solvexo: pages },
+        { id: 'blogs', label: 'Blog posts', woocommerce: source('posts'), solvexo: posts },
+        { id: 'discounts', label: 'Coupons', woocommerce: live?.coupons ?? null, solvexo: coupons },
+        { id: 'redirects', label: 'Old links redirected', woocommerce: null, solvexo: redirects },
+      ],
+      sales: { woocommerce: m.wooTotals?.sales ?? null, solvexo: imported.sales },
+      problems: (m.problems ?? []).length,
+      /** Steps with nothing to bring them from (no API keys): the screen explains each with uploadCannotBring. */
+      notAvailable: (Object.keys(src) as WooStep[]).filter((s) => !src[s]),
+      uploadCannotBring: UPLOAD_CANNOT_BRING,
+    };
+  }
+
+  // ── Invites: "set your password" emails to imported customers ──────────────
+
+  async invitePreview(storeId: string, actor: MoveActor) {
+    await this.storeFor(storeId, actor);
+    return moveInvitePreview(this.links, this.db.repositories, storeId);
+  }
+
+  async startInvites(storeId: string, actor: MoveActor) {
+    await this.storeFor(storeId, actor);
+    const m: any = await this.migrations.findOne({ storeId }).lean();
+    if (!m) throw new BadRequestException('Connect with WooCommerce REST API keys first.');
+    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('Wait for the move to finish first.');
+    if (['queued', 'sending'].includes(m.invites?.status)) throw new BadRequestException('The invites are already being sent.');
+    const total = (await moveInviteTargets(this.links, this.db.repositories, storeId)).length;
+    if (!total) throw new BadRequestException('Every imported customer has already been invited or has a password.');
+    if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
+    await this.migrations.updateOne({ storeId }, { $set: { invites: { status: 'queued', total, sent: 0, failed: 0, startedAt: new Date(), finishedAt: null, error: null } } });
+    await this.queue.add(WOO_INVITES_JOB, { storeId }, { jobId: `woo-invites-${storeId}-${Date.now()}` });
+    return this.get(storeId, actor);
+  }
+
+  /** The worker: one email at a time; each customer is marked invited as soon as their email is accepted. */
+  async runInvites(storeId: string, opts: { gapMs?: number } = {}) {
+    await runMoveInvites({ migrations: this.migrations, links: this.links, repos: this.db.repositories, storeId, gapMs: opts.gapMs ?? INVITE_GAP_MS, email: this.svc(EmailService) });
+  }
+
+  /** For Sales Ops: every store's WooCommerce move, newest first, with what the onboarding team needs to follow up. */
+  async listAll() {
+    const rows: any[] = await this.migrations.find({}).sort({ updatedAt: -1 }).limit(500).lean();
+    const stores: any[] = await this.db.repositories.storeModel.find({ _id: { $in: rows.map((x) => x.storeId) } }).select('name slug').lean();
+    const storeOf = new Map(stores.map((s) => [String(s._id), s]));
+    return rows.map((x) => ({
+      storeId: String(x.storeId),
+      storeName: storeOf.get(String(x.storeId))?.name ?? null,
+      siteUrl: x.siteUrl ?? null,
+      siteName: x.siteInfo?.name ?? null,
+      via: { api: !!x.keyEnc, uploads: Object.keys(x.uploads ?? {}) },
+      ...moveListCommon(x),
+    }));
+  }
+}

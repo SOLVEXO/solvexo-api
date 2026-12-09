@@ -18,6 +18,11 @@ import {
 const DAY = 86_400_000;
 const MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
 const OPEN: any[] = ['awaiting_receipt', 'provisional', 'in_review'];
+/** Payments that count as paid (or about to be): they use up intro months. */
+const COUNTED: any[] = ['approved', 'provisional', 'in_review'];
+const PLAN_FIELDS = 'name monthlyPriceUSD introOfferEnabled introPriceUSD introDurationCycles';
+
+export interface IntroQuote { month: number; of: number; amountPKR: number; amountUSD: number; fullPKR: number; fullUSD: number }
 
 export interface SettingsInput {
   enabled?: boolean; accountTitle?: string; bankName?: string; iban?: string; accountNumber?: string;
@@ -78,10 +83,33 @@ export class PlanBankTransferService {
   private sellerView(p: any) {
     if (!p) return null;
     return {
-      _id: String(p._id), platformPlanId: p.platformPlanId, planName: p.planName, amountPKR: p.amountPKR, reference: p.reference,
+      _id: String(p._id), platformPlanId: p.platformPlanId, planName: p.planName, amountPKR: p.amountPKR, intro: p.intro ? { month: p.intro.month, of: p.intro.of, fullPKR: p.intro.fullPKR } : null, reference: p.reference,
       status: p.status, problems: (p.problems ?? []).filter((x: any) => x.blocking).map((x: any) => x.message),
       provisionalUntil: p.provisionalUntil, paidUpTo: p.paidUpTo, rejectReason: p.rejectReason, submittedAt: p.submittedAt, createdAt: p.createdAt,
     };
+  }
+
+  // ── Intro offer ────────────────────────────────────────────────────────────
+
+  /**
+   * Where the store stands on intro offers, the same rule as a card subscription: a store that never paid for a plan gets
+   * the plan's intro price for its first months. Paying by card, or a bank payment at the full price, ends it.
+   */
+  private async introState(storeId: string) {
+    const invoices: any = this.db.repositories.platformPlanInvoiceModel;
+    const paidByCard = invoices ? !!(await invoices.exists({ storeId, status: 'paid', paymentMethodType: { $ne: 'bank_transfer' }, amountUSD: { $gt: 0 } })) : false;
+    const paid: any[] = await this.payments.find({ storeId, status: { $in: COUNTED } }).select('intro').lean();
+    return { used: paid.length, ended: paidByCard || paid.some((p) => !p.intro) };
+  }
+
+  /** The intro price for the next payment on this plan, or null when the full price applies. PKR scales with the USD intro. */
+  private introQuote(plan: any, fullPKR: number, state: { used: number; ended: boolean }): IntroQuote | null {
+    const fullUSD = Number(plan?.monthlyPriceUSD ?? 0), introUSD = plan?.introPriceUSD, of = Math.trunc(Number(plan?.introDurationCycles ?? 0));
+    if (!plan?.introOfferEnabled || introUSD == null || !(of > 0) || !(fullUSD > 0) || !(introUSD >= 0 && introUSD < fullUSD)) return null;
+    if (state.ended || state.used >= of) return null;
+    const amountPKR = Math.max(1, Math.round((fullPKR * introUSD) / fullUSD));
+    if (amountPKR >= fullPKR) return null;
+    return { month: state.used + 1, of, amountPKR, amountUSD: Number(introUSD), fullPKR, fullUSD };
   }
 
   // ── Seller ─────────────────────────────────────────────────────────────────
@@ -92,12 +120,19 @@ export class PlanBankTransferService {
     const s = await this.settings();
     const available = !!s.enabled && this.isPakistan(store) && !!s.accountTitle && (!!s.iban || !!s.accountNumber);
     if (!available) return { available: false };
-    const plans: any[] = await this.db.repositories.platformPlanModel.find({ _id: { $in: Object.keys(s.pricesPKR ?? {}).filter((id) => Types.ObjectId.isValid(id)) }, status: 'active', isDelete: { $ne: true } }).select('name monthlyPriceUSD').lean();
+    const plans: any[] = await this.db.repositories.platformPlanModel.find({ _id: { $in: Object.keys(s.pricesPKR ?? {}).filter((id) => Types.ObjectId.isValid(id)) }, status: 'active', isDelete: { $ne: true } }).select(PLAN_FIELDS).lean();
     const rows: any[] = await this.payments.find({ storeId }).sort({ createdAt: -1 }).limit(12).lean();
+    const state = await this.introState(storeId);
     return {
       available: true,
       account: { accountTitle: s.accountTitle, bankName: s.bankName, iban: s.iban, accountNumber: s.accountNumber, qrImageUrl: s.qrImageUrl },
-      plans: plans.map((p) => ({ platformPlanId: String(p._id), name: p.name, monthlyPKR: s.pricesPKR[String(p._id)] })).filter((p) => p.monthlyPKR > 0),
+      plans: plans
+        .map((p) => {
+          const monthlyPKR = Number(s.pricesPKR[String(p._id)] ?? 0);
+          const q = monthlyPKR > 0 ? this.introQuote(p, monthlyPKR, state) : null;
+          return { platformPlanId: String(p._id), name: p.name, monthlyPKR, intro: q ? { amountPKR: q.amountPKR, month: q.month, of: q.of } : null };
+        })
+        .filter((p) => p.monthlyPKR > 0),
       provisionalDays: s.provisionalDays ?? 3,
       open: this.sellerView(rows.find((r) => OPEN.includes(r.status))),
       history: rows.filter((r) => !OPEN.includes(r.status)).map((r) => this.sellerView(r)),
@@ -111,7 +146,7 @@ export class PlanBankTransferService {
     if (!s.enabled || !this.isPakistan(store)) throw new BadRequestException('Bank transfer is not available for this store.');
     const pkr = Number(s.pricesPKR?.[platformPlanId] ?? 0);
     if (!(pkr > 0)) throw new BadRequestException('This plan cannot be paid by bank transfer yet.');
-    const plan: any = Types.ObjectId.isValid(platformPlanId) ? await this.db.repositories.platformPlanModel.findOne({ _id: platformPlanId, status: 'active' }).select('name monthlyPriceUSD').lean() : null;
+    const plan: any = Types.ObjectId.isValid(platformPlanId) ? await this.db.repositories.platformPlanModel.findOne({ _id: platformPlanId, status: 'active' }).select(PLAN_FIELDS).lean() : null;
     if (!plan) throw new NotFoundException('Plan not found');
     const sub: any = await this.db.repositories.sellerPlatformSubscriptionModel.findOne({ storeId, isDelete: false }).select('status paymentProvider providerSubscriptionId').lean();
     if (sub?.paymentProvider === 'stripe' && sub?.providerSubscriptionId && sub?.status === 'active') {
@@ -119,11 +154,15 @@ export class PlanBankTransferService {
     }
     const open: any = await this.payments.findOne({ storeId, status: { $in: OPEN } }).lean();
     if (open && open.status !== 'awaiting_receipt') throw new BadRequestException('A receipt is already being checked. Wait for finance to confirm it.');
-    if (open && open.platformPlanId === platformPlanId) return this.sellerView(open);
+    const q = this.introQuote(plan, pkr, await this.introState(storeId));
+    const amountPKR = q?.amountPKR ?? pkr;
+    // The open request still stands if nothing about its price changed.
+    if (open && open.platformPlanId === platformPlanId && open.amountPKR === amountPKR) return this.sellerView(open);
     if (open) await this.payments.updateOne({ _id: open._id }, { $set: { status: 'cancelled' } });
+    const intro = q ? { month: q.month, of: q.of, fullPKR: q.fullPKR, fullUSD: q.fullUSD } : null;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const p = await this.payments.create({ storeId, sellerId, platformPlanId, planName: plan.name, amountPKR: pkr, amountUSD: Number(plan.monthlyPriceUSD ?? 0), reference: paymentReference() });
+        const p = await this.payments.create({ storeId, sellerId, platformPlanId, planName: plan.name, amountPKR, amountUSD: q?.amountUSD ?? Number(plan.monthlyPriceUSD ?? 0), intro, reference: paymentReference() });
         return this.sellerView(p.toObject());
       } catch (e: any) { if (e?.code !== 11000) throw e; } // reference taken: draw another
     }
@@ -223,9 +262,18 @@ export class PlanBankTransferService {
 
   async getSettings() {
     const s = await this.settings();
-    const plans: any[] = await this.db.repositories.platformPlanModel.find({ status: 'active', isDelete: { $ne: true }, isFree: { $ne: true } }).select('name monthlyPriceUSD').sort({ monthlyPriceUSD: 1 }).lean();
+    const plans: any[] = await this.db.repositories.platformPlanModel.find({ status: 'active', isDelete: { $ne: true }, isFree: { $ne: true } }).select(PLAN_FIELDS).sort({ monthlyPriceUSD: 1 }).lean();
     const own: any = await this.ownSettings();
-    return { ...own, _id: undefined, accountFrom: s.accountFrom, accountInUse: { accountTitle: s.accountTitle, bankName: s.bankName, iban: s.iban, accountNumber: s.accountNumber }, plans: plans.map((p) => ({ platformPlanId: String(p._id), name: p.name, monthlyPriceUSD: p.monthlyPriceUSD ?? 0, monthlyPKR: s.pricesPKR?.[String(p._id)] ?? null })) };
+    const fresh = { used: 0, ended: false };
+    return {
+      ...own, _id: undefined, accountFrom: s.accountFrom, accountInUse: { accountTitle: s.accountTitle, bankName: s.bankName, iban: s.iban, accountNumber: s.accountNumber },
+      plans: plans.map((p) => {
+        const monthlyPKR = s.pricesPKR?.[String(p._id)] ?? null;
+        // What a new store pays in its first months, worked out from this PKR price and the plan's intro offer.
+        const q = monthlyPKR ? this.introQuote(p, Number(monthlyPKR), fresh) : null;
+        return { platformPlanId: String(p._id), name: p.name, monthlyPriceUSD: p.monthlyPriceUSD ?? 0, monthlyPKR, intro: q ? { amountPKR: q.amountPKR, months: q.of } : null };
+      }),
+    };
   }
 
   async saveSettings(adminId: string, body: SettingsInput) {
@@ -303,7 +351,7 @@ export class PlanBankTransferService {
 
   private adminRow(r: any) {
     return {
-      _id: String(r._id), storeId: r.storeId, planName: r.planName, amountPKR: r.amountPKR, amountUSD: r.amountUSD, reference: r.reference, status: r.status,
+      _id: String(r._id), storeId: r.storeId, planName: r.planName, amountPKR: r.amountPKR, amountUSD: r.amountUSD, intro: r.intro ?? null, reference: r.reference, status: r.status,
       reading: r.reading, readByAi: r.readByAi, typed: r.typed, problems: r.problems ?? [], submittedAt: r.submittedAt, provisionalUntil: r.provisionalUntil,
       decidedBy: r.decidedBy, decidedAt: r.decidedAt, rejectReason: r.rejectReason, paidUpTo: r.paidUpTo, createdAt: r.createdAt, hasReceipt: !!r.receipt,
     };
@@ -335,6 +383,7 @@ export class PlanBankTransferService {
     try {
       const { invoice, periodEnd } = await this.subs.applyBankTransferPayment(p.storeId, {
         planId: p.platformPlanId, amountUSD: p.amountUSD, amountPKR: p.amountPKR, reference: p.reference, transactionId: p.reading?.transactionId ?? p.reference, periodStart, paidAt,
+        intro: p.intro ? { month: p.intro.month, of: p.intro.of, fullUSD: p.intro.fullUSD } : null,
       });
       await this.payments.updateOne({ _id: p._id }, { $set: { invoiceId: invoice?._id ? String(invoice._id) : null, paidUpTo: periodEnd } });
     } catch (e) {
@@ -392,8 +441,10 @@ export class PlanBankTransferService {
         if (await this.payments.exists({ storeId: sub.storeId, status: { $in: ['provisional', 'in_review'] } })) continue;
         const periodEnd = new Date(sub.currentPeriodEnd).toISOString().slice(0, 10);
         try { await this.reminders.create({ storeId: sub.storeId, periodEnd, daysBefore }); } catch { continue; } // already sent
-        const pkr = s.pricesPKR?.[String(sub.platformPlanId)];
-        const plan: any = await this.db.repositories.platformPlanModel.findById(sub.platformPlanId).select('name').lean();
+        const fullPKR = Number(s.pricesPKR?.[String(sub.platformPlanId)] ?? 0);
+        const plan: any = await this.db.repositories.platformPlanModel.findById(sub.platformPlanId).select(PLAN_FIELDS).lean();
+        // Still inside the intro months: the next month is at the intro price too.
+        const pkr = fullPKR > 0 ? (this.introQuote(plan, fullPKR, await this.introState(sub.storeId))?.amountPKR ?? fullPKR) : 0;
         await this.notifySeller(sub.storeId, sub.sellerId, `Your Solvexo plan renews on ${periodEnd}`,
           `<p>Your ${esc(plan?.name ?? 'Solvexo')} plan is paid up to <b>${periodEnd}</b>.</p><p>To keep the store open, transfer${pkr ? ` <b>PKR ${Number(pkr).toLocaleString('en-PK')}</b>` : ' the plan amount'} to ${esc(s.accountTitle)} (${esc(s.bankName)}${s.iban ? `, IBAN ${esc(s.iban)}` : ''}) and upload the receipt under <b>Settings → Billing → Pay by bank transfer</b>. You will get the payment reference there.</p>`);
         sent++;

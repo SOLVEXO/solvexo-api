@@ -2807,7 +2807,7 @@ export class SellerPlatformSubscriptionsService {
    * Finance confirmed the transfer: a paid invoice (booked to the bank account by the company books, as
    * paymentMethodType 'bank_transfer') and a month of plan from `periodStart`.
    */
-  async applyBankTransferPayment(storeId: string, p: { planId: string; amountUSD: number; amountPKR: number; reference: string; transactionId: string; periodStart: Date; paidAt: Date }) {
+  async applyBankTransferPayment(storeId: string, p: { planId: string; amountUSD: number; amountPKR: number; reference: string; transactionId: string; periodStart: Date; paidAt: Date; intro?: { month: number; of: number; fullUSD: number } | null }) {
     const sub = await this.subModel.findOne({ storeId, isDelete: false });
     if (!sub) throw new NotFoundException('Subscription not found');
     const plan: any = await this.planModel.findById(p.planId).lean();
@@ -2823,7 +2823,7 @@ export class SellerPlatformSubscriptionsService {
         amountUSD, subtotalUSD: amountUSD, taxAmountUSD: 0, taxRatePercent: 0,
         status: 'paid', paidAt: p.paidAt, providerChargeId: `bank:${p.transactionId}`,
         paymentMethodType: 'bank_transfer',
-        lineItems: [{ kind: 'plan', label: `${plan.name} (monthly) \u00b7 bank transfer PKR ${p.amountPKR.toLocaleString('en-PK')} \u00b7 ${p.reference}`, amountUSD }],
+        lineItems: this.bankTransferLines(plan.name, p, amountUSD),
       }], { session });
       sub.platformPlanId = String(p.planId);
       sub.billingInterval = 'monthly' as any;
@@ -2847,5 +2847,16 @@ export class SellerPlatformSubscriptionsService {
     });
     void this.sendPaymentReceivedNotifications(sub, invoice ?? {}, amountUSD, plan.name);
     return { invoice, periodEnd };
+  }
+
+  /** The invoice lines: the plan, and at the intro price the full price less the intro discount (as on a card invoice). */
+  private bankTransferLines(planName: string, p: { amountPKR: number; reference: string; intro?: { month: number; of: number; fullUSD: number } | null }, amountUSD: number) {
+    const label = `${planName} (monthly) \u00b7 bank transfer PKR ${p.amountPKR.toLocaleString('en-PK')} \u00b7 ${p.reference}`;
+    const fullUSD = this.round(Number(p.intro?.fullUSD ?? 0));
+    if (!p.intro || !(fullUSD > amountUSD)) return [{ kind: 'plan' as const, label, amountUSD }];
+    return [
+      { kind: 'plan' as const, label, amountUSD: fullUSD },
+      { kind: 'discount' as const, label: `Intro offer (month ${p.intro.month} of ${p.intro.of})`, amountUSD: -this.round(fullUSD - amountUSD) },
+    ];
   }
 }
