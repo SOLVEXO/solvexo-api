@@ -32,6 +32,8 @@ export class MenuItemChild {
   @Prop({ type: String, default: null }) categoryId: string | null;
   @Prop({ type: String, default: null }) collectionId: string | null;
   @Prop({ type: String, default: null }) productId: string | null;
+  /** `bookings` links: one appointment service (null = the page with every service). */
+  @Prop({ type: String, default: null }) serviceId: string | null;
   @Prop({ type: Boolean, default: false }) highlight: boolean;
   @Prop({ type: Boolean, default: false }) newTab: boolean;
   /** Optional mega-panel tile image (the storefront falls back to the linked category/collection image). */
@@ -69,6 +71,8 @@ export class MenuItem {
   @Prop({ type: String, default: null }) categoryId: string | null;
   @Prop({ type: String, default: null }) collectionId: string | null;
   @Prop({ type: String, default: null }) productId: string | null;
+  /** `bookings` links: one appointment service (null = the page with every service). */
+  @Prop({ type: String, default: null }) serviceId: string | null;
   @Prop({ type: Boolean, default: false }) highlight: boolean;
   @Prop({ type: Boolean, default: false }) newTab: boolean;
   @Prop({ type: String, enum: MENU_STYLES, default: 'dropdown' }) menuStyle: MenuStyle;

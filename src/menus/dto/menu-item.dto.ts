@@ -13,6 +13,7 @@ export class MenuItemChildDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() categoryId?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() collectionId?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() productId?: string | null;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() serviceId?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() highlight?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() newTab?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(2048) imageUrl?: string | null;
@@ -40,6 +41,7 @@ export class MenuItemDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() categoryId?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() collectionId?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() productId?: string | null;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() serviceId?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() highlight?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() newTab?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(2048) imageUrl?: string | null;
