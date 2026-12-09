@@ -384,10 +384,17 @@ export class CheckoutService {
     // independent of the buyer's platform-wide account status (that's
     // enforced upstream by the auth guard/JWT tokenVersion). A blocked buyer
     // can still browse this store, they just can't complete checkout here.
-    const blockedHere = await this.databaseService.repositories.storeCustomerMetaModel
-      .findOne({ storeId, userId, isBlocked: true })
-      .select('_id')
-      .lean();
+    // The lookups below do not depend on each other: they run together (each one is a trip to the database), and the
+    // answers are checked in the same order as before.
+    const [blockedHere, targetStore, marketLookup, localCurrencies, b2bCtx, cart] = await Promise.all([
+      this.databaseService.repositories.storeCustomerMetaModel.findOne({ storeId, userId, isBlocked: true }).select('_id').lean(),
+      storeModel.findById(storeId).select('baseCurrency enabledCurrencies wholesaleOnly').lean(),
+      this.resolveBuyerCountry(userId, body).then(async (country) => ({ country, resolution: await this.marketsService.resolveForCheckout(storeId, country) })),
+      this.marketsService.supportsLocalCurrencies(storeId),
+      // Wholesale: resolved from the logged-in buyer on the server (never from the request). Null = retail rules.
+      this.b2bContext ? this.b2bContext.getContext(storeId, String(userId)) : Promise.resolve(null),
+      cartModel.findOne({ userId, storeId, status: 'active', isDelete: false }),
+    ]);
     if (blockedHere) {
       throw new BadRequestException('You have been blocked from checking out at this store.');
     }
@@ -396,12 +403,11 @@ export class CheckoutService {
     // always single-store today (the marketplace-to-standalone-store
     // pivot), so this one store's enabledCurrencies is authoritative for
     // the whole checkout.
-    const targetStore = await storeModel.findById(storeId).select('baseCurrency enabledCurrencies wholesaleOnly').lean();
     // Shopify Markets: the buyer's country picks the store's market (delivery address first, else the country the
     // storefront reported). A buyer who explicitly chose a currency keeps it; otherwise the market's currency is the
     // default. The store's enabled-currency list (and plan cap) still has the last word.
-    const buyerCountry = await this.resolveBuyerCountry(userId, body);
-    const marketResolution = await this.marketsService.resolveForCheckout(storeId, buyerCountry);
+    const buyerCountry = marketLookup.country;
+    const marketResolution = marketLookup.resolution;
     if (marketResolution.blocked) {
       // Shopify: a country that is in no market can browse the store but cannot buy.
       throw new BadRequestException({
@@ -413,7 +419,6 @@ export class CheckoutService {
     const market: any = marketResolution.market;
     // Shopify: without the local-currency rail (Shopify Payments / here the Stripe Connect card rail) every buyer pays
     // in the store's own currency, whatever market or currency the browser asked for.
-    const localCurrencies = await this.marketsService.supportsLocalCurrencies(storeId);
     const requestedCurrency = !localCurrencies && (targetStore as any)?.baseCurrency
       ? String((targetStore as any).baseCurrency)
       : body.currencyPreference
@@ -430,12 +435,6 @@ export class CheckoutService {
       : new Map<string, FixedMarketPrice>();
     const orderLocale = normalizeLocale(body.locale);
 
-    const cart = await cartModel.findOne({
-      userId,
-      storeId,
-      status: 'active',
-      isDelete: false,
-    });
     if (!cart) throw new BadRequestException('Cart not found');
     if (!cart.items || cart.items.length === 0)
       throw new BadRequestException('Cart is empty');
@@ -472,7 +471,6 @@ export class CheckoutService {
     };
 
     // Wholesale: resolved from the logged-in buyer on the server (never from the request). Null = retail rules.
-    const b2bCtx = this.b2bContext ? await this.b2bContext.getContext(storeId, String(userId)) : null;
     const b2bPricedVariants = new Set<string>();
     // Wholesale-only store: nobody but an approved company buyer may check out.
     if ((targetStore as any)?.wholesaleOnly && !b2bCtx) {
@@ -1018,14 +1016,23 @@ export class CheckoutService {
     const physicalStoreIds = [
       ...new Set(checkoutItems.filter((i) => i.type === 'physical').map((i) => i.storeId)),
     ];
-    const codEligible = hasPhysical
-      ? (
-          await this.databaseService.repositories.storeModel
-            .find({ _id: { $in: physicalStoreIds } })
-            .select('codEnabled')
-            .lean()
-        ).every((s: any) => s.codEnabled !== false)
-      : true;
+    const bankStoreIds = [...new Set(checkoutItems.map((i) => i.storeId))];
+    const cardStoreIds = [...new Set(checkoutItems.map((i) => i.storeId))];
+    // These lookups do not depend on each other, so they run together: every one of them is a separate trip to the
+    // database, and waiting for them one after another is what made the checkout slow to open.
+    const [codStores, bankEnabledCount, manualPaymentOn, enabledCurrencies, connectAccount, codVerdict] = await Promise.all([
+      hasPhysical
+        ? this.databaseService.repositories.storeModel.find({ _id: { $in: physicalStoreIds } }).select('codEnabled').lean()
+        : Promise.resolve(null),
+      this.databaseService.repositories.storeIntegrationModel.countDocuments({
+        storeId: { $in: bankStoreIds }, type: 'payment', provider: 'bank_transfer', isEnabledForCheckout: true,
+      }),
+      this.adminConfigService.isManualPaymentEnabled(),
+      this.adminConfigService.getEnabledCurrencies(),
+      cardStoreIds.length === 1 ? this.stripeConnectService.getEligibleConnectAccountForStore(cardStoreIds[0]) : Promise.resolve(null),
+      this.codProtection ? this.codProtection.evaluateCheckout(checkout, userId).catch(() => null) : Promise.resolve(null),
+    ]);
+    const codEligible = codStores ? (codStores as any[]).every((s: any) => s.codEnabled !== false) : true;
 
     // Manual bank-transfer (Pakistan track — pay into the SELLER's own bank
     // account, upload proof, the seller approves it) is a Stripe-equivalent alternative, not a COD
@@ -1034,12 +1041,7 @@ export class CheckoutService {
     // can be turned off platform-wide without a deploy.
     // Also requires EVERY store in the cart to have its own bank-transfer integration connected AND enabled
     // (same condition ManualPaymentsService.getBankDetails enforces) — otherwise the buyer is offered a dead option.
-    const bankStoreIds = [...new Set(checkoutItems.map((i) => i.storeId))];
-    const bankEnabledCount = await this.databaseService.repositories.storeIntegrationModel.countDocuments({
-      storeId: { $in: bankStoreIds }, type: 'payment', provider: 'bank_transfer', isEnabledForCheckout: true,
-    });
-    const manualTransferEnabled =
-      (await this.adminConfigService.isManualPaymentEnabled()) && bankEnabledCount === bankStoreIds.length;
+    const manualTransferEnabled = manualPaymentOn && bankEnabledCount === bankStoreIds.length;
     const withManualTransfer = (methods: string[]) =>
       manualTransferEnabled ? [...methods, 'manual_bank_transfer'] : methods;
 
@@ -1051,9 +1053,7 @@ export class CheckoutService {
     // applied if it would leave the buyer with zero payment methods at all
     // (better to let a genuinely rare, already-exhausted case reach Stripe's
     // own clear error than block checkout outright).
-    const stripeCurrencySupport = (
-      await this.adminConfigService.getEnabledCurrencies()
-    ).find((c) => c.code === checkout.currency)?.stripeCardPaymentSupported;
+    const stripeCurrencySupport = enabledCurrencies.find((c) => c.code === checkout.currency)?.stripeCardPaymentSupported;
     const withoutUnsupportedStripe = (methods: string[]) => {
       if (stripeCurrencySupport !== false) return methods;
       const filtered = methods.filter((m) => m !== 'stripe' && m !== 'split');
@@ -1068,12 +1068,8 @@ export class CheckoutService {
     // Unlike the unsupported-currency filter above this is NOT relaxed when it
     // would leave nothing: with no card provider, COD/bank transfer/the
     // store's own gateways are the real options (and "none" is a real state).
-    const cardStoreIds = [...new Set(checkoutItems.map((i) => i.storeId))];
-    const cardAvailable =
-      cardStoreIds.length === 1 &&
-      !!(await this.stripeConnectService.getEligibleConnectAccountForStore(cardStoreIds[0]));
+    const cardAvailable = cardStoreIds.length === 1 && !!connectAccount;
     const withoutCardIfNoProvider = (methods: string[]) => stripCardMethodsIfNoProvider(methods, cardAvailable);
-    const codVerdict = this.codProtection ? await this.codProtection.evaluateCheckout(checkout, userId).catch(() => null) : null;
     const withoutBlockedCod = (methods: string[]) => (codVerdict?.evaluation.decision === 'block_cod' ? methods.filter((m) => m !== 'cash_on_delivery' && m !== 'split') : methods);
 
     return {

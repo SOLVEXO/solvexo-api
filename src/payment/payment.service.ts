@@ -3048,11 +3048,10 @@ export class PaymentService {
     }
 
     // purchaseCount increment — har item ke product pe
-    for (const item of checkout.items) {
-      await productModel.findByIdAndUpdate(item.productId, {
-        $inc: { purchaseCount: item.quantity },
-      });
-    }
+    // A popularity counter only: it does not touch money or stock, so the buyer does not wait for it.
+    void Promise.all(
+      checkout.items.map((item: any) => productModel.findByIdAndUpdate(item.productId, { $inc: { purchaseCount: item.quantity } })),
+    ).catch(() => undefined);
 
     // Coupon/reward-voucher usage is only counted once the order is
     // actually placed (not at apply time) — an abandoned/expired checkout
@@ -3124,6 +3123,9 @@ export class PaymentService {
     // miscounted as a "recovery".
     this.abandonedCartService.markRecovered(String(checkout._id)).catch(() => {});
 
+    // Everything from here on only TELLS people about the order (seller alerts, the buyer's confirmation email, WhatsApp).
+    // The order is already saved, so the buyer's answer does not wait for these lookups and sends.
+    void (async () => {
     // The owner is told once per order; each STORE's extra recipients once per store (one seller can own two stores in a cart).
     const notifiedSellers = new Set<string>();
     const notifiedStores = new Set<string>();
@@ -3200,6 +3202,7 @@ export class PaymentService {
           .catch(() => {});
       }
     }
+    })().catch(() => undefined);
 
     return createdOrders;
   }
