@@ -1762,6 +1762,14 @@ export class CheckoutService {
     return !!(await (this.databaseService.repositories as any).orderModel.exists(filter));
   }
 
+  /** Remembers that a buyer was refused with this coupon (the seller sees a warning); never blocks the buyer's error. */
+  private async couponFailed(coupon: any, message: string): Promise<BadRequestException> {
+    try {
+      await this.databaseService.repositories.couponModel.updateOne({ _id: coupon._id }, { $inc: { failedAttempts: 1 }, $set: { lastFailedAt: new Date(), lastFailReason: message } });
+    } catch { /* a counter must never hide the real error */ }
+    return new BadRequestException(message);
+  }
+
   async applyCoupon(userId: string, body: any) {
     const { checkoutId, code } = body;
     if (!checkoutId) throw new BadRequestException('checkoutId is required');
@@ -1810,23 +1818,23 @@ export class CheckoutService {
       return this.applyRewardVoucher(checkout, items, storeIdsInCheckout, normalizedCode, userId);
     }
     if (coupon.startsAt && coupon.startsAt > new Date())
-      throw new BadRequestException('This coupon is not active yet');
+      throw await this.couponFailed(coupon, 'This coupon is not active yet');
     if (coupon.expiresAt && coupon.expiresAt < new Date())
-      throw new BadRequestException('This coupon has expired');
+      throw await this.couponFailed(coupon, 'This coupon has expired');
     if (coupon.usageLimit != null && coupon.usageCount >= coupon.usageLimit) {
-      throw new BadRequestException('This coupon has reached its usage limit');
+      throw await this.couponFailed(coupon, 'This coupon has reached its usage limit');
     }
     // Segment-restricted coupon: only CURRENT members of that saved segment may redeem it (evaluated now, not a snapshot).
     if ((coupon as any).customerSegmentId) {
       const member = this.customerSegments && coupon.storeId
         ? await this.customerSegments.isMember(String(coupon.storeId), String((coupon as any).customerSegmentId), userId).catch(() => false)
         : false;
-      if (!member) throw new BadRequestException('This coupon is not available for your account');
+      if (!member) throw await this.couponFailed(coupon, 'This coupon is not available for your account');
     }
 
     // "One use per customer": a buyer who already placed an order with this code cannot use it again.
     if ((coupon as any).oncePerCustomer && (await this.hasUsedCouponBefore(userId, coupon))) {
-      throw new BadRequestException('You have already used this coupon.');
+      throw await this.couponFailed(coupon, 'You have already used this coupon.');
     }
 
     // Revert any previously-applied coupon first so re-applying (or

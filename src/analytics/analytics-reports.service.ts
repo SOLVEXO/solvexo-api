@@ -228,7 +228,7 @@ export class AnalyticsReportsService {
     ];
     const lineSales = { $let: { vars: { i: '$sellerOrders.items' }, in: LINE_GROSS } };
     const group = (id: any, amountField: string) => ({
-      $group: { _id: id, orders: { $addToSet: '$_id' }, discountAmount: sumUSD(amountField, rc), grossSales: sumUSD('$li', rc) },
+      $group: { _id: id, orders: { $addToSet: '$_id' }, buyers: { $addToSet: '$userId' }, discountAmount: sumUSD(amountField, rc), grossSales: sumUSD('$li', rc) },
     });
     const [codes, automatic, campaigns, offers] = await Promise.all([
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.couponDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$couponCode', '$sellerOrders.items.couponDiscountUSD')]),
@@ -246,8 +246,15 @@ export class AnalyticsReportsService {
       names(this.r.automaticDiscountModel, automatic.map((r: any) => r._id)),
       names(this.r.campaignModel, campaigns.map((r: any) => r._id)),
     ]);
+    // Buyers who had ordered at this store BEFORE the period are "returning"; the rest are new customers.
+    const allBuyers = [...new Set([...codes, ...automatic, ...campaigns, ...offers].flatMap((r: any) => (r.buyers ?? []).filter(Boolean).map(String)))];
+    const returning = new Set<string>(
+      allBuyers.length ? (await this.r.orderModel.aggregate([...sellerOrderMatchStage(new Date(0), new Date(from.getTime() - 1), scope), { $match: { userId: { $in: allBuyers } } }, { $group: { _id: '$userId' } }])).map((x: any) => String(x._id)) : [],
+    );
     const row = (type: string, name: string, r: any) => ({
       type, name, id: r._id == null ? null : String(r._id),
+      customers: (r.buyers ?? []).filter(Boolean).length,
+      newCustomers: (r.buyers ?? []).filter(Boolean).filter((b: any) => !returning.has(String(b))).length,
       orders: (r.orders ?? []).length,
       discountAmount: round(r.discountAmount),
       grossSales: round(r.grossSales),
