@@ -713,6 +713,10 @@ export class Order {
   @Prop({ type: String, default: '', maxlength: 500 })
   customerNote: string;
 
+  // The buyer's answers to the seller's extra checkout questions; the label is frozen at order time.
+  @Prop({ type: [Object], default: [] })
+  customFields: Array<{ id: string; label: string; value: string }>;
+
   // Shopify Notes card — merchant-only internal note about this order.
   @Prop({ type: String, default: '' })
   note: string;

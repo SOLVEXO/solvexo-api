@@ -327,6 +327,10 @@ export class Checkout {
   @Prop({ type: String, default: '', maxlength: 500 })
   customerNote: string;
 
+  // Answers to the seller's extra checkout questions (field id -> value).
+  @Prop({ type: Object, default: {} })
+  customFields: Record<string, string>;
+
   // 'pickup' when the chosen shipping zone is local pickup — no delivery address is needed then.
   @Prop({ type: String, enum: ['ship', 'pickup'], default: 'ship' })
   fulfillmentMethod: 'ship' | 'pickup';

@@ -854,6 +854,22 @@ export class Store {
   @Prop({ type: String, enum: ['optional', 'required'], default: 'optional' })
   customerAccounts: 'optional' | 'required';
 
+  // Shopify "Checkout > Customer information": how each optional address field behaves at checkout.
+  // Keys: phone, addressLine2, city, state, zipCode; values 'required' | 'optional' | 'hidden'. Missing key = theme default.
+  @Prop({ type: Object, default: null })
+  checkoutForm: Record<string, 'required' | 'optional' | 'hidden'> | null;
+
+  // Seller's own wording for the address fields (phone, addressLine2, city, state, zipCode) and up to 5 extra checkout questions.
+  @Prop({ type: Object, default: null })
+  checkoutLabels: Record<string, string> | null;
+
+  // Seller's own message on the order confirmation (thank-you) page.
+  @Prop({ type: String, default: '', maxlength: 500 })
+  checkoutThankYou: string;
+
+  @Prop({ type: [Object], default: [] })
+  checkoutFields: Array<{ id: string; label: string; type: 'text' | 'select' | 'checkbox'; options: string[]; required: boolean }>;
+
   // Wholesale-only store: only approved B2B company buyers may add to cart or check out (enforced on the server; the
   // storefront also hides prices and buy buttons from everyone else). Retail stores leave this off.
   @Prop({ type: Boolean, default: false })
