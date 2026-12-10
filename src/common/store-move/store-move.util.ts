@@ -84,7 +84,13 @@ export const startedByOf = (actor: MoveActor) => (actor.kind === 'seller' ? { ki
  *  after the keys had already been accepted: it is now logged in full and told to the seller in words. */
 export async function saveMoveConnection<T>(log: Logger, what: string, save: () => Promise<T>): Promise<T> {
   try {
-    return await save();
+    try {
+      return await save();
+    } catch (e: any) {
+      // Two upserts racing (double click / retry), or a record that already exists: the second try updates it.
+      if (e?.code === 11000) return await save();
+      throw e;
+    }
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e);
     log.error(`${what}: the keys were accepted but saving the connection failed: ${message}`, e instanceof Error ? e.stack : undefined);

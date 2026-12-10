@@ -139,7 +139,7 @@ export class WooMigrationService {
       throw new BadRequestException(`Your site could not be read: ${String(e?.message ?? e).slice(0, 200)}`);
     }
     const doc = await saveMoveConnection(this.log, `WordPress move ${storeId}`, () => this.migrations.findOneAndUpdate(
-      { storeId },
+      { storeId: new Types.ObjectId(storeId) },
       {
         $set: {
           siteUrl: site.url,
