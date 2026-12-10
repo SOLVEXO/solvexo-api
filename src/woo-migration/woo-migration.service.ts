@@ -223,7 +223,8 @@ export class WooMigrationService {
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
     await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps: freshSteps(WOO_STEPS), problems: [], error: null, startedBy: startedByOf(actor), startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp } });
-    await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `woo-${storeId}-${Date.now()}` });
+    const job = await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `woo-${storeId}-${Date.now()}` });
+    this.log.warn(`WordPress move job ${job?.id ?? "?"} queued for store ${storeId}`);
     return this.get(storeId, actor);
   }
 

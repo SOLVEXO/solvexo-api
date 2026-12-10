@@ -137,7 +137,8 @@ export class ShopifyMigrationService {
     const startedBy = actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name };
     const steps = freshSteps(MIGRATION_STEPS);
     await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps, problems: [], giftCardsToReissue: [], error: null, startedBy, startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp } });
-    await this.queue.add(SHOPIFY_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `shopify-${storeId}-${Date.now()}` });
+    const job = await this.queue.add(SHOPIFY_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `shopify-${storeId}-${Date.now()}` });
+    this.log.warn(`Shopify move job ${job?.id ?? "?"} queued for store ${storeId}`);
     return this.get(storeId, actor);
   }
 
