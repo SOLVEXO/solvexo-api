@@ -329,17 +329,22 @@ export class StoreController {
   // Registered BEFORE 'public/:slug' for the same reason as 'resolve-domain'.
   @UseInterceptors(PublicCacheInterceptor)
   @Throttle(PUBLIC_BROWSE_LIMIT)
-  @PublicCache(15, visitorCountry)
+  // 60 s (was 15): a store with few visitors was rebuilt from the database for almost every visit.
+  @PublicCache(60, visitorCountry)
   @Get('public/bootstrap')
-  async getStorefrontBootstrap(@Req() req: any, @Query('slug') slug?: string, @Query('host') host?: string) {
+  async getStorefrontBootstrap(@Req() req: any, @Res({ passthrough: true }) res: Response, @Query('slug') slug?: string, @Query('host') host?: string) {
+    const t0 = Date.now();
     const storeRes: any = slug ? await this.storeService.getPublicStore(slug, req.ip) : await this.storeService.getPublicStoreByDomain(host ?? '', req.ip);
     const store = storeRes?.data;
     if (!store?.storeId || (store.privacyMode ?? 'public') !== 'public') return { success: true, data: { store, theme: null, home: null } };
     const id = String(store.storeId);
+    const t1 = Date.now();
     const [theme, home] = await Promise.all([
       this.storeThemeService.getPublic(id).then((r: any) => r?.data ?? null).catch(() => null),
       this.storePagesService.getPublicHome(id).then((r: any) => r?.data ?? null).catch(() => null),
     ]);
+    // Where the time goes (visible in the browser network tab / curl -i), so a slow first visit can be traced to the store lookup or to the theme + home page.
+    res.setHeader('Server-Timing', `store;dur=${t1 - t0}, themehome;dur=${Date.now() - t1}`);
     return { success: true, data: { store, theme, home } };
   }
 
