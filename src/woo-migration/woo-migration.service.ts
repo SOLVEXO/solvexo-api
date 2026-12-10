@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, saveMoveConnection, problemWriter, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveIsActive, moveIsStuck, moveListCommon, saveMoveConnection, problemWriter, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -88,7 +88,7 @@ export class WooMigrationService {
   }
 
   private async assertNotRunning(storeId: string, message = 'A move is running. Wait for it to finish first.') {
-    if (await this.migrations.exists({ storeId, status: { $in: ['queued', 'running'] } })) throw new BadRequestException(message);
+    if (moveIsActive(await this.migrations.findOne({ storeId }).select('status updatedAt').lean())) throw new BadRequestException(message);
   }
 
   /** What the screen shows. Keys never leave the server (the consumer key only as ck_…last4). */
@@ -102,6 +102,7 @@ export class WooMigrationService {
       uploads: { productsCsv: m.uploads?.products_csv ?? null, wordpressXml: m.uploads?.wordpress_xml ?? null },
       sources: sourcesFor(m),
       status: m.status,
+      stuck: moveIsStuck(m),
       steps: m.steps ?? {},
       problems: (m.problems ?? []).slice(-MAX_PROBLEMS),
       startedAt: m.startedAt ?? null, finishedAt: m.finishedAt ?? null, syncedFrom: m.syncedFrom ?? null, error: m.error ?? null,
@@ -217,7 +218,7 @@ export class WooMigrationService {
     if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
     const m: any = await this.moveDoc(storeId);
     if (!m || (!m.keyEnc && !Object.keys(m.uploads ?? {}).length)) throw new BadRequestException('Connect with WooCommerce REST API keys or upload an export file first.');
-    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('A move is already running.');
+    if (moveIsActive(m)) throw new BadRequestException('A move is already running.');
     if (opts.catchUp && !m.keyEnc) throw new BadRequestException('A catch-up needs the REST API keys. Upload fresh export files and run the move again instead.');
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
@@ -229,6 +230,18 @@ export class WooMigrationService {
   // ── The run (called by the worker) ──────────────────────────────────────────
 
   async run(storeId: string, catchUp: boolean) {
+    // Whatever fails before or between the steps (the store, the keys, the writers) is recorded on the move: before,
+    // the job failed only in the worker and the screen kept showing every step as waiting.
+    try {
+      await this.runNow(storeId, catchUp);
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.log.error(`WordPress move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
+      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+    }
+  }
+
+  private async runNow(storeId: string, catchUp: boolean) {
     const m: any = await this.moveDoc(storeId);
     if (!m) return;
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
@@ -460,7 +473,7 @@ export class WooMigrationService {
     await this.storeFor(storeId, actor);
     const m: any = await this.moveDoc(storeId);
     if (!m) throw new BadRequestException('Connect with WooCommerce REST API keys first.');
-    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('Wait for the move to finish first.');
+    if (moveIsActive(m)) throw new BadRequestException('Wait for the move to finish first.');
     if (['queued', 'sending'].includes(m.invites?.status)) throw new BadRequestException('The invites are already being sent.');
     const total = (await moveInviteTargets(this.links, this.db.repositories, storeId)).length;
     if (!total) throw new BadRequestException('Every imported customer has already been invited or has a password.');

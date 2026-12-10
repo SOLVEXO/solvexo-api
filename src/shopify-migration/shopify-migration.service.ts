@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, freshSteps, moveListCommon, problemWriter, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, freshSteps, moveIsActive, moveIsStuck, moveListCommon, problemWriter, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
@@ -61,6 +61,7 @@ export class ShopifyMigrationService {
       authKind: m.authKind,
       shop: m.shopInfo,
       status: m.status,
+      stuck: moveIsStuck(m),
       steps: m.steps ?? {},
       problems: (m.problems ?? []).slice(-MAX_PROBLEMS),
       giftCardsToReissue: m.giftCardsToReissue ?? [],
@@ -82,7 +83,7 @@ export class ShopifyMigrationService {
   /** Checks the Shopify connection works, then saves it (secret encrypted). Replaces any earlier connection. */
   async connect(storeId: string, actor: MigrationActor, body: { shopDomain?: string; clientId?: string; secret?: string }) {
     const store = await this.storeFor(storeId, actor);
-    const running = await this.migrations.exists({ storeId, status: { $in: ['queued', 'running'] } });
+    const running = moveIsActive(await this.migrations.findOne({ storeId }).select('status updatedAt').lean());
     if (running) throw new BadRequestException('A move is running. Wait for it to finish before changing the connection.');
     const shop = normalizeShopDomain(body?.shopDomain ?? '');
     if (!shop) throw new BadRequestException('Enter the store’s Shopify address, ending in .myshopify.com.');
@@ -117,7 +118,7 @@ export class ShopifyMigrationService {
 
   async disconnect(storeId: string, actor: MigrationActor) {
     await this.storeFor(storeId, actor);
-    const running = await this.migrations.exists({ storeId, status: { $in: ['queued', 'running'] } });
+    const running = moveIsActive(await this.migrations.findOne({ storeId }).select('status updatedAt').lean());
     if (running) throw new BadRequestException('A move is running. Wait for it to finish first.');
     // The id links stay: connecting again and running updates the records already brought over.
     await this.migrations.deleteOne({ storeId });
@@ -130,7 +131,7 @@ export class ShopifyMigrationService {
     if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
     const m: any = await this.migrations.findOne({ storeId }).lean();
     if (!m) throw new BadRequestException('Connect the Shopify store first.');
-    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('A move is already running.');
+    if (moveIsActive(m)) throw new BadRequestException('A move is already running.');
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
     const startedBy = actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name };
@@ -143,6 +144,18 @@ export class ShopifyMigrationService {
   // ── The run (called by the worker) ──────────────────────────────────────────
 
   async run(storeId: string, catchUp: boolean) {
+    // Whatever fails before or between the steps (the store, the keys, the writers) is recorded on the move: before,
+    // the job failed only in the worker and the screen kept showing every step as waiting.
+    try {
+      await this.runNow(storeId, catchUp);
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.log.error(`Shopify move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
+      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+    }
+  }
+
+  private async runNow(storeId: string, catchUp: boolean) {
     const m: any = await this.migrations.findOne({ storeId }).lean();
     if (!m) return;
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
@@ -315,7 +328,7 @@ export class ShopifyMigrationService {
     await this.storeFor(storeId, actor);
     const m: any = await this.migrations.findOne({ storeId }).lean();
     if (!m) throw new BadRequestException('Connect the Shopify store first.');
-    if (['queued', 'running'].includes(m.status)) throw new BadRequestException('Wait for the move to finish first.');
+    if (moveIsActive(m)) throw new BadRequestException('Wait for the move to finish first.');
     if (['queued', 'sending'].includes(m.invites?.status)) throw new BadRequestException('The invites are already being sent.');
     const total = (await this.inviteTargets(storeId)).length;
     if (!total) throw new BadRequestException('Every imported customer has already been invited or has a password.');
