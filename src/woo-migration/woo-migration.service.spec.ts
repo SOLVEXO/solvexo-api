@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { WooClient, WooConnectError } from './woo-client';
 import { WOO_CSV, WXR } from './woo-fixtures.testspec';
@@ -88,6 +88,26 @@ describe('WooCommerce move: connecting with REST API keys', () => {
     jest.spyOn(WooClient.prototype, 'describe').mockRejectedValue(new WooConnectError('WooCommerce did not accept these keys. Check the Consumer key and Consumer secret, and that the key has not been revoked.'));
     const { svc } = setup();
     await expect(svc.connect(storeId, admin, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/did not accept these keys/);
+  });
+
+  it('says in words when accepted keys cannot be saved, instead of a bare server error', async () => {
+    jest.spyOn(WooClient.prototype, 'describe').mockResolvedValue(describeOk);
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const keyEnv = process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY;
+    delete process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY;
+    try {
+      const { svc, saved } = setup();
+      const noKey = svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET });
+      await expect(noKey).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(noKey).rejects.toThrow(/encryption key/);
+      expect(saved()).toBeNull();
+    } finally {
+      process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY = keyEnv;
+    }
+    const { svc, migrations } = setup();
+    migrations.findOneAndUpdate = jest.fn(() => ({ lean: () => Promise.reject(new Error('db down')) }));
+    await expect(svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/could not be saved/);
+    expect(logged.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/db down/);
   });
 });
 

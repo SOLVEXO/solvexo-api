@@ -4,6 +4,7 @@
  * problems list, the step counter the importers tick, and the Sales Ops list row. Pure helpers over the move's own
  * Mongo document; each move keeps its own collection.
  */
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Model } from 'mongoose';
 
 /** Most problems kept on a move (the latest ones). */
@@ -78,3 +79,18 @@ export function moveListCommon(x: any) {
 export type MoveActor = { kind: 'seller'; sellerId: string; name?: string } | { kind: 'admin'; adminId: string; name?: string };
 
 export const startedByOf = (actor: MoveActor) => (actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name });
+
+/** Saves a checked connection (its keys encrypted). A failure here used to surface as a bare 500 "Internal server error"
+ *  after the keys had already been accepted: it is now logged in full and told to the seller in words. */
+export async function saveMoveConnection<T>(log: Logger, what: string, save: () => Promise<T>): Promise<T> {
+  try {
+    return await save();
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : String(e);
+    log.error(`${what}: the keys were accepted but saving the connection failed: ${message}`, e instanceof Error ? e.stack : undefined);
+    if (/ENCRYPTION_KEY is not set/.test(message)) {
+      throw new ServiceUnavailableException('Your keys work, but Solvexo cannot store them right now: the server is missing its encryption key setting. Our team needs to fix this. Meanwhile you can upload export files instead.');
+    }
+    throw new ServiceUnavailableException('Your keys work, but the connection could not be saved. Try again in a minute.');
+  }
+}
