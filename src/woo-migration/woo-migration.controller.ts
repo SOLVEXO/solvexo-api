@@ -8,22 +8,24 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
+import { actingSellerId } from '../common/acting-seller-id.util';
 import { WooMigrationService, WooMoveActor } from './woo-migration.service';
 import { UPLOAD_MAX_BYTES } from './woo-files';
 
 type ConnectBody = { siteUrl?: string; consumerKey?: string; consumerSecret?: string };
 const uploadInterceptor = FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: UPLOAD_MAX_BYTES, files: 1 } });
 
-/** Seller → Settings → Move from WordPress (WooCommerce). Only the store's owner (not staff): it brings in a whole store. */
+/** Seller → Settings → Move from WordPress (WooCommerce). The store's owner, or staff whose role has store_moves.manage (the guard pins staff to their own store). */
 @ApiTags('WooCommerce move')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('seller')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+@Roles('seller', 'staff')
+@RequirePermission('store_moves.manage')
 @Controller('api/stores/:storeId/woo-migration')
 export class WooMigrationController {
   constructor(private readonly svc: WooMigrationService) {}
 
-  private actor(req: any): WooMoveActor { return { kind: 'seller', sellerId: String(req.user?.userId), name: req.user?.name }; }
+  private actor(req: any): WooMoveActor { return { kind: 'seller', sellerId: String(actingSellerId(req.user)), name: req.user?.name }; }
 
   @Get()
   get(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.get(storeId, this.actor(req)); }

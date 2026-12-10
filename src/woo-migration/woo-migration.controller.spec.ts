@@ -8,6 +8,7 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
 import { REQUIRE_PERMISSION_KEY } from '../auth/decorators/require-permission.decorator';
 import { AdminWooMigrationController, WooMigrationController } from './woo-migration.controller';
+import { ShopifyMigrationController } from '../shopify-migration/shopify-migration.controller';
 
 /** RolesGuard as Nest runs it, for a caller with this role, on one route of a controller. */
 function rolesAllow(controller: any, method: string, role: string) {
@@ -20,25 +21,38 @@ function rolesAllow(controller: any, method: string, role: string) {
 }
 
 describe('WooCommerce move: who can use it', () => {
-  it('seller routes: signed in, the store owner only (not staff, not buyers)', () => {
+  it('seller routes: the store owner, or staff whose role has store_moves.manage (not buyers, not admins)', () => {
+    for (const C of [WooMigrationController, ShopifyMigrationController]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, C)).toEqual([JwtAuthGuard, RolesGuard, PermissionsGuard]);
+      expect(Reflect.getMetadata(ROLES_KEY, C)).toEqual(['seller', 'staff']);
+      expect(Reflect.getMetadata(REQUIRE_PERMISSION_KEY, C)).toEqual(['store_moves.manage']);
+    }
     expect(Reflect.getMetadata(PATH_METADATA, WooMigrationController)).toBe('api/stores/:storeId/woo-migration');
-    expect(Reflect.getMetadata(GUARDS_METADATA, WooMigrationController)).toEqual([JwtAuthGuard, RolesGuard]);
-    expect(Reflect.getMetadata(ROLES_KEY, WooMigrationController)).toEqual(['seller']);
+    expect(Reflect.getMetadata(PATH_METADATA, ShopifyMigrationController)).toBe('api/stores/:storeId/shopify-migration');
     for (const m of ['get', 'connect', 'upload', 'start', 'report', 'invitePreview', 'invites', 'disconnect']) {
       expect(rolesAllow(WooMigrationController, m, 'seller')).toBe(true);
-      expect(rolesAllow(WooMigrationController, m, 'staff')).toBe(false);
+      expect(rolesAllow(WooMigrationController, m, 'staff')).toBe(true);
       expect(rolesAllow(WooMigrationController, m, 'user')).toBe(false);
       expect(rolesAllow(WooMigrationController, m, 'admin')).toBe(false);
     }
   });
 
+  it('staff act for the store owner, so the service ownership check passes only for their own store', async () => {
+    const woo: any = { get: jest.fn(async () => ({})) };
+    await new WooMigrationController(woo).get({ user: { userId: 'staff1', role: 'staff', sellerId: 'owner1', name: 'Bilal' } }, 'store1');
+    expect(woo.get).toHaveBeenCalledWith('store1', { kind: 'seller', sellerId: 'owner1', name: 'Bilal' });
+    const shop: any = { start: jest.fn(async () => ({})) };
+    await new ShopifyMigrationController(shop).start({ user: { userId: 'staff1', role: 'staff', sellerId: 'owner1', name: 'Bilal' } }, 'store1', {});
+    expect(shop.start).toHaveBeenCalledWith('store1', { kind: 'seller', sellerId: 'owner1', name: 'Bilal' }, { catchUp: false });
+  });
+
   it('a seller acts only as themselves (the service then checks the store is theirs)', async () => {
     const svc: any = { get: jest.fn(async () => ({})), upload: jest.fn(async () => ({})) };
     const c = new WooMigrationController(svc);
-    await c.get({ user: { userId: 'seller1', name: 'Ali' } }, 'store1');
+    await c.get({ user: { userId: 'seller1', role: 'seller', name: 'Ali' } }, 'store1');
     expect(svc.get).toHaveBeenCalledWith('store1', { kind: 'seller', sellerId: 'seller1', name: 'Ali' });
     const file: any = { originalname: 'p.csv', buffer: Buffer.from('x') };
-    await c.upload({ user: { userId: 'seller1' } }, 'store1', file, { kind: 'products_csv' });
+    await c.upload({ user: { userId: 'seller1', role: 'seller' } }, 'store1', file, { kind: 'products_csv' });
     expect(svc.upload).toHaveBeenCalledWith('store1', { kind: 'seller', sellerId: 'seller1', name: undefined }, file, 'products_csv');
   });
 

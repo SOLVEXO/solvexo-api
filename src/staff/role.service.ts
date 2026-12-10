@@ -57,6 +57,8 @@ const PRESET_ROLES: { name: string; description: string; permissions: string[] }
       'pos.view', 'pos.sales.manage', 'pos.refund', 'pos.cash.manage', 'pos.team.manage', 'pos.devices.manage', 'pos.reports.view', 'pos.settings.manage',
       // Added with PRESET_VERSION 11
       'bookings.view', 'bookings.manage',
+      // Added with PRESET_VERSION 12
+      'store_moves.manage',
     ],
   },
   {
@@ -78,7 +80,7 @@ const PRESET_ROLES: { name: string; description: string; permissions: string[] }
 ];
 
 /** Bump when PRESET_ROLES gains permissions; list what each preset gets in PRESET_ADDITIONS for that version. */
-const PRESET_VERSION = 11;
+const PRESET_VERSION = 12;
 const PRESET_ADDITIONS: Record<number, Record<string, string[]>> = {
   1: {
     'Store Manager': ['products.create', 'collections.manage', 'categories.manage', 'draft_orders.manage', 'reviews.manage', 'activity_log.view'],
@@ -123,6 +125,10 @@ const PRESET_ADDITIONS: Record<number, Record<string, string[]>> = {
   11: {
     'Store Manager': ['bookings.view', 'bookings.manage'],
     'Support Staff': ['bookings.view'],
+  },
+  12: {
+    'Store Manager': ['store_moves.manage'],
+    'Support Staff': [],
   },
 };
 
