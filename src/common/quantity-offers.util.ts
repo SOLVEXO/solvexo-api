@@ -35,6 +35,17 @@ export function normalizeStoreQuantityOffer(input: any): StoreQuantityOffer {
   return { enabled: !!input.enabled, collectionIds: ids, tiers: normalizeQuantityTiers(input.tiers) };
 }
 
+/** Largest saving (whole %) any tier gives against the normal price, for "Save up to X%" on product cards. 0 = none. */
+export function maxSavePct(tiers: QuantityTier[] | null | undefined, price: number): number {
+  let best = 0;
+  for (const t of tiers ?? []) {
+    if (!(price > 0)) break;
+    const total = tierUnitPrice(price, t) * t.qty;
+    best = Math.max(best, Math.round((1 - total / (price * t.qty)) * 100));
+  }
+  return best;
+}
+
 /** The tier that applies to `qty` (the highest tier whose quantity is reached), or null. */
 export function pickTier(tiers: QuantityTier[] | null | undefined, qty: number): QuantityTier | null {
   let hit: QuantityTier | null = null;

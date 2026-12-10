@@ -600,6 +600,7 @@ export class CheckoutService {
     for (const { product, variant, cartItem } of rawItems) {
       let unitPrice = variant.price;
       let quantityOfferLabel: string | null = null;
+      let quantityOfferRatio: number | null = null;
       if (isPayWhatYouWant(product)) {
         // The buyer's own amount, checked again against the seller's minimum. The market price rule must not move it.
         unitPrice = resolvePayWhatYouWantPrice(product, cartItem.customAmount, variant.price);
@@ -615,7 +616,7 @@ export class CheckoutService {
         const tier = pickTier(tiersForProduct(product, offerCtx), cartItem.quantity);
         if (tier) {
           const discounted = tierUnitPrice(variant.price, tier);
-          if (discounted < variant.price) { unitPrice = discounted; quantityOfferLabel = tier.label; }
+          if (discounted < variant.price) { unitPrice = discounted; quantityOfferLabel = tier.label; quantityOfferRatio = discounted / variant.price; }
         }
       }
 
@@ -646,6 +647,7 @@ export class CheckoutService {
         totalPrice: this.round(unitPrice * cartItem.quantity),
         originalPrice: null,
         quantityOfferLabel,
+        quantityOfferRatio,
       });
     }
 
@@ -669,6 +671,11 @@ export class CheckoutService {
         item.price = unit;
         item.totalPrice = Math.round(unit * item.quantity * 1e6) / 1e6;
       }
+    }
+
+    // Quantity-offer lines remember the list price (after any market rule) so receipts can show "was / now".
+    for (const item of checkoutItems) {
+      if (item.quantityOfferLabel && item.quantityOfferRatio && item.originalPrice == null) item.originalPrice = this.round(item.price / item.quantityOfferRatio);
     }
 
     // Pass 3: seller's own automatic (no-code) discount (DiscountsService),

@@ -88,6 +88,12 @@ export class CheckoutItem {
   @Prop({ required: true })
   totalPrice: number;
 
+  @Prop({ type: String, default: null })
+  quantityOfferLabel: string | null;
+
+  @Prop({ type: Number, default: null })
+  quantityOfferRatio: number | null;
+
   // Set only when a subscriber discount was applied server-side. `price`/
   // `totalPrice` above already reflect the discounted amount — these are
   // kept for receipt display ("you saved $X") and analytics.

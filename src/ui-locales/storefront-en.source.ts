@@ -251,7 +251,8 @@ export const STOREFRONT_EN: Record<string, any> = {
   "qty": "Qty",
   "summary": "Summary",
   "proceedToCheckout": "Proceed to checkout",
-  "youMayLike": "You may also like"
+  "youMayLike": "You may also like",
+  "quantityOffer": "{{label}} offer applied"
  },
  "category": {
   "notFound": "Category not found",
@@ -902,6 +903,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "none": "No orders yet",
   "notFound": "Order not found",
   "nothingToReorder": "Nothing in this order can be added to your cart again.",
+  "offerApplied": "{{label}} offer applied",
   "orderLabel": "Order",
   "orderNumber": "Order #{{number}}",
   "payment": "Payment",
@@ -1634,7 +1636,10 @@ export const STOREFRONT_EN: Record<string, any> = {
   "preorderLeft": "{{count}} left",
   "nameYourPrice": "Name your price",
   "minPriceError": "Enter at least {{min}}",
-  "minPriceHelp": "Pay what you like, minimum {{min}}"
+  "minPriceHelp": "Pay what you like, minimum {{min}}",
+  "quantityOffers": "Quantity offers",
+  "savePct": "SAVE {{pct}}%",
+  "saveUpTo": "Save up to {{pct}}%"
  },
  "returns": {
   "approved": "Return approved",

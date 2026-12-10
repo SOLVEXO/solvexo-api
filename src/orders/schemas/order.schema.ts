@@ -82,6 +82,10 @@ export class OrderItem {
   @Prop({ required: true })
   totalPrice: number;
 
+  // Quantity offer that priced this line ("2 PCS"), kept for receipts.
+  @Prop({ type: String, default: null })
+  quantityOfferLabel: string | null;
+
   // Set only when a subscriber discount was applied at checkout — kept for
   // order-history display ("member savings: $X") and seller analytics.
   @Prop({ type: Number, default: null })

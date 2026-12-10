@@ -1,5 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { publicDigitalView } from '../products/digital-input.util';
+import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
+import { maxSavePct } from '../common/quantity-offers.util';
 import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 import { compileSegmentFilter, normalizeSegmentFilter, type CompiledSegment } from '../customer-segments/segment-filter.util';
 import { normalizeFloatingContact } from './floating-contact.util';
@@ -2517,10 +2519,13 @@ export class StoreService {
       if (left === 0) copiesGone.add(String(p._id));
     }
 
+    const offerCtx = await loadOfferContext(this.databaseService.repositories as any, storeId).catch(() => null);
     const enrichedProducts = products.map((p: any) => {
       const variant = cheapestByProduct.get(p._id.toString());
+      const offerPct = offerCtx ? maxSavePct(tiersForProduct(p, offerCtx), variant?.price ?? 0) : 0;
       const base: any = {
         ...p,
+        ...(offerPct > 0 ? { quantityOfferPct: offerPct } : {}),
         ...(p.digital ? { digital: publicDigitalView(p.digital) } : {}),
         categoryName:        p.categoryId ? cardCategoryNames.get(String(p.categoryId)) ?? '' : '',
         subCategoryName:     p.subCategoryId ? cardCategoryNames.get(String(p.subCategoryId)) ?? '' : '',
