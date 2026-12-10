@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, freshSteps, moveIsActive, moveIsStuck, moveListCommon, problemWriter, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, freshSteps, moveIsActive, moveIsStuck, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
@@ -188,6 +188,8 @@ export class ShopifyMigrationService {
     const since = catchUp ? (m.syncedFrom ? new Date(m.syncedFrom) : null) : null;
     const client = this.clientFor(m);
     const deps = this.depsFor(storeId, String(store.sellerId), store.baseCurrency || m.shopInfo?.currencyCode || 'USD', client, m.scopes ?? []);
+    const beat = startMoveHeartbeat(this.migrations, this.currentRun(storeId, jobId));
+    deps.fetch = stopWhenReplaced(deps.fetch, beat);
     const report = scopeReport(m.scopes ?? []);
     const steps: [MigrationStep, () => Promise<void>][] = [
       ['products', () => importProducts(deps, since)],
@@ -209,9 +211,12 @@ export class ShopifyMigrationService {
         if (!STEP_SCOPES[step].some((s) => report.has(s))) { await deps.progress(step, { status: 'skipped', note: `The Shopify app has no ${STEP_SCOPES[step].join(' or ')} access.` }); continue; }
         await deps.progress(step, { status: 'running' });
         try {
+          this.log.warn(`Shopify move ${storeId}: ${step} started`);
           await fn();
           await deps.progress(step, { status: 'done' });
+          this.log.warn(`Shopify move ${storeId}: ${step} done`);
         } catch (e: any) {
+          if (e instanceof MoveReplacedError) throw e;
           this.log.warn(`shopify move ${storeId} ${step}: ${e?.message}`);
           await deps.progress(step, { status: 'failed', note: String(e?.message ?? e).slice(0, 300) });
           if (e instanceof ShopifyConnectError) throw e; // the connection itself stopped working: nothing else will run
@@ -219,7 +224,10 @@ export class ShopifyMigrationService {
       }
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), syncedFrom: runStarted } });
     } catch (e: any) {
+      if (e instanceof MoveReplacedError) { this.log.warn(`Shopify move job ${jobId} stopped for store ${storeId}: a newer start replaced it`); return; }
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+    } finally {
+      beat.stop();
     }
   }
 

@@ -129,7 +129,7 @@ export function buildStoreMoveWriters(ctx: StoreMoveWriterContext): StoreMoveWri
   };
 
   return {
-    rehostImage: async (url: string) => (await svc(UploadService).uploadFromUrl(url, { folder: ctx.imageFolder, maxDimension: 2048 })).url,
+    rehostImage: async (url: string) => (await svc(UploadService).uploadFromUrl(url, { folder: ctx.imageFolder, maxDimension: 2048, timeoutMs: 30_000 })).url,
     products: {
       skusInUse: async () => {
         const ids = (await r.productModel.find({ storeId, isDelete: false }).select('_id').lean()).map((p: any) => p._id);

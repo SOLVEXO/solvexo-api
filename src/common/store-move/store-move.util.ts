@@ -15,6 +15,42 @@ export const STUCK_AFTER_MS = 20 * 60_000;
 /** A queued move the worker has not taken after this long is stuck (the worker takes a job within seconds). */
 export const QUEUED_STUCK_AFTER_MS = 5 * 60_000;
 
+/** How often a working run marks its move as alive. */
+export const HEARTBEAT_MS = 60_000;
+
+/** Thrown inside a run once a newer start replaced it: the run stops without touching the move or the store. */
+export class MoveReplacedError extends Error {
+  constructor() { super('A newer start replaced this run.'); }
+}
+
+/**
+ * While a run works, it marks its move as alive every minute, so a slow step (hundreds of images to copy) is never
+ * shown as stalled, and a stall shown means the worker really stopped. `filter` matches the move only while this run
+ * is its current one: once nothing matches, a newer start replaced it and `lost` turns true.
+ */
+export function startMoveHeartbeat(migrations: Model<any>, filter: Record<string, unknown>, everyMs = HEARTBEAT_MS) {
+  let lost = false;
+  const beat = async () => {
+    try {
+      const r: any = await migrations.updateOne(filter, { $set: { heartbeatAt: new Date() } });
+      if (r && r.matchedCount === 0) lost = true;
+    } catch { /* a missed beat is harmless: the next one tries again */ }
+  };
+  const timer = setInterval(() => void beat(), everyMs);
+  (timer as any).unref?.();
+  return { get lost() { return lost; }, stop: () => clearInterval(timer) };
+}
+
+/** The records of a step, ending the run (MoveReplacedError) at the next record once a newer start replaced it. */
+export function stopWhenReplaced<A extends unknown[], T>(fetch: (...a: A) => AsyncIterable<T>, beat: { readonly lost: boolean }) {
+  return async function* (...a: A): AsyncGenerator<T> {
+    for await (const x of fetch(...a)) {
+      if (beat.lost) throw new MoveReplacedError();
+      yield x;
+    }
+  };
+}
+
 /** Queued but never taken, or running with nothing written for a while: the worker stopped, or never got the job.
  *  The seller sees it and can start the move again (re-running is safe: every record is linked to its source id). */
 export function moveIsStuck(x: { status?: string; updatedAt?: Date | string | null } | null | undefined): boolean {
