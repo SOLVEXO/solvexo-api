@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, problemWriter, startedByOf, stepProgressWriter } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, saveMoveConnection, problemWriter, startedByOf, stepProgressWriter } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -138,7 +138,7 @@ export class WooMigrationService {
       if (e instanceof WooConnectError) throw new BadRequestException(e.message);
       throw new BadRequestException(`Your site could not be read: ${String(e?.message ?? e).slice(0, 200)}`);
     }
-    const doc = await this.migrations.findOneAndUpdate(
+    const doc = await saveMoveConnection(this.log, `WordPress move ${storeId}`, () => this.migrations.findOneAndUpdate(
       { storeId },
       {
         $set: {
@@ -153,7 +153,7 @@ export class WooMigrationService {
         $setOnInsert: { storeId: new Types.ObjectId(storeId), steps: {}, problems: [], uploads: {} },
       },
       { upsert: true, new: true },
-    ).lean();
+    ).lean());
     return this.view(doc, store);
   }
 
