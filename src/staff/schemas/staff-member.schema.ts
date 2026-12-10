@@ -103,6 +103,8 @@ export const STAFF_PERMISSIONS = [
   'experiments.view', 'experiments.manage',
   // Apps (admin-approved apps with API access)
   'apps.view', 'apps.manage',
+  // Store moves (Settings → Move from Shopify / Move from WordPress): connect the old shop and bring it in
+  'store_moves.manage',
   // Point of sale — the WEB back office only (the till itself is the POS app, with its own PIN employees)
   'pos.view', 'pos.sales.manage', 'pos.refund', 'pos.cash.manage', 'pos.team.manage', 'pos.devices.manage', 'pos.reports.view', 'pos.settings.manage',
   // Finance
