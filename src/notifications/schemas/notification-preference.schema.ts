@@ -36,7 +36,8 @@ export class NotificationPreference {
   @Prop({ required: true })
   userId: string;
 
-  @Prop({ required: true, enum: ['user', 'seller', 'admin'] })
+  // 'staff': a store's team members (and an admin's read-only store view) open the same Settings page.
+  @Prop({ required: true, enum: ['user', 'seller', 'admin', 'staff'] })
   role: string;
 
   // Store-scoped preferences — a seller with multiple stores gets a
