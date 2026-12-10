@@ -12,7 +12,7 @@ import { slugify } from '../common/slug.util';
 import { decodeEntities } from './woo-client';
 import { WpEntry, wooPath } from './woo-mappers';
 
-export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+export const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
 export const CSV_MAX_ROWS = 50_000;
 
 export class WooFileError extends Error {}
