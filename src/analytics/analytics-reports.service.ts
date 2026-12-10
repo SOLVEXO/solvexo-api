@@ -23,7 +23,7 @@ const liveItems = { $filter: { input: { $ifNull: ['$sellerOrders.items', []] }, 
 const sumItems = (inExpr: any) => ({ $sum: { $map: { input: liveItems, as: 'i', in: inExpr } } });
 const n = (field: string) => num(field);
 /** Discounts Shopify reports as "Discounts": codes, automatic discounts, campaigns, member pricing. */
-const LINE_DISCOUNTS = { $add: [n('$$i.couponDiscountUSD'), n('$$i.campaignDiscountUSD'), n('$$i.autoDiscountUSD'), n('$$i.subscriberDiscountUSD')] };
+const LINE_DISCOUNTS = { $add: [n('$$i.couponDiscountUSD'), n('$$i.campaignDiscountUSD'), n('$$i.autoDiscountUSD'), n('$$i.subscriberDiscountUSD'), n('$$i.quantityOfferDiscountUSD')] };
 /**
  * Gross sales of a line = its price before any discount. `totalPrice` already has every discount AND the gift-card /
  * store-credit share taken off (see CheckoutService distribute*), so they are added back — gift cards and store
@@ -230,10 +230,11 @@ export class AnalyticsReportsService {
     const group = (id: any, amountField: string) => ({
       $group: { _id: id, orders: { $addToSet: '$_id' }, discountAmount: sumUSD(amountField, rc), grossSales: sumUSD('$li', rc) },
     });
-    const [codes, automatic, campaigns] = await Promise.all([
+    const [codes, automatic, campaigns, offers] = await Promise.all([
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.couponDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$couponCode', '$sellerOrders.items.couponDiscountUSD')]),
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.autoDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$sellerOrders.items.autoDiscountId', '$sellerOrders.items.autoDiscountUSD')]),
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.campaignDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$sellerOrders.items.campaignId', '$sellerOrders.items.campaignDiscountUSD')]),
+      this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.quantityOfferDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$sellerOrders.items.quantityOfferLabel', '$sellerOrders.items.quantityOfferDiscountUSD')]),
     ]);
     const names = async (model: any, ids: string[]) => {
       const valid = ids.filter((id) => /^[a-f0-9]{24}$/i.test(String(id)));
@@ -246,7 +247,7 @@ export class AnalyticsReportsService {
       names(this.r.campaignModel, campaigns.map((r: any) => r._id)),
     ]);
     const row = (type: string, name: string, r: any) => ({
-      type, name,
+      type, name, id: r._id == null ? null : String(r._id),
       orders: (r.orders ?? []).length,
       discountAmount: round(r.discountAmount),
       grossSales: round(r.grossSales),
@@ -256,6 +257,7 @@ export class AnalyticsReportsService {
       ...codes.map((r: any) => row('code', r._id ?? 'Discount code', r)),
       ...automatic.map((r: any) => row('automatic', autoNames.get(String(r._id)) ?? 'Automatic discount', r)),
       ...campaigns.map((r: any) => row('campaign', campaignNames.get(String(r._id)) ?? 'Platform campaign', r)),
+      ...offers.map((r: any) => row('quantity_offer', `${r._id ?? 'Quantity'} offer`, r)),
     ].sort((a, b) => b.discountAmount - a.discountAmount);
   }
 

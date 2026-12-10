@@ -238,6 +238,7 @@ export class OrdersService {
             totalPrice: item.totalPrice,
             originalPrice: item.originalPrice ?? null,
             quantityOfferLabel: item.quantityOfferLabel ?? null,
+            quantityOfferDiscountUSD: item.quantityOfferDiscountUSD ?? 0,
             subscriberDiscountUSD: item.subscriberDiscountUSD ?? 0,
             status: item.status,
             returnStatus: effectiveReturnStatus(item), returnApprovedAt: item.returnApprovedAt ?? null, returnReceivedAt: item.returnReceivedAt ?? null, returnResolvedAt: item.returnResolvedAt ?? null, returnResolution: item.returnResolution ?? null, returnRefundTo: item.returnRefundTo ?? null, returnRejectReason: item.returnRejectReason ?? null, exchangeOrderId: item.exchangeOrderId ?? null, exchangeOrderNumber: item.exchangeOrderNumber ?? null,

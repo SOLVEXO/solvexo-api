@@ -86,6 +86,9 @@ export class OrderItem {
   @Prop({ type: String, default: null })
   quantityOfferLabel: string | null;
 
+  @Prop({ type: Number, default: 0 })
+  quantityOfferDiscountUSD: number;
+
   // Set only when a subscriber discount was applied at checkout — kept for
   // order-history display ("member savings: $X") and seller analytics.
   @Prop({ type: Number, default: null })

@@ -2807,6 +2807,7 @@ export class PaymentService {
             totalPrice: convFrom(i.totalPrice, storeCurrency),
             originalPrice: convFrom(i.originalPrice ?? null, storeCurrency),
             quantityOfferLabel: i.quantityOfferLabel ?? null,
+            quantityOfferDiscountUSD: convFrom(i.quantityOfferDiscountUSD ?? 0, storeCurrency),
             subscriberDiscountUSD: convFrom(i.subscriberDiscountUSD ?? 0, storeCurrency),
             couponDiscountUSD: convFrom(i.couponDiscountUSD ?? 0, storeCurrency),
             giftCardDiscountUSD: convFrom(i.giftCardDiscountUSD ?? 0, storeCurrency),

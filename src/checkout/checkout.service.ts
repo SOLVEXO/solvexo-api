@@ -675,7 +675,11 @@ export class CheckoutService {
 
     // Quantity-offer lines remember the list price (after any market rule) so receipts can show "was / now".
     for (const item of checkoutItems) {
-      if (item.quantityOfferLabel && item.quantityOfferRatio && item.originalPrice == null) item.originalPrice = this.round(item.price / item.quantityOfferRatio);
+      if (item.quantityOfferLabel && item.quantityOfferRatio && item.originalPrice == null) {
+        item.originalPrice = this.round(item.price / item.quantityOfferRatio);
+        // What the buyer saved on this line thanks to the offer: reports count it as a discount (gross = price before it).
+        item.quantityOfferDiscountUSD = this.round((item.originalPrice - item.price) * item.quantity);
+      }
     }
 
     // Pass 3: seller's own automatic (no-code) discount (DiscountsService),

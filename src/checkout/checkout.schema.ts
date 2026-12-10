@@ -91,6 +91,9 @@ export class CheckoutItem {
   @Prop({ type: String, default: null })
   quantityOfferLabel: string | null;
 
+  @Prop({ type: Number, default: 0 })
+  quantityOfferDiscountUSD: number;
+
   @Prop({ type: Number, default: null })
   quantityOfferRatio: number | null;
 
