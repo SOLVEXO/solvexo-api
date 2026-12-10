@@ -90,7 +90,7 @@ describe('WooCommerce move: connecting with REST API keys', () => {
     await expect(svc.connect(storeId, admin, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/did not accept these keys/);
   });
 
-  it('says in words when accepted keys cannot be saved, instead of a bare server error', async () => {
+  it('says in words when connecting fails on our side, instead of a bare server error', async () => {
     jest.spyOn(WooClient.prototype, 'describe').mockResolvedValue(describeOk);
     const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const keyEnv = process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY;
@@ -106,7 +106,7 @@ describe('WooCommerce move: connecting with REST API keys', () => {
     }
     const { svc, migrations } = setup();
     migrations.findOneAndUpdate = jest.fn(() => ({ lean: () => Promise.reject(new Error('db down')) }));
-    await expect(svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/could not be saved/);
+    await expect(svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/failed on our side \(Error\)/);
     expect(logged.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/db down/);
   });
 });

@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, freshSteps, moveListCommon, problemWriter, saveMoveConnection, stepProgressWriter } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, freshSteps, moveListCommon, problemWriter, explainMoveConnectFailure, stepProgressWriter } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
@@ -80,7 +80,11 @@ export class ShopifyMigrationService {
   }
 
   /** Checks the Shopify connection works, then saves it (secret encrypted). Replaces any earlier connection. */
-  async connect(storeId: string, actor: MigrationActor, body: { shopDomain?: string; clientId?: string; secret?: string }) {
+  connect(storeId: string, actor: MigrationActor, body: { shopDomain?: string; clientId?: string; secret?: string }) {
+    return explainMoveConnectFailure(this.log, `Shopify move ${storeId}`, () => this.connectNow(storeId, actor, body));
+  }
+
+  private async connectNow(storeId: string, actor: MigrationActor, body: { shopDomain?: string; clientId?: string; secret?: string }) {
     const store = await this.storeFor(storeId, actor);
     const running = await this.migrations.exists({ storeId, status: { $in: ['queued', 'running'] } });
     if (running) throw new BadRequestException('A move is running. Wait for it to finish before changing the connection.');
@@ -103,7 +107,7 @@ export class ShopifyMigrationService {
     const report = scopeReport(info.scopes);
     if (!report.ok) throw new BadRequestException(`The Shopify app needs read access to ${report.missingRequired.join(', ')}. Add it in the app’s settings, reinstall the app on the store, then connect again.`);
     const t = token as ShopifyToken | null;
-    const doc = await saveMoveConnection(this.log, `Shopify move ${storeId}`, () => this.migrations.findOneAndUpdate(
+    const doc = await this.migrations.findOneAndUpdate(
       { storeId },
       {
         $set: {
@@ -118,7 +122,7 @@ export class ShopifyMigrationService {
         $setOnInsert: { storeId: new Types.ObjectId(storeId), steps: {}, problems: [], giftCardsToReissue: [] },
       },
       { upsert: true, new: true },
-    ).lean());
+    ).lean();
     return this.view(doc, store);
   }
 

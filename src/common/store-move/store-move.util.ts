@@ -4,7 +4,7 @@
  * problems list, the step counter the importers tick, and the Sales Ops list row. Pure helpers over the move's own
  * Mongo document; each move keeps its own collection.
  */
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Model } from 'mongoose';
 
 /** Most problems kept on a move (the latest ones). */
@@ -80,17 +80,21 @@ export type MoveActor = { kind: 'seller'; sellerId: string; name?: string } | { 
 
 export const startedByOf = (actor: MoveActor) => (actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name });
 
-/** Saves a checked connection (its keys encrypted). A failure here used to surface as a bare 500 "Internal server error"
- *  after the keys had already been accepted: it is now logged in full and told to the seller in words. */
-export async function saveMoveConnection<T>(log: Logger, what: string, save: () => Promise<T>): Promise<T> {
+/** Runs a move's Connect step. A failure we did not foresee used to surface as a bare 500 "Internal server error":
+ *  it is now logged in full and answered in words, with the kind of error, so the cause can be found. Errors that
+ *  already carry a message for the seller (400, 403, 404...) pass through unchanged. */
+export async function explainMoveConnectFailure<T>(log: Logger, what: string, run: () => Promise<T>): Promise<T> {
   try {
-    return await save();
+    return await run();
   } catch (e: unknown) {
+    if (e instanceof HttpException) throw e;
     const message = e instanceof Error ? e.message : String(e);
-    log.error(`${what}: the keys were accepted but saving the connection failed: ${message}`, e instanceof Error ? e.stack : undefined);
+    log.error(`${what}: connecting failed unexpectedly: ${message}`, e instanceof Error ? e.stack : undefined);
     if (/ENCRYPTION_KEY is not set/.test(message)) {
       throw new ServiceUnavailableException('Your keys work, but Solvexo cannot store them right now: the server is missing its encryption key setting. Our team needs to fix this. Meanwhile you can upload export files instead.');
     }
-    throw new ServiceUnavailableException('Your keys work, but the connection could not be saved. Try again in a minute.');
+    const code = (e as { code?: unknown } | null)?.code;
+    const kind = `${e instanceof Error ? e.name : typeof e}${typeof code === 'string' || typeof code === 'number' ? ` ${code}` : ''}`;
+    throw new ServiceUnavailableException(`Connecting failed on our side (${kind}). Try again in a minute; if it keeps happening, send this message to Solvexo support.`);
   }
 }
