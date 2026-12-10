@@ -1744,7 +1744,7 @@ export class StoreService {
     if (body.checkoutForm !== undefined) {
       const cf = body.checkoutForm;
       if (cf !== null && (typeof cf !== 'object' || Array.isArray(cf))) throw new BadRequestException('checkoutForm must be an object');
-      const allowedKeys = ['phone', 'addressLine2', 'city', 'state', 'zipCode', 'orderNote', 'discountBox', 'marketingBox'];
+      const allowedKeys = ['phone', 'addressLine2', 'city', 'state', 'zipCode', 'orderNote', 'discountBox', 'marketingBox', 'registerPhone', 'registerAddress'];
       const clean: Record<string, string> = {};
       for (const [k, v] of Object.entries(cf ?? {})) {
         if (!allowedKeys.includes(k)) throw new BadRequestException(`Unknown checkout field: ${k}`);
