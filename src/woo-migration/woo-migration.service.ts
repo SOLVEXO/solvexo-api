@@ -113,9 +113,18 @@ export class WooMigrationService {
     };
   }
 
+  /** The store's move record, found by ObjectId, then by string / text form of the id (a record written either way is still found). */
+  private async moveDoc(storeId: string): Promise<any> {
+    const oid = new Types.ObjectId(storeId);
+    const doc = (await this.migrations.findOne({ storeId: oid }).lean())
+      ?? (await this.migrations.findOne({ $expr: { $eq: [{ $toString: '$storeId' }, storeId] } }).lean());
+    if (!doc) this.log.warn(`WordPress move ${storeId}: no move record found`);
+    return doc;
+  }
+
   async get(storeId: string, actor: MoveActor) {
     const store = await this.storeFor(storeId, actor);
-    return this.view(await this.migrations.findOne({ storeId }).lean(), store);
+    return this.view(await this.moveDoc(storeId), store);
   }
 
   /** Checks the WooCommerce keys work, then saves them (encrypted). Replaces any earlier keys; uploaded files stay. */
@@ -206,7 +215,7 @@ export class WooMigrationService {
   async start(storeId: string, actor: MoveActor, opts: { catchUp?: boolean } = {}) {
     const store = await this.storeFor(storeId, actor);
     if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m || (!m.keyEnc && !Object.keys(m.uploads ?? {}).length)) throw new BadRequestException('Connect with WooCommerce REST API keys or upload an export file first.');
     if (['queued', 'running'].includes(m.status)) throw new BadRequestException('A move is already running.');
     if (opts.catchUp && !m.keyEnc) throw new BadRequestException('A catch-up needs the REST API keys. Upload fresh export files and run the move again instead.');
@@ -220,7 +229,7 @@ export class WooMigrationService {
   // ── The run (called by the worker) ──────────────────────────────────────────
 
   async run(storeId: string, catchUp: boolean) {
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) return;
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
     if (!store) { await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
@@ -401,7 +410,7 @@ export class WooMigrationService {
   /** Check report: WooCommerce's own counts next to what came over, and the sales WooCommerce sent next to what was saved. */
   async report(storeId: string, actor: MoveActor) {
     await this.storeFor(storeId, actor);
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) throw new BadRequestException('Connect with WooCommerce REST API keys or upload an export file first.');
     let live: Record<string, number | null> | null = null;
     if (m.keyEnc) { try { live = (await this.clientFor(m).describe()).counts; } catch { live = m.siteInfo?.counts ?? null; } }
@@ -449,7 +458,7 @@ export class WooMigrationService {
 
   async startInvites(storeId: string, actor: MoveActor) {
     await this.storeFor(storeId, actor);
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) throw new BadRequestException('Connect with WooCommerce REST API keys first.');
     if (['queued', 'running'].includes(m.status)) throw new BadRequestException('Wait for the move to finish first.');
     if (['queued', 'sending'].includes(m.invites?.status)) throw new BadRequestException('The invites are already being sent.');
