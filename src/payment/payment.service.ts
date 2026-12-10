@@ -20,6 +20,7 @@ import { buyerEmail } from '@/common/buyer-email.util';
 import { buildStoreEmailTotals } from '@/common/order-email-total.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { CheckoutRulesService } from '../checkout-rules/checkout-rules.service';
+import { cleanValues, snapshotValues } from '../checkout/checkout-custom-fields.util';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { PromotionsService } from '@/promotions/promotions.service';
@@ -1917,6 +1918,7 @@ export class PaymentService {
   async assertDiscountsStillValid(checkout: any, method?: string) {
     await this.assertCouponStillUsable(checkout);
     await this.assertStoreCreditStillCovers(checkout);
+    await this.assertCustomFieldsFilled(checkout);
     // Wholesale companies may be limited to certain payment methods (seller setting, snapshotted on the checkout). Store credit is never blocked.
     if (method && method !== 'store_credit' && method !== 'free' && !isPaymentMethodAllowed(checkout?.b2b?.allowedPaymentMethods, method)) {
       throw new BadRequestException('This payment method is not available for your company. Please choose another one.');
@@ -1924,6 +1926,14 @@ export class PaymentService {
     // The store's own checkout rules (validation blocks, hidden payment methods) are enforced here too, never only in the UI.
     const rules = this.moduleRef?.get(CheckoutRulesService, { strict: false });
     if (rules && checkout?.userId) await rules.enforceCheckout(checkout, String(checkout.userId), method && method !== 'store_credit' && method !== 'free' ? { paymentMethod: method } : {});
+  }
+
+  /** The seller's required extra checkout questions must be answered before any payment starts. */
+  private async assertCustomFieldsFilled(checkout: any) {
+    const storeId = checkout?.items?.[0]?.storeId;
+    if (!storeId) return;
+    const store: any = await this.databaseService.repositories.storeModel.findById(storeId).select('checkoutFields').lean();
+    if (store?.checkoutFields?.length) cleanValues(store.checkoutFields, checkout.customFields, true);
   }
 
   private async assertCouponStillUsable(checkout: any) {
@@ -2734,7 +2744,7 @@ export class PaymentService {
     const allStoreIds = [...new Set(checkout.items.map((i: any) => i.storeId))] as string[];
     const storesById = new Map(
       (
-        await storeModel.find({ _id: { $in: allStoreIds } }).select('baseCurrency').lean()
+        await storeModel.find({ _id: { $in: allStoreIds } }).select('baseCurrency checkoutFields').lean()
       ).map((s: any) => [s._id.toString(), s]),
     );
 
@@ -2900,6 +2910,7 @@ export class PaymentService {
         localDelivery: checkout.fulfillmentMethod !== 'pickup' && checkout.localDelivery === true,
         localDeliveryEta: checkout.fulfillmentMethod !== 'pickup' && checkout.localDelivery === true ? (checkout.localDeliveryEta ?? null) : null,
         customerNote: typeof checkout.customerNote === 'string' ? checkout.customerNote.slice(0, 500) : '',
+        customFields: snapshotValues(storesById.get(String(allStoreIds[0]))?.checkoutFields ?? [], checkout.customFields),
         subtotal,
         shippingFee,
         taxAmount: taxTotal,

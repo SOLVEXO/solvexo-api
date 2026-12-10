@@ -1,4 +1,5 @@
-/* eslint-disable prettier/prettier */
+/* eslint-disable prettier/prettier */
+import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
 import { publicDigitalView } from '../products/digital-input.util';
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
 import { maxSavePct } from '../common/quantity-offers.util';
@@ -1743,7 +1744,7 @@ export class StoreService {
     if (body.checkoutForm !== undefined) {
       const cf = body.checkoutForm;
       if (cf !== null && (typeof cf !== 'object' || Array.isArray(cf))) throw new BadRequestException('checkoutForm must be an object');
-      const allowedKeys = ['phone', 'addressLine2', 'city', 'state', 'zipCode', 'orderNote', 'discountBox'];
+      const allowedKeys = ['phone', 'addressLine2', 'city', 'state', 'zipCode', 'orderNote', 'discountBox', 'marketingBox'];
       const clean: Record<string, string> = {};
       for (const [k, v] of Object.entries(cf ?? {})) {
         if (!allowedKeys.includes(k)) throw new BadRequestException(`Unknown checkout field: ${k}`);
@@ -1752,6 +1753,8 @@ export class StoreService {
       }
       updateData.checkoutForm = cf === null ? null : clean;
     }
+    if (body.checkoutLabels !== undefined) updateData.checkoutLabels = sanitizeLabels(body.checkoutLabels);
+    if (body.checkoutFields !== undefined) updateData.checkoutFields = sanitizeFieldDefs(body.checkoutFields);
     if (body.wholesaleOnly !== undefined) {
       if (typeof body.wholesaleOnly !== 'boolean') throw new BadRequestException('wholesaleOnly must be true or false');
       updateData.wholesaleOnly = body.wholesaleOnly;
@@ -2005,6 +2008,8 @@ export class StoreService {
         // Shopify "Customer accounts": whether a visitor may check out as a guest.
         guestCheckoutEnabled: store.customerAccounts !== 'required',
         checkoutForm: store.checkoutForm ?? null,
+        checkoutLabels: store.checkoutLabels ?? null,
+        checkoutFields: store.checkoutFields ?? [],
         // Only approved wholesale buyers may buy (the storefront hides prices and buy buttons from everyone else).
         wholesaleOnly: !!store.wholesaleOnly,
         // Purely cosmetic — no effect on consent/enforcement, just how the

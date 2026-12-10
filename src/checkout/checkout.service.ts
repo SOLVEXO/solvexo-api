@@ -1,4 +1,5 @@
-import { preorderCanFill } from '../common/preorder.util';
+import { preorderCanFill } from '../common/preorder.util';
+import { cleanValues } from './checkout-custom-fields.util';
 import { assertBundleInStock, componentDisplayName } from '../common/bundle.util';
 import { B2BContextService } from '../b2b/b2b-context.service';
 import { CheckoutRulesService, buildContext as buildRuleContext } from '../checkout-rules/checkout-rules.service';
@@ -2269,6 +2270,16 @@ export class CheckoutService {
       throw new BadRequestException('Checkout has expired');
     }
     return { checkout, checkoutModel };
+  }
+
+  /** Answers to the seller's extra checkout questions (CNIC, delivery time...), saved on the open checkout. */
+  async setCustomFields(userId: string, body: any) {
+    const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
+    const storeId = (checkout as any).items?.[0]?.storeId;
+    const store: any = storeId ? await this.databaseService.repositories.storeModel.findById(storeId).select('checkoutFields').lean() : null;
+    const values = cleanValues(store?.checkoutFields ?? [], body?.values, false);
+    await checkoutModel.updateOne({ _id: checkout._id }, { $set: { customFields: values } });
+    return { success: true, message: 'Saved', data: { customFields: values } };
   }
 
   /** Shopify cart note: the buyer's message to the seller, kept on the open checkout and copied onto the order. */

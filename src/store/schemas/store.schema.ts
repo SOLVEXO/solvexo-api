@@ -859,6 +859,13 @@ export class Store {
   @Prop({ type: Object, default: null })
   checkoutForm: Record<string, 'required' | 'optional' | 'hidden'> | null;
 
+  // Seller's own wording for the address fields (phone, addressLine2, city, state, zipCode) and up to 5 extra checkout questions.
+  @Prop({ type: Object, default: null })
+  checkoutLabels: Record<string, string> | null;
+
+  @Prop({ type: [Object], default: [] })
+  checkoutFields: Array<{ id: string; label: string; type: 'text' | 'select' | 'checkbox'; options: string[]; required: boolean }>;
+
   // Wholesale-only store: only approved B2B company buyers may add to cart or check out (enforced on the server; the
   // storefront also hides prices and buy buttons from everyone else). Retail stores leave this off.
   @Prop({ type: Boolean, default: false })
