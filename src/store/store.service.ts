@@ -1,4 +1,4 @@
-/* eslint-disable prettier/prettier */
+/* eslint-disable prettier/prettier */
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
 import { publicDigitalView } from '../products/digital-input.util';
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
@@ -1934,6 +1934,19 @@ export class StoreService {
    *  a smaller plan keeps its base currency + the first extras that fit).
    *  `null` still means "every platform currency" when the plan is unlimited. */
   private async effectiveEnabledCurrencies(store: any): Promise<string[] | null> {
+    // The plan + limits lookup is several database round trips and this runs on every cold storefront visit: keep the answer for a minute.
+    const key = `${String(store._id)}|${(store.enabledCurrencies ?? []).join(',')}|${store.baseCurrency ?? ''}`;
+    const hit = StoreService.currencyCache.get(key);
+    if (hit && Date.now() - hit.at < 60_000) return hit.value;
+    const value = await this.computeEffectiveEnabledCurrencies(store);
+    if (StoreService.currencyCache.size > 2000) StoreService.currencyCache.clear();
+    StoreService.currencyCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  private static readonly currencyCache = new Map<string, { at: number; value: string[] | null }>();
+
+  private async computeEffectiveEnabledCurrencies(store: any): Promise<string[] | null> {
     const stored: string[] | null = store.enabledCurrencies && store.enabledCurrencies.length > 0 ? store.enabledCurrencies : null;
     const { maxMarkets } = await this.entitlementsService.getLimits(String(store._id));
     if (maxMarkets === -1) return stored;
