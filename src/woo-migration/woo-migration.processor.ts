@@ -2,11 +2,11 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { QUEUE_NAMES, WOO_INVITES_JOB } from '../queues/queue.constants';
+import { MOVE_WORKER_CONCURRENCY, QUEUE_NAMES, WOO_INVITES_JOB } from '../queues/queue.constants';
 import { WooMigrationService } from './woo-migration.service';
 
 /** Runs a store's WooCommerce move off the request. The job carries only the store id; progress lives in Mongo. */
-@Processor(QUEUE_NAMES.WOO_MIGRATION, { lockDuration: 10 * 60_000 })
+@Processor(QUEUE_NAMES.WOO_MIGRATION, { lockDuration: 10 * 60_000, concurrency: MOVE_WORKER_CONCURRENCY })
 export class WooMigrationProcessor extends WorkerHost {
   private readonly logger = new Logger(WooMigrationProcessor.name);
   constructor(private readonly svc: WooMigrationService) { super(); }
@@ -14,6 +14,17 @@ export class WooMigrationProcessor extends WorkerHost {
   async process(job: Job<{ storeId: string; catchUp?: boolean }>): Promise<void> {
     if (job.name === WOO_INVITES_JOB) return this.svc.runInvites(job.data.storeId);
     await this.svc.run(job.data.storeId, !!job.data.catchUp);
+  }
+
+  // Logged so a move that sits queued can be told apart from one the worker took and is working on.
+  @OnWorkerEvent('active')
+  onActive(job: Job<{ storeId: string }>) {
+    this.logger.log(`WordPress move job ${job.id} (${job.name}) taken for store ${job.data?.storeId}`);
+  }
+
+  @OnWorkerEvent('completed')
+  onCompleted(job: Job<{ storeId: string }>) {
+    this.logger.log(`WordPress move job ${job.id} (${job.name}) finished for store ${job.data?.storeId}`);
   }
 
   @OnWorkerEvent('failed')
