@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, explainMoveConnectFailure, problemWriter, startedByOf, stepProgressWriter } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, explainMoveFailure, problemWriter, startedByOf, stepProgressWriter } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -120,7 +120,7 @@ export class WooMigrationService {
 
   /** Checks the WooCommerce keys work, then saves them (encrypted). Replaces any earlier keys; uploaded files stay. */
   connect(storeId: string, actor: MoveActor, body: { siteUrl?: string; consumerKey?: string; consumerSecret?: string }) {
-    return explainMoveConnectFailure(this.log, `WordPress move ${storeId}`, () => this.connectNow(storeId, actor, body));
+    return explainMoveFailure(this.log, `WordPress move ${storeId}: connect`, () => this.connectNow(storeId, actor, body));
   }
 
   private async connectNow(storeId: string, actor: MoveActor, body: { siteUrl?: string; consumerKey?: string; consumerSecret?: string }) {
@@ -162,7 +162,11 @@ export class WooMigrationService {
   }
 
   /** An export file for the upload path: checked, read, and kept until the move runs (replacing the last file of that kind). */
-  async upload(storeId: string, actor: MoveActor, file: { buffer?: Buffer; originalname?: string; size?: number } | undefined, kindRaw: string) {
+  upload(storeId: string, actor: MoveActor, file: { buffer?: Buffer; originalname?: string; size?: number } | undefined, kindRaw: string) {
+    return explainMoveFailure(this.log, `WordPress move ${storeId}: upload`, () => this.uploadNow(storeId, actor, file, kindRaw));
+  }
+
+  private async uploadNow(storeId: string, actor: MoveActor, file: { buffer?: Buffer; originalname?: string; size?: number } | undefined, kindRaw: string) {
     const store = await this.storeFor(storeId, actor);
     await this.assertNotRunning(storeId);
     const kind = String(kindRaw ?? '').trim() as UploadKind;

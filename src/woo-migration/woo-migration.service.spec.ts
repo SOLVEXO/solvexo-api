@@ -107,6 +107,9 @@ describe('WooCommerce move: connecting with REST API keys', () => {
     const { svc, migrations } = setup();
     migrations.findOneAndUpdate = jest.fn(() => ({ lean: () => Promise.reject(new Error('db down')) }));
     await expect(svc.connect(storeId, seller, { siteUrl: 'shop.example.com', consumerKey: KEY, consumerSecret: SECRET })).rejects.toThrow(/failed on our side \(Error\)/);
+    const up = setup();
+    up.migrations.findOneAndUpdate = jest.fn(() => ({ lean: () => Promise.reject(Object.assign(new Error('quota'), { name: 'MongoServerError', code: 8000 })) }));
+    await expect(up.svc.upload(storeId, seller, file('products.csv', WOO_CSV), 'products_csv')).rejects.toThrow(/failed on our side \(MongoServerError 8000\)/);
     expect(logged.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/db down/);
   });
 });

@@ -80,21 +80,21 @@ export type MoveActor = { kind: 'seller'; sellerId: string; name?: string } | { 
 
 export const startedByOf = (actor: MoveActor) => (actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name });
 
-/** Runs a move's Connect step. A failure we did not foresee used to surface as a bare 500 "Internal server error":
+/** Runs a move's Connect or Upload step. A failure we did not foresee used to surface as a bare 500 "Internal server error":
  *  it is now logged in full and answered in words, with the kind of error, so the cause can be found. Errors that
  *  already carry a message for the seller (400, 403, 404...) pass through unchanged. */
-export async function explainMoveConnectFailure<T>(log: Logger, what: string, run: () => Promise<T>): Promise<T> {
+export async function explainMoveFailure<T>(log: Logger, what: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e: unknown) {
     if (e instanceof HttpException) throw e;
     const message = e instanceof Error ? e.message : String(e);
-    log.error(`${what}: connecting failed unexpectedly: ${message}`, e instanceof Error ? e.stack : undefined);
+    log.error(`${what} failed unexpectedly: ${message}`, e instanceof Error ? e.stack : undefined);
     if (/ENCRYPTION_KEY is not set/.test(message)) {
       throw new ServiceUnavailableException('Your keys work, but Solvexo cannot store them right now: the server is missing its encryption key setting. Our team needs to fix this. Meanwhile you can upload export files instead.');
     }
     const code = (e as { code?: unknown } | null)?.code;
     const kind = `${e instanceof Error ? e.name : typeof e}${typeof code === 'string' || typeof code === 'number' ? ` ${code}` : ''}`;
-    throw new ServiceUnavailableException(`Connecting failed on our side (${kind}). Try again in a minute; if it keeps happening, send this message to Solvexo support.`);
+    throw new ServiceUnavailableException(`This failed on our side (${kind}). Try again in a minute; if it keeps happening, send this message to Solvexo support.`);
   }
 }
