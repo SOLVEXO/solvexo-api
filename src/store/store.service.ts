@@ -1753,6 +1753,15 @@ export class StoreService {
       }
       updateData.checkoutForm = cf === null ? null : clean;
     }
+    if (body.cartSettings !== undefined) {
+      const c = body.cartSettings;
+      if (c !== null && (typeof c !== 'object' || Array.isArray(c))) throw new BadRequestException('cartSettings must be an object');
+      const above = c?.freeShippingAbove;
+      if (above != null && (typeof above !== 'number' || !Number.isFinite(above) || above < 0 || above > 100000000)) throw new BadRequestException('Free shipping amount must be a positive number');
+      const message = typeof c?.message === 'string' ? c.message.trim() : '';
+      if (message.length > 120) throw new BadRequestException('The cart message can be up to 120 characters');
+      updateData.cartSettings = c === null ? null : { freeShippingAbove: above ? above : null, message };
+    }
     if (body.checkoutThankYou !== undefined) {
       if (typeof body.checkoutThankYou !== 'string' || body.checkoutThankYou.length > 500) throw new BadRequestException('The thank-you message can be up to 500 characters');
       updateData.checkoutThankYou = body.checkoutThankYou.trim();
@@ -2014,6 +2023,7 @@ export class StoreService {
         checkoutForm: store.checkoutForm ?? null,
         checkoutLabels: store.checkoutLabels ?? null,
         checkoutThankYou: store.checkoutThankYou ?? '',
+        cartSettings: store.cartSettings ?? null,
         checkoutFields: store.checkoutFields ?? [],
         // Only approved wholesale buyers may buy (the storefront hides prices and buy buttons from everyone else).
         wholesaleOnly: !!store.wholesaleOnly,
