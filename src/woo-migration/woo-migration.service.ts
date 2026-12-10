@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, saveMoveConnection, problemWriter, startedByOf, stepProgressWriter } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveListCommon, saveMoveConnection, problemWriter, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -138,22 +138,15 @@ export class WooMigrationService {
       if (e instanceof WooConnectError) throw new BadRequestException(e.message);
       throw new BadRequestException(`Your site could not be read: ${String(e?.message ?? e).slice(0, 200)}`);
     }
-    const doc = await saveMoveConnection(this.log, `WordPress move ${storeId}`, () => this.migrations.findOneAndUpdate(
-      { storeId: new Types.ObjectId(storeId) },
-      {
-        $set: {
-          siteUrl: site.url,
-          keyEnc: encryptCredential(key, 'INTEGRATIONS'),
-          secretEnc: encryptCredential(secret, 'INTEGRATIONS'),
-          keyHint: `ck_…${key.slice(-4)}`,
-          authMode: modes.authMode, routeMode: modes.routeMode,
-          siteInfo: info, connectedAt: new Date(),
-          status: 'connected', error: null,
-        },
-        $setOnInsert: { storeId: new Types.ObjectId(storeId), steps: {}, problems: [], uploads: {} },
-      },
-      { upsert: true, new: true },
-    ).lean());
+    const doc = await saveMoveConnection(this.log, `WordPress move ${storeId}`, () => upsertMoveDoc(this.migrations, storeId, {
+      siteUrl: site.url,
+      keyEnc: encryptCredential(key, 'INTEGRATIONS'),
+      secretEnc: encryptCredential(secret, 'INTEGRATIONS'),
+      keyHint: `ck_…${key.slice(-4)}`,
+      authMode: modes.authMode, routeMode: modes.routeMode,
+      siteInfo: info, connectedAt: new Date(),
+      status: 'connected', error: null,
+    }, { steps: {}, problems: [], uploads: {} }));
     return this.view(doc, store);
   }
 
@@ -194,14 +187,9 @@ export class WooMigrationService {
     for (let i = 0; i < records.length; i += 500) {
       await this.uploadRecords.insertMany(records.slice(i, i + 500).map((r, j) => ({ storeId: sid, file: kind, kind: r.kind, seq: i + j, data: r.data })), { ordered: false });
     }
-    const doc = await this.migrations.findOneAndUpdate(
-      { storeId },
-      {
-        $set: { [`uploads.${kind}`]: { fileName: name || (kind === 'products_csv' ? 'products.csv' : 'wordpress.xml'), uploadedAt: new Date(), ...info } },
-        $setOnInsert: { storeId: sid, status: 'connected', steps: {}, problems: [] },
-      },
-      { upsert: true, new: true },
-    ).lean();
+    const doc = await upsertMoveDoc(this.migrations, storeId, {
+      [`uploads.${kind}`]: { fileName: name || (kind === 'products_csv' ? 'products.csv' : 'wordpress.xml'), uploadedAt: new Date(), ...info },
+    }, { status: 'connected', steps: {}, problems: [], uploads: {} });
     return this.view(doc, store);
   }
 

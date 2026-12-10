@@ -5,7 +5,7 @@
  * Mongo document; each move keeps its own collection.
  */
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 
 /** Most problems kept on a move (the latest ones). */
 export const MAX_PROBLEMS = 500;
@@ -79,6 +79,24 @@ export function moveListCommon(x: any) {
 export type MoveActor = { kind: 'seller'; sellerId: string; name?: string } | { kind: 'admin'; adminId: string; name?: string };
 
 export const startedByOf = (actor: MoveActor) => (actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name });
+
+/** Creates or updates a store's move document WITHOUT a Mongo upsert (an upsert there kept failing with E11000 on the
+ *  unique storeId index): update first; when nothing matched, create it; when that hits a duplicate, update again by
+ *  either id form (ObjectId or string). */
+export async function upsertMoveDoc(model: Model<any>, storeId: string, set: Record<string, unknown>, onInsert: Record<string, unknown>): Promise<any> {
+  const oid = new Types.ObjectId(storeId);
+  const update = (filter: Record<string, unknown>) => model.findOneAndUpdate(filter, { $set: set }, { returnDocument: 'after' }).lean();
+  const found = await update({ storeId: oid });
+  if (found) return found;
+  try {
+    await model.create({ ...onInsert, storeId: oid });
+  } catch (e: any) {
+    if (e?.code !== 11000) throw e;
+  }
+  const after = (await update({ storeId: oid })) ?? (await update({ $or: [{ storeId: oid }, { storeId: storeId as any }] }));
+  if (!after) throw new Error(`move record for ${storeId} could not be created or found`);
+  return after;
+}
 
 /** Saves a checked connection (its keys encrypted). A failure here used to surface as a bare 500 "Internal server error"
  *  after the keys had already been accepted: it is now logged in full and told to the seller in words. */
