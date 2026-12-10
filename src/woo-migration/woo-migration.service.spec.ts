@@ -174,6 +174,23 @@ describe('WooCommerce move: starting and running', () => {
     logged.mockRestore();
   });
 
+  it('an older job stops when a newer start replaced it, and leaves the move alone', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { svc, saved } = setup(undefined, { storeId, siteUrl: 'https://shop.example.com', keyEnc: 'x', secretEnc: 'y', uploads: {}, steps: {}, status: 'queued', jobId: 'woo-new' });
+    await svc.run(storeId, false, 'woo-old');
+    expect(saved()).toMatchObject({ status: 'queued', jobId: 'woo-new' });
+    expect(warned.mock.calls.some(([m]) => /woo-old stopped .* replaced it/.test(String(m)))).toBe(true);
+    warned.mockRestore();
+  });
+
+  it('start records the queued job as the move\'s current run', async () => {
+    const { svc, saved, queue } = setup(undefined, { storeId, siteUrl: 'https://shop.example.com', keyEnc: 'x', secretEnc: 'y', uploads: {}, steps: {} });
+    await svc.start(storeId, seller);
+    const jobId = queue.add.mock.calls[0][2].jobId;
+    expect(jobId).toMatch(/^woo-/);
+    expect(saved().jobId).toBe(jobId);
+  });
+
   it('will not start with nothing to bring, on an inactive store, or a catch-up without keys or a full run', async () => {
     await expect(setup().svc.start(storeId, seller)).rejects.toThrow(/Connect/);
     await expect(setup({ _id: storeId, sellerId: 'seller1', status: 'pending' }).svc.start(storeId, seller)).rejects.toBeInstanceOf(BadRequestException);

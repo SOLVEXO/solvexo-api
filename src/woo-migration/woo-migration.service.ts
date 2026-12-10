@@ -222,27 +222,45 @@ export class WooMigrationService {
     if (opts.catchUp && !m.keyEnc) throw new BadRequestException('A catch-up needs the REST API keys. Upload fresh export files and run the move again instead.');
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
-    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps: freshSteps(WOO_STEPS), problems: [], error: null, startedBy: startedByOf(actor), startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp } });
-    const job = await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `woo-${storeId}-${Date.now()}` });
+    // The move remembers which job is its current run: an older job still in the queue (or still running) stops
+    // instead of working on the store alongside it.
+    const jobId = `woo-${storeId}-${Date.now()}`;
+    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps: freshSteps(WOO_STEPS), problems: [], error: null, startedBy: startedByOf(actor), startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp, jobId } });
+    const job = await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId });
     this.log.warn(`WordPress move job ${job?.id ?? "?"} queued for store ${storeId}`);
     return this.get(storeId, actor);
   }
 
   // ── The run (called by the worker) ──────────────────────────────────────────
 
-  async run(storeId: string, catchUp: boolean) {
+  async run(storeId: string, catchUp: boolean, jobId?: string) {
     // Whatever fails before or between the steps (the store, the keys, the writers) is recorded on the move: before,
     // the job failed only in the worker and the screen kept showing every step as waiting.
     try {
-      await this.runNow(storeId, catchUp);
+      await this.runNow(storeId, catchUp, jobId);
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : String(e);
       this.log.error(`WordPress move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
-      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
     }
   }
 
-  private async runNow(storeId: string, catchUp: boolean) {
+  /** Filter for the move only while this job is its current run (jobs queued before runs were recorded match any). */
+  private currentRun(storeId: string, jobId?: string) {
+    return jobId ? { storeId, jobId: { $in: [jobId, null] } } : { storeId };
+  }
+
+  /** True when a newer start replaced this job: it must not touch the store or the move. */
+  private async superseded(storeId: string, jobId?: string) {
+    if (!jobId) return false;
+    const cur: any = await this.moveDoc(storeId);
+    const replaced = !!cur?.jobId && cur.jobId !== jobId;
+    if (replaced) this.log.warn(`WordPress move job ${jobId} stopped for store ${storeId}: a newer start (${cur.jobId}) replaced it`);
+    return replaced;
+  }
+
+  private async runNow(storeId: string, catchUp: boolean, jobId?: string) {
+    if (await this.superseded(storeId, jobId)) return;
     const m: any = await this.moveDoc(storeId);
     if (!m) return;
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
@@ -269,6 +287,7 @@ export class WooMigrationService {
     ];
     try {
       for (const [step, fn] of steps) {
+        if (await this.superseded(storeId, jobId)) return;
         if (resuming && m.steps?.[step]?.status === 'done') continue;
         if (resuming && m.steps?.[step]?.status === 'running') await deps.progress(step, { note: 'Picked up again after a restart.' });
         if (catchUp && !CATCH_UP_STEPS.includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
@@ -283,9 +302,9 @@ export class WooMigrationService {
           if (e instanceof WooConnectError) throw e; // the connection itself stopped working: nothing else will run
         }
       }
-      await this.migrations.updateOne({ storeId }, { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
+      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
     } catch (e: any) {
-      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
     }
   }
 
