@@ -16,15 +16,20 @@ export class ShopifyMigrationProcessor extends WorkerHost {
     await this.svc.run(job.data.storeId, !!job.data.catchUp);
   }
 
-  // Logged so a move that sits queued can be told apart from one the worker took and is working on.
+  @OnWorkerEvent('ready')
+  onReady() {
+    this.logger.warn(`Shopify move worker is listening for moves`);
+  }
+
+  // Logged as warnings (production prints only warnings and errors) so a move that sits queued can be told apart from one the worker took and is working on.
   @OnWorkerEvent('active')
   onActive(job: Job<{ storeId: string }>) {
-    this.logger.log(`Shopify move job ${job.id} (${job.name}) taken for store ${job.data?.storeId}`);
+    this.logger.warn(`Shopify move job ${job.id} (${job.name}) taken for store ${job.data?.storeId}`);
   }
 
   @OnWorkerEvent('completed')
   onCompleted(job: Job<{ storeId: string }>) {
-    this.logger.log(`Shopify move job ${job.id} (${job.name}) finished for store ${job.data?.storeId}`);
+    this.logger.warn(`Shopify move job ${job.id} (${job.name}) finished for store ${job.data?.storeId}`);
   }
 
   @OnWorkerEvent('failed')
