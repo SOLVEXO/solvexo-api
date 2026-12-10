@@ -641,7 +641,7 @@ export class Store {
     type: {
       enabled: { type: Boolean, default: false },
       collectionIds: { type: [String], default: [] },
-      tiers: { type: [{ qty: Number, label: String, type: String, value: Number, _id: false }], default: [] },
+      tiers: { type: [{ qty: Number, label: String, type: { type: String }, value: Number, _id: false }], default: [] },
     },
     _id: false,
     default: () => ({ enabled: false, collectionIds: [], tiers: [] }),

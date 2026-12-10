@@ -282,7 +282,7 @@ export class Product {
   payWhatYouWant: { enabled: boolean; minPrice: number };
 
   // Quantity offers ("2 pcs = 5% off"): this product's own tiers. Empty = the store-wide rule (Store.quantityOffers) may apply.
-  @Prop({ type: [{ qty: Number, label: String, type: String, value: Number, _id: false }], default: [] })
+  @Prop({ type: [{ qty: Number, label: String, type: { type: String }, value: Number, _id: false }], default: [] })
   quantityOffers: { qty: number; label: string; type: 'percent' | 'fixed'; value: number }[];
 
   @Prop({ type: Number, default: 1 })
