@@ -66,10 +66,15 @@ export class PlanBankTransferService {
     return { ...own, accountTitle: c.accountTitle, bankName: c.bankName ?? '', iban: String(c.iban ?? '').replace(/\s+/g, '').toUpperCase(), accountNumber: c.accountNumber ?? '', accountFrom: 'company' };
   }
 
-  /** Pakistan stores: country PK, or no country set but priced in PKR. */
+  /**
+   * Pakistan stores. A store with no country saved counts as Pakistan, as everywhere else on the platform (verification,
+   * tax, the Clients filter), unless it is priced in another currency.
+   */
   private isPakistan(store: any) {
-    const c = String(store?.country ?? '').toUpperCase();
-    return c === 'PK' || (!c && String(store?.baseCurrency ?? '').toUpperCase() === 'PKR');
+    const c = String(store?.country ?? '').trim().toUpperCase();
+    if (c) return c === 'PK';
+    const currency = String(store?.baseCurrency ?? '').trim().toUpperCase();
+    return !currency || currency === 'PKR';
   }
 
   private async ownedStore(storeId: string, sellerId: string) {
