@@ -867,6 +867,10 @@ export class Store {
   @Prop({ type: String, default: '', maxlength: 500 })
   checkoutThankYou: string;
 
+  // Cart page extras: a free-shipping progress bar (amount in the store currency) and a short message under the Checkout button.
+  @Prop({ type: Object, default: null })
+  cartSettings: { freeShippingAbove?: number | null; message?: string } | null;
+
   @Prop({ type: [Object], default: [] })
   checkoutFields: Array<{ id: string; label: string; type: 'text' | 'select' | 'checkbox'; options: string[]; required: boolean }>;
 
