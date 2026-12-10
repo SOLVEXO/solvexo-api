@@ -634,11 +634,14 @@ export class StoreThemeService {
     const theme = await this.storeThemeModel
       .findOne({ storeId, status: 'active' }, { draft: 0, versions: 0, previewToken: 0 })
       .lean();
-    if (theme?.header) {
-      theme.header = await this.resolveHeaderMenu(storeId, theme.header) as any;
-    }
-    if (theme?.footer) {
-      theme.footer = await this.resolveFooterMenu(storeId, theme.footer) as any;
+    // The two menu lookups do not depend on each other: one round trip instead of two.
+    if (theme?.header || theme?.footer) {
+      const [header, footer] = await Promise.all([
+        theme.header ? this.resolveHeaderMenu(storeId, theme.header) : undefined,
+        theme.footer ? this.resolveFooterMenu(storeId, theme.footer) : undefined,
+      ]);
+      if (theme.header) theme.header = header as any;
+      if (theme.footer) theme.footer = footer as any;
     }
     return { success: true, data: theme };
   }

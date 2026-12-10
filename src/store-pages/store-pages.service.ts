@@ -600,8 +600,11 @@ export class StorePagesService {
   // ── Public ───────────────────────────────────────────────────────────────
 
   async getPublicHome(storeId: string) {
-    const installedThemeId = await this.resolveInstalledThemeId(storeId);
-    const page = await this.storePageModel.findOne({ storeId, type: 'home', status: 'published', isDelete: false });
+    // Independent lookups: run together (one database round trip instead of two).
+    const [installedThemeId, page] = await Promise.all([
+      this.resolveInstalledThemeId(storeId),
+      this.storePageModel.findOne({ storeId, type: 'home', status: 'published', isDelete: false }),
+    ]);
     if (page) {
       const themed = await this.presentPageForTheme(page, installedThemeId);
       const { installedThemeId: _installedThemeId, ...publicPage } = themed as any;
