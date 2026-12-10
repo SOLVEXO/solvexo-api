@@ -117,7 +117,7 @@ export class UploadService {
   // goes offline. Restricted to images only, matching `ImageUpload`'s scope.
   async uploadFromUrl(
     url: string,
-    options?: { folder?: string; maxDimension?: number },
+    options?: { folder?: string; maxDimension?: number; timeoutMs?: number },
   ): Promise<{ url: string; publicId: string; resourceType: string; width?: number; height?: number }> {
     if (!/^https?:\/\//i.test(url)) throw new BadRequestException('Please enter a valid URL');
     // A direct video file link (mp4/webm/mov...) must be uploaded as a Cloudinary
@@ -133,6 +133,8 @@ export class UploadService {
         folder,
         resource_type: resourceType,
         ...(transformation ? { transformation } : {}),
+        // A store move copies hundreds of images: one slow source site must not hold the run for a minute per image.
+        ...(options?.timeoutMs ? { timeout: options.timeoutMs } : {}),
       });
       return { url: result.secure_url, publicId: result.public_id, resourceType, width: result.width, height: result.height };
     } catch (err: any) {

@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveIsActive, moveIsStuck, moveListCommon, saveMoveConnection, problemWriter, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveIsActive, moveIsStuck, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -274,6 +274,8 @@ export class WooMigrationService {
     const since = catchUp ? (m.syncedFrom ? new Date(m.syncedFrom) : null) : null;
     const client = m.keyEnc ? this.clientFor(m) : null;
     const deps = this.depsFor(storeId, String(store.sellerId), store.baseCurrency || m.siteInfo?.currency || 'USD', client, m);
+    const beat = startMoveHeartbeat(this.migrations, this.currentRun(storeId, jobId));
+    deps.fetch = stopWhenReplaced(deps.fetch, beat);
     const src = sourcesFor(m);
     const steps: [WooStep, () => Promise<void>][] = [
       ['products', () => importWooProducts(deps, since)],
@@ -294,9 +296,12 @@ export class WooMigrationService {
         if (!src[step]) { await deps.progress(step, { status: 'skipped', note: NO_SOURCE_NOTE[step] }); continue; }
         await deps.progress(step, { status: 'running', ...(src[step] === 'upload' ? { note: 'From the uploaded file.' } : {}) });
         try {
+          this.log.warn(`WordPress move ${storeId}: ${step} started`);
           await fn();
           await deps.progress(step, { status: 'done' });
+          this.log.warn(`WordPress move ${storeId}: ${step} done`);
         } catch (e: any) {
+          if (e instanceof MoveReplacedError) throw e;
           this.log.warn(`woo move ${storeId} ${step}: ${e?.message}`);
           await deps.progress(step, { status: 'failed', note: String(e?.message ?? e).slice(0, 300) });
           if (e instanceof WooConnectError) throw e; // the connection itself stopped working: nothing else will run
@@ -304,7 +309,10 @@ export class WooMigrationService {
       }
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
     } catch (e: any) {
+      if (e instanceof MoveReplacedError) { this.log.warn(`WordPress move job ${jobId} stopped for store ${storeId}: a newer start replaced it`); return; }
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+    } finally {
+      beat.stop();
     }
   }
 

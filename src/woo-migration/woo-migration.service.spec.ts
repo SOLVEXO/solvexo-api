@@ -183,6 +183,42 @@ describe('WooCommerce move: starting and running', () => {
     warned.mockRestore();
   });
 
+  it('a run a newer start replaces mid-step stops at its next record and leaves the move alone', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const m = { storeId, status: 'queued', uploads: { products_csv: { counts: {} } }, steps: {}, startedAt: new Date(), jobId: 'woo-old' };
+    const { svc, saved, migrations } = setup(undefined, m);
+    // Like Mongo: a write filtered to a run that is no longer the move's current one matches nothing.
+    const write = migrations.updateOne;
+    migrations.updateOne = jest.fn(async (f: any, u: any) => {
+      if (f?.jobId?.$in && !f.jobId.$in.includes(saved().jobId)) return { matchedCount: 0 };
+      await write(f, u);
+      return { matchedCount: 1 };
+    });
+    const progress = jest.fn(async () => undefined);
+    async function* records() { yield { id: 1 }; yield { id: 2 }; }
+    jest.spyOn(svc, 'depsFor').mockReturnValue({ progress, fetch: records } as any);
+    let handled = 0;
+    (importer.importWooProducts as jest.Mock).mockImplementationOnce(async (deps: any) => {
+      for await (const _ of deps.fetch('products', null)) {
+        handled++;
+        await migrations.updateOne({ storeId }, { $set: { jobId: 'woo-new', status: 'queued' } });
+        await jest.advanceTimersByTimeAsync(61_000);
+      }
+    });
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      await svc.run(storeId, false, 'woo-old');
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(handled).toBe(1);
+    expect(importer.importWooCategories).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalledWith('products', expect.objectContaining({ status: expect.stringMatching(/failed|done/) }));
+    expect(saved()).toMatchObject({ status: 'queued', jobId: 'woo-new' });
+    expect(warned.mock.calls.some(([x]) => /woo-old stopped .* replaced it/.test(String(x)))).toBe(true);
+    warned.mockRestore();
+  });
+
   it('start records the queued job as the move\'s current run', async () => {
     const { svc, saved, queue } = setup(undefined, { storeId, siteUrl: 'https://shop.example.com', keyEnc: 'x', secretEnc: 'y', uploads: {}, steps: {} });
     await svc.start(storeId, seller);
