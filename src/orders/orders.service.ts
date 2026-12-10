@@ -789,6 +789,8 @@ export class OrdersService {
         order.currency ?? 'USD',
         order.paymentType,
         order.isPaid ? 'Yes' : 'No',
+        order.customerNote ?? '',
+        (order.customFields ?? []).map((f: any) => f.label + ': ' + f.value).join('; '),
       ]);
     }
 
@@ -804,6 +806,8 @@ export class OrdersService {
         'Currency',
         'Payment Type',
         'Paid',
+        'Customer Note',
+        'Checkout Details',
       ],
       rows,
     );

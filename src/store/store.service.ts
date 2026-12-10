@@ -1753,6 +1753,10 @@ export class StoreService {
       }
       updateData.checkoutForm = cf === null ? null : clean;
     }
+    if (body.checkoutThankYou !== undefined) {
+      if (typeof body.checkoutThankYou !== 'string' || body.checkoutThankYou.length > 500) throw new BadRequestException('The thank-you message can be up to 500 characters');
+      updateData.checkoutThankYou = body.checkoutThankYou.trim();
+    }
     if (body.checkoutLabels !== undefined) updateData.checkoutLabels = sanitizeLabels(body.checkoutLabels);
     if (body.checkoutFields !== undefined) updateData.checkoutFields = sanitizeFieldDefs(body.checkoutFields);
     if (body.wholesaleOnly !== undefined) {
@@ -2009,6 +2013,7 @@ export class StoreService {
         guestCheckoutEnabled: store.customerAccounts !== 'required',
         checkoutForm: store.checkoutForm ?? null,
         checkoutLabels: store.checkoutLabels ?? null,
+        checkoutThankYou: store.checkoutThankYou ?? '',
         checkoutFields: store.checkoutFields ?? [],
         // Only approved wholesale buyers may buy (the storefront hides prices and buy buttons from everyone else).
         wholesaleOnly: !!store.wholesaleOnly,
