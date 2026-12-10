@@ -36,3 +36,8 @@ export const WOO_MIGRATION_JOB = 'move-woo-store';
 export const WOO_INVITES_JOB = 'invite-woo-customers';
 export const PRODUCT_IMPORT_JOB = 'import-products-csv';
 export const MEMBERSHIP_BILLING_JOB = 'run-membership-billing';
+
+/** Store moves run side by side, up to this many at once per worker process. With one at a time (BullMQ's default) a
+ *  long move for one store left every other store's move queued for hours with every step showing "Waiting". Two moves
+ *  for the same store never run together: starting one is refused while another is active (see moveIsActive). */
+export const MOVE_WORKER_CONCURRENCY = 3;
