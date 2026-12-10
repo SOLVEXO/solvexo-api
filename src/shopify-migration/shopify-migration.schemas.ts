@@ -41,6 +41,8 @@ export class ShopifyMigration {
   @Prop({ type: Date, default: null }) syncedFrom: Date | null;
   @Prop({ type: String, default: null }) error: string | null;
   @Prop({ type: Boolean, default: false }) catchUp: boolean;
+  /** The queue job that is this move's current run; an older job that finds another id here stops. */
+  @Prop({ type: String, default: null }) jobId: string | null;
   /** What Shopify sent in the last run (test orders left out), for the check report: order count and sales per currency. */
   @Prop({ type: Object, default: null }) shopifyTotals: { orders: number; sales: Record<string, number> } | null;
   /** The "set your password" emails to imported customers (sent only when the seller asks). */

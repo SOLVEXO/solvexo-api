@@ -13,7 +13,7 @@ export class ShopifyMigrationProcessor extends WorkerHost {
 
   async process(job: Job<{ storeId: string; catchUp?: boolean }>): Promise<void> {
     if (job.name === SHOPIFY_INVITES_JOB) return this.svc.runInvites(job.data.storeId);
-    await this.svc.run(job.data.storeId, !!job.data.catchUp);
+    await this.svc.run(job.data.storeId, !!job.data.catchUp, job.id);
   }
 
   @OnWorkerEvent('ready')

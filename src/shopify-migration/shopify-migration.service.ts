@@ -136,27 +136,45 @@ export class ShopifyMigrationService {
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
     const startedBy = actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name };
     const steps = freshSteps(MIGRATION_STEPS);
-    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps, problems: [], giftCardsToReissue: [], error: null, startedBy, startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp } });
-    const job = await this.queue.add(SHOPIFY_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId: `shopify-${storeId}-${Date.now()}` });
+    // The move remembers which job is its current run: an older job still in the queue (or still running) stops
+    // instead of working on the store alongside it.
+    const jobId = `shopify-${storeId}-${Date.now()}`;
+    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps, problems: [], giftCardsToReissue: [], error: null, startedBy, startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp, jobId } });
+    const job = await this.queue.add(SHOPIFY_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId });
     this.log.warn(`Shopify move job ${job?.id ?? "?"} queued for store ${storeId}`);
     return this.get(storeId, actor);
   }
 
   // ── The run (called by the worker) ──────────────────────────────────────────
 
-  async run(storeId: string, catchUp: boolean) {
+  async run(storeId: string, catchUp: boolean, jobId?: string) {
     // Whatever fails before or between the steps (the store, the keys, the writers) is recorded on the move: before,
     // the job failed only in the worker and the screen kept showing every step as waiting.
     try {
-      await this.runNow(storeId, catchUp);
+      await this.runNow(storeId, catchUp, jobId);
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : String(e);
       this.log.error(`Shopify move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
-      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
     }
   }
 
-  private async runNow(storeId: string, catchUp: boolean) {
+  /** Filter for the move only while this job is its current run (jobs queued before runs were recorded match any). */
+  private currentRun(storeId: string, jobId?: string) {
+    return jobId ? { storeId, jobId: { $in: [jobId, null] } } : { storeId };
+  }
+
+  /** True when a newer start replaced this job: it must not touch the store or the move. */
+  private async superseded(storeId: string, jobId?: string) {
+    if (!jobId) return false;
+    const cur: any = await this.migrations.findOne({ storeId }).select('jobId').lean();
+    const replaced = !!cur?.jobId && cur.jobId !== jobId;
+    if (replaced) this.log.warn(`Shopify move job ${jobId} stopped for store ${storeId}: a newer start (${cur.jobId}) replaced it`);
+    return replaced;
+  }
+
+  private async runNow(storeId: string, catchUp: boolean, jobId?: string) {
+    if (await this.superseded(storeId, jobId)) return;
     const m: any = await this.migrations.findOne({ storeId }).lean();
     if (!m) return;
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
@@ -184,6 +202,7 @@ export class ShopifyMigrationService {
     ];
     try {
       for (const [step, fn] of steps) {
+        if (await this.superseded(storeId, jobId)) return;
         if (resuming && m.steps?.[step]?.status === 'done') continue;
         if (resuming && m.steps?.[step]?.status === 'running') await deps.progress(step, { note: 'Picked up again after a restart.' });
         if (catchUp && !['products', 'customers', 'orders', 'redirects'].includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
@@ -198,9 +217,9 @@ export class ShopifyMigrationService {
           if (e instanceof ShopifyConnectError) throw e; // the connection itself stopped working: nothing else will run
         }
       }
-      await this.migrations.updateOne({ storeId }, { $set: { status: 'done', finishedAt: new Date(), syncedFrom: runStarted } });
+      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), syncedFrom: runStarted } });
     } catch (e: any) {
-      await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
     }
   }
 

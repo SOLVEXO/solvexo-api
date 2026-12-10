@@ -56,6 +56,8 @@ export class WooMigration {
   @Prop({ type: Date, default: null }) syncedFrom: Date | null;
   @Prop({ type: String, default: null }) error: string | null;
   @Prop({ type: Boolean, default: false }) catchUp: boolean;
+  /** The queue job that is this move's current run; an older job that finds another id here stops. */
+  @Prop({ type: String, default: null }) jobId: string | null;
   /** What WooCommerce sent in the last full run (unfinished checkouts and the bin left out), for the check report. */
   @Prop({ type: Object, default: null }) wooTotals: { orders: number; sales: Record<string, number> } | null;
   @Prop({ type: Object, default: null }) invites: { status: 'queued' | 'sending' | 'done' | 'failed'; total: number; sent: number; failed: number; startedAt: Date | null; finishedAt: Date | null; error?: string | null } | null;
