@@ -65,13 +65,13 @@ const planId = new Types.ObjectId().toString();
 const goodReading = { amountPKR: 4999, transactionId: 'FT2612040001', paidAt: new Date().toISOString(), toAccountHint: 'SOLVEXO 5283', reference: null };
 const receipt = { buffer: Buffer.from('img'), size: 3, mimetype: 'image/png', originalname: 'r.png' } as any;
 
-function setup(opts: { country?: string | null; reading?: any; sub?: any; settings?: any; company?: any; plan?: any; invoices?: any[] } = {}) {
+function setup(opts: { country?: string | null; baseCurrency?: string | null; reading?: any; sub?: any; settings?: any; company?: any; plan?: any; invoices?: any[] } = {}) {
   const settings = collection([{ key: 'default', enabled: true, accountTitle: 'SOLVEXO', bankName: 'Faysal Bank', iban: 'PK36FAYS0000000000005283', accountNumber: '', qrImageUrl: null, pricesPKR: { [planId]: 4999 }, provisionalDays: 3, ...(opts.settings ?? {}) }]);
   const payments = collection([], ['reference', 'txnKey']);
   const reminders = collection([], []);
   const subs = collection([{ _id: 'sub1', storeId, sellerId, status: 'trial_ended', paymentProvider: 'manual', isDelete: false, platformPlanId: null, currentPeriodEnd: null, ...(opts.sub ?? {}) }]);
   const db: any = { repositories: {
-    storeModel: collection([{ _id: storeId, sellerId, isDelete: false, name: 'Pens', country: opts.country === undefined ? 'PK' : opts.country, baseCurrency: 'PKR' }]),
+    storeModel: collection([{ _id: storeId, sellerId, isDelete: false, name: 'Pens', country: opts.country === undefined ? 'PK' : opts.country, baseCurrency: opts.baseCurrency === undefined ? 'PKR' : opts.baseCurrency }]),
     platformPlanModel: collection([{ _id: planId, name: 'Grow', monthlyPriceUSD: 18, status: 'active', ...(opts.plan ?? {}) }]),
     platformPlanInvoiceModel: collection(opts.invoices ?? []),
     sellerPlatformSubscriptionModel: subs,
@@ -96,6 +96,9 @@ describe('Plan bank transfer: seller', () => {
     const pk = await setup().svc.sellerOverview(storeId, sellerId);
     expect(pk).toEqual(expect.objectContaining({ available: true, plans: [{ platformPlanId: planId, name: 'Grow', monthlyPKR: 4999, intro: null }] }));
     expect(await setup({ country: 'US' }).svc.sellerOverview(storeId, sellerId)).toEqual({ available: false });
+    // No country saved counts as Pakistan (the platform default), unless the store is priced in another currency.
+    expect(await setup({ country: null, baseCurrency: null }).svc.sellerOverview(storeId, sellerId)).toEqual(expect.objectContaining({ available: true }));
+    expect(await setup({ country: null, baseCurrency: 'USD' }).svc.sellerOverview(storeId, sellerId)).toEqual({ available: false });
     expect(await setup({ settings: { enabled: false } }).svc.sellerOverview(storeId, sellerId)).toEqual({ available: false });
     await expect(setup().svc.sellerOverview(storeId, 'someone-else')).rejects.toBeInstanceOf(ForbiddenException);
   });
