@@ -132,7 +132,10 @@ export class MarketingService {
     if (finalType === 'percentage' && finalValue > 100) throw new BadRequestException('Percentage discount cannot exceed 100');
     if (dto.isActive !== undefined) update.isActive = dto.isActive;
 
-    const updated = await this.r.couponModel.findByIdAndUpdate(couponId, update, { new: true });
+    // The seller changed a rule (dates, limit, requirements...): the old "buyers refused" warning no longer applies.
+    const rulesChanged = Object.keys(update).some((k) => k !== 'isActive');
+    const dbUpdate = rulesChanged ? { ...update, failedAttempts: 0, lastFailedAt: null, lastFailReason: null } : update;
+    const updated = await this.r.couponModel.findByIdAndUpdate(couponId, dbUpdate, { new: true });
 
     this.activityLogService.log({
       storeId,
