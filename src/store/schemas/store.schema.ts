@@ -636,6 +636,18 @@ export class Store {
   @Prop({ type: Boolean, default: true })
   taxRegistered!: boolean;
 
+  // Store-wide quantity offer ("any 2 items = 5% off"). A product's own offer wins over it. Empty collectionIds = every product.
+  @Prop({
+    type: {
+      enabled: { type: Boolean, default: false },
+      collectionIds: { type: [String], default: [] },
+      tiers: { type: [{ qty: Number, label: String, type: String, value: Number, _id: false }], default: [] },
+    },
+    _id: false,
+    default: () => ({ enabled: false, collectionIds: [], tiers: [] }),
+  })
+  quantityOffers!: { enabled: boolean; collectionIds: string[]; tiers: { qty: number; label: string; type: 'percent' | 'fixed'; value: number }[] };
+
   // Digital downloads: what happens when one customer downloads from many distinct IPs in 24h.
   @Prop({ type: String, enum: ['off', 'soft-flag', 'block'], default: 'soft-flag' })
   digitalAbuseMode!: string;

@@ -281,6 +281,10 @@ export class Product {
   @Prop({ type: { enabled: { type: Boolean, default: false }, minPrice: { type: Number, default: 0, min: 0 } }, _id: false, default: () => ({ enabled: false, minPrice: 0 }) })
   payWhatYouWant: { enabled: boolean; minPrice: number };
 
+  // Quantity offers ("2 pcs = 5% off"): this product's own tiers. Empty = the store-wide rule (Store.quantityOffers) may apply.
+  @Prop({ type: [{ qty: Number, label: String, type: String, value: Number, _id: false }], default: [] })
+  quantityOffers: { qty: number; label: string; type: 'percent' | 'fixed'; value: number }[];
+
   @Prop({ type: Number, default: 1 })
   orderMinQuantity: number;
 

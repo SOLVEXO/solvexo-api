@@ -1,5 +1,7 @@
 import { preorderCanFill, preorderPublicView } from '../common/preorder.util';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '../common/pay-what-you-want.util';
+import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
+import { pickTier, tierUnitPrice } from '../common/quantity-offers.util';
 import { availableStock } from '../common/stock-availability.util';
 import {
   Injectable,
@@ -241,7 +243,7 @@ export class CartService {
       const products = productIds.length
         ? await this.databaseService.repositories.productModel
             .find({ _id: { $in: productIds } })
-            .select('images sellerId status isDelete orderMinQuantity orderMaxQuantity orderQuantityStep isBundle type name payWhatYouWant')
+            .select('images sellerId status isDelete orderMinQuantity orderMaxQuantity orderQuantityStep isBundle type name payWhatYouWant quantityOffers')
             .lean()
         : [];
       const productById = new Map(
@@ -278,6 +280,8 @@ export class CartService {
       const b2bCtx = this.b2bContext ? await this.b2bContext.getContext(storeId, String(userId)) : null;
       const b2bEntries = b2bCtx && this.b2bContext ? await this.b2bContext.loadEntries(b2bCtx, variantIds.map(String)) : new Map();
 
+      const offerCtx = await loadOfferContext(this.databaseService.repositories as any, storeId);
+
       // Cart items map karo
       const items = cart.items.map((item) => {
         let unitPrice = item.price;
@@ -301,6 +305,16 @@ export class CartService {
         if (isPayWhatYouWant(pwywProduct)) {
           try { unitPrice = resolvePayWhatYouWantPrice(pwywProduct, (item as any).customAmount, variantById.get(String(item.productVariantId))?.price ?? item.price); }
           catch { unitPrice = (pwywProduct as any).payWhatYouWant.minPrice; }
+        }
+        // Quantity offer ("2 pcs = 5% off"): server-side, retail buyers only (wholesale and name-your-price keep their own price).
+        let quantityOffer: { label: string; qty: number; listUnitPrice: number } | null = null;
+        if (!b2bCtx && !isPayWhatYouWant(pwywProduct)) {
+          const base = variantById.get(String(item.productVariantId))?.price;
+          const tier = typeof base === 'number' ? pickTier(tiersForProduct(pwywProduct, offerCtx), item.quantity) : null;
+          if (tier && typeof base === 'number') {
+            const discounted = tierUnitPrice(base, tier);
+            if (discounted < base) { quantityOffer = { label: tier.label, qty: tier.qty, listUnitPrice: base }; unitPrice = discounted; }
+          }
         }
         // Ek item ka total
         const itemTotal = unitPrice * item.quantity;
@@ -331,6 +345,7 @@ export class CartService {
           options: (item as any).options ?? [],
 
           payWhatYouWant: isPayWhatYouWant(pwywProduct) ? { enabled: true, minPrice: (pwywProduct as any).payWhatYouWant.minPrice } : null,
+          quantityOffer,
           unitPrice, // single product price (the buyer's wholesale price for approved company buyers)
           b2bPriced: !!b2bCtx && !b2bError,
           b2bError,

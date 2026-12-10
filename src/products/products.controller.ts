@@ -169,6 +169,22 @@ export class productController {
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('products.edit')
+  @Get('store-quantity-offer/:storeId')
+  async getStoreQuantityOffer(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.ProductsService.getStoreQuantityOffer(actingSellerId(req.user), storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.edit')
+  @Put('store-quantity-offer/:storeId')
+  async setStoreQuantityOffer(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
+    return this.ProductsService.setStoreQuantityOffer(actingSellerId(req.user), storeId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.edit')
   @Put('digital-versions/:productId')
   async setDigitalVersions(@Req() req: any, @Param('productId') productId: string, @Body() body: any) {
     return this.ProductsService.setDigitalVersions(actingSellerId(req.user), productId, body);

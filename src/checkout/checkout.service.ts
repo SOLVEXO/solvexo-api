@@ -9,6 +9,8 @@ import { CustomerSegmentsService } from '../customer-segments/customer-segments.
 import { assertOrderQuantity } from '@/products/selling-options.util';
 import { LicensesService } from '@/licenses/licenses.service';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
+import { loadOfferContext, tiersForProduct } from '@/common/quantity-offers.loader';
+import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
 import { copiesLeft } from '@/common/digital-copies.util';
 import { isValidObjectId } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
@@ -594,8 +596,10 @@ export class CheckoutService {
     // Pass 2: build the checkout lines at the variant's list price (or the buyer's wholesale price).
     const b2bEntries = b2bCtx && this.b2bContext ? await this.b2bContext.loadEntries(b2bCtx, rawItems.map((r) => String(r.variant._id))) : new Map();
     const checkoutItems: any[] = [];
+    const offerCtx = await loadOfferContext(this.databaseService.repositories as any, storeId);
     for (const { product, variant, cartItem } of rawItems) {
       let unitPrice = variant.price;
+      let quantityOfferLabel: string | null = null;
       if (isPayWhatYouWant(product)) {
         // The buyer's own amount, checked again against the seller's minimum. The market price rule must not move it.
         unitPrice = resolvePayWhatYouWantPrice(product, cartItem.customAmount, variant.price);
@@ -606,6 +610,13 @@ export class CheckoutService {
           productName: product.name, product, variantId: String(variant._id), basePrice: variant.price, quantity: cartItem.quantity,
         }).unitPrice;
         b2bPricedVariants.add(String(variant._id));
+      } else {
+        // Quantity offer ("2 pcs = 5% off"): recomputed here from the stored tiers, never from the browser.
+        const tier = pickTier(tiersForProduct(product, offerCtx), cartItem.quantity);
+        if (tier) {
+          const discounted = tierUnitPrice(variant.price, tier);
+          if (discounted < variant.price) { unitPrice = discounted; quantityOfferLabel = tier.label; }
+        }
       }
 
       const seller = sellerMap.get(product.sellerId?.toString());
@@ -634,6 +645,7 @@ export class CheckoutService {
         price: unitPrice,
         totalPrice: this.round(unitPrice * cartItem.quantity),
         originalPrice: null,
+        quantityOfferLabel,
       });
     }
 
@@ -673,7 +685,8 @@ export class CheckoutService {
       if (!candidates || candidates.length === 0) continue;
 
       const storeItemsAll = checkoutItems.filter((i) => i.storeId === sId);
-      const nonSaleItems = storeItemsAll.filter((i) => !(i.campaignDiscountUSD > 0));
+      // A line already on a quantity offer is not discounted twice: the offer wins over the automatic discount.
+      const nonSaleItems = storeItemsAll.filter((i) => !(i.campaignDiscountUSD > 0) && !i.quantityOfferLabel);
       if (nonSaleItems.length === 0) continue;
       const wholeStoreSubtotal = this.round(storeItemsAll.reduce((s, i) => s + i.totalPrice, 0));
 

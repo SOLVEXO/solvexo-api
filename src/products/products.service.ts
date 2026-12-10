@@ -53,6 +53,8 @@ import { toDimensionCm } from '@/shipping-rates/shipping-math.util';
 import { parseCustomsInput } from '@/shipping-rates/customs.util';
 import { parseSellingOptions } from './selling-options.util';
 import { normalizePayWhatYouWant } from '../common/pay-what-you-want.util';
+import { normalizeQuantityTiers, normalizeStoreQuantityOffer, effectiveTiers, offerAllowedFor } from '../common/quantity-offers.util';
+import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 
 const EDUCATION_LEVEL_VALUES: string[] = Object.values(EducationLevel);
 /** Shopify allows 2000 variants per product; a store builder UI is unusable far earlier, so keep a sane ceiling. */
@@ -90,6 +92,33 @@ export class ProductsService {
 
   /** True when a digital product can run out and has: a key-stock product with no unsold key left, or a product whose
    *  "copies limit" is used up. A failed lookup answers false (the product stays buyable; checkout still refuses it). */
+  /** Tiers shown on the product page: the product's own, else the store-wide rule. Never for pay-what-you-want. */
+  private async effectiveTiersFor(product: any, store: any) {
+    if (!offerAllowedFor(product)) return [];
+    const so = store?.quantityOffers;
+    let inCol = false;
+    if (!(product.quantityOffers?.length) && so?.enabled && so.collectionIds?.length) {
+      const hit = await this.databaseService.repositories.collectionModel.exists({ storeId: String(product.storeId), _id: { $in: so.collectionIds }, isDelete: false, productIds: String(product._id) });
+      inCol = !!hit;
+    }
+    return effectiveTiers(product, so, inCol);
+  }
+
+  /** Seller: read / save the store-wide quantity offer. */
+  async getStoreQuantityOffer(sellerId: string, storeId: string) {
+    await verifyStoreOwnershipOrForbidden(this.databaseService.repositories.storeModel, storeId, sellerId);
+    const st: any = await this.databaseService.repositories.storeModel.findById(storeId).select('quantityOffers').lean();
+    return st?.quantityOffers ?? { enabled: false, collectionIds: [], tiers: [] };
+  }
+
+  async setStoreQuantityOffer(sellerId: string, storeId: string, body: any) {
+    await verifyStoreOwnershipOrForbidden(this.databaseService.repositories.storeModel, storeId, sellerId);
+    const offer = normalizeStoreQuantityOffer(body);
+    if (offer.enabled && !offer.tiers.length) throw new BadRequestException('Add at least one offer before turning it on');
+    await this.databaseService.repositories.storeModel.updateOne({ _id: storeId }, { $set: { quantityOffers: offer } });
+    return offer;
+  }
+
   private async keysSoldOut(product: any): Promise<boolean> {
     if (product?.type !== 'digital') return false;
     try {
@@ -827,7 +856,7 @@ export class ProductsService {
         _id: product.storeId,
         isDelete: false,
       })
-      .select('slug name logo followersCount status')
+      .select('slug name logo followersCount status quantityOffers')
       .lean();
 
     // A suspended/rejected store's product must not be directly viewable
@@ -843,10 +872,12 @@ export class ProductsService {
     }
 
     const keysGone = await this.keysSoldOut(product);
+    const offerTiers = await this.effectiveTiersFor(product, store);
     const [productWithSeller] = ([
       this.sanitizeDigitalForPublicView({
         ...product,
         ...(keysGone ? { keysSoldOut: true } : {}),
+        quantityOffers: offerTiers,
         sellerName: seller ? seller.name : null,
         sellerVerified: seller ? !!seller.isVerified : false,
         storeSlug: store ? store.slug : null,
@@ -1244,6 +1275,7 @@ export class ProductsService {
             supplierId: await this.resolveSupplierId(storeId, body.supplierId),
             shippingProfileId,
             ...parseSellingOptions(body),
+            quantityOffers: normalizeQuantityTiers(body.quantityOffers),
             productType: 'physical',
             type: 'physical',
             categoryId,
@@ -1495,6 +1527,7 @@ export class ProductsService {
             tags,
             digital: digitalPayload,
             ...parseSellingOptions({ vendor: body.vendor }),
+            quantityOffers: normalizeQuantityTiers(body.quantityOffers),
             payWhatYouWant: normalizePayWhatYouWant(body.payWhatYouWant),
             isListedOnSolvexo: isListedOnSolvexo ?? false,
             status,
@@ -1723,6 +1756,7 @@ export class ProductsService {
       productUpdate.shippingProfileId = await this.resolveShippingProfileId(String(product.storeId), requestedShippingProfileId);
     }
     Object.assign(productUpdate, parseSellingOptions(body, product as any));
+    if (body.quantityOffers !== undefined) productUpdate.quantityOffers = normalizeQuantityTiers(body.quantityOffers);
     if (body.payWhatYouWant !== undefined && product.type === 'digital') {
       productUpdate.payWhatYouWant = normalizePayWhatYouWant(body.payWhatYouWant, (product as any).payWhatYouWant);
     }
