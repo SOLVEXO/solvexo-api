@@ -154,6 +154,28 @@ describe('WooCommerce move: starting and running', () => {
     expect(Object.keys(saved().steps)).toEqual(['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts']);
   });
 
+  it('a move the worker never took can be started again; a fresh one cannot', async () => {
+    const connected = { storeId, siteUrl: 'https://shop.example.com', keyEnc: 'x', secretEnc: 'y', uploads: {}, steps: {} };
+    const fresh = setup(undefined, { ...connected, status: 'queued', updatedAt: new Date() });
+    await expect(fresh.svc.start(storeId, seller)).rejects.toThrow(/already running/);
+    expect((await fresh.svc.get(storeId, seller) as any).stuck).toBe(false);
+    const neverTaken = setup(undefined, { ...connected, status: 'queued', updatedAt: new Date(Date.now() - 6 * 60_000) });
+    expect((await neverTaken.svc.get(storeId, seller) as any).stuck).toBe(true);
+    await neverTaken.svc.start(storeId, seller);
+    expect(neverTaken.queue.add).toHaveBeenCalledTimes(1);
+    const quiet = setup(undefined, { ...connected, status: 'running', updatedAt: new Date(Date.now() - 10 * 60_000) });
+    await expect(quiet.svc.start(storeId, seller)).rejects.toThrow(/already running/); // running and quiet for under 20 minutes: still working
+  });
+
+  it('a run that cannot start is recorded on the move, not left waiting', async () => {
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { svc, saved } = setup(undefined, { storeId, siteUrl: 'https://shop.example.com', keyEnc: 'not-encrypted', secretEnc: 'nope', uploads: {}, steps: {}, status: 'queued' });
+    await svc.run(storeId, false);
+    expect(saved()).toMatchObject({ status: 'failed' });
+    expect(saved().error).toMatch(/^The move could not start: /);
+    expect(logged).toHaveBeenCalled();
+  });
+
   it('will not start with nothing to bring, on an inactive store, or a catch-up without keys or a full run', async () => {
     await expect(setup().svc.start(storeId, seller)).rejects.toThrow(/Connect/);
     await expect(setup({ _id: storeId, sellerId: 'seller1', status: 'pending' }).svc.start(storeId, seller)).rejects.toBeInstanceOf(BadRequestException);

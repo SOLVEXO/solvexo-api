@@ -12,6 +12,22 @@ export const MAX_PROBLEMS = 500;
 /** A move that is queued/running but has written nothing for this long is flagged as stuck in the Sales Ops list. */
 export const STUCK_AFTER_MS = 20 * 60_000;
 
+/** A queued move the worker has not taken after this long is stuck (the worker takes a job within seconds). */
+export const QUEUED_STUCK_AFTER_MS = 5 * 60_000;
+
+/** Queued but never taken, or running with nothing written for a while: the worker stopped, or never got the job.
+ *  The seller sees it and can start the move again (re-running is safe: every record is linked to its source id). */
+export function moveIsStuck(x: { status?: string; updatedAt?: Date | string | null } | null | undefined): boolean {
+  if (!x || !['queued', 'running'].includes(String(x.status))) return false;
+  const at = x.updatedAt ? new Date(x.updatedAt).getTime() : 0;
+  return Date.now() - at > (x.status === 'queued' ? QUEUED_STUCK_AFTER_MS : STUCK_AFTER_MS);
+}
+
+/** Queued or running, and not stuck: changing the connection or starting again waits for it. */
+export function moveIsActive(x: { status?: string; updatedAt?: Date | string | null } | null | undefined): boolean {
+  return !!x && ['queued', 'running'].includes(String(x.status)) && !moveIsStuck(x);
+}
+
 export interface StepPatch { status?: string; seen?: number; created?: number; updated?: number; failed?: number; note?: string | null }
 
 /** Every step reset to pending (the start of a run). */
@@ -59,11 +75,10 @@ export const errText = (e: any) => String(e?.response?.message ?? e?.message ?? 
 export function moveListCommon(x: any) {
   const steps: Record<string, any> = x.steps ?? {};
   const sum = (k: string): number => Object.values(steps).reduce((t: number, st: any) => t + (Number(st?.[k]) || 0), 0);
-  const running = ['queued', 'running'].includes(x.status);
   return {
     status: x.status,
-    // Running but nothing written for a while: worth a look (the source slow, or the worker stopped).
-    stuck: running && x.updatedAt && Date.now() - new Date(x.updatedAt).getTime() > STUCK_AFTER_MS,
+    // Running but nothing written for a while, or queued and never taken: worth a look (the worker stopped).
+    stuck: moveIsStuck(x),
     startedAt: x.startedAt, finishedAt: x.finishedAt, updatedAt: x.updatedAt,
     startedBy: x.startedBy ? { kind: x.startedBy.kind, name: x.startedBy.name ?? null } : null,
     brought: sum('created') + sum('updated'),
