@@ -15,10 +15,10 @@ export class CreateAddressDto {
   @IsNotEmpty()
   fullName: string;
 
-  @ApiProperty({ example: '+1234567890' })
+  @ApiProperty({ required: false, example: '+1234567890' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  phone: string;
+  phone?: string;
 
   @ApiProperty({ example: '123 Main Street' })
   @IsString()
@@ -30,20 +30,20 @@ export class CreateAddressDto {
   @IsString()
   addressLine2?: string;
 
-  @ApiProperty({ example: 'New York' })
+  @ApiProperty({ required: false, example: 'New York' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  city: string;
+  city?: string;
 
-  @ApiProperty({ example: 'NY' })
+  @ApiProperty({ required: false, example: 'NY' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  state: string;
+  state?: string;
 
-  @ApiProperty({ example: '10001' })
+  @ApiProperty({ required: false, example: '10001' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  zipCode: string;
+  zipCode?: string;
 
   @ApiProperty({ example: 'United States' })
   @IsString()
