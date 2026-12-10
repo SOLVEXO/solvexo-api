@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, freshSteps, moveListCommon, problemWriter, stepProgressWriter } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, freshSteps, moveListCommon, problemWriter, saveMoveConnection, stepProgressWriter } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
@@ -103,7 +103,7 @@ export class ShopifyMigrationService {
     const report = scopeReport(info.scopes);
     if (!report.ok) throw new BadRequestException(`The Shopify app needs read access to ${report.missingRequired.join(', ')}. Add it in the app’s settings, reinstall the app on the store, then connect again.`);
     const t = token as ShopifyToken | null;
-    const doc = await this.migrations.findOneAndUpdate(
+    const doc = await saveMoveConnection(this.log, `Shopify move ${storeId}`, () => this.migrations.findOneAndUpdate(
       { storeId },
       {
         $set: {
@@ -118,7 +118,7 @@ export class ShopifyMigrationService {
         $setOnInsert: { storeId: new Types.ObjectId(storeId), steps: {}, problems: [], giftCardsToReissue: [] },
       },
       { upsert: true, new: true },
-    ).lean();
+    ).lean());
     return this.view(doc, store);
   }
 
