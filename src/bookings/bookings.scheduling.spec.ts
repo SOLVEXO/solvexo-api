@@ -163,8 +163,9 @@ describe('deposit', () => {
     expect(seen.charged).toBe(100);
     expect(booking.balanceDue).toBe(0);
   });
-  it('a pay-at-appointment service ignores any deposit and owes the whole price', async () => {
-    const { booking, seen } = await run(50, 'pay_later');
+  it('a pay-at-appointment service with no advance charges nothing and owes the whole price', async () => {
+    // (with an advance it now waits for a transfer receipt instead: see booking-payments specs)
+    const { booking, seen } = await run(0, 'pay_later');
     expect(seen.charged).toBe(null);
     expect(booking.balanceDue).toBe(100);
   });

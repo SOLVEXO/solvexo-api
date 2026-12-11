@@ -22,6 +22,9 @@ import { personDetailsFor } from './utils/person-details.util';
 import { BookingDeparturesService } from './booking-departures.service';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
+import { cancellationOutcome } from './utils/cancellation-tiers.util';
+import { advanceAmount, buildPaymentRequest, holdExpiryFrom, usesAdvance, publicPayments } from './utils/payment-request.util';
+import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
@@ -146,7 +149,7 @@ export class BookingsService {
    * `date` is UTC midnight of the calendar day and its times are the store's local clock, so the server's own zone must never be used.
    * An unknown store or zone falls back to UTC.
    */
-  private async instantOf(booking: any, hhmm: string, zones?: Map<string, string>): Promise<Date> {
+  async instantOf(booking: any, hhmm: string, zones?: Map<string, string>): Promise<Date> {
     let tz = zones?.get(String(booking.storeId));
     if (!tz) {
       tz = 'UTC';
@@ -177,7 +180,7 @@ export class BookingsService {
    * or cash / transfer collected by the seller): nothing is credited and no sale commission is taken. Idempotent per booking and
    * part ("balance" for what is collected later). Never throws: reporting must not break a booking.
    */
-  private async recordDirectBookingSale(booking: any, amount: number, part: 'paid' | 'balance', viaConnect: boolean): Promise<void> {
+  async recordDirectBookingSale(booking: any, amount: number, part: 'paid' | 'balance', viaConnect: boolean): Promise<void> {
     try {
       if (!(amount > 0)) return;
       const ref = part === 'balance' ? `${booking._id}:balance` : String(booking._id);
@@ -228,9 +231,12 @@ export class BookingsService {
   }
 
   /** Shared cancel-state transition — releases a redeemed package session back to the purchase, if any. No real-money refund is issued (matches this codebase's existing "no live Stripe charge-refund flow in the app path" limitation — see CLAUDE.md). */
-  private async releaseBookingSlot(booking: any, status: string, reason?: string, keepAmount = 0) {
+  async releaseBookingSlot(booking: any, status: string, reason?: string, keepAmount = 0) {
     booking.status = status;
     booking.cancellationReason = reason ?? null;
+    // Payments that were never made are closed with the booking (a receipt that is still waiting for the seller is kept as it is).
+    for (const p of booking.payments ?? []) if (p.status === 'awaiting' || p.status === 'rejected') p.status = 'void';
+    booking.holdExpiresAt = null;
     const refundedBefore = Number(booking.refundedAmount ?? 0);
     await this.refundCardPayment(booking, keepAmount);
     await booking.save();
@@ -257,12 +263,12 @@ export class BookingsService {
     if (booking) {
       void this.notifySeller(booking, 'new');
       // Weekly repeats are only for services paid at the appointment (a card would be charged several times otherwise).
-      if (dto.repeatWeeks && dto.repeatWeeks > 1 && booking.paymentProvider === 'pay_later') {
+      if (dto.repeatWeeks && dto.repeatWeeks > 1 && booking.paymentProvider === 'pay_later' && booking.status === 'confirmed') {
         const service = await this.serviceModel.findById(booking.serviceId).lean();
         if (service) res.data.repeats = await this.createRepeats(booking, service, dto.repeatWeeks);
       }
       // More services right after this one (a haircut and then a facial): same day, same person when possible, one after the other.
-      if (dto.extraServiceIds?.length && booking.paymentProvider === 'pay_later' && !dto.packagePurchaseId && (booking.partySize || 1) === 1) {
+      if (dto.extraServiceIds?.length && booking.paymentProvider === 'pay_later' && booking.status === 'confirmed' && !dto.packagePurchaseId && (booking.partySize || 1) === 1) {
         res.data.extras = await this.createCompanions(booking, dto.extraServiceIds);
       }
     }
@@ -343,6 +349,17 @@ export class BookingsService {
     const chargeNow = depositPct > 0 ? this.round(price * depositPct / 100) : price;
     const connectRoute = dto.packagePurchaseId || payLater ? null : await this.resolveConnectForCharge(String(service.storeId), chargeNow);
 
+    // An ADVANCE by transfer (paid at the appointment + a deposit): the seats are held, the customer sends the advance to the seller and
+    // uploads a receipt, and the booking is confirmed once the seller approves it. Refused before anything is saved when the store
+    // has no payment details to show.
+    const advanceAmt = usesAdvance(service as any, price, !!dto.packagePurchaseId) ? advanceAmount(price, (service as any).depositPercent) : 0;
+    const advance = advanceAmt > 0;
+    const advanceInstructions = advance ? await snapshotPaymentInstructions(this.db, String(service.storeId)) : [];
+    if (advance && !advanceInstructions.length) {
+      throw new BadRequestException('This store has not set up payment details yet, so it cannot take an advance right now. Please contact the store.');
+    }
+    const holdUntil = advance ? holdExpiryFrom(new Date(), (service as any).advanceHoldHours) : null;
+
     let booking: any;
     try {
       booking = await this.bookingModel.create({
@@ -362,7 +379,9 @@ export class BookingsService {
         price,
         currency: service.currency,
         paymentProvider: dto.packagePurchaseId ? null : payLater ? 'pay_later' : this.gateway.providerName,
-        status: payLater ? 'confirmed' : 'pending_payment',
+        status: payLater && !advance ? 'confirmed' : 'pending_payment',
+        holdExpiresAt: holdUntil,
+        payments: advance ? [buildPaymentRequest({ kind: 'advance', amount: advanceAmt, dueAt: holdUntil, instructions: advanceInstructions, by: buyerId })] : [],
         buyerNote: dto.buyerNote ?? null,
         partySize: party,
         addons,
@@ -397,6 +416,9 @@ export class BookingsService {
       data: { bookingId: String(booking._id) },
     }).catch(() => {});
     const confirmedMail = () => this.mailer?.send('booking_confirmed', booking, service as any);
+
+    // ── Advance by transfer — seats are held, nothing is confirmed until the seller approves the receipt ──
+    if (advance) return { success: true, data: { booking, awaitingAdvance: true, payments: publicPayments((booking as any).payments) } };
 
     // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
     if (payLater) {
@@ -637,14 +659,14 @@ export class BookingsService {
     const services = await this.serviceModel.find({ _id: { $in: serviceIds } }).select('name images storeId').lean();
     const serviceMap = Object.fromEntries(services.map((s: any) => [s._id.toString(), s]));
 
-    const rows = bookings.map((b: any) => ({ ...b, service: serviceMap[b.serviceId] ?? null }));
+    const rows = bookings.map((b: any) => ({ ...b, payments: publicPayments(b.payments), service: serviceMap[b.serviceId] ?? null }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 
   async getMyBookingById(buyerId: string, id: string, storeId?: string) {
     const booking = await this.verifyMyBooking(buyerId, id, storeId);
     const service = await this.serviceModel.findById(booking.serviceId).lean();
-    return { success: true, data: { ...booking.toObject(), service: service ?? null } };
+    return { success: true, data: { ...booking.toObject(), payments: publicPayments((booking as any).payments), service: service ?? null } };
   }
 
   async cancelMyBooking(buyerId: string, id: string, reason?: string, storeId?: string) {
@@ -653,24 +675,43 @@ export class BookingsService {
       throw new BadRequestException(`Cannot cancel a booking with status "${booking.status}"`);
     }
 
+    // A receipt for an advance is waiting for the seller: cancelling here could lose track of money that may already have arrived.
+    if ((booking as any).payments?.some((p: any) => p.status === 'submitted')) {
+      throw new BadRequestException('Your payment receipt is waiting for the store to check. Please contact the store to cancel.');
+    }
+
     const service: any = await this.serviceModel.findById(booking.serviceId).lean();
     booking.balanceDue = 0; // a cancelled booking owes nothing, unless it is cancelled late under an "allow, with a fee" policy
     booking.feeDue = false;
-    if (service) {
-      const window = service.cancellationWindowHours ?? 24;
-      if (service.lateCancelPolicy === 'allow') {
-        if ((await this.hoursUntilStart(booking)) < window) {
-          const due = feeAfterMiss(booking.price, service.noShowFeePercent ?? 0, booking.amountPaid ?? 0);
-          booking.balanceDue = due;
-          booking.feeDue = due > 0;
-        }
-      } else {
-        await this.assertWithinCancellationWindow(booking, window);
+    let keep = 0;
+    const tiers = service?.cancellationTiers ?? [];
+    if (service && tiers.length) {
+      // Cancellation tiers: always allowed, the price of cancelling depends on how close the start is. A booking still waiting for its
+      // advance was never confirmed, so dropping it costs nothing.
+      if (booking.status !== 'pending_payment') {
+        const o = cancellationOutcome({ tiers, hoursUntil: await this.hoursUntilStart(booking), price: booking.price, amountPaid: booking.amountPaid ?? 0 });
+        booking.balanceDue = o.feeDue;
+        booking.feeDue = o.feeDue > 0;
+        keep = Math.min(Number(booking.amountPaid ?? 0), o.keep);
+        // Money sent by transfer goes back by transfer: the seller sees how much and marks it returned.
+        if (booking.paymentProvider === 'pay_later' && o.refundDue > 0) { (booking as any).refundDue = o.refundDue; booking.refundStatus = 'manual'; }
       }
+    } else {
+      if (service) {
+        const window = service.cancellationWindowHours ?? 24;
+        if (service.lateCancelPolicy === 'allow') {
+          if ((await this.hoursUntilStart(booking)) < window) {
+            const due = feeAfterMiss(booking.price, service.noShowFeePercent ?? 0, booking.amountPaid ?? 0);
+            booking.balanceDue = due;
+            booking.feeDue = due > 0;
+          }
+        } else {
+          await this.assertWithinCancellationWindow(booking, window);
+        }
+      }
+      keep = booking.feeDue || (service?.lateCancelPolicy === 'allow' && (await this.hoursUntilStart(booking)) < (service?.cancellationWindowHours ?? 24))
+        ? Math.min(Number(booking.amountPaid ?? 0), this.round((booking.price * (service?.noShowFeePercent ?? 0)) / 100)) : 0;
     }
-
-    const keep = booking.feeDue || (service?.lateCancelPolicy === 'allow' && (await this.hoursUntilStart(booking)) < (service?.cancellationWindowHours ?? 24))
-      ? Math.min(Number(booking.amountPaid ?? 0), this.round((booking.price * (service?.noShowFeePercent ?? 0)) / 100)) : 0;
     await this.releaseBookingSlot(booking, 'cancelled_by_buyer', reason, keep);
     void this.notifySeller(booking, 'cancelled');
     void this.mailer?.send('booking_cancelled', booking, service, reason);
@@ -1134,6 +1175,10 @@ export class BookingsService {
     const collected = Number(booking.balanceDue);
     booking.amountPaid = this.round((booking.amountPaid ?? 0) + collected);
     booking.balanceDue = 0;
+    // The scheduled balance payment (if any) is settled too, so it stops being chased and shows as paid.
+    for (const p of (booking as any).payments ?? []) {
+      if (p.kind === 'balance' && ['awaiting', 'submitted', 'rejected'].includes(p.status)) { p.status = 'paid'; p.paidAt = new Date(); p.paidVia = 'seller'; }
+    }
     await booking.save();
     await this.recordDirectBookingSale(booking, collected, 'balance', false);
     return { success: true, message: 'Balance marked as paid', data: booking };
@@ -1153,22 +1198,28 @@ export class BookingsService {
   async manageView(token: string) {
     const booking = await this.bookingFromToken(token);
     const [service, store] = await Promise.all([
-      this.serviceModel.findById(booking.serviceId).select('name cancellationWindowHours durationMinutes').lean(),
+      this.serviceModel.findById(booking.serviceId).select('name cancellationWindowHours cancellationTiers durationMinutes').lean(),
       this.storeModel.findById(booking.storeId).select('name timezone country').lean(),
     ]);
     const providerName = booking.providerId && this.slots ? (await this.slots.providerNames([booking.providerId]))[booking.providerId] ?? null : null;
     let canChange = ['confirmed', 'pending_payment'].includes(booking.status);
     if (canChange) { try { await this.assertWithinCancellationWindow(booking, (service as any)?.cancellationWindowHours ?? 24); } catch { canChange = false; } }
+    // With cancellation tiers a booking can always be cancelled (the price of it depends on the time left); moving it still follows the window.
+    const canCancel = ['confirmed', 'pending_payment'].includes(booking.status) && (((service as any)?.cancellationTiers?.length ?? 0) > 0 || canChange);
     const b: any = booking.toObject();
     return {
       success: true,
       data: {
+        canCancel,
         id: String(booking._id), storeId: booking.storeId, serviceId: booking.serviceId, storeName: (store as any)?.name ?? '',
         timeZone: resolveStoreTimeZone(store as any),
         serviceName: (service as any)?.name ?? 'Appointment', durationMinutes: (service as any)?.durationMinutes ?? null, providerName,
         date: b.date, startTime: b.startTime, endTime: b.endTime, status: b.status, locationType: b.locationType,
         meetingLink: b.meetingLink ?? null, price: b.price, currency: b.currency, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0,
         cancellationWindowHours: (service as any)?.cancellationWindowHours ?? 24, canChange,
+        cancellationTiers: (service as any)?.cancellationTiers ?? [],
+        holdExpiresAt: b.holdExpiresAt ?? null, refundDue: b.refundDue ?? 0,
+        payments: publicPayments(b.payments),
       },
     };
   }

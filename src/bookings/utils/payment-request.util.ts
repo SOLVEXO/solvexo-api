@@ -74,6 +74,24 @@ export function buildPaymentRequest(input: PaymentRequestInput) {
   };
 }
 
+/** What a customer may see of their payment requests: never the receipt file's storage id, the audit trail or reminder stamps. */
+export function publicPayments(payments: any[] | null | undefined) {
+  return (payments ?? []).map((p: any) => ({
+    id: String(p._id),
+    kind: p.kind,
+    amount: p.amount,
+    dueAt: p.dueAt ?? null,
+    status: p.status,
+    instructions: p.instructions ?? [],
+    reference: p.reference ?? null,
+    senderName: p.senderName ?? null,
+    submissionsLeft: Math.max(0, MAX_PROOF_SUBMISSIONS - (p.submissionCount ?? 0)),
+    rejectionReason: p.status === 'rejected' ? (p.rejectionReason ?? null) : null,
+    hasProof: !!p.proof,
+    paidAt: p.paidAt ?? null,
+  }));
+}
+
 /** A receipt can be sent while the request is open and fewer than 5 have been sent. */
 export function canSubmitProof(p: { status: string; submissionCount?: number }): { ok: boolean; reason?: string } {
   if (p.status === 'submitted') return { ok: false, reason: 'Your receipt is already being reviewed.' };

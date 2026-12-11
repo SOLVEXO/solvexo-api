@@ -4,6 +4,7 @@ import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { UploadService } from '../upload/upload.service';
 import { assertFileSignature } from '../upload/upload-file-validation';
+import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { DigitalMailerService } from '../digital-access/digital-mailer.service';
 import { AccessPlan, AccessPlanDocument, MemberSubscription, MemberSubscriptionDocument } from './membership.schema';
 import { OPEN_INVOICE, RenewalInvoice, RenewalInvoiceDocument } from './renewal-invoice.schema';
@@ -39,19 +40,7 @@ export class RenewalInvoicesService {
 
   /** Bank / JazzCash / EasyPaisa details of the store's Bank Transfer integration + its custom manual methods. */
   async snapshotInstructions(storeId: string): Promise<{ label: string; details: string }[]> {
-    const r: any = this.db.repositories;
-    const out: { label: string; details: string }[] = [];
-    const bank: any = await r.storeIntegrationModel.findOne({ storeId, type: 'payment', provider: 'bank_transfer' }).lean();
-    const c = bank?.config ?? {};
-    const lines = (...pairs: [string, any][]) => pairs.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n');
-    const bankText = lines(['Bank', c.bankName], ['Account title', c.accountTitle], ['Account number', c.accountNumber], ['IBAN', c.iban]);
-    if (bankText) out.push({ label: 'Bank transfer', details: bankText });
-    if (c.jazzcashNumber) out.push({ label: 'JazzCash', details: `Number: ${c.jazzcashNumber}${c.accountTitle ? `\nAccount title: ${c.accountTitle}` : ''}` });
-    if (c.easypaisaNumber) out.push({ label: 'EasyPaisa', details: `Number: ${c.easypaisaNumber}${c.accountTitle ? `\nAccount title: ${c.accountTitle}` : ''}` });
-    if (c.instructions) out.push({ label: 'Instructions', details: String(c.instructions).slice(0, 2000) });
-    const custom: any[] = await r.manualPaymentMethodModel.find({ storeId, isDelete: false, isActive: true }).sort({ sortOrder: 1 }).limit(10).lean();
-    for (const m of custom) out.push({ label: String(m.name).slice(0, 60), details: String(m.instructions ?? '').slice(0, 2000) });
-    return out;
+    return snapshotPaymentInstructions(this.db, storeId); // shared with the booking advances
   }
 
   // ---------------- invoice creation (job) ----------------

@@ -11,6 +11,8 @@ import { Optional } from '@nestjs/common';
 import { sanitizeQuestions, sanitizeAddons } from './utils/service-extras.util';
 import { sanitizePriceOptions } from './utils/price-options.util';
 import { sanitizePersonQuestions } from './utils/person-details.util';
+import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
+import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -74,6 +76,18 @@ export class BookableServicesService {
     return slug;
   }
 
+  /**
+   * A service that asks an advance (paid at the appointment + a deposit) tells the customer where to send it. Without the seller's
+   * payment details the customer would be asked for money with nowhere to send it, so the service cannot be saved like that.
+   */
+  private async assertAdvanceHasPaymentDetails(storeId: string, paymentMode: string, depositPercent: number) {
+    if (paymentMode !== 'pay_later' || !(Number(depositPercent) > 0)) return;
+    const details = await snapshotPaymentInstructions(this.db, storeId);
+    if (!details.length) {
+      throw new BadRequestException('Add your bank or wallet details in your payment settings first. An advance needs somewhere to be sent.');
+    }
+  }
+
   private assertLocationConsistency(locationTypes: string[], inPersonAddress: any) {
     if (locationTypes.includes('in_person') && !inPersonAddress) {
       throw new BadRequestException('inPersonAddress is required when locationTypes includes "in_person"');
@@ -90,6 +104,11 @@ export class BookableServicesService {
 
     const slug = await this.uniqueSlug(storeId, dto.name);
 
+    const isFree = dto.price === 0 && !(dto.priceOptions ?? []).some((o: any) => Number(o?.price) > 0);
+    const paymentMode = isFree ? 'pay_later' : (dto.paymentMode ?? 'online');
+    const depositPercent = isFree ? 0 : (dto.depositPercent ?? 0);
+    await this.assertAdvanceHasPaymentDetails(storeId, paymentMode, depositPercent);
+
     const service = await this.serviceModel.create({
       sellerId,
       storeId,
@@ -105,14 +124,17 @@ export class BookableServicesService {
       cancellationWindowHours: dto.cancellationWindowHours ?? 24,
       locationTypes: dto.locationTypes,
       inPersonAddress: dto.inPersonAddress ?? null,
-      paymentMode: dto.price === 0 && !(dto.priceOptions ?? []).some((o: any) => Number(o?.price) > 0) ? 'pay_later' : (dto.paymentMode ?? 'online'),
+      paymentMode,
       reminderHours: dto.reminderHours ?? 24,
       bufferMinutes: dto.bufferMinutes ?? 0,
       travelMinutes: dto.travelMinutes ?? 0,
       resourceIds: await this.cleanResourceIds(storeId, dto.resourceIds),
       minNoticeHours: dto.minNoticeHours ?? 0,
       maxAdvanceDays: dto.maxAdvanceDays ?? 90,
-      depositPercent: dto.paymentMode === 'pay_later' ? 0 : (dto.depositPercent ?? 0),
+      depositPercent,
+      advanceHoldHours: dto.advanceHoldHours ?? 24,
+      balanceDueDaysBefore: dto.balanceDueDaysBefore ?? 0,
+      cancellationTiers: normalizeCancellationTiers(dto.cancellationTiers),
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
       bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
@@ -175,6 +197,9 @@ export class BookableServicesService {
     if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;
     if (dto.maxAdvanceDays !== undefined) service.maxAdvanceDays = dto.maxAdvanceDays;
     if (dto.depositPercent !== undefined) service.depositPercent = dto.depositPercent;
+    if (dto.advanceHoldHours !== undefined) service.advanceHoldHours = dto.advanceHoldHours;
+    if (dto.balanceDueDaysBefore !== undefined) service.balanceDueDaysBefore = dto.balanceDueDaysBefore;
+    if (dto.cancellationTiers !== undefined) service.cancellationTiers = normalizeCancellationTiers(dto.cancellationTiers);
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
     if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';
@@ -184,8 +209,9 @@ export class BookableServicesService {
     if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;
     if (dto.noShowFeePercent !== undefined) service.noShowFeePercent = dto.noShowFeePercent;
     if (dto.maxPartySize !== undefined) service.maxPartySize = dto.maxPartySize;
-    if (service.price === 0 && !(service.priceOptions ?? []).some((o) => o.price > 0)) service.paymentMode = 'pay_later'; // a free service has nothing to charge by card
-    if (service.paymentMode === 'pay_later') service.depositPercent = 0; // a deposit only makes sense for card-paid services
+    if (service.price === 0 && !(service.priceOptions ?? []).some((o) => o.price > 0)) { service.paymentMode = 'pay_later'; service.depositPercent = 0; } // a free service has nothing to charge or to ask an advance for
+    // With payment at the appointment a deposit is an ADVANCE the customer sends by transfer: the seller's payment details must exist.
+    await this.assertAdvanceHasPaymentDetails(String(service.storeId), service.paymentMode, service.depositPercent);
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);
 

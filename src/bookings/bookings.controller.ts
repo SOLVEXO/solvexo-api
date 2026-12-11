@@ -43,6 +43,8 @@ import { BookingReportsService } from './booking-reports.service';
 import { BookingSettingsService } from './booking-settings.service';
 import { BookingStartersService } from './booking-starters.service';
 import { BookingReviewsService } from './booking-reviews.service';
+import { BookingPaymentsService } from './booking-payments.service';
+import { PROOF_MAX_BYTES } from '../common/payment-proof-file.util';
 
 @ApiTags('Bookings')
 @AuditStoreWrites('booking', 'products')
@@ -61,6 +63,7 @@ export class BookingsController {
     private readonly resourcesService: BookingResourcesService,
     private readonly calendarService: BookingGoogleCalendarService,
     private readonly departuresService: BookingDeparturesService,
+    private readonly paymentsService: BookingPaymentsService,
   ) {}
 
   /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
@@ -213,6 +216,24 @@ export class BookingsController {
   @Patch('manage/:token/reschedule')
   manageReschedule(@Param('token') token: string, @Body() dto: RescheduleBookingDto) {
     return this.bookingsService.manageReschedule(token, dto);
+  }
+
+  // Receipt for an advance / balance, from the e-mailed manage link (no login).
+  @Throttle({ default: { limit: 6, ttl: 600_000 } })
+  @Post('manage/:token/payments/:paymentId/proof')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  manageSubmitProof(@Param('token') token: string, @Param('paymentId') paymentId: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
+    return this.paymentsService.submitProofByToken(token, paymentId, file, body ?? {});
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 6, ttl: 600_000 } })
+  @Post('my/:id/payments/:paymentId/proof')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  mySubmitProof(@Req() req: any, @Param('id') id: string, @Param('paymentId') paymentId: string, @Body() body: { storeId?: string; reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, body?.storeId);
+    return this.paymentsService.submitProofForBuyer(req.user.userId, id, paymentId, file, body ?? {}, storeId as string);
   }
 
   @ApiBearerAuth()
@@ -670,6 +691,49 @@ export class BookingsController {
   async markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
     return this.bookingsService.markBalancePaid(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Get(':storeId/bookings/:id/payments/:paymentId/proof-url')
+  async paymentProofUrl(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('paymentId') paymentId: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.paymentsService.proofUrl(storeId, id, paymentId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':storeId/bookings/:id/payments/:paymentId/approve')
+  async approvePayment(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('paymentId') paymentId: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.paymentsService.approve(storeId, id, paymentId, String(req.user.userId), 'proof');
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':storeId/bookings/:id/payments/:paymentId/mark-paid')
+  async markPaymentPaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('paymentId') paymentId: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.paymentsService.approve(storeId, id, paymentId, String(req.user.userId), 'seller');
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':storeId/bookings/:id/payments/:paymentId/reject')
+  async rejectPayment(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('paymentId') paymentId: string, @Body() body: { reason?: string }) {
+    await this.ownBooking(req, storeId, id);
+    return this.paymentsService.reject(storeId, id, paymentId, String(body?.reason ?? ''), String(req.user.userId));
   }
 
   @ApiBearerAuth()

@@ -133,6 +133,26 @@ export class UpdateServiceDto {
   @Max(90)
   depositPercent?: number;
 
+  @ApiProperty({ required: false, minimum: 1, maximum: 168, description: 'Hours seats stay held while an advance paid by transfer has not arrived' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(168)
+  advanceHoldHours?: number;
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 60, description: 'The rest of the price is due this many days before the start (0 = pay at the appointment)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(60)
+  balanceDueDaysBefore?: number;
+
+  @ApiProperty({ required: false, description: 'Cancellation tiers (max 5): [{ withinHours, chargePercent }]. Empty list = the older window and fee settings' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  cancellationTiers?: any[];
+
   @ApiProperty({ required: false, description: 'Questions asked while booking (max 8)' })
   @IsOptional()
   @IsArray()
