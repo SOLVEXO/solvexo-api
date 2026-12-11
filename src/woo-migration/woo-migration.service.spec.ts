@@ -211,6 +211,25 @@ describe('WooCommerce move: starting and running', () => {
     expect(progress).not.toHaveBeenCalledWith('products', expect.objectContaining({ status: 'failed' }));
   });
 
+  it('a record whose store id was saved as text: the run writes its status, steps and heartbeat through the record\'s own id', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const _id = new Types.ObjectId();
+    const { svc, migrations, saved } = setup(undefined, { _id, storeId, siteUrl: 'https://shop.example.com', uploads: { products_csv: { fileName: 'p.csv' } }, steps: {}, status: 'queued', jobId: 'j1' });
+    // By ObjectId nothing matches (the stored value is text); the text lookup finds it.
+    migrations.findOne.mockImplementation((f: any) => lean(f?.$expr ? saved() : null));
+    (importer.importWooProducts as jest.Mock).mockImplementationOnce(async () => { await jest.advanceTimersByTimeAsync(61_000); });
+    try {
+      await svc.run(storeId, false, 'j1');
+    } finally { jest.useRealTimers(); }
+    const filters = migrations.updateOne.mock.calls.map((c: any[]) => c[0]);
+    expect(migrations.updateOne).toHaveBeenCalledWith({ _id }, { $set: { storeId: new Types.ObjectId(storeId) } }); // repaired on read
+    expect(filters.filter((f: any) => f._id === _id && !f.jobId).length).toBeGreaterThan(2); // status + steps by _id
+    expect(filters).toContainEqual({ _id, jobId: { $in: ['j1', null] } }); // heartbeat, done
+    expect(filters.some((f: any) => f.storeId && !f._id)).toBe(false); // never by the miscast store id alone
+    expect(saved()).toMatchObject({ status: 'done', steps: expect.objectContaining({ products: 'done' }) }); // the mock flattens steps.<step>.status
+  });
+
   it('a job run again after its run already finished leaves the result alone', async () => {
     const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { svc, saved } = setup(undefined, { storeId, status: 'done', jobId: 'woo-1', uploads: { products_csv: { counts: {} } }, steps: {}, finishedAt: new Date() });
