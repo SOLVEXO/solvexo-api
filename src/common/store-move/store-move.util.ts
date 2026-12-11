@@ -87,18 +87,20 @@ export function freshSteps(steps: readonly string[]): Record<string, { status: '
 }
 
 /** Saves a step's progress fields (only those given). */
-export function stepProgressWriter(migrations: Model<any>, storeId: string) {
+export function stepProgressWriter(migrations: Model<any>, key: string | Record<string, unknown>) {
+  const filter = typeof key === 'string' ? { storeId: key } : key;
   return async (step: string, patch: StepPatch | Record<string, unknown>) => {
     const set: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(patch)) set[`steps.${step}.${k}`] = v;
-    await migrations.updateOne({ storeId }, { $set: set });
+    await migrations.updateOne(filter, { $set: set });
   };
 }
 
 /** Adds one problem to the move (the list keeps the latest MAX_PROBLEMS). */
-export function problemWriter(migrations: Model<any>, storeId: string) {
+export function problemWriter(migrations: Model<any>, key: string | Record<string, unknown>) {
+  const filter = typeof key === 'string' ? { storeId: key } : key;
   return async (step: string, ref: string, message: string) => {
-    await migrations.updateOne({ storeId }, { $push: { problems: { $each: [{ step, ref: String(ref).slice(0, 200), message: String(message).slice(0, 300) }], $slice: -MAX_PROBLEMS } } });
+    await migrations.updateOne(filter, { $push: { problems: { $each: [{ step, ref: String(ref).slice(0, 200), message: String(message).slice(0, 300) }], $slice: -MAX_PROBLEMS } } });
   };
 }
 
@@ -160,6 +162,33 @@ export async function upsertMoveDoc(model: Model<any>, storeId: string, set: Rec
   const after = (await update({ storeId: oid })) ?? (await update({ $or: [{ storeId: oid }, { storeId: storeId as any }] }));
   if (!after) throw new Error(`move record for ${storeId} could not be created or found`);
   return after;
+}
+
+/**
+ * The store's move record. Looked up by ObjectId first, then by the text form of the id: a record whose storeId was
+ * saved as text is found that way, and repaired on the spot (its storeId set to the ObjectId) so every later write
+ * filtered by `{ storeId }` reaches it. Before, those writes (status, step progress, the heartbeat) were cast to an
+ * ObjectId by Mongoose, matched nothing, and the heartbeat took the miss for "a newer start replaced this run".
+ */
+export async function findMoveDoc(model: Model<any>, storeId: string, log?: Logger, what = 'store move'): Promise<any> {
+  const oid = new Types.ObjectId(storeId);
+  const doc: any = await model.findOne({ storeId: oid }).lean();
+  if (doc) return doc;
+  const byText: any = await model.findOne({ $expr: { $eq: [{ $toString: '$storeId' }, storeId] } }).lean();
+  if (!byText) { log?.warn(`${what} ${storeId}: no move record found`); return null; }
+  if (byText.storeId instanceof Types.ObjectId) return byText;
+  try {
+    await model.updateOne({ _id: byText._id }, { $set: { storeId: oid } });
+    log?.warn(`${what} ${storeId}: the move record kept its store id as text; set to an ObjectId so the run's writes reach it`);
+  } catch (e: unknown) {
+    log?.error(`${what} ${storeId}: could not repair the move record's store id: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return { ...byText, storeId: oid };
+}
+
+/** The filter the run writes the move through: its own `_id` when the record is in hand (never miscast), else the store id. */
+export function moveKey(m: { _id?: unknown } | null | undefined, storeId: string): Record<string, unknown> {
+  return m?._id ? { _id: m._id } : { storeId };
 }
 
 /** Saves a checked connection (its keys encrypted). A failure here used to surface as a bare 500 "Internal server error"

@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveIsActive, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -88,7 +88,7 @@ export class WooMigrationService {
   }
 
   private async assertNotRunning(storeId: string, message = 'A move is running. Wait for it to finish first.') {
-    if (moveIsActive(await this.migrations.findOne({ storeId }).select('status updatedAt').lean())) throw new BadRequestException(message);
+    if (moveIsActive(await this.moveDoc(storeId))) throw new BadRequestException(message);
   }
 
   /** What the screen shows. Keys never leave the server (the consumer key only as ck_…last4). */
@@ -115,12 +115,8 @@ export class WooMigrationService {
   }
 
   /** The store's move record, found by ObjectId, then by string / text form of the id (a record written either way is still found). */
-  private async moveDoc(storeId: string): Promise<any> {
-    const oid = new Types.ObjectId(storeId);
-    const doc = (await this.migrations.findOne({ storeId: oid }).lean())
-      ?? (await this.migrations.findOne({ $expr: { $eq: [{ $toString: '$storeId' }, storeId] } }).lean());
-    if (!doc) this.log.warn(`WordPress move ${storeId}: no move record found`);
-    return doc;
+  private moveDoc(storeId: string): Promise<any> {
+    return findMoveDoc(this.migrations, storeId, this.log, 'WordPress move');
   }
 
   async get(storeId: string, actor: MoveActor) {
@@ -246,7 +242,7 @@ export class WooMigrationService {
       }
       const message = e instanceof Error ? e.message : String(e);
       this.log.error(`WordPress move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
-      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(await this.moveDoc(storeId), storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
     }
   }
 
@@ -255,7 +251,7 @@ export class WooMigrationService {
   async jobFailed(storeId: string | undefined, jobId: string | undefined, message: string, willRetry: boolean) {
     if (!storeId || willRetry) return;
     try {
-      await this.migrations.updateOne({ ...this.currentRun(storeId, jobId), status: { $in: ['queued', 'running'] } }, {
+      await this.migrations.updateOne({ ...this.currentRun(await this.moveDoc(storeId), storeId, jobId), status: { $in: ['queued', 'running'] } }, {
         $set: { status: 'failed', finishedAt: new Date(), error: `The background work stopped: ${message}. Start the move again: what came over is kept.`.slice(0, 300) },
       });
     } catch (e: unknown) {
@@ -263,9 +259,11 @@ export class WooMigrationService {
     }
   }
 
-  /** Filter for the move only while this job is its current run (jobs queued before runs were recorded match any). */
-  private currentRun(storeId: string, jobId?: string) {
-    return jobId ? { storeId, jobId: { $in: [jobId, null] } } : { storeId };
+  /** Filter for the move only while this job is its current run (jobs queued before runs were recorded match any).
+   *  Keyed by the record's own id when it is in hand: a store id saved as text must never make a write miss. */
+  private currentRun(m: any, storeId: string, jobId?: string) {
+    const key = moveKey(m, storeId);
+    return jobId ? { ...key, jobId: { $in: [jobId, null] } } : key;
   }
 
   /** True when a newer start replaced this job: it must not touch the store or the move. */
@@ -284,17 +282,17 @@ export class WooMigrationService {
     // BullMQ ran this job again (a stall found just as the run finished): its result is already on the move.
     if (jobId && m.jobId === jobId && ['done', 'failed'].includes(String(m.status))) { this.log.warn(`WordPress move job ${jobId} for store ${storeId} already finished (${m.status})`); return; }
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
-    if (!store) { await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
+    if (!store) { await this.migrations.updateOne(moveKey(m, storeId), { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
     // Still 'running' when the job starts again = the last worker stopped mid-move (a deploy or crash): finished steps
     // are skipped (everything is linked to its WooCommerce id, so the step that was cut off re-runs safely), problems
     // found so far stay, and the catch-up point stays the original start.
     const resuming = m.status === 'running';
     const runStarted = resuming && m.startedAt ? new Date(m.startedAt) : new Date();
-    await this.migrations.updateOne({ storeId }, { $set: { status: 'running' } });
+    await this.migrations.updateOne(moveKey(m, storeId), { $set: { status: 'running' } });
     const since = catchUp ? (m.syncedFrom ? new Date(m.syncedFrom) : null) : null;
     const client = m.keyEnc ? this.clientFor(m) : null;
     const deps = this.depsFor(storeId, String(store.sellerId), store.baseCurrency || m.siteInfo?.currency || 'USD', client, m);
-    const beat = startMoveHeartbeat(this.migrations, this.currentRun(storeId, jobId));
+    const beat = startMoveHeartbeat(this.migrations, this.currentRun(m, storeId, jobId));
     deps.fetch = stopWhenReplaced(deps.fetch, beat);
     const src = sourcesFor(m);
     const steps: [WooStep, () => Promise<void>][] = [
@@ -327,11 +325,11 @@ export class WooMigrationService {
           if (e instanceof WooConnectError) throw e; // the connection itself stopped working: nothing else will run
         }
       }
-      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
+      await this.migrations.updateOne(this.currentRun(m, storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
     } catch (e: any) {
       if (e instanceof MoveReplacedError) { this.log.warn(`WordPress move job ${jobId} stopped for store ${storeId}: a newer start replaced it`); return; }
       if (e instanceof MoveInterruptedError) throw e; // the move stays 'running': the next server resumes it
-      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(m, storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
     } finally {
       beat.stop();
     }
@@ -341,7 +339,7 @@ export class WooMigrationService {
     return new WooClient(m.siteUrl, { consumerKey: decryptCredential(m.keyEnc, 'INTEGRATIONS'), consumerSecret: decryptCredential(m.secretEnc, 'INTEGRATIONS') }, {
       authMode: m.authMode ?? undefined,
       routeMode: m.routeMode ?? undefined,
-      onModes: (x) => { void this.migrations.updateOne({ storeId: m.storeId }, { $set: x }).catch(() => undefined); },
+      onModes: (x) => { void this.migrations.updateOne(moveKey(m, String(m.storeId)), { $set: x }).catch(() => undefined); },
     });
   }
 
@@ -412,7 +410,7 @@ export class WooMigrationService {
     const links = this.links;
     const migrations = this.migrations;
     const src = sourcesFor(m);
-    const progress = stepProgressWriter(migrations, storeId);
+    const progress = stepProgressWriter(migrations, moveKey(m, storeId));
     const units: WooUnits = src.products === 'upload'
       ? { weight: m.uploads?.products_csv?.units?.weight ?? 'kg', dimension: m.uploads?.products_csv?.units?.dimension ?? 'cm' }
       : { weight: m.siteInfo?.weightUnit ?? 'kg', dimension: m.siteInfo?.dimensionUnit ?? 'cm' };
@@ -457,8 +455,8 @@ export class WooMigrationService {
       },
       ...writers,
       progress,
-      problem: problemWriter(migrations, storeId),
-      saveTotals: async (t) => { await migrations.updateOne({ storeId }, { $set: { wooTotals: t } }); },
+      problem: problemWriter(migrations, moveKey(m, storeId)),
+      saveTotals: async (t) => { await migrations.updateOne(moveKey(m, storeId), { $set: { wooTotals: t } }); },
       redirects: () => this.createRedirects(storeId),
     };
   }

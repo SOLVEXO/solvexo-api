@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, freshSteps, moveIsActive, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
@@ -77,13 +77,13 @@ export class ShopifyMigrationService {
 
   async get(storeId: string, actor: MigrationActor) {
     const store = await this.storeFor(storeId, actor);
-    return this.view(await this.migrations.findOne({ storeId }).lean(), store);
+    return this.view(await this.moveDoc(storeId), store);
   }
 
   /** Checks the Shopify connection works, then saves it (secret encrypted). Replaces any earlier connection. */
   async connect(storeId: string, actor: MigrationActor, body: { shopDomain?: string; clientId?: string; secret?: string }) {
     const store = await this.storeFor(storeId, actor);
-    const running = moveIsActive(await this.migrations.findOne({ storeId }).select('status updatedAt').lean());
+    const running = moveIsActive(await this.moveDoc(storeId));
     if (running) throw new BadRequestException('A move is running. Wait for it to finish before changing the connection.');
     const shop = normalizeShopDomain(body?.shopDomain ?? '');
     if (!shop) throw new BadRequestException('Enter the store’s Shopify address, ending in .myshopify.com.');
@@ -118,7 +118,7 @@ export class ShopifyMigrationService {
 
   async disconnect(storeId: string, actor: MigrationActor) {
     await this.storeFor(storeId, actor);
-    const running = moveIsActive(await this.migrations.findOne({ storeId }).select('status updatedAt').lean());
+    const running = moveIsActive(await this.moveDoc(storeId));
     if (running) throw new BadRequestException('A move is running. Wait for it to finish first.');
     // The id links stay: connecting again and running updates the records already brought over.
     await this.migrations.deleteOne({ storeId });
@@ -129,7 +129,7 @@ export class ShopifyMigrationService {
   async start(storeId: string, actor: MigrationActor, opts: { catchUp?: boolean } = {}) {
     const store = await this.storeFor(storeId, actor);
     if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) throw new BadRequestException('Connect the Shopify store first.');
     if (moveIsActive(m)) throw new BadRequestException('A move is already running.');
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
@@ -160,7 +160,7 @@ export class ShopifyMigrationService {
       }
       const message = e instanceof Error ? e.message : String(e);
       this.log.error(`Shopify move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
-      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(await this.moveDoc(storeId), storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
     }
   }
 
@@ -169,7 +169,7 @@ export class ShopifyMigrationService {
   async jobFailed(storeId: string | undefined, jobId: string | undefined, message: string, willRetry: boolean) {
     if (!storeId || willRetry) return;
     try {
-      await this.migrations.updateOne({ ...this.currentRun(storeId, jobId), status: { $in: ['queued', 'running'] } }, {
+      await this.migrations.updateOne({ ...this.currentRun(await this.moveDoc(storeId), storeId, jobId), status: { $in: ['queued', 'running'] } }, {
         $set: { status: 'failed', finishedAt: new Date(), error: `The background work stopped: ${message}. Start the move again: what came over is kept.`.slice(0, 300) },
       });
     } catch (e: unknown) {
@@ -177,15 +177,22 @@ export class ShopifyMigrationService {
     }
   }
 
-  /** Filter for the move only while this job is its current run (jobs queued before runs were recorded match any). */
-  private currentRun(storeId: string, jobId?: string) {
-    return jobId ? { storeId, jobId: { $in: [jobId, null] } } : { storeId };
+  /** The store's move record (found by ObjectId or by the text form of the id, and repaired if saved as text). */
+  private moveDoc(storeId: string): Promise<any> {
+    return findMoveDoc(this.migrations, storeId, this.log, 'Shopify move');
+  }
+
+  /** Filter for the move only while this job is its current run (jobs queued before runs were recorded match any).
+   *  Keyed by the record's own id when it is in hand: a store id saved as text must never make a write miss. */
+  private currentRun(m: any, storeId: string, jobId?: string) {
+    const key = moveKey(m, storeId);
+    return jobId ? { ...key, jobId: { $in: [jobId, null] } } : key;
   }
 
   /** True when a newer start replaced this job: it must not touch the store or the move. */
   private async superseded(storeId: string, jobId?: string) {
     if (!jobId) return false;
-    const cur: any = await this.migrations.findOne({ storeId }).select('jobId').lean();
+    const cur: any = await this.moveDoc(storeId);
     const replaced = !!cur?.jobId && cur.jobId !== jobId;
     if (replaced) this.log.warn(`Shopify move job ${jobId} stopped for store ${storeId}: a newer start (${cur.jobId}) replaced it`);
     return replaced;
@@ -193,22 +200,22 @@ export class ShopifyMigrationService {
 
   private async runNow(storeId: string, catchUp: boolean, jobId?: string) {
     if (await this.superseded(storeId, jobId)) return;
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) return;
     // BullMQ ran this job again (a stall found just as the run finished): its result is already on the move.
     if (jobId && m.jobId === jobId && ['done', 'failed'].includes(String(m.status))) { this.log.warn(`Shopify move job ${jobId} for store ${storeId} already finished (${m.status})`); return; }
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
-    if (!store) { await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
+    if (!store) { await this.migrations.updateOne(moveKey(m, storeId), { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
     // Still 'running' when the job starts again = the last worker stopped mid-move (a deploy or crash). Pick it up where it
     // stopped: finished steps are skipped (everything is linked to its Shopify id, so the step that was cut off just re-runs
     // safely), problems found so far stay, and the catch-up point stays the original start.
     const resuming = m.status === 'running';
     const runStarted = resuming && m.startedAt ? new Date(m.startedAt) : new Date();
-    await this.migrations.updateOne({ storeId }, { $set: { status: 'running' } });
+    await this.migrations.updateOne(moveKey(m, storeId), { $set: { status: 'running' } });
     const since = catchUp ? (m.syncedFrom ? new Date(m.syncedFrom) : null) : null;
     const client = this.clientFor(m);
-    const deps = this.depsFor(storeId, String(store.sellerId), store.baseCurrency || m.shopInfo?.currencyCode || 'USD', client, m.scopes ?? []);
-    const beat = startMoveHeartbeat(this.migrations, this.currentRun(storeId, jobId));
+    const deps = this.depsFor(storeId, String(store.sellerId), store.baseCurrency || m.shopInfo?.currencyCode || 'USD', client, m.scopes ?? [], m);
+    const beat = startMoveHeartbeat(this.migrations, this.currentRun(m, storeId, jobId));
     deps.fetch = stopWhenReplaced(deps.fetch, beat);
     const report = scopeReport(m.scopes ?? []);
     const steps: [MigrationStep, () => Promise<void>][] = [
@@ -242,11 +249,11 @@ export class ShopifyMigrationService {
           if (e instanceof ShopifyConnectError) throw e; // the connection itself stopped working: nothing else will run
         }
       }
-      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), syncedFrom: runStarted } });
+      await this.migrations.updateOne(this.currentRun(m, storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), syncedFrom: runStarted } });
     } catch (e: any) {
       if (e instanceof MoveReplacedError) { this.log.warn(`Shopify move job ${jobId} stopped for store ${storeId}: a newer start replaced it`); return; }
       if (e instanceof MoveInterruptedError) throw e; // the move stays 'running': the next server resumes it
-      await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
+      await this.migrations.updateOne(this.currentRun(m, storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
     } finally {
       beat.stop();
     }
@@ -263,7 +270,7 @@ export class ShopifyMigrationService {
   }
 
   /** The importer's hands: every write goes through the same services the dashboard uses, as the store's seller. */
-  depsFor(storeId: string, sellerId: string, storeCurrency: string, client: ShopifyClient, _scopes: string[]): ImporterDeps {
+  depsFor(storeId: string, sellerId: string, storeCurrency: string, client: ShopifyClient, _scopes: string[], m?: any): ImporterDeps {
     const r: any = this.db.repositories;
     const migrations = this.migrations;
     const links = this.links;
@@ -271,7 +278,8 @@ export class ShopifyMigrationService {
       products: productsBulkQuery, collections: collectionsBulkQuery, customers: customersBulkQuery, orders: ordersBulkQuery,
       pages: pagesBulkQuery, blogs: blogsBulkQuery, discounts: discountsBulkQuery, giftCards: giftCardsBulkQuery,
     };
-    const progress = stepProgressWriter(migrations, storeId);
+    const key = moveKey(m, storeId);
+    const progress = stepProgressWriter(migrations, key);
     async function* fetch(step: MigrationStep, since: Date | null) {
       if (step === 'redirects') return; // built from what is already here, nothing to fetch
       for (let attempt = 0; ; attempt++) {
@@ -313,9 +321,9 @@ export class ShopifyMigrationService {
       },
       ...writers,
       progress,
-      problem: problemWriter(migrations, storeId),
-      giftCard: async (g) => { await migrations.updateOne({ storeId }, { $push: { giftCardsToReissue: { $each: [g], $slice: -2000 } } }); },
-      saveTotals: async (t) => { await migrations.updateOne({ storeId }, { $set: { shopifyTotals: t } }); },
+      problem: problemWriter(migrations, key),
+      giftCard: async (g) => { await migrations.updateOne(key, { $push: { giftCardsToReissue: { $each: [g], $slice: -2000 } } }); },
+      saveTotals: async (t) => { await migrations.updateOne(key, { $set: { shopifyTotals: t } }); },
       redirects: () => this.createRedirects(storeId),
     };
   }
@@ -332,7 +340,7 @@ export class ShopifyMigrationService {
   /** Check report: Shopify's own counts next to what came over, and the sales Shopify sent next to what was saved. */
   async report(storeId: string, actor: MigrationActor) {
     await this.storeFor(storeId, actor);
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) throw new BadRequestException('Connect the Shopify store first.');
     let live: Record<string, number | null> | null = null;
     try { live = (await this.clientFor(m).describe()).counts; } catch { live = m.shopInfo?.counts ?? null; }
@@ -375,7 +383,7 @@ export class ShopifyMigrationService {
 
   async startInvites(storeId: string, actor: MigrationActor) {
     await this.storeFor(storeId, actor);
-    const m: any = await this.migrations.findOne({ storeId }).lean();
+    const m: any = await this.moveDoc(storeId);
     if (!m) throw new BadRequestException('Connect the Shopify store first.');
     if (moveIsActive(m)) throw new BadRequestException('Wait for the move to finish first.');
     if (['queued', 'sending'].includes(m.invites?.status)) throw new BadRequestException('The invites are already being sent.');
