@@ -100,6 +100,13 @@ export interface HeroSectionSettings extends BaseSectionSettings {
   mobileCustomHeight?: number;
   /** Optional max width of the whole slideshow in px (320 to 2400); absent = the theme's page width. */
   maxWidth?: number;
+  /** Banner frame: `contained` (theme page width), `full` (edge to edge) or `screen` (no gaps at all). */
+  bannerWidth?: 'contained' | 'full' | 'screen';
+  /** Gap above / at the sides of the banner in px (0 to 200); absent = the theme's own gap. */
+  gapTop?: number;
+  gapSide?: number;
+  /** Banner corner radius in px (0 to 80); absent = the theme's own. */
+  cornerRadius?: number;
   /** Phones: put the slide text over the image (default) or in its own area below it. */
   mobileTextLayout?: 'overlay' | 'below';
   /** Slideshow behaviour (Shopify parity). Absent = autoplay on, 5 s, no arrows, no pause button, dots, slide. */

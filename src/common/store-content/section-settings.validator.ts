@@ -495,6 +495,10 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       assertWholeNumberInRange(s.customHeight, 150, 1400, 'settings.customHeight');
       assertWholeNumberInRange(s.mobileCustomHeight, 150, 1400, 'settings.mobileCustomHeight');
       assertWholeNumberInRange(s.maxWidth, 320, 2400, 'settings.maxWidth');
+      oneOf(s.bannerWidth, ['contained', 'full', 'screen'] as const, 'settings.bannerWidth');
+      assertWholeNumberInRange(s.gapTop, 0, 200, 'settings.gapTop');
+      assertWholeNumberInRange(s.gapSide, 0, 200, 'settings.gapSide');
+      assertWholeNumberInRange(s.cornerRadius, 0, 80, 'settings.cornerRadius');
       oneOf(s.mobileTextLayout, ['overlay', 'below'] as const, 'settings.mobileTextLayout');
       oneOf(s.pagination, ['dots', 'counter', 'none'] as const, 'settings.pagination');
       oneOf(s.transition, ['slide', 'fade'] as const, 'settings.transition');
