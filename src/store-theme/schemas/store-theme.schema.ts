@@ -361,6 +361,11 @@ export class StorefrontFooter {
   @Prop({ type: Number, default: 60 }) wordmarkWidth: number;          // 20–100 % of the footer width
   // Bottom bar: 'classic' = copyright + links in one row; 'stacked' = currency/language left and payment icons right, copyright centred below.
   @Prop({ type: String, enum: ['classic', 'stacked'], default: 'classic' }) bottomLayout: 'classic' | 'stacked';
+  // Row/column engine: gaps in px (null = 40), how a row's columns share the width, and their vertical alignment.
+  @Prop({ type: Number, default: null }) columnGap: number | null;
+  @Prop({ type: Number, default: null }) rowGap: number | null;
+  @Prop({ type: String, default: null }) columnsJustify: string | null; // start | center | end | between
+  @Prop({ type: String, default: null }) columnsAlign: string | null; // start | center | end | stretch
   @Prop({ type: String, default: null }) preset: string | null;
 }
 export const StorefrontFooterSchema = SchemaFactory.createForClass(StorefrontFooter);

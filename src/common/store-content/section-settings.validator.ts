@@ -164,7 +164,7 @@ function assertSafeRichText(value: unknown, field: string): void {
 }
 
 const FOOTER_COLUMN_BLOCKS = new Set(['footer_brand', 'footer_column', 'footer_text', 'footer_contact', 'footer_newsletter', 'footer_image']);
-const FOOTER_COLUMN_WIDTHS = ['auto', 'quarter', 'third', 'half', 'full'] as const;
+const FOOTER_COLUMN_WIDTHS = ['auto', 'sixth', 'fifth', 'quarter', 'third', 'half', 'twothirds', 'threequarters', 'full'] as const;
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], field: string): void {
   if (value !== undefined && !allowed.includes(value as T)) {
@@ -941,6 +941,10 @@ export function validateBlockSettings(blockType: string, settings: Record<string
   if (!BLOCKS_WITH_OWN_STYLE.has(blockType)) validateBlockStyle(settings.style);
   validateCopyOverrides(settings, 'settings');
   if (FOOTER_COLUMN_BLOCKS.has(blockType) && settings.width !== null) oneOf(settings.width, FOOTER_COLUMN_WIDTHS, 'width');
+  if (FOOTER_COLUMN_BLOCKS.has(blockType)) {
+    if (settings.row !== undefined && settings.row !== null && !(Number.isInteger(settings.row) && (settings.row as number) >= 1 && (settings.row as number) <= 6)) throw new BadRequestException('row must be a whole number from 1 to 6');
+    if (settings.valign !== undefined && settings.valign !== null) oneOf(settings.valign, ['start', 'center', 'end'] as const, 'valign');
+  }
   switch (blockType) {
     // Header/footer blocks (StoreTheme)
     case 'nav_link':
