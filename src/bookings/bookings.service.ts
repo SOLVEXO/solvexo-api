@@ -116,8 +116,9 @@ export class BookingsService {
   }
 
   private dayBounds(date: Date): { dayStart: Date; dayEnd: Date } {
-    const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(date); dayEnd.setHours(23, 59, 59, 999);
+    // Booking dates are stored as UTC midnight of the calendar day, so the day is bounded in UTC (never the server's own zone).
+    const dayStart = new Date(date); dayStart.setUTCHours(0, 0, 0, 0);
+    const dayEnd = new Date(date); dayEnd.setUTCHours(23, 59, 59, 999);
     return { dayStart, dayEnd };
   }
 
@@ -140,18 +141,31 @@ export class BookingsService {
     return s ? { ...s, providerIds: [], providerId: null } : null;
   }
 
-  private hoursUntilStart(booking: any): number {
-    const [h, m] = String(booking.startTime).split(':').map((n: string) => parseInt(n, 10));
-    const at = new Date(booking.date);
-    at.setHours(h, m, 0, 0);
+  /**
+   * The real UTC instant of a booking's clock time (`hhmm`): the booking date + that local time in the STORE's time zone. A booking's
+   * `date` is UTC midnight of the calendar day and its times are the store's local clock, so the server's own zone must never be used.
+   * An unknown store or zone falls back to UTC.
+   */
+  private async instantOf(booking: any, hhmm: string, zones?: Map<string, string>): Promise<Date> {
+    let tz = zones?.get(String(booking.storeId));
+    if (!tz) {
+      tz = 'UTC';
+      try {
+        const store = await this.storeModel.findById(booking.storeId).select('timezone country').lean();
+        tz = resolveStoreTimeZone(store as any);
+      } catch { /* no store available (unit tests): UTC */ }
+      zones?.set(String(booking.storeId), tz);
+    }
+    return zonedLocalToUtc(new Date(booking.date).toISOString().slice(0, 10), hhmm, tz);
+  }
+
+  private async hoursUntilStart(booking: any): Promise<number> {
+    const at = await this.instantOf(booking, String(booking.startTime));
     return (at.getTime() - Date.now()) / 3_600_000;
   }
 
-  private assertWithinCancellationWindow(booking: any, cancellationWindowHours: number) {
-    const [h, m] = booking.startTime.split(':').map((n: string) => parseInt(n, 10));
-    const bookingDateTime = new Date(booking.date);
-    bookingDateTime.setHours(h, m, 0, 0);
-    const hoursUntil = (bookingDateTime.getTime() - Date.now()) / (1000 * 60 * 60);
+  private async assertWithinCancellationWindow(booking: any, cancellationWindowHours: number) {
+    const hoursUntil = await this.hoursUntilStart(booking);
     if (hoursUntil < cancellationWindowHours) {
       throw new BadRequestException(`This must be done at least ${cancellationWindowHours} hour(s) before the appointment`);
     }
@@ -645,17 +659,17 @@ export class BookingsService {
     if (service) {
       const window = service.cancellationWindowHours ?? 24;
       if (service.lateCancelPolicy === 'allow') {
-        if (this.hoursUntilStart(booking) < window) {
+        if ((await this.hoursUntilStart(booking)) < window) {
           const due = feeAfterMiss(booking.price, service.noShowFeePercent ?? 0, booking.amountPaid ?? 0);
           booking.balanceDue = due;
           booking.feeDue = due > 0;
         }
       } else {
-        this.assertWithinCancellationWindow(booking, window);
+        await this.assertWithinCancellationWindow(booking, window);
       }
     }
 
-    const keep = booking.feeDue || (service?.lateCancelPolicy === 'allow' && this.hoursUntilStart(booking) < (service?.cancellationWindowHours ?? 24))
+    const keep = booking.feeDue || (service?.lateCancelPolicy === 'allow' && (await this.hoursUntilStart(booking)) < (service?.cancellationWindowHours ?? 24))
       ? Math.min(Number(booking.amountPaid ?? 0), this.round((booking.price * (service?.noShowFeePercent ?? 0)) / 100)) : 0;
     await this.releaseBookingSlot(booking, 'cancelled_by_buyer', reason, keep);
     void this.notifySeller(booking, 'cancelled');
@@ -672,7 +686,7 @@ export class BookingsService {
     if ((booking as any).departureId) throw new BadRequestException('This booking is for a fixed date. Cancel it and book another date instead.');
     const service = await this.serviceModel.findById(booking.serviceId);
     if (!service) throw new NotFoundException('Service not found');
-    this.assertWithinCancellationWindow(booking, service.cancellationWindowHours ?? 24);
+    await this.assertWithinCancellationWindow(booking, service.cancellationWindowHours ?? 24);
 
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
@@ -1144,7 +1158,7 @@ export class BookingsService {
     ]);
     const providerName = booking.providerId && this.slots ? (await this.slots.providerNames([booking.providerId]))[booking.providerId] ?? null : null;
     let canChange = ['confirmed', 'pending_payment'].includes(booking.status);
-    if (canChange) { try { this.assertWithinCancellationWindow(booking, (service as any)?.cancellationWindowHours ?? 24); } catch { canChange = false; } }
+    if (canChange) { try { await this.assertWithinCancellationWindow(booking, (service as any)?.cancellationWindowHours ?? 24); } catch { canChange = false; } }
     const b: any = booking.toObject();
     return {
       success: true,
@@ -1230,15 +1244,15 @@ export class BookingsService {
   /** Flips 'confirmed' bookings whose date+endTime has already passed to 'completed'. */
   async completePastBookings(): Promise<{ completed: number }> {
     const now = new Date();
-    // Narrowed to date <= now to keep the candidate set small — a booking's
-    // endTime is always same-day as `date` in this schema.
-    const candidates = await this.bookingModel.find({ status: 'confirmed', date: { $lte: now } }).select('date endTime').lean();
+    // Narrowed by date to keep the candidate set small. `date` is UTC midnight of the store's local day, so a store ahead of UTC can
+    // finish a booking before that UTC midnight: look one day ahead, the exact end is checked per store zone below.
+    const candidates = await this.bookingModel.find({ status: 'confirmed', date: { $lte: new Date(now.getTime() + 86_400_000) } }).select('date endTime storeId').lean();
 
     const idsToComplete: string[] = [];
+    const zones = new Map<string, string>();
     for (const b of candidates as any[]) {
-      const [h, m] = b.endTime.split(':').map((n: string) => parseInt(n, 10));
-      const end = new Date(b.date);
-      end.setHours(h, m, 0, 0);
+      // eslint-disable-next-line no-await-in-loop
+      const end = await this.instantOf(b, String(b.endTime), zones);
       if (end.getTime() <= now.getTime()) idsToComplete.push(b._id.toString());
     }
 

@@ -370,8 +370,8 @@ export class BookableServicesService {
 
     const availability = await this.availabilityModel.findOne({ serviceId }).lean();
 
-    const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(date); dayEnd.setHours(23, 59, 59, 999);
+    const dayStart = new Date(date); dayStart.setUTCHours(0, 0, 0, 0);
+    const dayEnd = new Date(date); dayEnd.setUTCHours(23, 59, 59, 999);
     const existingBookings = await this.bookingModel
       .find({ serviceId, date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } })
       .select('startTime')

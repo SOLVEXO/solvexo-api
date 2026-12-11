@@ -48,7 +48,8 @@ function minutesToTime(minutes: number): string {
 }
 
 function isSameCalendarDate(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  // Booking and exception dates are UTC midnight of the store's calendar day: compare in UTC, never in the server's zone.
+  return a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate();
 }
 
 /**
@@ -83,7 +84,7 @@ export function computeAvailableSlots(
   if (exception?.type === 'custom' && exception.customStart && exception.customEnd) {
     ranges = [{ startTime: exception.customStart, endTime: exception.customEnd }];
   } else {
-    const dayOfWeek = date.getDay();
+    const dayOfWeek = date.getUTCDay();
     ranges = (availability.weeklyRules ?? []).filter((r) => r.dayOfWeek === dayOfWeek).map((r) => ({ startTime: r.startTime, endTime: r.endTime }));
     if (!ranges.length) return [];
   }
