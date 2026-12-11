@@ -105,6 +105,29 @@ export const STOREFRONT_EN: Record<string, any> = {
   "signingIn": "Signing in…",
   "verifyYourIdentity": "Verify your identity"
  },
+ "bkp": {
+  "advance_title": "Advance: {{amount}}",
+  "balance_title": "Balance: {{amount}}",
+  "due_by": "Please pay by {{when}}.",
+  "err_send": "We could not send your receipt. Please try again.",
+  "held": "Your time is held. Send the advance below and upload the receipt to confirm it.",
+  "held_until": "Your time is held until {{when}}. After that it is released.",
+  "need_proof": "Add a photo of the receipt or the transaction reference.",
+  "no_details": "Contact the store for payment details.",
+  "paid": "Received. Thank you.",
+  "receipt_file": "Receipt (photo or PDF)",
+  "reference": "Transaction reference (optional if you add a photo)",
+  "refund_due": "The store owes you a refund of {{amount}} and will send it to you.",
+  "rejected": "The store could not accept your receipt: {{reason}}",
+  "send": "Send receipt",
+  "send_to": "Send {{amount}} to:",
+  "sender": "Name on the account you paid from (optional)",
+  "sending": "Sending…",
+  "submitted": "Your receipt was sent. The store will check it and confirm shortly.",
+  "title": "Payment",
+  "too_many": "Too many attempts. Please contact the store.",
+  "upload_title": "Then send your receipt"
+ },
  "blog": {
   "err": {
    "comment": "Failed to submit comment."

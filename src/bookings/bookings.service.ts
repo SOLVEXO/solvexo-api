@@ -23,6 +23,7 @@ import { BookingDeparturesService } from './booking-departures.service';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { cancellationOutcome } from './utils/cancellation-tiers.util';
+import { signBookingManageToken } from '../common/booking-manage-token.util';
 import { advanceAmount, buildPaymentRequest, holdExpiryFrom, usesAdvance, publicPayments, sellerPayments } from './utils/payment-request.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -420,7 +421,7 @@ export class BookingsService {
     // ── Advance by transfer — seats are held, nothing is confirmed until the seller approves the receipt ──
     if (advance) {
       void this.mailer?.send('booking_advance_requested', booking, service as any, undefined, { amount: advanceAmt, dueAt: holdUntil, instructions: advanceInstructions });
-      return { success: true, data: { booking, awaitingAdvance: true, payments: publicPayments((booking as any).payments) } };
+      return { success: true, data: { booking, awaitingAdvance: true, payments: publicPayments((booking as any).payments), manageToken: signBookingManageToken(String(booking._id)) } };
     }
 
     // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
