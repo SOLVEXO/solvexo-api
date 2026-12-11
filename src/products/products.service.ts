@@ -764,7 +764,9 @@ export class ProductsService {
   private async getTopSellingProducts(storeId: string, from: Date, limit: number, customerId?: string | null) {
     const { orderModel, productModel } = this.databaseService.repositories;
     const sales = await aggregateProductSales(orderModel, from, new Date(), { 'sellerOrders.storeId': storeId });
-    const topIds = [...sales].sort((a, b) => b.unitsSold - a.unitsSold).slice(0, limit).map((s) => s.productId);
+    // Orders brought over from another platform can hold lines with no store product behind them ("woocommerce:123",
+    // "woocommerce:fee"): they are sales, but nothing to show, and a non-id would make the lookup throw.
+    const topIds = [...sales].filter((s) => isValidObjectId(s.productId)).sort((a, b) => b.unitsSold - a.unitsSold).slice(0, limit).map((s) => String(s.productId));
     if (!topIds.length) return { success: true, data: { products: [] } };
 
     const products = await productModel.find({ _id: { $in: topIds }, storeId, status: 'active', isDelete: false }).lean();

@@ -10,7 +10,7 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, freshSteps, moveIsActive, moveIsStuck, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, freshSteps, moveIsActive, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
@@ -239,9 +239,27 @@ export class WooMigrationService {
     try {
       await this.runNow(storeId, catchUp, jobId);
     } catch (e: unknown) {
+      if (e instanceof MoveInterruptedError) {
+        // A deploy: the move stays 'running' with its step marked, and the job goes back to the queue (see the processor).
+        this.log.warn(`WordPress move ${storeId}: stopped for a deploy; the next server picks it up`);
+        throw e;
+      }
       const message = e instanceof Error ? e.message : String(e);
       this.log.error(`WordPress move ${storeId}: the run failed: ${message}`, e instanceof Error ? e.stack : undefined);
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: `The move could not finish: ${message}`.slice(0, 300) } });
+    }
+  }
+
+  /** The job died outside the run (stalled too often after deploys, killed): once BullMQ will not run it again, the
+   *  move is marked failed with the reason, instead of sitting on 'running' until the screen calls it stalled. */
+  async jobFailed(storeId: string | undefined, jobId: string | undefined, message: string, willRetry: boolean) {
+    if (!storeId || willRetry) return;
+    try {
+      await this.migrations.updateOne({ ...this.currentRun(storeId, jobId), status: { $in: ['queued', 'running'] } }, {
+        $set: { status: 'failed', finishedAt: new Date(), error: `The background work stopped: ${message}. Start the move again: what came over is kept.`.slice(0, 300) },
+      });
+    } catch (e: unknown) {
+      this.log.error(`WordPress move ${storeId}: could not record the failed job: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -263,6 +281,8 @@ export class WooMigrationService {
     if (await this.superseded(storeId, jobId)) return;
     const m: any = await this.moveDoc(storeId);
     if (!m) return;
+    // BullMQ ran this job again (a stall found just as the run finished): its result is already on the move.
+    if (jobId && m.jobId === jobId && ['done', 'failed'].includes(String(m.status))) { this.log.warn(`WordPress move job ${jobId} for store ${storeId} already finished (${m.status})`); return; }
     const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId baseCurrency status').lean();
     if (!store) { await this.migrations.updateOne({ storeId }, { $set: { status: 'failed', error: 'The store no longer exists.' } }); return; }
     // Still 'running' when the job starts again = the last worker stopped mid-move (a deploy or crash): finished steps
@@ -301,7 +321,7 @@ export class WooMigrationService {
           await deps.progress(step, { status: 'done' });
           this.log.warn(`WordPress move ${storeId}: ${step} done`);
         } catch (e: any) {
-          if (e instanceof MoveReplacedError) throw e;
+          if (e instanceof MoveReplacedError || e instanceof MoveInterruptedError) throw e;
           this.log.warn(`woo move ${storeId} ${step}: ${e?.message}`);
           await deps.progress(step, { status: 'failed', note: String(e?.message ?? e).slice(0, 300) });
           if (e instanceof WooConnectError) throw e; // the connection itself stopped working: nothing else will run
@@ -310,6 +330,7 @@ export class WooMigrationService {
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), ...(client ? { syncedFrom: runStarted } : {}) } });
     } catch (e: any) {
       if (e instanceof MoveReplacedError) { this.log.warn(`WordPress move job ${jobId} stopped for store ${storeId}: a newer start replaced it`); return; }
+      if (e instanceof MoveInterruptedError) throw e; // the move stays 'running': the next server resumes it
       await this.migrations.updateOne(this.currentRun(storeId, jobId), { $set: { status: 'failed', finishedAt: new Date(), error: String(e?.message ?? e).slice(0, 300) } });
     } finally {
       beat.stop();

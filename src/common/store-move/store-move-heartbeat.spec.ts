@@ -1,8 +1,8 @@
 /* eslint-disable prettier/prettier */
-import { MoveReplacedError, startMoveHeartbeat, stopWhenReplaced } from './store-move.util';
+import { MoveInterruptedError, MoveReplacedError, setMoveShutdown, startMoveHeartbeat, stopWhenReplaced } from './store-move.util';
 
 describe('store move heartbeat', () => {
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => { jest.useRealTimers(); setMoveShutdown(false); });
 
   it('marks the move as alive every minute while this run is its current one, and stops when told', async () => {
     jest.useFakeTimers();
@@ -36,5 +36,13 @@ describe('store move heartbeat', () => {
     const fetch = stopWhenReplaced(records, state);
     await expect((async () => { for await (const x of fetch()) { seen.push(x); if (x === 2) state.lost = true; } })()).rejects.toBeInstanceOf(MoveReplacedError);
     expect(seen).toEqual([1, 2]);
+  });
+
+  it('a run stops at its next record once the server begins shutting down', async () => {
+    async function* records() { yield 1; yield 2; yield 3; }
+    const seen: number[] = [];
+    const fetch = stopWhenReplaced(records, { lost: false });
+    await expect((async () => { for await (const x of fetch()) { seen.push(x); if (x === 1) setMoveShutdown(true); } })()).rejects.toBeInstanceOf(MoveInterruptedError);
+    expect(seen).toEqual([1]);
   });
 });
