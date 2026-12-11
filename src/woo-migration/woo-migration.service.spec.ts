@@ -13,6 +13,7 @@ jest.mock('./woo-importer', () => {
 });
 import * as importer from './woo-importer';
 import { WooMigrationService, sourcesFor } from './woo-migration.service';
+import { MoveInterruptedError, setMoveShutdown } from '../common/store-move/store-move.util';
 
 process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY = 'k'.repeat(64);
 
@@ -172,6 +173,52 @@ describe('WooCommerce move: starting and running', () => {
     expect(saved().error).toMatch(/^The move could not finish: /);
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
+  });
+
+  it('a job that dies outside the run is recorded with its reason once BullMQ gives it up, never while it will retry', async () => {
+    const running = { storeId, status: 'running', jobId: 'woo-1', steps: {} };
+    const retry = setup(undefined, { ...running });
+    await retry.svc.jobFailed(storeId, 'woo-1', 'killed', true);
+    expect(retry.saved()).toMatchObject({ status: 'running' });
+    const final = setup(undefined, { ...running });
+    await final.svc.jobFailed(storeId, 'woo-1', 'job stalled more than allowable limit', false);
+    expect(final.saved()).toMatchObject({ status: 'failed' });
+    expect(final.saved().error).toMatch(/^The background work stopped: job stalled more than allowable limit\. Start the move again/);
+    expect(final.migrations.updateOne).toHaveBeenCalledWith({ storeId, jobId: { $in: ['woo-1', null] }, status: { $in: ['queued', 'running'] } }, expect.anything());
+  });
+
+  it('a run a deploy interrupts leaves the move running with its step marked, and the job goes back to the queue', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const m = { storeId, status: 'queued', uploads: { products_csv: { counts: {} } }, steps: {}, startedAt: new Date(), jobId: 'woo-1' };
+    const { svc, saved } = setup(undefined, m);
+    const progress = jest.fn(async () => undefined);
+    async function* records() { yield { id: 1 }; yield { id: 2 }; }
+    jest.spyOn(svc, 'depsFor').mockReturnValue({ progress, fetch: records } as any);
+    let handled = 0;
+    (importer.importWooProducts as jest.Mock).mockImplementationOnce(async (deps: any) => {
+      for await (const _ of deps.fetch('products', null)) { handled++; setMoveShutdown(true); }
+    });
+    try {
+      await expect(svc.run(storeId, false, 'woo-1')).rejects.toBeInstanceOf(MoveInterruptedError);
+    } finally {
+      setMoveShutdown(false);
+      warned.mockRestore();
+    }
+    expect(handled).toBe(1);
+    expect(saved()).toMatchObject({ status: 'running', jobId: 'woo-1' });
+    expect(saved().error ?? null).toBeNull();
+    expect(importer.importWooCategories).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalledWith('products', expect.objectContaining({ status: 'failed' }));
+  });
+
+  it('a job run again after its run already finished leaves the result alone', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { svc, saved } = setup(undefined, { storeId, status: 'done', jobId: 'woo-1', uploads: { products_csv: { counts: {} } }, steps: {}, finishedAt: new Date() });
+    await svc.run(storeId, false, 'woo-1');
+    expect(saved()).toMatchObject({ status: 'done' });
+    expect(importer.importWooProducts).not.toHaveBeenCalled();
+    expect(warned.mock.calls.some(([m]) => /already finished \(done\)/.test(String(m)))).toBe(true);
+    warned.mockRestore();
   });
 
   it('an older job stops when a newer start replaced it, and leaves the move alone', async () => {

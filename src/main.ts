@@ -42,6 +42,10 @@ async function bootstrap() {
         : ['error', 'warn', 'log', 'debug', 'verbose'],
   });
 
+  // A deploy sends SIGTERM: run the shutdown hooks so a move being worked on is handed back to the queue for the next
+  // server (see ActiveMoveJobs) and queues/connections close, instead of the process just dying with its job locked.
+  app.enableShutdownHooks();
+
   // Express's default JSON limit is 100 KB — too small for an email campaign
   // (editor design JSON + its rendered HTML) or a subscriber CSV chunk.
   // useBodyParser keeps the rawBody capture above working.

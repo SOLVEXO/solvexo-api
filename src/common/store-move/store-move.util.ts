@@ -23,6 +23,17 @@ export class MoveReplacedError extends Error {
   constructor() { super('A newer start replaced this run.'); }
 }
 
+/** Thrown inside a run when this server is shutting down (a deploy): the run stops at its next record, leaves the move
+ *  'running' with its step marked, and the job goes back to the queue for the next server to pick up where it stopped. */
+export class MoveInterruptedError extends Error {
+  constructor() { super('The server is shutting down; the move continues on the next one.'); }
+}
+
+let shuttingDown = false;
+/** Tells every running move on this server to stop at its next record (called from the shutdown hook). */
+export function setMoveShutdown(on: boolean) { shuttingDown = on; }
+export function moveShutdownBegun() { return shuttingDown; }
+
 /**
  * While a run works, it marks its move as alive every minute, so a slow step (hundreds of images to copy) is never
  * shown as stalled, and a stall shown means the worker really stopped. `filter` matches the move only while this run
@@ -41,11 +52,13 @@ export function startMoveHeartbeat(migrations: Model<any>, filter: Record<string
   return { get lost() { return lost; }, stop: () => clearInterval(timer) };
 }
 
-/** The records of a step, ending the run (MoveReplacedError) at the next record once a newer start replaced it. */
+/** The records of a step, ending the run at the next record once a newer start replaced it (MoveReplacedError) or this
+ *  server began shutting down (MoveInterruptedError). */
 export function stopWhenReplaced<A extends unknown[], T>(fetch: (...a: A) => AsyncIterable<T>, beat: { readonly lost: boolean }) {
   return async function* (...a: A): AsyncGenerator<T> {
     for await (const x of fetch(...a)) {
       if (beat.lost) throw new MoveReplacedError();
+      if (shuttingDown) throw new MoveInterruptedError();
       yield x;
     }
   };
