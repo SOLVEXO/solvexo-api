@@ -16,6 +16,7 @@ import { IdempotencyInterceptor } from '../common/idempotency.interceptor';
 import { BookableServicesService } from './bookable-services.service';
 import { BookingsService } from './bookings.service';
 import { CreateServiceDto } from './dto/create-service.dto';
+import { BookingRunsService } from './booking-runs.service';
 import { BookingDeparturesService, type DepartureInput } from './booking-departures.service';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { UpdateAvailabilityDto } from './dto/update-availability.dto';
@@ -64,6 +65,7 @@ export class BookingsController {
     private readonly calendarService: BookingGoogleCalendarService,
     private readonly departuresService: BookingDeparturesService,
     private readonly paymentsService: BookingPaymentsService,
+    private readonly runsService: BookingRunsService,
   ) {}
 
   /** The provider a staff login is limited to (null = owner, or staff who is not linked to one person's calendar). */
@@ -361,6 +363,26 @@ export class BookingsController {
   @Get(':storeId/services/:serviceId/departures')
   async listDepartures(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string) {
     return this.departuresService.listForSeller(actingSellerId(req.user), storeId, serviceId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Get(':storeId/services/:serviceId/departures/:departureId/manifest')
+  async departureManifest(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Param('departureId') departureId: string) {
+    await this.ownerArea(req, storeId);
+    return this.departuresService.manifest(actingSellerId(req.user), storeId, serviceId, departureId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/services/:serviceId/departures/:departureId/decide')
+  async decideDeparture(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Param('departureId') departureId: string, @Body() body: { action?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.runsService.decideNow(actingSellerId(req.user), storeId, serviceId, departureId, String(body?.action ?? ''));
   }
 
   @ApiBearerAuth()

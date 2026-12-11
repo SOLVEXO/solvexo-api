@@ -9,7 +9,7 @@ import { ServiceDeparture, ServiceDepartureDocument } from './schemas/service-de
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ACTIVE = ['pending_payment', 'confirmed'];
 
-export interface DepartureInput { date?: string; endDate?: string | null; startTime?: string; capacity?: number; cutoffHours?: number; label?: string; status?: string; price?: number | null }
+export interface DepartureInput { date?: string; endDate?: string | null; startTime?: string; capacity?: number; cutoffHours?: number; label?: string; status?: string; price?: number | null; minSeats?: number; decideHoursBefore?: number; guide?: string; vehicle?: string }
 
 /** Day string (YYYY-MM-DD) to the date the bookings use: that day at 00:00 UTC. */
 function dayOf(v: unknown, what: string): Date {
@@ -72,6 +72,25 @@ export class BookingDeparturesService {
     return { success: true, data: await this.view(deps) };
   }
 
+  /** Everyone on one date, for the guide: who, how many, how much is paid. Contains the people's details, so it is for the store only. */
+  async manifest(sellerId: string, storeId: string, serviceId: string, id: string) {
+    await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
+    const dep: any = await this.model.findOne({ _id: id, storeId, serviceId, isDelete: false }).lean();
+    if (!dep) throw new NotFoundException('Departure not found');
+    const rows: any[] = await this.bookings.find({ departureId: String(dep._id), status: { $in: [...ACTIVE, 'completed'] } }).sort({ createdAt: 1 }).limit(2000).lean();
+    return {
+      success: true,
+      data: {
+        departure: { _id: String(dep._id), label: dep.label, date: dep.date, endDate: dep.endDate, startTime: dep.startTime, capacity: dep.capacity, minSeats: dep.minSeats ?? 0, runDecision: dep.runDecision ?? 'pending', guide: dep.guide ?? '', vehicle: dep.vehicle ?? '', status: dep.status },
+        bookings: rows.map((b) => ({
+          _id: String(b._id), customerName: b.customerName ?? '', customerPhone: b.customerPhone ?? '', customerEmail: b.customerEmail ?? '',
+          partySize: b.partySize ?? 1, status: b.status, price: b.price ?? 0, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0,
+          note: b.note ?? '', people: Array.isArray(b.people) ? b.people : [], answers: b.answers ?? {},
+        })),
+      },
+    };
+  }
+
   async create(sellerId: string, storeId: string, serviceId: string, dto: DepartureInput) {
     await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
     await this.serviceOf(storeId, serviceId);
@@ -84,7 +103,8 @@ export class BookingDeparturesService {
     await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
     const dep: any = await this.model.findOne({ _id: id, storeId, serviceId, isDelete: false });
     if (!dep) throw new NotFoundException('Departure not found');
-    const fields = this.clean(dto, false);
+    const fields = this.clean({ ...dto, ...(dto.minSeats !== undefined && dto.capacity === undefined ? { _capacity: dep.capacity } : {}) } as any, false);
+    if (fields.minSeats !== undefined && fields.minSeats > (fields.capacity ?? dep.capacity)) throw new BadRequestException('The minimum travellers cannot be more than the seats.');
     if (fields.capacity !== undefined) {
       const taken = (await this.seatsTaken([String(dep._id)]))[String(dep._id)] ?? 0;
       if (fields.capacity < taken) throw new BadRequestException(`${taken} seat(s) are already booked. The seats cannot be fewer than that.`);
@@ -139,6 +159,20 @@ export class BookingDeparturesService {
         out.price = Math.round(p * 100) / 100;
       }
     }
+    if (dto.minSeats !== undefined) {
+      const m = Math.floor(Number(dto.minSeats) || 0);
+      if (m < 0 || m > 5000) throw new BadRequestException('The minimum travellers must be 0 or more.');
+      const cap = out.capacity ?? (dto as any)._capacity;
+      if (cap && m > cap) throw new BadRequestException('The minimum travellers cannot be more than the seats.');
+      out.minSeats = m;
+    }
+    if (dto.decideHoursBefore !== undefined) {
+      const h = Math.floor(Number(dto.decideHoursBefore));
+      if (!(h >= 1) || h > 2160) throw new BadRequestException('Decide the trip 1 to 2160 hours before it starts.');
+      out.decideHoursBefore = h;
+    }
+    if (dto.guide !== undefined) out.guide = String(dto.guide ?? '').trim().slice(0, 80);
+    if (dto.vehicle !== undefined) out.vehicle = String(dto.vehicle ?? '').trim().slice(0, 80);
     if (dto.label !== undefined) out.label = String(dto.label ?? '').trim().slice(0, 80);
     if (dto.status !== undefined) {
       if (!['open', 'closed', 'cancelled'].includes(String(dto.status))) throw new BadRequestException('Status must be open, closed or cancelled.');
@@ -156,7 +190,7 @@ export class BookingDeparturesService {
     const deps = await this.model.find({ storeId, serviceId, isDelete: false, status: 'open', date: { $gte: since } }).sort({ date: 1, startTime: 1 }).limit(200).lean();
     const now = Date.now();
     const rows = (await this.view(deps)).filter((d) => departureStart(d).getTime() - d.cutoffHours * 3_600_000 > now);
-    return { success: true, data: rows.map((d) => ({ _id: String(d._id), label: d.label, date: d.date, endDate: d.endDate, startTime: d.startTime, capacity: d.capacity, seatsLeft: d.seatsLeft, price: d.price ?? null })) };
+    return { success: true, data: rows.map((d) => ({ _id: String(d._id), label: d.label, date: d.date, endDate: d.endDate, startTime: d.startTime, capacity: d.capacity, seatsLeft: d.seatsLeft, price: d.price ?? null, minSeats: d.minSeats ?? 0, runDecision: d.runDecision ?? 'pending', seatsTaken: d.seatsTaken })) };
   }
 
   // ── used by a booking ────────────────────────────────────────────────────

@@ -2,7 +2,7 @@
 import { BOOKING_EMAIL_TEXTS } from './customer-email-locales-bookings';
 import { CUSTOMER_EMAIL_CATALOG, CUSTOMER_EMAIL_SAMPLE_VARS, type CustomerEmailEvent } from './customer-email-events';
 
-const EVENTS: CustomerEmailEvent[] = ['booking_advance_requested', 'booking_advance_rejected', 'booking_advance_expired', 'booking_balance_reminder'];
+const EVENTS: CustomerEmailEvent[] = ['booking_advance_requested', 'booking_advance_rejected', 'booking_advance_expired', 'booking_run_confirmed', 'booking_balance_reminder'];
 const tags = (t: string) => [...t.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]);
 
 describe('advance / balance e-mails', () => {

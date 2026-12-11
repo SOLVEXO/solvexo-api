@@ -23,7 +23,7 @@ export class BookingMailerService {
     await this.calendar?.syncBooking(booking, service);
   }
 
-  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled' | 'booking_advance_requested' | 'booking_advance_rejected' | 'booking_advance_expired' | 'booking_balance_reminder'>, booking: any, service: { name?: string } | null, reason?: string, payment?: { amount: number; dueAt?: Date | null; instructions?: { label: string; details: string }[] } | null): Promise<void> {
+  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled' | 'booking_advance_requested' | 'booking_advance_rejected' | 'booking_advance_expired' | 'booking_balance_reminder' | 'booking_run_confirmed'>, booking: any, service: { name?: string } | null, reason?: string, payment?: { amount: number; dueAt?: Date | null; instructions?: { label: string; details: string }[] } | null): Promise<void> {
     try {
       if (this.calendar) {
         if (event === 'booking_cancelled') await this.calendar.removeBooking(booking);

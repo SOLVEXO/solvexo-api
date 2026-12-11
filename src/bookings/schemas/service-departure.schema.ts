@@ -25,6 +25,16 @@ export class ServiceDeparture {
   /** Open = can be booked. Closed = full stop for new bookings (kept). Cancelled = the departure will not run. */
   /** This date's own price per person (null = the service's price). Ignored when the service sells price options. */
   @Prop({ type: Number, default: null, min: 0 }) price: number | null;
+  /** The trip only runs when at least this many seats are booked by the decision time (0 = it runs whatever happens). */
+  @Prop({ type: Number, default: 0, min: 0, max: 5000 }) minSeats: number;
+  /** The seller decides (and customers are told) this many hours before the start. */
+  @Prop({ type: Number, default: 72, min: 1, max: 2160 }) decideHoursBefore: number;
+  /** pending = not decided yet, confirmed = enough travellers, cancelled = not enough, the date was cancelled. */
+  @Prop({ type: String, enum: ['pending', 'confirmed', 'cancelled'], default: 'pending' }) runDecision: string;
+  @Prop({ type: Date, default: null }) decidedAt: Date | null;
+  /** Who leads this date and what carries the group (shown on the manifest, not to customers). */
+  @Prop({ type: String, default: '' }) guide: string;
+  @Prop({ type: String, default: '' }) vehicle: string;
   @Prop({ type: String, enum: ['open', 'closed', 'cancelled'], default: 'open' }) status: string;
   @Prop({ type: Boolean, default: false }) isDelete: boolean;
 }

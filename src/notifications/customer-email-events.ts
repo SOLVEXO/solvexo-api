@@ -49,6 +49,7 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'booking_advance_rejected',
   'booking_advance_expired',
   'booking_balance_reminder',
+  'booking_run_confirmed',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
@@ -375,6 +376,16 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     defaultBody:
       'Hi {{customerName}},\n\nWe could not accept the receipt you sent for {{serviceName}} on {{bookingDate}} at {{bookingTime}}.\n\nReason: {{rejectionReason}}\n\nPlease send a correct receipt here:\n{{bookingUrl}}',
     variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'rejectionReason', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_run_confirmed: {
+    group: 'bookings',
+    label: 'Trip confirmed',
+    description: 'Sent to every traveller when a trip or class that needed a minimum number of people has enough bookings and will run.',
+    defaultSubject: 'Good news: your {{serviceName}} on {{bookingDate}} will run',
+    defaultBody:
+      'Hi {{customerName}},\n\nEnough people have booked, so your {{serviceName}} on {{bookingDate}} at {{bookingTime}} is going ahead.\n\nYou can see or change your booking here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingUrl'],
     resendable: false,
   },
   booking_advance_expired: {

@@ -34,6 +34,7 @@ import { AdminFinanceService } from '@/admin-finance/admin-finance.service';
 import { BookingsService } from '@/bookings/bookings.service';
 import { BookingFollowUpService } from '@/bookings/booking-followup.service';
 import { BookingPaymentsService } from '@/bookings/booking-payments.service';
+import { BookingRunsService } from '@/bookings/booking-runs.service';
 import { WhatsAppCloudProvider } from '@/integrations/providers/whatsapp-cloud.provider';
 import { StuckGatewayPaymentsService } from '@/integrations/stuck-gateway-payments.service';
 import { decryptCredential } from '@/common/credential-encryption.util';
@@ -80,6 +81,7 @@ export class SchedulerService {
     private readonly bookingsService: BookingsService,
     private readonly bookingFollowUps: BookingFollowUpService,
     private readonly bookingPayments: BookingPaymentsService,
+    private readonly bookingRuns: BookingRunsService,
     private readonly whatsAppProvider: WhatsAppCloudProvider,
     private readonly abandonedCartService: AbandonedCartService,
     private readonly emailCampaignsService: EmailCampaignsService,
@@ -776,6 +778,15 @@ export class SchedulerService {
     await this.runLocked('bookings-expire-holds', 8 * 60_000, async () => {
       const r = await this.bookingPayments.expireHolds();
       if (r.expired > 0) this.logger.log(`Bookings: ${r.expired} unpaid hold(s) released`);
+    });
+  }
+
+  // Every 15 minutes: trips and classes with a minimum number of travellers are confirmed or cancelled when their decision time comes.
+  @Cron('*/15 * * * *')
+  async decideBookingRuns() {
+    await this.runLocked('bookings-decide-runs', 10 * 60_000, async () => {
+      const r = await this.bookingRuns.decideDue();
+      if (r.confirmed + r.cancelled > 0) this.logger.log(`Bookings: ${r.confirmed} trip(s) confirmed, ${r.cancelled} cancelled for too few travellers`);
     });
   }
 
