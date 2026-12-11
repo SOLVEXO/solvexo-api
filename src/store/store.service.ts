@@ -1262,6 +1262,8 @@ export class StoreService {
       preset: text(body.preset, 40, 'preset'),
       linkStyle: pick(body.linkStyle, ['underline', 'button'] as const, 'underline', 'linkStyle'),
       barHeight: pick(body.barHeight, ['sm', 'md', 'lg'] as const, 'md', 'barHeight'),
+      showOn: pick(body.showOn, ['all', 'home'] as const, 'all', 'showOn'),
+      borderColor: typeof body.borderColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.borderColor) ? body.borderColor : null,
     };
     for (const m of moreMessages) {
       if (m.ctaLink && !LINK_RE.test(m.ctaLink)) throw new BadRequestException('moreMessages[].ctaLink must start with https://, http:// or /');
@@ -2054,6 +2056,7 @@ export class StoreService {
           marqueeSpeed: bar.marqueeSpeed ?? 'normal', fontSize: bar.fontSize ?? 'sm', uppercase: !!bar.uppercase, bold: !!bar.bold,
           showIcon: bar.showIcon !== false, device: bar.device ?? 'all', dismissFor: bar.dismissFor ?? 'forever',
           countdownEndAt: bar.countdownEndAt ?? null, linkStyle: bar.linkStyle ?? 'underline', barHeight: bar.barHeight ?? 'md',
+          showOn: bar.showOn ?? 'all', borderColor: bar.borderColor ?? null,
         } : null,
       },
     };

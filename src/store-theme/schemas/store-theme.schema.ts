@@ -262,6 +262,8 @@ export class StorefrontHeader {
   @Prop({ type: String, default: null }) textColor: string | null;
   @Prop({ type: String, enum: ['compact', 'normal', 'spacious'], default: 'normal' }) paddingY: 'compact' | 'normal' | 'spacious';
   @Prop({ type: Boolean, default: true }) showDivider: boolean;
+  @Prop({ type: String, default: null }) dividerColor: string | null; // colour of the line under the header; null = the theme's own
+  @Prop({ type: String, default: null }) headerShadow: string | null; // none | soft | strong; null = the theme's own
   // Premium header controls; every default reproduces the earlier look.
   @Prop({ type: String, enum: ['off', 'always', 'scroll-up'], default: null }) stickyMode: 'off' | 'always' | 'scroll-up' | null; // null = follow `sticky`
   @Prop({ type: Boolean, default: false }) transparentOnHome: boolean;
