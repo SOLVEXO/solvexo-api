@@ -516,6 +516,9 @@ export class BookingsController {
   @Patch(':storeId/bookings/:id/confirm')
   async confirmBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
+    // A booking still waiting for its advance is confirmed by recording that advance as received (totals, finance row and balance schedule follow).
+    const open = await this.paymentsService.openAdvanceId(storeId, id);
+    if (open) return this.paymentsService.approve(storeId, id, open, String(req.user.userId), 'seller');
     return this.bookingsService.confirmBooking(actingSellerId(req.user), storeId, id);
   }
 
@@ -691,6 +694,16 @@ export class BookingsController {
   async markBalancePaid(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
     return this.bookingsService.markBalancePaid(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/refund-returned')
+  async refundReturned(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.paymentsService.markRefundReturned(storeId, id, String(req.user.userId));
   }
 
   @ApiBearerAuth()

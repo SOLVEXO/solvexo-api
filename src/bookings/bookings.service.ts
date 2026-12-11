@@ -23,7 +23,7 @@ import { BookingDeparturesService } from './booking-departures.service';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
 import { cancellationOutcome } from './utils/cancellation-tiers.util';
-import { advanceAmount, buildPaymentRequest, holdExpiryFrom, usesAdvance, publicPayments } from './utils/payment-request.util';
+import { advanceAmount, buildPaymentRequest, holdExpiryFrom, usesAdvance, publicPayments, sellerPayments } from './utils/payment-request.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
@@ -801,6 +801,10 @@ export class BookingsService {
 
     const filter: any = { storeId };
     if (query.status) filter.status = query.status;
+    // "Needs me" lists: receipts to review, holds waiting for an advance, balances past their due date.
+    if (query.needs === 'review') filter.payments = { $elemMatch: { status: 'submitted' } };
+    else if (query.needs === 'advance_waiting') { filter.status = 'pending_payment'; filter['payments.kind'] = 'advance'; }
+    else if (query.needs === 'balance_overdue') filter.payments = { $elemMatch: { kind: 'balance', status: { $in: ['awaiting', 'rejected', 'submitted'] }, dueAt: { $lt: new Date() } } };
     if (query.serviceId) filter.serviceId = query.serviceId;
     if (query.providerId) filter.providerId = String(query.providerId);
     if (query.from && query.to && /^\d{4}-\d{2}-\d{2}$/.test(String(query.from)) && /^\d{4}-\d{2}-\d{2}$/.test(String(query.to))) {
@@ -825,7 +829,7 @@ export class BookingsService {
     const serviceNames = Object.fromEntries(services.map((sv: any) => [sv._id.toString(), sv.name]));
 
     const providerNames = this.slots ? await this.slots.providerNames(bookings.map((b: any) => b.providerId)) : {};
-    const rows = bookings.map((b: any) => ({ ...b, providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], email: cleanEmail((buyerMap[b.buyerId] as any).email), phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
+    const rows = bookings.map((b: any) => ({ ...b, payments: sellerPayments(b.payments), providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], email: cleanEmail((buyerMap[b.buyerId] as any).email), phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 

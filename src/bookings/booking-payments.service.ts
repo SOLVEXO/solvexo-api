@@ -141,6 +141,25 @@ export class BookingPaymentsService {
     return booking;
   }
 
+  /** The seller returned the money the customer is owed (cancellation with a refund due): moves it from "owed" to "refunded". */
+  async markRefundReturned(storeId: string, bookingId: string, by: string) {
+    const r: any = await this.bookingModel.findOneAndUpdate(
+      { _id: bookingId, storeId, refundDue: { $gt: 0 } },
+      [{ $set: { refundedAmount: { $round: [{ $add: [{ $ifNull: ['$refundedAmount', 0] }, '$refundDue'] }, 2] }, refundDue: 0, refundStatus: 'refunded' } }],
+      { new: true, updatePipeline: true } as any,
+    );
+    if (!r) throw new ConflictException('Nothing is waiting to be refunded for this booking.');
+    this.logger.log(`Booking ${bookingId} refund returned by ${by}`);
+    return { success: true, message: 'Refund recorded', data: r };
+  }
+
+  /** The id of the advance request of a booking that is still waiting for it, else null. */
+  async openAdvanceId(storeId: string, bookingId: string): Promise<string | null> {
+    const b: any = await this.bookingModel.findOne({ _id: bookingId, storeId, status: 'pending_payment' }).select('payments').lean();
+    const p = (b?.payments ?? []).find((x: any) => x.kind === 'advance' && OPEN.includes(x.status));
+    return p ? String(p._id) : null;
+  }
+
   /** A short-lived signed link to the customer's receipt. Only the store that owns the booking can ask. */
   async proofUrl(storeId: string, bookingId: string, paymentId: string) {
     const booking = await this.sellerBooking(storeId, bookingId);

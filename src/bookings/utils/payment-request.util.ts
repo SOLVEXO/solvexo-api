@@ -137,3 +137,23 @@ export function balanceReminderDue(
 export function isOverdue(p: { status: string; dueAt: Date | null }, now: Date): boolean {
   return (p.status === 'awaiting' || p.status === 'rejected' || p.status === 'submitted') && !!p.dueAt && p.dueAt.getTime() < now.getTime();
 }
+
+/** What the SELLER sees of each request: the customer view plus who paid how, the number of receipts and the audit trail. Never the file id. */
+export function sellerPayments(payments: any[] | undefined | null) {
+  return (payments ?? []).map((p: any) => ({
+    id: String(p._id),
+    kind: p.kind,
+    amount: p.amount,
+    dueAt: p.dueAt ?? null,
+    status: p.status,
+    reference: p.reference ?? null,
+    senderName: p.senderName ?? null,
+    submissionCount: p.submissionCount ?? 0,
+    rejectionReason: p.rejectionReason ?? null,
+    hasProof: !!p.proof,
+    proofIsImage: String(p.proof?.mimeType ?? '').startsWith('image/'),
+    paidAt: p.paidAt ?? null,
+    paidVia: p.paidVia ?? null,
+    audit: (p.audit ?? []).slice(-10).map((a: any) => ({ at: a.at, action: a.action, by: a.by === 'manage-link' ? 'customer' : a.by === 'system' ? 'system' : 'user', note: a.note })),
+  }));
+}
