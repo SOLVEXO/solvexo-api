@@ -263,6 +263,9 @@ export class StorefrontHeader {
   @Prop({ type: String, enum: ['compact', 'normal', 'spacious'], default: 'normal' }) paddingY: 'compact' | 'normal' | 'spacious';
   @Prop({ type: Boolean, default: true }) showDivider: boolean;
   @Prop({ type: String, default: null }) dividerColor: string | null; // colour of the line under the header; null = the theme's own
+  @Prop({ type: Number, default: null }) headerPadPx: number | null; // header top/bottom space in px; null = the theme's own
+  @Prop({ type: Number, default: null }) headerPadPxMobile: number | null; // same, on phones/tablets (under 1024px)
+  @Prop({ type: String, default: null }) headerBgMobile: string | null; // own background on phones/tablets
   @Prop({ type: String, default: null }) headerShadow: string | null; // none | soft | strong; null = the theme's own
   // Premium header controls; every default reproduces the earlier look.
   @Prop({ type: String, enum: ['off', 'always', 'scroll-up'], default: null }) stickyMode: 'off' | 'always' | 'scroll-up' | null; // null = follow `sticky`

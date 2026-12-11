@@ -206,8 +206,11 @@ export class StoreAnnouncementBar {
   // old single-message bar: below the header, closable, left-aligned, the type's own colours.
   @Prop({ type: Boolean, default: false }) messageHidden: boolean;
   @Prop({ type: String, default: null }) couponCode: string | null;
-  @Prop({ type: [{ _id: false, message: String, ctaLabel: { type: String, default: null }, ctaLink: { type: String, default: null }, hidden: { type: Boolean, default: false }, couponCode: { type: String, default: null } }], default: [] })
-  moreMessages: { message: string; ctaLabel: string | null; ctaLink: string | null; hidden?: boolean; couponCode?: string | null }[];
+  @Prop({ type: String, default: null }) messageIcon: string | null; // look of the FIRST message; the others carry their own icon/bg/fg
+  @Prop({ type: String, default: null }) messageBg: string | null;
+  @Prop({ type: String, default: null }) messageFg: string | null;
+  @Prop({ type: [{ _id: false, message: String, ctaLabel: { type: String, default: null }, ctaLink: { type: String, default: null }, hidden: { type: Boolean, default: false }, couponCode: { type: String, default: null }, icon: { type: String, default: null }, bg: { type: String, default: null }, fg: { type: String, default: null } }], default: [] })
+  moreMessages: { message: string; ctaLabel: string | null; ctaLink: string | null; hidden?: boolean; couponCode?: string | null; icon?: string | null; bg?: string | null; fg?: string | null }[];
   // Design (all optional; missing = the original look).
   @Prop({ type: String, enum: ['slide', 'fade', 'marquee'], default: 'slide' }) animation: 'slide' | 'fade' | 'marquee';
   @Prop({ type: String, enum: ['slow', 'normal', 'fast'], default: 'normal' }) marqueeSpeed: 'slow' | 'normal' | 'fast';
