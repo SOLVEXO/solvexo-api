@@ -412,7 +412,7 @@ export class WooMigrationService {
       mayOverwriteOrder: (existing) => (existing?.sellerOrders ?? []).some((so: any) => String(so?.storeId) === storeId),
     });
     return {
-      storeId, sellerId, storeCurrency, units, blogTitle: 'Blog',
+      storeId, sellerId, storeCurrency, units, blogTitle: 'Blog', siteUrl: m.siteUrl ?? null,
       fetch,
       links: {
         get: async (kind: WooLinkKind, wooId: string) => {

@@ -13,6 +13,19 @@ import { categoryNameKey, WooCategory } from './woo-files';
 import { SKIPPED_ORDER_STATUSES, WooUnits, WpEntry, isWooSystemPage, mapWooCoupon, mapWooCustomer, mapWooOrder, mapWooProduct, tallyWooOrder, wpBlocks } from './woo-mappers';
 import { WooStep } from './woo-migration.schemas';
 
+/**
+ * A WordPress site that moved to https often still links its older uploads over http (the export keeps the address
+ * they were saved with). Those links are asked for over https, which the site serves, so copying them works and a
+ * failed copy can still keep the link. Links to other hosts, or a site without https, are left as they are.
+ */
+export function secureSiteLink(url: string, siteUrl: string | null | undefined): string {
+  if (!siteUrl || !/^http:\/\//i.test(url) || !/^https:\/\//i.test(siteUrl)) return url;
+  try {
+    const bare = (h: string) => h.toLowerCase().replace(/^www\./, '');
+    return bare(new URL(url).hostname) === bare(new URL(siteUrl).hostname) ? url.replace(/^http:/i, 'https:') : url;
+  } catch { return url; }
+}
+
 export type WooLinkKind = 'product' | 'variant' | 'collection' | 'customer' | 'order' | 'page' | 'blogPost' | 'coupon';
 
 export interface WooImporterDeps extends StoreMoveWriters {
@@ -23,6 +36,8 @@ export interface WooImporterDeps extends StoreMoveWriters {
   units: WooUnits;
   /** The blog posts go into (WordPress has one blog). */
   blogTitle: string;
+  /** The connected site's address, when known; its own http:// image links are fetched over https when it uses https. */
+  siteUrl?: string | null;
   /** Records of one kind (REST shape), from the API or an uploaded file; optionally only those changed since a date. */
   fetch(step: WooStep, since: Date | null): AsyncIterable<any>;
   links: {
@@ -48,8 +63,9 @@ export async function importWooProducts(deps: WooImporterDeps, since: Date | nul
   const skuOwner = await deps.products.skusInUse();
   const rehosted = new Map<string, string | null>();
   // Images are copied to our storage; one that cannot be copied is kept only when it is already https.
-  const host = async (url: string | null) => {
-    if (!url) return null;
+  const host = async (link: string | null) => {
+    if (!link) return null;
+    const url = secureSiteLink(link, deps.siteUrl);
     if (!rehosted.has(url)) rehosted.set(url, await deps.rehostImage(url).catch(() => (/^https:\/\//i.test(url) ? url : null)));
     return rehosted.get(url)!;
   };
@@ -134,7 +150,7 @@ export async function importWooCategories(deps: WooImporterDeps) {
       if (existing) { await deps.collections.setProducts(existing, productIds); await n.tick('updated'); continue; }
       const parent = c.parentKey ? byKey.get(c.parentKey) : undefined;
       const name = (nameCount.get(c.name.toLowerCase())! > 1 && parent ? `${parent.name} / ${c.name}` : c.name).slice(0, 120);
-      const image = c.imageUrl ? await deps.rehostImage(c.imageUrl).catch(() => undefined) : undefined;
+      const image = c.imageUrl ? await deps.rehostImage(secureSiteLink(c.imageUrl, deps.siteUrl)).catch(() => undefined) : undefined;
       const description = wpBlocks(c.description ?? '').map((b) => b.text).join('\n\n').slice(0, 2000);
       const id = await deps.collections.create({ name, ...(description ? { description } : {}), ...(image ? { image } : {}), productIds });
       await deps.links.set('collection', c.key, id, { handle: c.path });
@@ -242,7 +258,7 @@ export async function importWooPosts(deps: WooImporterDeps) {
     const ref = e.title || e.slug || e.id;
     try {
       if (await deps.links.get('blogPost', e.id)) { await n.tick('skipped'); continue; }
-      const cover = e.coverUrl ? await deps.rehostImage(e.coverUrl).catch(() => null) : null;
+      const cover = e.coverUrl ? await deps.rehostImage(secureSiteLink(e.coverUrl, deps.siteUrl)).catch(() => null) : null;
       const excerpt = wpBlocks(e.excerptHtml).map((b) => b.text).join(' ').slice(0, 300);
       const tags = [...new Set([...e.categories, ...e.tags].map((t) => t.slice(0, 60)))].slice(0, 20);
       const id = await deps.blog.create({

@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { parseWooProductsCsv } from './woo-files';
-import { WooImporterDeps, importWooCategories, importWooCoupons, importWooCustomers, importWooOrders, importWooPages, importWooProducts } from './woo-importer';
+import { WooImporterDeps, importWooCategories, secureSiteLink, importWooCoupons, importWooCustomers, importWooOrders, importWooPages, importWooProducts } from './woo-importer';
 import { WooCategory, categoryNameKey } from './woo-files';
 import { WOO_CSV, wooOrder, wooSimple, wooVariable } from './woo-fixtures.testspec';
 
@@ -147,5 +147,22 @@ describe('WooCommerce move: running it', () => {
     await importWooPages(f.deps);
     expect(f.pages).toHaveLength(1);
     expect(f.pages[0]).toMatchObject({ title: 'about-us', handle: 'about-us', publish: true, blocks: [{ type: 'paragraph', text: 'Hello' }] });
+  });
+
+  it('an http:// image on the shop’s own https site is fetched over https, and kept as https if the copy fails', async () => {
+    const f = fakeDeps({ products: [{ ...wooSimple(), images: [{ src: 'http://www.shop.example.com/wp-content/uploads/a.jpg' }, { src: 'http://cdn.other.com/b.jpg' }] }] });
+    f.deps.siteUrl = 'https://shop.example.com';
+    const asked: string[] = [];
+    f.deps.rehostImage = async (u: string) => { asked.push(u); throw new Error('copy failed'); };
+    await importWooProducts(f.deps, null);
+    expect(asked).toEqual(['https://www.shop.example.com/wp-content/uploads/a.jpg', 'http://cdn.other.com/b.jpg']);
+    expect(f.products[0].images).toEqual(['https://www.shop.example.com/wp-content/uploads/a.jpg']);
+  });
+
+  it('leaves image links alone for a site without https, or links to another host', () => {
+    expect(secureSiteLink('http://shop.example.com/a.jpg', 'http://shop.example.com')).toBe('http://shop.example.com/a.jpg');
+    expect(secureSiteLink('http://shop.example.com/a.jpg', null)).toBe('http://shop.example.com/a.jpg');
+    expect(secureSiteLink('http://evil.example.net/a.jpg', 'https://shop.example.com')).toBe('http://evil.example.net/a.jpg');
+    expect(secureSiteLink('https://shop.example.com/a.jpg', 'https://shop.example.com')).toBe('https://shop.example.com/a.jpg');
   });
 });
