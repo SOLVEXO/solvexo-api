@@ -775,10 +775,11 @@ export class BookingsService {
       throw new BadRequestException(`Cannot reschedule a booking with status "${booking.status}"`);
     }
 
-    if ((booking as any).departureId) throw new BadRequestException('This booking is for a fixed date. Cancel it and book another date instead.');
     const service = await this.serviceModel.findById(booking.serviceId);
     if (!service) throw new NotFoundException('Service not found');
     await this.assertWithinCancellationWindow(booking, service.cancellationWindowHours ?? 24);
+    if ((booking as any).departureId) return this.moveToDeparture(booking, service, dto.departureId, false);
+    if (dto.departureId) throw new BadRequestException('This booking is not for a fixed date.');
 
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
@@ -960,6 +961,7 @@ export class BookingsService {
 
     const service = await this.serviceModel.findById(booking.serviceId);
     if (!service) throw new NotFoundException('Service not found');
+    if ((booking as any).departureId) return this.moveToDeparture(booking, service, dto.departureId, true);
 
     const date = new Date(dto.date);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
@@ -1268,7 +1270,7 @@ export class BookingsService {
       success: true,
       data: {
         canCancel,
-        id: String(booking._id), storeId: booking.storeId, serviceId: booking.serviceId, storeName: (store as any)?.name ?? '',
+        id: String(booking._id), storeId: booking.storeId, serviceId: booking.serviceId, departureId: (booking as any).departureId ?? null, storeName: (store as any)?.name ?? '',
         timeZone: resolveStoreTimeZone(store as any),
         serviceName: (service as any)?.name ?? 'Appointment', durationMinutes: (service as any)?.durationMinutes ?? null, providerName,
         date: b.date, startTime: b.startTime, endTime: b.endTime, status: b.status, locationType: b.locationType,
@@ -1284,6 +1286,54 @@ export class BookingsService {
   async manageCancel(token: string, reason?: string) {
     const booking = await this.bookingFromToken(token);
     return this.cancelMyBooking(booking.buyerId, String(booking._id), reason, booking.storeId);
+  }
+
+  /**
+   * Moves a trip / class booking to another date of the same service. A customer may only move to a date that costs exactly what they
+   * already pay (same price, rules included); the seller may move anyone and the agreed price stays. Seats are checked on the new date;
+   * if two people race for the last seats the later move is undone.
+   */
+  async moveToDeparture(booking: any, service: any, departureId: string | undefined, bySeller: boolean) {
+    if (!['confirmed', 'pending_payment'].includes(booking.status) || (!bySeller && booking.status !== 'confirmed')) {
+      throw new BadRequestException(`Cannot move a booking with status "${booking.status}"`);
+    }
+    if (!this.departures) throw new BadRequestException('Dated bookings are not available right now.');
+    if (!departureId) throw new BadRequestException('Choose the new date.');
+    if (String(departureId) === String(booking.departureId)) throw new BadRequestException('The booking is already on that date.');
+    const party = Math.max(1, Number(booking.partySize) || 1);
+    const target: any = await this.departures.assertBookable(service, departureId, party);
+    const oldDep: any = await (this.departures as any).model.findById(booking.departureId).lean();
+    if (!bySeller) {
+      // Same price or no move: base price of the new date, then the same price rules the booking went through.
+      const options: any[] = service.priceOptions ?? [];
+      const unitOf = (d: any) => (d && typeof d.price === 'number' ? d.price : service.price);
+      const preRules = this.round(Number(booking.price) - (booking.priceAdjustments ?? []).reduce((n: number, a: any) => n + Number(a.amount || 0), 0));
+      const subtotal = options.length ? preRules : this.round(preRules + party * (unitOf(target) - unitOf(oldDep)));
+      const day = new Date(target.date).toISOString().slice(0, 10);
+      const q = await this.priceWithRules(service, subtotal, day, target.startTime);
+      if (Math.abs(q.total - Number(booking.price)) > 0.01) {
+        throw new BadRequestException(`That date costs ${q.total} (you pay ${booking.price}). You can only move to a date with the same price. Cancel and book it again if you prefer.`);
+      }
+    }
+    const old = { departureId: booking.departureId, date: booking.date, startTime: booking.startTime, endTime: booking.endTime, endDate: booking.endDate };
+    const delta = new Date(target.date).getTime() - new Date(old.date).getTime();
+    const moved = await this.bookingModel.updateOne(
+      { _id: booking._id, departureId: old.departureId, status: booking.status },
+      { $set: { departureId: String(target._id), date: target.date, startTime: target.startTime, endTime: target.startTime, endDate: target.endDate ?? null, reminderSentAt: null, ...(booking.balanceDueAt ? { balanceDueAt: new Date(new Date(booking.balanceDueAt).getTime() + delta) } : {}) } },
+    );
+    if (!moved.modifiedCount) throw new ConflictException('This booking just changed. Please refresh and try again.');
+    if (await this.departures.isOverbooked(String(target._id), String(booking._id))) {
+      await this.bookingModel.updateOne({ _id: booking._id }, { $set: { departureId: old.departureId, date: old.date, startTime: old.startTime, endTime: old.endTime, endDate: old.endDate ?? null } });
+      throw new ConflictException('Someone just took the last seats on that date. Please choose another.');
+    }
+    const fresh: any = await this.bookingModel.findById(booking._id);
+    void this.notifySeller(fresh, 'moved');
+    this.notificationsService.notify({
+      recipientId: fresh.buyerId, recipientRole: 'user', type: NOTIFICATION_TYPES.BOOKING_RESCHEDULED, title: 'Booking moved',
+      body: `Your booking for "${service.name}" was moved to ${new Date(fresh.date).toDateString()} at ${fresh.startTime}.`, data: { bookingId: String(fresh._id) },
+    }).catch(() => {});
+    void this.mailer?.send('booking_confirmed', fresh, service as any);
+    return { success: true, message: 'Booking moved', data: fresh };
   }
 
   async manageReschedule(token: string, dto: RescheduleBookingDto) {

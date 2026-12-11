@@ -12,6 +12,7 @@ import { sanitizeQuestions, sanitizeAddons } from './utils/service-extras.util';
 import { sanitizePriceOptions } from './utils/price-options.util';
 import { sanitizePersonQuestions } from './utils/person-details.util';
 import { normalizePriceRules } from './utils/pricing.util';
+import { normalizeBulletList, normalizeItinerary } from './utils/tour-content.util';
 import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -137,6 +138,9 @@ export class BookableServicesService {
       balanceDueDaysBefore: dto.balanceDueDaysBefore ?? 0,
       cancellationTiers: normalizeCancellationTiers(dto.cancellationTiers),
       priceRules: normalizePriceRules((dto as any).priceRules),
+      itinerary: normalizeItinerary(dto.itinerary),
+      included: normalizeBulletList(dto.included),
+      excluded: normalizeBulletList(dto.excluded),
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
       bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
@@ -203,6 +207,9 @@ export class BookableServicesService {
     if (dto.balanceDueDaysBefore !== undefined) service.balanceDueDaysBefore = dto.balanceDueDaysBefore;
     if (dto.cancellationTiers !== undefined) service.cancellationTiers = normalizeCancellationTiers(dto.cancellationTiers);
     if ((dto as any).priceRules !== undefined) (service as any).priceRules = normalizePriceRules((dto as any).priceRules);
+    if (dto.itinerary !== undefined) (service as any).itinerary = normalizeItinerary(dto.itinerary);
+    if (dto.included !== undefined) (service as any).included = normalizeBulletList(dto.included);
+    if (dto.excluded !== undefined) (service as any).excluded = normalizeBulletList(dto.excluded);
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
     if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';

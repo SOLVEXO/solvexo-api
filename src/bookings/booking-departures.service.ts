@@ -78,12 +78,16 @@ export class BookingDeparturesService {
     const dep: any = await this.model.findOne({ _id: id, storeId, serviceId, isDelete: false }).lean();
     if (!dep) throw new NotFoundException('Departure not found');
     const rows: any[] = await this.bookings.find({ departureId: String(dep._id), status: { $in: [...ACTIVE, 'completed'] } }).sort({ createdAt: 1 }).limit(2000).lean();
+    // Customers with an account have no name on the booking itself: take it from the account.
+    const ids = [...new Set(rows.filter((b) => !b.customerName && /^[a-f0-9]{24}$/i.test(String(b.buyerId))).map((b) => String(b.buyerId)))];
+    const users: any[] = ids.length ? await (this.db.repositories as any).userModel.find({ _id: { $in: ids } }).select('name email contactEmail phone').lean() : [];
+    const byId = new Map(users.map((u) => [String(u._id), u]));
     return {
       success: true,
       data: {
         departure: { _id: String(dep._id), label: dep.label, date: dep.date, endDate: dep.endDate, startTime: dep.startTime, capacity: dep.capacity, minSeats: dep.minSeats ?? 0, runDecision: dep.runDecision ?? 'pending', guide: dep.guide ?? '', vehicle: dep.vehicle ?? '', status: dep.status },
         bookings: rows.map((b) => ({
-          _id: String(b._id), customerName: b.customerName ?? '', customerPhone: b.customerPhone ?? '', customerEmail: b.customerEmail ?? '',
+          _id: String(b._id), customerName: b.customerName || byId.get(String(b.buyerId))?.name || '', customerPhone: b.customerPhone || byId.get(String(b.buyerId))?.phone || '', customerEmail: b.customerEmail || byId.get(String(b.buyerId))?.contactEmail || byId.get(String(b.buyerId))?.email || '',
           partySize: b.partySize ?? 1, status: b.status, price: b.price ?? 0, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0,
           note: b.note ?? '', people: Array.isArray(b.people) ? b.people : [], answers: b.answers ?? {},
         })),

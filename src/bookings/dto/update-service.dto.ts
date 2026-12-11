@@ -159,6 +159,24 @@ export class UpdateServiceDto {
   @ArrayMaxSize(10)
   priceRules?: any[];
 
+  @ApiProperty({ required: false, description: 'Itinerary days [{ title, text }] (max 30)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  itinerary?: any[];
+
+  @ApiProperty({ required: false, type: [String], description: 'What the price includes (max 20)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  included?: string[];
+
+  @ApiProperty({ required: false, type: [String], description: 'What the price does not include (max 20)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  excluded?: string[];
+
   @ApiProperty({ required: false, description: 'Questions asked while booking (max 8)' })
   @IsOptional()
   @IsArray()

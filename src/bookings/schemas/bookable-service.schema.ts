@@ -80,6 +80,10 @@ export class BookableService {
    */
   /** Weekend / season / evening / last-minute price rules (see utils/pricing.util.ts). */
   @Prop({ type: [Object], default: [] }) priceRules: PriceRule[];
+  /** Trip / class page content: the plan day by day and what the price covers. */
+  @Prop({ type: [Object], default: [] }) itinerary: { title: string; text: string }[];
+  @Prop({ type: [String], default: [] }) included: string[];
+  @Prop({ type: [String], default: [] }) excluded: string[];
   @Prop({ type: [Object], default: [] }) cancellationTiers: { withinHours: number; chargePercent: number }[];
 
   // Questions asked while booking, paid extras, the cancellation policy shown (and accepted) at booking, what happens to a late
