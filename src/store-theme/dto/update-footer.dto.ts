@@ -49,6 +49,11 @@ export class UpdateFooterDto {
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(0) @Max(160) columnGap?: number | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(0) @Max(160) rowGap?: number | null;
   @ApiProperty({ required: false, nullable: true, enum: ['start', 'center', 'end', 'between'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['start', 'center', 'end', 'between']) columnsJustify?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(10) @Max(32) headingSize?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn([400, 500, 600, 700, 800]) headingWeight?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(11) @Max(24) linkSize?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(0) @Max(40) linkGap?: number | null;
+  @ApiProperty({ required: false, nullable: true, enum: ['fade', 'underline', 'none'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['fade', 'underline', 'none']) linkHover?: string | null;
   @ApiProperty({ required: false, nullable: true, enum: ['start', 'center', 'end', 'stretch'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['start', 'center', 'end', 'stretch']) columnsAlign?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() headingUppercase?: boolean;
   @ApiProperty({ required: false, nullable: true, enum: ['plain', 'circle', 'square'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['plain', 'circle', 'square']) socialStyle?: 'plain' | 'circle' | 'square' | null;

@@ -370,7 +370,12 @@ export class StorefrontFooter {
   @Prop({ type: Number, default: null }) columnGap: number | null;
   @Prop({ type: Number, default: null }) rowGap: number | null;
   @Prop({ type: String, default: null }) columnsJustify: string | null; // start | center | end | between
-  @Prop({ type: String, default: null }) columnsAlign: string | null; // start | center | end | stretch
+  @Prop({ type: String, default: null }) columnsAlign: string | null;
+  @Prop({ type: Number, default: null }) headingSize: number | null; // footer column heading font size in px
+  @Prop({ type: Number, default: null }) headingWeight: number | null; // 400-800
+  @Prop({ type: Number, default: null }) linkSize: number | null; // footer link font size in px
+  @Prop({ type: Number, default: null }) linkGap: number | null; // space between links in px
+  @Prop({ type: String, default: null }) linkHover: string | null; // fade | underline | none // start | center | end | stretch
   @Prop({ type: String, default: null }) preset: string | null;
 }
 export const StorefrontFooterSchema = SchemaFactory.createForClass(StorefrontFooter);
