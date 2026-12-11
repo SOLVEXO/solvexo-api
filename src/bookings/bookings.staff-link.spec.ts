@@ -18,7 +18,7 @@ describe('staff login linked to a team member', () => {
       assertProviderOwns: async (_st: string, id: string, pid: string) => { if (id !== 'mine' || pid !== linkedProviderId) throw new Error('forbidden'); },
     };
     const reports: any = { report: async () => ({ ok: true }) };
-    const ctl: any = new (BookingsController as any)({}, bookings, providers, {}, {}, reports);
+    const ctl: any = new (BookingsController as any)({}, bookings, providers, {}, {}, reports, {}, {}, {}, {}, {}, {}, { openAdvanceId: async () => null });
     return { ctl, seen };
   };
 

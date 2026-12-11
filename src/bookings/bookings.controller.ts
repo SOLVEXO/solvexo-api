@@ -100,6 +100,17 @@ export class BookingsController {
     return this.departuresService.listPublic(storeId, serviceId);
   }
 
+  /** The exact price of a choice (people, options, add-ons, date, time), so the page shows what the booking will really cost. */
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Post('public/:storeId/services/:serviceId/quote')
+  quote(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Body() body: any) {
+    return this.bookingsService.quote(storeId, serviceId, {
+      date: typeof body?.date === 'string' ? body.date : undefined, startTime: typeof body?.startTime === 'string' ? body.startTime : undefined,
+      options: body?.options, partySize: Number(body?.partySize) || 1, addonIds: Array.isArray(body?.addonIds) ? body.addonIds.map(String) : undefined,
+      departureId: body?.departureId ? String(body.departureId) : undefined,
+    });
+  }
+
   @Get('public/:storeId/services/:serviceId/slots')
   getSlots(
     @Param('storeId') storeId: string,

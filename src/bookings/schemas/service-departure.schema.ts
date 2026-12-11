@@ -23,6 +23,8 @@ export class ServiceDeparture {
   /** Booking closes this many hours before the start. */
   @Prop({ type: Number, default: 24, min: 0, max: 8760 }) cutoffHours: number;
   /** Open = can be booked. Closed = full stop for new bookings (kept). Cancelled = the departure will not run. */
+  /** This date's own price per person (null = the service's price). Ignored when the service sells price options. */
+  @Prop({ type: Number, default: null, min: 0 }) price: number | null;
   @Prop({ type: String, enum: ['open', 'closed', 'cancelled'], default: 'open' }) status: string;
   @Prop({ type: Boolean, default: false }) isDelete: boolean;
 }

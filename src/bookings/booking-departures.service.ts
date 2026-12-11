@@ -9,7 +9,7 @@ import { ServiceDeparture, ServiceDepartureDocument } from './schemas/service-de
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ACTIVE = ['pending_payment', 'confirmed'];
 
-export interface DepartureInput { date?: string; endDate?: string | null; startTime?: string; capacity?: number; cutoffHours?: number; label?: string; status?: string }
+export interface DepartureInput { date?: string; endDate?: string | null; startTime?: string; capacity?: number; cutoffHours?: number; label?: string; status?: string; price?: number | null }
 
 /** Day string (YYYY-MM-DD) to the date the bookings use: that day at 00:00 UTC. */
 function dayOf(v: unknown, what: string): Date {
@@ -131,6 +131,14 @@ export class BookingDeparturesService {
       if (!(h >= 0) || h > 8760) throw new BadRequestException('Booking cut-off must be 0 to 8760 hours.');
       out.cutoffHours = h;
     }
+    if (dto.price !== undefined) {
+      if (dto.price === null || (dto.price as unknown) === '') out.price = null;
+      else {
+        const p = Number(dto.price);
+        if (!Number.isFinite(p) || p < 0 || p > 10_000_000) throw new BadRequestException('The price of a date must be a positive amount.');
+        out.price = Math.round(p * 100) / 100;
+      }
+    }
     if (dto.label !== undefined) out.label = String(dto.label ?? '').trim().slice(0, 80);
     if (dto.status !== undefined) {
       if (!['open', 'closed', 'cancelled'].includes(String(dto.status))) throw new BadRequestException('Status must be open, closed or cancelled.');
@@ -148,7 +156,7 @@ export class BookingDeparturesService {
     const deps = await this.model.find({ storeId, serviceId, isDelete: false, status: 'open', date: { $gte: since } }).sort({ date: 1, startTime: 1 }).limit(200).lean();
     const now = Date.now();
     const rows = (await this.view(deps)).filter((d) => departureStart(d).getTime() - d.cutoffHours * 3_600_000 > now);
-    return { success: true, data: rows.map((d) => ({ _id: String(d._id), label: d.label, date: d.date, endDate: d.endDate, startTime: d.startTime, capacity: d.capacity, seatsLeft: d.seatsLeft })) };
+    return { success: true, data: rows.map((d) => ({ _id: String(d._id), label: d.label, date: d.date, endDate: d.endDate, startTime: d.startTime, capacity: d.capacity, seatsLeft: d.seatsLeft, price: d.price ?? null })) };
   }
 
   // ── used by a booking ────────────────────────────────────────────────────

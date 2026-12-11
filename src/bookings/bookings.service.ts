@@ -18,6 +18,7 @@ import { BookingWaitlistService } from './booking-waitlist.service';
 import { BookingClientsService } from './booking-clients.service';
 import { answersFor, pickAddons, feeAfterMiss } from './utils/service-extras.util';
 import { priceLinesFor, type BookingPriceLine } from './utils/price-options.util';
+import { applyPriceRules, type PriceQuote } from './utils/pricing.util';
 import { personDetailsFor } from './utils/person-details.util';
 import { BookingDeparturesService } from './booking-departures.service';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
@@ -163,6 +164,14 @@ export class BookingsService {
     return zonedLocalToUtc(new Date(booking.date).toISOString().slice(0, 10), hhmm, tz);
   }
 
+  /** The subtotal after the service's price rules. `startTime` is the appointment's local "HH:mm" on the store's calendar day `day`. */
+  async priceWithRules(service: any, subtotal: number, day: string, startTime: string): Promise<PriceQuote> {
+    const rules = (service?.priceRules ?? []) as any[];
+    if (!rules.length) { const s = this.round(subtotal); return { subtotal: s, adjustments: [], total: s }; }
+    const startsAt = await this.instantOf({ storeId: service.storeId, date: new Date(`${day}T00:00:00.000Z`) }, startTime);
+    return applyPriceRules(subtotal, rules, { day, startTime, hoursUntilStart: (startsAt.getTime() - Date.now()) / 3_600_000 });
+  }
+
   private async hoursUntilStart(booking: any): Promise<number> {
     const at = await this.instantOf(booking, String(booking.startTime));
     return (at.getTime() - Date.now()) / 3_600_000;
@@ -276,6 +285,35 @@ export class BookingsService {
     return res;
   }
 
+  /**
+   * What this booking would cost, before booking: the same numbers bookCore will charge (price options / people / add-ons / the date's own
+   * price / the service's price rules), plus the advance when the service asks for one. Public: it reveals nothing the service page does not.
+   */
+  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string }) {
+    const service: any = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
+    if (!service) throw new NotFoundException('Service not found or inactive');
+    let day = String(dto.date ?? '').slice(0, 10);
+    let startTime = String(dto.startTime ?? '');
+    let departure: any = null;
+    if (service.bookingMode === 'departures') {
+      if (!this.departures) throw new BadRequestException('Dated bookings are not available right now.');
+      departure = await this.departures.assertBookable(service, dto.departureId, 1);
+      day = new Date(departure.date).toISOString().slice(0, 10);
+      startTime = departure.startTime;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) throw new BadRequestException('Pick a date and a time first.');
+    const options: any[] = service.priceOptions ?? [];
+    const pick = options.length ? priceLinesFor(options, dto.options) : null;
+    const party = pick ? pick.people : Math.max(1, Math.floor(Number(dto.partySize) || 1));
+    const addons = pickAddons(service.addons, dto.addonIds);
+    const addonsTotal = addons.reduce((n, a) => n + a.price, 0);
+    const unit = departure && typeof departure.price === 'number' ? departure.price : service.price;
+    const subtotal = pick ? this.round(pick.base + addonsTotal * party) : this.round((unit + addonsTotal) * party);
+    const q = await this.priceWithRules(service, subtotal, day, startTime);
+    const advance = usesAdvance(service, q.total) ? advanceAmount(q.total, service.depositPercent) : 0;
+    return { success: true, data: { currency: service.currency, party, subtotal: q.subtotal, adjustments: q.adjustments, total: q.total, advance, balance: advance ? this.round(q.total - advance) : 0 } };
+  }
+
   private async bookCore(buyerId: string, dto: BookAppointmentDto, idempotencyKey?: string, storeId?: string) {
     const service = await this.serviceModel.findOne({ _id: dto.serviceId, status: 'active', isDelete: false });
     if (!service) throw new NotFoundException('Service not found or inactive');
@@ -330,7 +368,11 @@ export class BookingsService {
     // ── Redeem against a purchased package instead of charging ──────────────
     let packagePurchase: any = null;
     const addonsTotal = addons.reduce((sum, a) => sum + a.price, 0);
-    let price = optionPick ? this.round(optionPick.base + addonsTotal * party) : this.round((service.price + addonsTotal) * party);
+    // A dated trip can have its own price for that date (high season, a cheaper departure).
+    const unitPrice = departure && typeof departure.price === 'number' ? departure.price : service.price;
+    const subtotal = optionPick ? this.round(optionPick.base + addonsTotal * party) : this.round((unitPrice + addonsTotal) * party);
+    let quote: PriceQuote = { subtotal, adjustments: [], total: subtotal };
+    let price = subtotal;
     if (dto.packagePurchaseId) {
       packagePurchase = await this.purchaseModel.findOne({ _id: dto.packagePurchaseId, buyerId, serviceId: dto.serviceId });
       if (!packagePurchase) throw new NotFoundException('Package purchase not found for this service');
@@ -338,6 +380,10 @@ export class BookingsService {
       if (packagePurchase.expiresAt.getTime() < Date.now()) throw new BadRequestException('This package has expired');
       if (packagePurchase.sessionsRemaining <= 0) throw new BadRequestException('No sessions remaining on this package');
       price = 0;
+    } else {
+      // Weekend / season / evening / last-minute rules of the service, applied by the ONE pricing function.
+      quote = await this.priceWithRules(service, subtotal, date.toISOString().slice(0, 10), String(dto.startTime));
+      price = quote.total;
     }
 
     // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
@@ -387,6 +433,7 @@ export class BookingsService {
         partySize: party,
         addons,
         priceLines,
+        priceAdjustments: quote.adjustments,
         people,
         answers,
         policyAcceptedAt: policy ? new Date() : null,
@@ -1086,7 +1133,9 @@ export class BookingsService {
     const people = personDetailsFor((service as any).personQuestions, (dto as any).people, party, { skipRequired: true });
     const addons = pickAddons(service.addons, dto.addonIds);
     const sellerAddons = addons.reduce((sum, a) => sum + a.price, 0);
-    const price = sellerPick ? this.round(sellerPick.base + sellerAddons * party) : this.round((service.price + sellerAddons) * party);
+    const sellerSubtotal = sellerPick ? this.round(sellerPick.base + sellerAddons * party) : this.round((service.price + sellerAddons) * party);
+    const sellerQuote = await this.priceWithRules(service, sellerSubtotal, new Date(date).toISOString().slice(0, 10), String(dto.startTime));
+    const price = sellerQuote.total;
 
     // A client who already has an account in this store keeps one history. A client with an email becomes a real customer of the
     // store (same rule as "Create customer" and draft orders: a password-less account + a customer profile), so they show in
@@ -1126,7 +1175,7 @@ export class BookingsService {
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
-        partySize: party, addons, priceLines: sellerPick?.lines ?? [], people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
+        partySize: party, addons, priceLines: sellerPick?.lines ?? [], priceAdjustments: sellerQuote.adjustments, people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
         createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {

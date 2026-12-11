@@ -11,6 +11,7 @@ import { Optional } from '@nestjs/common';
 import { sanitizeQuestions, sanitizeAddons } from './utils/service-extras.util';
 import { sanitizePriceOptions } from './utils/price-options.util';
 import { sanitizePersonQuestions } from './utils/person-details.util';
+import { normalizePriceRules } from './utils/pricing.util';
 import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -135,6 +136,7 @@ export class BookableServicesService {
       advanceHoldHours: dto.advanceHoldHours ?? 24,
       balanceDueDaysBefore: dto.balanceDueDaysBefore ?? 0,
       cancellationTiers: normalizeCancellationTiers(dto.cancellationTiers),
+      priceRules: normalizePriceRules((dto as any).priceRules),
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
       bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
@@ -200,6 +202,7 @@ export class BookableServicesService {
     if (dto.advanceHoldHours !== undefined) service.advanceHoldHours = dto.advanceHoldHours;
     if (dto.balanceDueDaysBefore !== undefined) service.balanceDueDaysBefore = dto.balanceDueDaysBefore;
     if (dto.cancellationTiers !== undefined) service.cancellationTiers = normalizeCancellationTiers(dto.cancellationTiers);
+    if ((dto as any).priceRules !== undefined) (service as any).priceRules = normalizePriceRules((dto as any).priceRules);
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
     if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';

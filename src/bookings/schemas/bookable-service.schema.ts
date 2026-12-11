@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import type { PriceRule } from '../utils/pricing.util';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 
@@ -77,6 +78,8 @@ export class BookableService {
    * Cancellation tiers: cancelling with LESS than `withinHours` before the start costs `chargePercent` % of the price. The tier with the
    * smallest `withinHours` still above the hours left wins; none = free. Empty = the older window + fee settings below are used.
    */
+  /** Weekend / season / evening / last-minute price rules (see utils/pricing.util.ts). */
+  @Prop({ type: [Object], default: [] }) priceRules: PriceRule[];
   @Prop({ type: [Object], default: [] }) cancellationTiers: { withinHours: number; chargePercent: number }[];
 
   // Questions asked while booking, paid extras, the cancellation policy shown (and accepted) at booking, what happens to a late

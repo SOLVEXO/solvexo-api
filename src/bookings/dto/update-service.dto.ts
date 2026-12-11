@@ -153,6 +153,12 @@ export class UpdateServiceDto {
   @ArrayMaxSize(5)
   cancellationTiers?: any[];
 
+  @ApiProperty({ required: false, description: 'Price rules (max 10): weekend / season / time of day / last-minute surcharges or discounts' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  priceRules?: any[];
+
   @ApiProperty({ required: false, description: 'Questions asked while booking (max 8)' })
   @IsOptional()
   @IsArray()

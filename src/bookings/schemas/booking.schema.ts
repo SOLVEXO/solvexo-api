@@ -84,6 +84,8 @@ export class Booking {
   /** What the customer picked from the service's price options, as it was at booking time. */
   /** One block of answers per person, in the order the customer typed them. */
   @Prop({ type: [Object], default: [] }) people: { answers: { questionId: string; label: string; answer: string }[] }[];
+  /** What the price rules added or took off the subtotal when this was booked (kept so the price can be explained later). */
+  @Prop({ type: [Object], default: [] }) priceAdjustments: { id: string; label: string; amount: number }[];
   @Prop({ type: [Object], default: [] }) priceLines: { optionId: string; name: string; price: number; qty: number }[];
   @Prop({ type: Number, default: 1, min: 1 }) partySize: number;
   @Prop({ type: Date, default: null }) policyAcceptedAt: Date | null;
