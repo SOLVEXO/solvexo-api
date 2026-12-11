@@ -5,6 +5,33 @@ import { InPersonAddress } from './bookable-service.schema';
 
 export type BookingDocument = Booking & Document;
 
+/**
+ * One payment the customer has to make to the seller outside the platform (bank / Easypaisa / JazzCash transfer): the advance that
+ * confirms the booking, or the balance due before the start. The customer uploads a receipt, the seller approves or rejects it.
+ * `Booking.amountPaid` / `balanceDue` stay the totals everything else (reports, finance, clients) reads.
+ */
+@Schema({ _id: true })
+export class PaymentRequest {
+  @Prop({ type: String, enum: ['advance', 'balance'], required: true }) kind: string;
+  @Prop({ type: Number, required: true, min: 0 }) amount: number;
+  @Prop({ type: Date, default: null }) dueAt: Date | null;
+  @Prop({ type: String, enum: ['awaiting', 'submitted', 'paid', 'rejected', 'void'], default: 'awaiting' }) status: string;
+  /** The seller's payment details as they were when the request was made. */
+  @Prop({ type: [Object], default: [] }) instructions: { label: string; details: string }[];
+  @Prop({ type: Object, default: null }) proof: { publicId: string; fileName: string; mimeType: string; size: number; uploadedAt: Date } | null;
+  @Prop({ type: String, default: null }) reference: string | null;
+  @Prop({ type: String, default: null }) senderName: string | null;
+  @Prop({ type: Number, default: 0 }) submissionCount: number;
+  @Prop({ type: String, default: null }) rejectionReason: string | null;
+  @Prop({ type: Date, default: null }) paidAt: Date | null;
+  @Prop({ type: String, enum: ['proof', 'seller', null], default: null }) paidVia: string | null;
+  /** Reminder stamps so a job never mails twice: the first reminder, and the one on the due day. */
+  @Prop({ type: Date, default: null }) remindedAt: Date | null;
+  @Prop({ type: Date, default: null }) finalRemindedAt: Date | null;
+  @Prop({ type: [Object], default: [] }) audit: { at: Date; action: string; by: string; note: string }[];
+}
+export const PaymentRequestSchema = SchemaFactory.createForClass(PaymentRequest);
+
 /** One buyer's appointment against a BookableService — either paid directly (chargeOneTime) or redeemed against a PackagePurchase. */
 @Schema({ timestamps: true })
 export class Booking {
@@ -64,6 +91,12 @@ export class Booking {
   @Prop({ type: String, enum: ['customer', 'seller'], default: 'customer' }) createdBy: string;
   // true when the amount left to collect is a no-show / late-cancel fee rather than the normal price.
   @Prop({ type: Boolean, default: false }) feeDue: boolean;
+  /** While an advance has not arrived the booking is `pending_payment` and holds its seats until this moment. */
+  @Prop({ type: Date, default: null }) holdExpiresAt: Date | null;
+  /** The real UTC moment the balance is due (null = pay at the appointment). */
+  @Prop({ type: Date, default: null }) balanceDueAt: Date | null;
+  /** Advance / balance the customer pays by transfer, with receipts. Missing or empty on bookings made before this existed. */
+  @Prop({ type: [PaymentRequestSchema], default: [] }) payments: PaymentRequest[];
 
   // Snapshot of the service's price at booking time; 0 when redeemed against a package.
   @Prop({ type: Number, required: true }) price: number;
@@ -105,3 +138,6 @@ BookingSchema.index({ storeId: 1, date: 1, status: 1 });
 BookingSchema.index({ storeId: 1, clientKey: 1 });
 BookingSchema.index({ seriesId: 1 });
 BookingSchema.index({ serviceId: 1, date: 1, status: 1 });
+// The job that releases seats whose advance never arrived, and the seller's "to review" queue.
+BookingSchema.index({ holdExpiresAt: 1 }, { partialFilterExpression: { status: 'pending_payment' } });
+BookingSchema.index({ storeId: 1, 'payments.status': 1 });

@@ -66,7 +66,18 @@ export class BookableService {
   @Prop({ type: [String], default: [] }) resourceIds: string[];
   @Prop({ type: Number, default: 0, min: 0, max: 720 }) minNoticeHours: number;
   @Prop({ type: Number, default: 90, min: 1, max: 365 }) maxAdvanceDays: number;
+  // With paymentMode 'online' this is the part charged by card when booking. With 'pay_later' it is an ADVANCE the customer sends
+  // by transfer (bank / Easypaisa / JazzCash) and proves with a receipt; the seller approves it and only then is the booking confirmed.
   @Prop({ type: Number, default: 0, min: 0, max: 90 }) depositPercent: number;
+  /** How long seats stay held while the advance has not arrived (1-168 hours). Only used with an advance. */
+  @Prop({ type: Number, default: 24, min: 1, max: 168 }) advanceHoldHours: number;
+  /** The rest of the price is due this many days before the start (0 = pay it at the appointment, no balance reminders). */
+  @Prop({ type: Number, default: 0, min: 0, max: 60 }) balanceDueDaysBefore: number;
+  /**
+   * Cancellation tiers: cancelling with LESS than `withinHours` before the start costs `chargePercent` % of the price. The tier with the
+   * smallest `withinHours` still above the hours left wins; none = free. Empty = the older window + fee settings below are used.
+   */
+  @Prop({ type: [Object], default: [] }) cancellationTiers: { withinHours: number; chargePercent: number }[];
 
   // Questions asked while booking, paid extras, the cancellation policy shown (and accepted) at booking, what happens to a late
   // cancel / no-show, and how many people one booking may cover (a class).
