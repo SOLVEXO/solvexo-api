@@ -84,6 +84,8 @@ export const NOTIFICATION_TYPES = {
   BOOKING_REMINDER: 'booking_reminder',
   NEW_BOOKING: 'new_booking',
   BOOKING_CHANGED: 'booking_changed',
+  // Seller-facing: a customer sent a receipt for an appointment advance / balance.
+  BOOKING_PAYMENT_SUBMITTED: 'booking_payment_submitted',
   PACKAGE_PURCHASED: 'package_purchased',
   // Platform → every seller broadcast (see AdminAnnouncementsService) — one
   // Notification per STORE (so it surfaces in that store's own bell/list),
@@ -182,6 +184,7 @@ export const NOTIFICATION_CATEGORY: Record<string, 'orders' | 'messages' | 'prom
   [NOTIFICATION_TYPES.BOOKING_REMINDER]: 'orders',
   [NOTIFICATION_TYPES.NEW_BOOKING]: 'orders',
   [NOTIFICATION_TYPES.BOOKING_CHANGED]: 'orders',
+  [NOTIFICATION_TYPES.BOOKING_PAYMENT_SUBMITTED]: 'orders',
   [NOTIFICATION_TYPES.PACKAGE_PURCHASED]: 'orders',
   [NOTIFICATION_TYPES.ADMIN_NEW_SELLER]: 'admin',
   [NOTIFICATION_TYPES.ADMIN_SECURITY_ALERT]: 'admin',
@@ -213,6 +216,7 @@ export const NOTIFICATION_CATEGORY: Record<string, 'orders' | 'messages' | 'prom
 export const SELLER_EMAIL_TYPES = new Set<string>([
   NOTIFICATION_TYPES.NEW_BOOKING,
   NOTIFICATION_TYPES.BOOKING_CHANGED,
+  NOTIFICATION_TYPES.BOOKING_PAYMENT_SUBMITTED,
   NOTIFICATION_TYPES.CONTACT_FORM_MESSAGE,
   NOTIFICATION_TYPES.ORDER_CANCELLED,
   NOTIFICATION_TYPES.REFUND_REQUESTED,

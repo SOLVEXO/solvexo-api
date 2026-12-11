@@ -418,7 +418,10 @@ export class BookingsService {
     const confirmedMail = () => this.mailer?.send('booking_confirmed', booking, service as any);
 
     // ── Advance by transfer — seats are held, nothing is confirmed until the seller approves the receipt ──
-    if (advance) return { success: true, data: { booking, awaitingAdvance: true, payments: publicPayments((booking as any).payments) } };
+    if (advance) {
+      void this.mailer?.send('booking_advance_requested', booking, service as any, undefined, { amount: advanceAmt, dueAt: holdUntil, instructions: advanceInstructions });
+      return { success: true, data: { booking, awaitingAdvance: true, payments: publicPayments((booking as any).payments) } };
+    }
 
     // ── Pay later — already confirmed above, nothing to charge and nothing for the ledger ──
     if (payLater) {

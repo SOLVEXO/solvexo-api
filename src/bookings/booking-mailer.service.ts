@@ -23,7 +23,7 @@ export class BookingMailerService {
     await this.calendar?.syncBooking(booking, service);
   }
 
-  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled'>, booking: any, service: { name?: string } | null, reason?: string): Promise<void> {
+  async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled' | 'booking_advance_requested' | 'booking_advance_rejected' | 'booking_advance_expired' | 'booking_balance_reminder'>, booking: any, service: { name?: string } | null, reason?: string, payment?: { amount: number; dueAt?: Date | null; instructions?: { label: string; details: string }[] } | null): Promise<void> {
     try {
       if (this.calendar) {
         if (event === 'booking_cancelled') await this.calendar.removeBooking(booking);
@@ -31,7 +31,7 @@ export class BookingMailerService {
       }
       const { storeModel, userModel } = this.db.repositories as any;
       const [store, user] = await Promise.all([
-        storeModel.findOne({ _id: booking.storeId }).select('slug customDomain customDomainStatus name inPersonAddress').lean(),
+        storeModel.findOne({ _id: booking.storeId }).select('slug customDomain customDomainStatus name inPersonAddress baseCurrency timeZone').lean(),
         String(booking.buyerId).startsWith('walkin:') || !/^[a-f0-9]{24}$/i.test(String(booking.buyerId)) ? null : userModel.findOne({ _id: booking.buyerId }).select('name email contactEmail').lean(),
       ]);
       // A client the seller entered by hand (no account) has the e-mail on the booking itself.
@@ -40,6 +40,12 @@ export class BookingMailerService {
       const base = storePublicUrl(store) ?? '';
       const date = new Date(booking.date);
       const where = [LOCATION_LABEL[booking.locationType] ?? '', booking.locationType === 'customer_address' ? [booking.serviceAddress?.addressLine1, booking.serviceAddress?.city].filter(Boolean).join(', ') : ''].filter(Boolean).join(' — ');
+      const manageUrl = `${base}/book?manage=${signBookingManageToken(String(booking._id))}`;
+      const payVars: Record<string, string> = payment ? {
+        paymentAmount: `${store.baseCurrency ?? ''} ${Number(payment.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}`.trim(),
+        paymentDeadline: payment.dueAt ? new Date(payment.dueAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: store.timeZone || 'UTC' }) : '',
+        paymentInstructions: (payment.instructions ?? []).map((i) => `${i.label}\n${i.details}`).join('\n\n') || 'Contact the store for payment details.',
+      } : {};
       const note = event === 'booking_cancelled'
         ? (reason ? `Reason: ${String(reason).slice(0, 300)}\n` : '')
         : booking.meetingLink ? `Video link: ${booking.meetingLink}\n` : '';
@@ -53,9 +59,11 @@ export class BookingMailerService {
           bookingTime: booking.startTime,
           bookingLocation: where,
           bookingNote: note,
-          bookingUrl: event === 'booking_followup' || event === 'booking_cancelled' ? `${base}/book?service=${booking.serviceId}` : event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
+          rejectionReason: event === 'booking_advance_rejected' ? String(reason ?? '').slice(0, 300) : '',
+          ...payVars,
+          bookingUrl: ['booking_advance_requested', 'booking_advance_rejected', 'booking_balance_reminder'].includes(event) ? manageUrl : event === 'booking_advance_expired' ? `${base}/book?service=${booking.serviceId}` : event === 'booking_followup' || event === 'booking_cancelled' ? `${base}/book?service=${booking.serviceId}` : event === 'booking_waitlist_open' ? `${base}/book` : `${base}/book?manage=${signBookingManageToken(String(booking._id))}`,
         },
-        cta: base ? (event === 'booking_cancelled' ? { label: 'Book another time', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_followup' ? { label: 'Book again', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
+        cta: base ? (['booking_advance_requested', 'booking_advance_rejected', 'booking_balance_reminder'].includes(event) ? { label: 'Upload my receipt', url: manageUrl } : event === 'booking_advance_expired' ? { label: 'Book again', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_cancelled' ? { label: 'Book another time', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_followup' ? { label: 'Book again', url: `${base}/book?service=${booking.serviceId}` } : event === 'booking_waitlist_open' ? { label: 'Book a time', url: `${base}/book` } : { label: 'Manage my appointment', url: `${base}/book?manage=${signBookingManageToken(String(booking._id))}` }) : null,
       } as any);
     } catch (e: any) {
       this.logger.warn(`${event} email failed: ${e?.message}`);

@@ -8,7 +8,7 @@ import { verifyBookingManageToken } from '../common/booking-manage-token.util';
 import { assertPaymentProofFile } from '../common/payment-proof-file.util';
 import { BookingMailerService } from './booking-mailer.service';
 import { BookingsService } from './bookings.service';
-import { balanceDueInstant, buildPaymentRequest, canApprove, canReject, canSubmitProof, publicPayments } from './utils/payment-request.util';
+import { balanceDueInstant, balanceReminderDue, buildPaymentRequest, canApprove, canReject, canSubmitProof, publicPayments } from './utils/payment-request.util';
 
 const PROOF_URL_SECONDS = 300;
 const audit = (action: string, by: string, note = '') => ({ at: new Date(), action, by, note });
@@ -102,7 +102,33 @@ export class BookingPaymentsService {
     );
     if (!r.modifiedCount) throw new ConflictException('This booking changed, please reload.');
     const fresh = await this.bookingModel.findById(booking._id).lean();
+    this.tellSeller(booking, payment);
     return { success: true, data: publicPayments((fresh as any)?.payments) };
+  }
+
+  /** In-app + e-mail alert to the seller: a receipt is waiting. Never throws into the customer's upload. */
+  private tellSeller(booking: any, payment: any) {
+    void (async () => {
+      try {
+        const service: any = await this.serviceModel.findById(booking.serviceId).select('name').lean();
+        await this.notifications?.notify({
+          recipientId: booking.sellerId, recipientRole: 'seller', storeId: String(booking.storeId),
+          type: NOTIFICATION_TYPES.BOOKING_PAYMENT_SUBMITTED,
+          title: payment.kind === 'advance' ? 'Advance receipt to review' : 'Balance receipt to review',
+          body: `${booking.customerName || 'A customer'} sent a receipt for ${service?.name ?? 'an appointment'} on ${new Date(booking.date).toDateString()} at ${booking.startTime}.`,
+          data: { bookingId: String(booking._id), storeId: String(booking.storeId) },
+        });
+      } catch (e: any) { this.logger.warn(`Seller receipt alert failed for booking ${booking._id}: ${e?.message}`); }
+    })();
+  }
+
+  private sendMail(event: 'booking_advance_rejected' | 'booking_advance_expired' | 'booking_balance_reminder', booking: any, reason?: string, payment?: any) {
+    void (async () => {
+      try {
+        const service: any = await this.serviceModel.findById(booking.serviceId).select('name').lean();
+        await this.mailer?.send(event, booking, service, reason, payment ? { amount: payment.amount, dueAt: payment.dueAt, instructions: payment.instructions } : null);
+      } catch (e: any) { this.logger.warn(`${event} mail failed for booking ${booking._id}: ${e?.message}`); }
+    })();
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -215,6 +241,7 @@ export class BookingPaymentsService {
     );
     if (!r.modifiedCount) throw new ConflictException('This payment changed, please reload.');
     const fresh = await this.bookingModel.findById(booking._id).lean();
+    this.sendMail('booking_advance_rejected', booking, text);
     return { success: true, message: 'Receipt rejected', data: fresh };
   }
 
@@ -246,11 +273,73 @@ export class BookingPaymentsService {
         const booking = await this.bookingModel.findById(row._id);
         // eslint-disable-next-line no-await-in-loop
         if (booking) await this.bookings.releaseBookingSlot(booking, 'cancelled_by_seller', 'Advance not received in time');
+        if (booking) this.sendMail('booking_advance_expired', booking);
         expired += 1;
       } catch (e: any) {
         this.logger.warn(`Hold release failed for booking ${row._id}: ${e?.message}`);
       }
     }
     return { expired };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // JOB: balance reminders to customers, nudges to the seller
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Balance requests with a due date: a first reminder inside 3 days, a final one on the due day (each stamped once, claimed with a
+   * conditional update so two runs never send twice). Bookings that are cancelled or already paid are never touched.
+   */
+  async sendBalanceReminders(now: Date = new Date(), limit = 300): Promise<{ sent: number }> {
+    const horizon = new Date(now.getTime() + 3 * 86_400_000);
+    const rows: any[] = await this.bookingModel
+      .find({ status: { $in: ['confirmed'] }, payments: { $elemMatch: { kind: 'balance', status: { $in: ['awaiting', 'rejected'] }, dueAt: { $lte: horizon } } } })
+      .limit(limit)
+      .lean();
+    let sent = 0;
+    for (const b of rows) {
+      for (const p of b.payments ?? []) {
+        if (p.kind !== 'balance') continue;
+        const which = balanceReminderDue({ status: p.status, dueAt: p.dueAt ? new Date(p.dueAt) : null, remindedAt: p.remindedAt, finalRemindedAt: p.finalRemindedAt }, now);
+        if (!which) continue;
+        const stamp = which === 'first' ? 'payments.$.remindedAt' : 'payments.$.finalRemindedAt';
+        // eslint-disable-next-line no-await-in-loop
+        const claim = await this.bookingModel.updateOne(
+          { _id: b._id, payments: { $elemMatch: { _id: p._id, status: { $in: ['awaiting', 'rejected'] }, [which === 'first' ? 'remindedAt' : 'finalRemindedAt']: null } } },
+          { $set: { [stamp]: now } },
+        );
+        if (!claim.modifiedCount) continue;
+        this.sendMail('booking_balance_reminder', b, undefined, p);
+        sent += 1;
+      }
+    }
+    return { sent };
+  }
+
+  /** A receipt that sat unreviewed for 12 hours: one more nudge to the seller (and again 12 hours later, not more often). */
+  async nudgeSellersAboutReceipts(now: Date = new Date(), limit = 200): Promise<{ nudged: number }> {
+    const cutoff = new Date(now.getTime() - 12 * 3_600_000);
+    const rows: any[] = await this.bookingModel
+      .find({ payments: { $elemMatch: { status: 'submitted', $or: [{ sellerRemindedAt: null }, { sellerRemindedAt: { $lt: cutoff } }] } } })
+      .limit(limit)
+      .lean();
+    let nudged = 0;
+    for (const b of rows) {
+      for (const p of b.payments ?? []) {
+        if (p.status !== 'submitted') continue;
+        const lastAudit = (p.audit ?? []).filter((a: any) => a.action === 'proof_submitted').pop();
+        const since = new Date(p.sellerRemindedAt ?? lastAudit?.at ?? 0);
+        if (since.getTime() > cutoff.getTime()) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const claim = await this.bookingModel.updateOne(
+          { _id: b._id, payments: { $elemMatch: { _id: p._id, status: 'submitted', $or: [{ sellerRemindedAt: null }, { sellerRemindedAt: { $lt: cutoff } }] } } },
+          { $set: { 'payments.$.sellerRemindedAt': now } },
+        );
+        if (!claim.modifiedCount) continue;
+        this.tellSeller(b, p);
+        nudged += 1;
+      }
+    }
+    return { nudged };
   }
 }

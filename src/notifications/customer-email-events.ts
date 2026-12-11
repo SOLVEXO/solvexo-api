@@ -45,6 +45,10 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'booking_waitlist_open',
   'booking_followup',
   'booking_cancelled',
+  'booking_advance_requested',
+  'booking_advance_rejected',
+  'booking_advance_expired',
+  'booking_balance_reminder',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
@@ -353,6 +357,46 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingNote', 'bookingUrl'],
     resendable: false,
   },
+  booking_advance_requested: {
+    group: 'bookings',
+    label: 'Advance needed to hold the booking',
+    description: 'Sent right after booking a service that asks for an advance. Tells the customer how much to send, where, and by when, and links to upload the receipt.',
+    defaultSubject: 'Send {{paymentAmount}} to hold your {{serviceName}} booking',
+    defaultBody:
+      'Hi {{customerName}},\n\nYour time is held until {{paymentDeadline}}:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n\nTo confirm it, send {{paymentAmount}} to {{storeName}}:\n{{paymentInstructions}}\n\nThen upload your receipt here:\n{{bookingUrl}}\n\nIf the advance does not arrive in time, the time is released for someone else.',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'paymentAmount', 'paymentDeadline', 'paymentInstructions', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_advance_rejected: {
+    group: 'bookings',
+    label: 'Receipt not accepted',
+    description: 'Sent when the store could not match the receipt a customer sent. The customer can send another one.',
+    defaultSubject: '{{storeName}} could not confirm your payment',
+    defaultBody:
+      'Hi {{customerName}},\n\nWe could not accept the receipt you sent for {{serviceName}} on {{bookingDate}} at {{bookingTime}}.\n\nReason: {{rejectionReason}}\n\nPlease send a correct receipt here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'rejectionReason', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_advance_expired: {
+    group: 'bookings',
+    label: 'Held time released',
+    description: 'Sent when a booking waiting for its advance runs out of time and the time is released.',
+    defaultSubject: 'Your held time at {{storeName}} was released',
+    defaultBody:
+      'Hi {{customerName}},\n\nWe did not receive the advance for {{serviceName}} on {{bookingDate}} at {{bookingTime}}, so the time was released.\n\nYou can book again here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_balance_reminder: {
+    group: 'bookings',
+    label: 'Balance due',
+    description: 'Sent a few days before the balance of a booking is due, and again on the due day.',
+    defaultSubject: 'Balance of {{paymentAmount}} due for {{serviceName}}',
+    defaultBody:
+      'Hi {{customerName}},\n\nThe remaining {{paymentAmount}} for your {{serviceName}} booking on {{bookingDate}} at {{bookingTime}} is due by {{paymentDeadline}}.\n\nSend it to {{storeName}}:\n{{paymentInstructions}}\n\nThen upload your receipt here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'paymentAmount', 'paymentDeadline', 'paymentInstructions', 'bookingUrl'],
+    resendable: false,
+  },
   booking_followup: {
     group: 'bookings',
     label: 'Thank you + book again',
@@ -529,5 +573,8 @@ export const CUSTOMER_EMAIL_SAMPLE_VARS: Record<string, string> = {
   bookingNote: 'Video link: https://meet.example.com/abc',
   bookingUrl: 'https://example.com/book',
   rejectionReason: 'The amount on the receipt does not match.',
+  paymentAmount: 'PKR 2,000',
+  paymentDeadline: 'Thu, 10 Dec 2026, 18:00',
+  paymentInstructions: 'Bank: Meezan Bank\nAccount title: Main Store\nAccount no: 0123456789',
   periodEnd: '2026-12-01',
 };

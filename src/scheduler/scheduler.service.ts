@@ -33,6 +33,7 @@ import { StorePagesService } from '@/store-pages/store-pages.service';
 import { AdminFinanceService } from '@/admin-finance/admin-finance.service';
 import { BookingsService } from '@/bookings/bookings.service';
 import { BookingFollowUpService } from '@/bookings/booking-followup.service';
+import { BookingPaymentsService } from '@/bookings/booking-payments.service';
 import { WhatsAppCloudProvider } from '@/integrations/providers/whatsapp-cloud.provider';
 import { StuckGatewayPaymentsService } from '@/integrations/stuck-gateway-payments.service';
 import { decryptCredential } from '@/common/credential-encryption.util';
@@ -78,6 +79,7 @@ export class SchedulerService {
     private readonly adminFinanceService: AdminFinanceService,
     private readonly bookingsService: BookingsService,
     private readonly bookingFollowUps: BookingFollowUpService,
+    private readonly bookingPayments: BookingPaymentsService,
     private readonly whatsAppProvider: WhatsAppCloudProvider,
     private readonly abandonedCartService: AbandonedCartService,
     private readonly emailCampaignsService: EmailCampaignsService,
@@ -764,6 +766,26 @@ export class SchedulerService {
       if (result.expired > 0) {
         this.logger.log(`Bookings: ${result.expired} package purchase(s) expired`);
       }
+    });
+  }
+
+  // Every 10 minutes: bookings still waiting for their advance after the hold ran out give their seats back
+  // (a booking whose receipt is waiting for the seller is never touched).
+  @Cron('*/10 * * * *')
+  async expireBookingHolds() {
+    await this.runLocked('bookings-expire-holds', 8 * 60_000, async () => {
+      const r = await this.bookingPayments.expireHolds();
+      if (r.expired > 0) this.logger.log(`Bookings: ${r.expired} unpaid hold(s) released`);
+    });
+  }
+
+  // Hourly: balance reminders to customers (3 days before, and on the due day) and a nudge to sellers about receipts nobody reviewed for 12 hours.
+  @Cron('15 * * * *')
+  async sendBookingPaymentReminders() {
+    await this.runLocked('bookings-payment-reminders', 20 * 60_000, async () => {
+      const a = await this.bookingPayments.sendBalanceReminders();
+      const b = await this.bookingPayments.nudgeSellersAboutReceipts();
+      if (a.sent + b.nudged > 0) this.logger.log(`Bookings: ${a.sent} balance reminder(s), ${b.nudged} seller nudge(s)`);
     });
   }
 

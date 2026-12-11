@@ -4,7 +4,7 @@ import { DatabaseService } from '@/database/databaseservice';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { AVAILABLE_STOCK_EXPR } from '@/common/stock-availability.util';
 
-export type StoreBadgeCounts = Partial<Record<'returns' | 'disputes' | 'payment-proofs' | 'payment-proofs-shown' | 'messages' | 'online-store-contact' | 'reviews' | 'inventory', number>>;
+export type StoreBadgeCounts = Partial<Record<'returns' | 'disputes' | 'payment-proofs' | 'payment-proofs-shown' | 'messages' | 'online-store-contact' | 'reviews' | 'inventory' | 'appointments', number>>;
 
 const REVIEW_REPLY_WINDOW_DAYS = 14;
 
@@ -42,6 +42,8 @@ export class StoreBadgesService {
         return proofs + bank > 0 ? 1 : 0;
       }],
       ['messages', can('messaging.view', 'messaging.manage'), () => r.conversationModel.countDocuments({ storeId, deletedBySeller: false, isArchived: { $ne: true }, sellerUnread: { $gt: 0 } })],
+      // Appointment receipts (advance or balance) the customer sent that the seller has not looked at yet.
+      ['appointments', can('bookings.manage', 'bookings.view'), () => r.bookingModel.countDocuments({ storeId, payments: { $elemMatch: { status: 'submitted' } } })],
       ['online-store-contact', can('onlinestore.content.manage'), () => r.storeContactMessageModel.countDocuments({ storeId, status: 'new' })],
       // Products with a variant that is out of stock or at/below its reorder point (the same rule as the Inventory screen).
       ['inventory', can('inventory.view', 'inventory.adjust'), async () => {

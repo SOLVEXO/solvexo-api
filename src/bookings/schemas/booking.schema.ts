@@ -28,6 +28,8 @@ export class PaymentRequest {
   /** Reminder stamps so a job never mails twice: the first reminder, and the one on the due day. */
   @Prop({ type: Date, default: null }) remindedAt: Date | null;
   @Prop({ type: Date, default: null }) finalRemindedAt: Date | null;
+  /** When the seller was last nudged about a receipt nobody has looked at (once per 12 hours). */
+  @Prop({ type: Date, default: null }) sellerRemindedAt: Date | null;
   @Prop({ type: [Object], default: [] }) audit: { at: Date; action: string; by: string; note: string }[];
 }
 export const PaymentRequestSchema = SchemaFactory.createForClass(PaymentRequest);
