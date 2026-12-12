@@ -67,6 +67,7 @@ function memoryStore(fetchStep: ImporterDeps['fetch']) {
       updateVariant: async (_p, vid, patch) => { Object.assign(db.variants.find((v) => v._id === vid), patch); },
       setSeo: async (pid, seo) => { Object.assign(db.products.find((p) => p._id === pid), { seo }); },
     },
+    categories: { resolve: async (names) => ({ categoryId: `cat:${names[0] ?? 'Products'}`, subCategoryId: null }) },
     collections: { create: async () => id(), setProducts: async () => undefined },
     customers: {
       upsertWithEmail: async (c) => { let u = db.users.find((x) => x.email === c.email); if (!u) { u = { _id: id(), ...c }; db.users.push(u); } return u._id; },

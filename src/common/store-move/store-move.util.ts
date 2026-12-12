@@ -211,3 +211,35 @@ export async function saveMoveConnection<T>(log: Logger, what: string, save: () 
     throw new ServiceUnavailableException('Your keys work, but the connection could not be saved. Try again in a minute.');
   }
 }
+
+/** A store category as the move sees it. */
+export type MoveCategory = { _id: string; name: string; parentId: string | null };
+
+/**
+ * The store category (and subcategory) a product goes under, from the names its source gives it (a WooCommerce
+ * product lists its categories; a Shopify product has a type), matched by name against the store's own categories,
+ * ignoring case. A main category named by the product wins, with a subcategory of it the product also names; else a
+ * subcategory with a name only one subcategory has (its main category comes with it). Null when nothing matches:
+ * the caller then creates a main category named after the product's first category.
+ */
+export function matchStoreCategory(all: MoveCategory[], names: string[]): { categoryId: string; subCategoryId: string | null } | null {
+  const norm = (x: string) => x.trim().toLowerCase();
+  const wanted = names.map(norm).filter((n) => n && n !== 'uncategorized');
+  const roots = wanted.map((n) => all.find((c) => !c.parentId && norm(c.name) === n)).filter((c): c is MoveCategory => !!c);
+  for (const root of roots) {
+    const sub = wanted.map((n) => all.find((c) => c.parentId === root._id && norm(c.name) === n)).find((c) => !!c);
+    if (sub) return { categoryId: root._id, subCategoryId: sub._id };
+  }
+  if (roots[0]) return { categoryId: roots[0]._id, subCategoryId: null };
+  for (const n of wanted) {
+    const subs = all.filter((c) => c.parentId && norm(c.name) === n && all.some((r) => r._id === c.parentId));
+    if (subs.length === 1) return { categoryId: subs[0].parentId!, subCategoryId: subs[0]._id };
+  }
+  return null;
+}
+
+/** The name of the main category made for a product none of the store's categories match: its first category, else "Products". */
+export function newCategoryNameFor(names: string[]): string {
+  const first = names.map((x) => x.trim()).find((n) => n && n.toLowerCase() !== 'uncategorized');
+  return (first ?? 'Products').slice(0, 120);
+}

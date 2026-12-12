@@ -36,6 +36,7 @@ function fakeDeps(data: Partial<Record<string, any[]>>) {
       updateVariant: async (_pid, vid, patch) => { Object.assign(variants.find((v) => v._id === vid), patch); },
       setSeo: async () => undefined,
     },
+    categories: { resolve: async (names) => ({ categoryId: `cat:${names[0] ?? 'Products'}`, subCategoryId: null }) },
     collections: {
       create: async (dto) => { const cid = id(); collections.push({ _id: cid, ...dto }); return cid; },
       setProducts: async (cid, productIds) => { collections.find((c) => c._id === cid).productIds = productIds; },
@@ -78,6 +79,7 @@ describe('WooCommerce move: running it', () => {
     await importWooOrders(f.deps, null);
 
     expect(f.products).toHaveLength(2);
+    expect(f.products[0]).toMatchObject({ categoryId: 'cat:Pens', subCategoryId: null }); // placed under the store's own category
     expect(f.products[0].images).toEqual(['https://res.cloudinary.com/wp-content/uploads/pen.jpg']);
     expect(f.variants).toHaveLength(3);
     expect(f.links.get('product:101')).toMatchObject({ handle: '/product/blue-pen', categoryKeys: ['15'] });
