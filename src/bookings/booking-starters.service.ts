@@ -29,6 +29,18 @@ export const STARTERS: Record<string, Starter> = {
       { name: 'Online consultation', description: 'A video call with the doctor.', minutes: 20, usd: 15 },
     ],
   },
+  skin: {
+    label: 'Skin & aesthetic clinic', days: MON_SAT, start: '10:00', end: '19:00',
+    services: [
+      { name: 'Skin consultation & analysis', description: 'A dermatologist looks at your skin and plans your treatment.', minutes: 30, usd: 12, buffer: 5 },
+      { name: 'HydraFacial', description: 'Deep cleanse, exfoliation and hydration in one sitting.', minutes: 60, usd: 45, buffer: 10 },
+      { name: 'Laser hair removal (one area)', description: 'One session on one area. Courses of six are cheaper.', minutes: 45, usd: 22, buffer: 10 },
+      { name: 'Chemical peel', description: 'A medical-grade peel chosen for your skin type.', minutes: 45, usd: 35, buffer: 10 },
+      { name: 'Microneedling', description: 'Collagen induction for scars, pores and texture.', minutes: 60, usd: 55, buffer: 15 },
+      { name: 'Botox (per area)', description: 'Softens lines in one area. Includes a two-week review.', minutes: 30, usd: 90, buffer: 10 },
+      { name: 'PRP hair restoration', description: 'Your own platelets, used to thicken thinning hair.', minutes: 60, usd: 65, buffer: 15 },
+    ],
+  },
   tutor: {
     label: 'Tutor & classes', days: MON_SAT, start: '15:00', end: '21:00',
     services: [
