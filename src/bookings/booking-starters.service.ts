@@ -41,6 +41,17 @@ export const STARTERS: Record<string, Starter> = {
       { name: 'PRP hair restoration', description: 'Your own platelets, used to thicken thinning hair.', minutes: 60, usd: 65, buffer: 15 },
     ],
   },
+  dental: {
+    label: 'Dental clinic', days: MON_SAT, start: '09:00', end: '20:00',
+    services: [
+      { name: 'Check-up & clean', description: 'Examination, X-rays if needed and a scale and polish.', minutes: 45, usd: 12, buffer: 10 },
+      { name: "Children's check-up", description: 'A gentle visit with fluoride and advice for parents.', minutes: 30, usd: 9, buffer: 10 },
+      { name: 'Teeth whitening', description: 'In-chair whitening with a take-home top-up kit.', minutes: 60, usd: 65, buffer: 15 },
+      { name: 'Composite filling', description: 'A tooth-coloured filling placed in one visit. Price per tooth.', minutes: 45, usd: 22, buffer: 10 },
+      { name: 'Root canal treatment', description: 'A single-visit root canal; the crown is a separate visit.', minutes: 90, usd: 90, buffer: 20 },
+      { name: 'Implant consultation', description: 'Examination, a scan and a written plan with the exact price.', minutes: 45, usd: 10, buffer: 15 },
+    ],
+  },
   tutor: {
     label: 'Tutor & classes', days: MON_SAT, start: '15:00', end: '21:00',
     services: [
