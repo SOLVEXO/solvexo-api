@@ -139,6 +139,7 @@ import { MetaobjectsModule } from './metaobjects/metaobjects.module';
 import { MenusModule } from './menus/menus.module';
 import { DraftOrdersModule } from './draft-orders/draft-orders.module';
 import { StoreBlogModule } from './store-blog/store-blog.module';
+import { DemoStoresModule } from './demo-stores/demo-stores.module';
 import { PromotionsModule } from './promotions/promotions.module';
 import { MarketsModule } from './markets/markets.module';
 import { TranslationsModule } from './translations/translations.module';
@@ -306,6 +307,7 @@ import { AppI18nModule } from './i18n/i18n.module';
     MenusModule,
     DraftOrdersModule,
     StoreBlogModule,
+    DemoStoresModule,
     PromotionsModule,
     MarketsModule,
     TranslationsModule,
