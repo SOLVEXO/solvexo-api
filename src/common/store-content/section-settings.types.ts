@@ -552,8 +552,14 @@ export interface FooterColumnBlockSettings {
   links: NavLinkBlockSettings[];
 }
 export interface SocialLinkBlockSettings {
-  platform: 'facebook' | 'instagram' | 'x' | 'tiktok' | 'youtube' | 'linkedin' | 'whatsapp';
+  /** `custom` = any other site: it carries its own icon (`iconPath` or `iconUrl`) and a `label`. */
+  platform: 'facebook' | 'instagram' | 'x' | 'tiktok' | 'youtube' | 'linkedin' | 'whatsapp' | 'custom';
   url: string;
+  /** `custom` only: the icon's name (e.g. 'snapchat'), its SVG path data, or an uploaded image, and a display name. */
+  icon?: string;
+  iconPath?: string;
+  iconUrl?: string;
+  label?: string;
 }
 export interface CopyrightTextBlockSettings {
   text: string;
