@@ -25,6 +25,7 @@ export interface PopupLink {
   label: string;
   url: string;
   icon: string;
+  iconPath?: string;
   bold: boolean;
 }
 
@@ -173,7 +174,7 @@ function sanitizeLinks(v: unknown, field: string): PopupLink[] {
     if (!label) throw new BadRequestException(`${field}[${i}] needs a label`);
     const icon = text(r.icon, `${field}[${i}].icon`, 32);
     if (icon && !/^[a-z0-9-]+$/.test(icon)) throw new BadRequestException(`${field}[${i}].icon is not valid`);
-    out.push({ label, url, icon, bold: r.bold === true });
+    out.push({ label, url, icon, iconPath: iconPath(r.iconPath, `${field}[${i}].iconPath`), bold: r.bold === true });
   });
   return out;
 }

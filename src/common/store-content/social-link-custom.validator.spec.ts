@@ -46,7 +46,7 @@ describe('social_link: platform "custom" (any link, any icon)', () => {
   it('rejects anything in iconPath that is not plain path data', () => {
     bad({ platform: 'custom', url: 'https://a.com', iconPath: '<script>alert(1)</script>' }, /icon/i);
     bad({ platform: 'custom', url: 'https://a.com', iconPath: 'M0 0"/><script>' });
-    bad({ platform: 'custom', url: 'https://a.com', iconPath: 'M0 0'.repeat(2001) }, /too long/);
+    bad({ platform: 'custom', url: 'https://a.com', iconPath: 'M0 0'.repeat(5001) }, /too long/);
     bad({ platform: 'custom', url: 'https://a.com', iconPath: 123 as any });
   });
   it('rejects a bad icon name, a non-https image and an over-long label', () => {

@@ -5,7 +5,7 @@ import { BadRequestException } from '@nestjs/common';
  * with no icon library. Only path-data characters are allowed: markup, scripts and attributes cannot be smuggled in, and the
  * storefront builds the <svg>/<path> itself. Same rule as the storefront's `isSafeIconPath`.
  */
-export const ICON_PATH_MAX = 8000;
+export const ICON_PATH_MAX = 20000;
 const PATH_CHARS = /^[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+-]+$/;
 
 /** '' for none; throws for anything that is not plain path data. */
