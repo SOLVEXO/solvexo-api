@@ -2,11 +2,13 @@
 import type { DemoStoreDefinition } from './demo-store.types';
 import { skinClinic } from './content/skin-clinic';
 import { dentalClinic } from './content/dental-clinic';
+import { gym } from './content/gym';
 
 /** Every demo store an admin can create, by kind. Add a definition in `content/` and list it here. */
 export const DEMO_STORES: Record<string, DemoStoreDefinition> = {
   'skin-clinic': skinClinic,
   'dental-clinic': dentalClinic,
+  gym,
 };
 
 /**
