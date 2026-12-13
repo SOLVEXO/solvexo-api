@@ -77,3 +77,23 @@ describe('floating bar / top strip items carry a picked brand icon', () => {
     expect(() => sanitizeChromeItems([item({ iconPath: '<svg onload=x>' })], 'items')).toThrow(BadRequestException);
   });
 });
+
+describe('popup links: brand icon from the library', () => {
+  const item = (links: any[]) => [{ id: 'a', kind: 'popup', label: 'Menu', popup: { links } }];
+  const run = (links: any[]) => (sanitizeChromeItems(item(links), 'items')[0].popup as any).links;
+
+  it('keeps a valid iconPath on a popup link', () => {
+    const out = run([{ label: 'Snap', url: 'https://snapchat.com', icon: 'snapchat', iconPath: SNAPCHAT }]);
+    expect(out[0].iconPath).toBe(SNAPCHAT);
+    expect(out[0].icon).toBe('snapchat');
+  });
+  it('defaults to no iconPath for a link without one', () => {
+    expect(run([{ label: 'Home', url: '/', icon: 'home' }])[0].iconPath).toBe('');
+  });
+  it('rejects markup smuggled in as an iconPath', () => {
+    expect(() => run([{ label: 'x', url: '/', iconPath: 'M0 0"/><script>' }])).toThrow(BadRequestException);
+  });
+  it('rejects an iconPath over the size limit', () => {
+    expect(() => run([{ label: 'x', url: '/', iconPath: 'M0 0'.repeat(5001) }])).toThrow(/too long/);
+  });
+});
