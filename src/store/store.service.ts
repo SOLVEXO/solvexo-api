@@ -1258,6 +1258,8 @@ export class StoreService {
       messageFg: msgLook({ fg: body.messageFg }).fg,
       animation: pick(body.animation, ['slide', 'fade', 'marquee'] as const, 'slide', 'animation'),
       marqueeSpeed: pick(body.marqueeSpeed, ['slow', 'normal', 'fast'] as const, 'normal', 'marqueeSpeed'),
+      marqueeSeconds: (() => { const n = body.marqueeSeconds; if (n === undefined || n === null || n === '') return null; if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 3600) throw new BadRequestException('marqueeSeconds must be a number from 1 to 3600'); return n; })(),
+      fontSizePx: (() => { const n = body.fontSizePx; if (n === undefined || n === null || n === '') return null; if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 400) throw new BadRequestException('fontSizePx must be a number from 1 to 400'); return n; })(),
       fontSize: pick(body.fontSize, ['sm', 'md', 'lg'] as const, 'sm', 'fontSize'),
       uppercase: body.uppercase === true,
       bold: body.bold === true,
@@ -1275,7 +1277,7 @@ export class StoreService {
       if (m.ctaLink && !LINK_RE.test(m.ctaLink)) throw new BadRequestException('moreMessages[].ctaLink must start with https://, http:// or /');
     }
     const rotateSeconds = body.rotateSeconds === undefined || body.rotateSeconds === null ? 5 : Number(body.rotateSeconds);
-    if (!Number.isInteger(rotateSeconds) || rotateSeconds < 3 || rotateSeconds > 15) throw new BadRequestException('rotateSeconds must be a whole number from 3 to 15');
+    if (!Number.isInteger(rotateSeconds) || rotateSeconds < 1 || rotateSeconds > 600) throw new BadRequestException('rotateSeconds must be a whole number from 1 to 600');
     const colour = (v: unknown, field: string) => {
       if (v === undefined || v === null || v === '') return null;
       if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${field} must be a hex colour like #1a1a1a`);
@@ -2059,7 +2061,7 @@ export class StoreService {
           moreMessages: visibleAnnouncements.slice(1), rotateSeconds: bar.rotateSeconds ?? 5, closable: bar.closable !== false,
           bgColor: bar.bgColor ?? null, textColor: bar.textColor ?? null, placement: bar.placement ?? 'below', align: bar.align ?? 'left',
           couponCode: visibleAnnouncements[0].couponCode, messageIcon: visibleAnnouncements[0].icon, messageBg: visibleAnnouncements[0].bg, messageFg: visibleAnnouncements[0].fg, bgColor2: bar.bgColor2 ?? null, animation: bar.animation ?? 'slide',
-          marqueeSpeed: bar.marqueeSpeed ?? 'normal', fontSize: bar.fontSize ?? 'sm', uppercase: !!bar.uppercase, bold: !!bar.bold,
+          marqueeSpeed: bar.marqueeSpeed ?? 'normal', marqueeSeconds: bar.marqueeSeconds ?? null, fontSizePx: bar.fontSizePx ?? null, fontSize: bar.fontSize ?? 'sm', uppercase: !!bar.uppercase, bold: !!bar.bold,
           showIcon: bar.showIcon !== false, device: bar.device ?? 'all', dismissFor: bar.dismissFor ?? 'forever',
           countdownEndAt: bar.countdownEndAt ?? null, linkStyle: bar.linkStyle ?? 'underline', barHeight: bar.barHeight ?? 'md',
           showOn: bar.showOn ?? 'all', borderColor: bar.borderColor ?? null,

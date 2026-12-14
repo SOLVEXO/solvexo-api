@@ -216,6 +216,7 @@ export interface MapSectionSettings extends BaseSectionSettings {
   height?: number;
   heightMobile?: number;
   corners?: 'none' | 'small' | 'medium' | 'large';
+  cornersPx?: number;
   grayscale?: boolean;
   border?: boolean;
   /** Where the info card sits; `none` hides it. */
@@ -238,6 +239,7 @@ export interface VideoSectionSettings extends BaseSectionSettings {
   aspectRatio?: '16:9' | '4:3' | '1:1' | '21:9' | '9:16';
   width?: 'narrow' | 'standard' | 'wide' | 'full';
   corners?: 'none' | 'small' | 'medium' | 'large';
+  cornersPx?: number;
   fit?: 'cover' | 'contain';
   coverImageUrl?: string;
   autoplay?: boolean;

@@ -86,8 +86,13 @@ describe('section-settings.validator', () => {
     it('Elements group: heading/text sizes and button look', () => {
       ok({ elHeadingSize: 48, elHeadingSizeMobile: 28, elTextSize: 18, elTextSizeMobile: 15, elBtnBg: '#112233', elBtnColor: '#ffffff', elBtnFontSize: 16, elBtnHeight: 52, elBtnWidth: 240, elBtnFull: false, elBtnRadius: 8 });
       ok({ elBtnHeight: null, elBtnFull: null });
-      bad({ elHeadingSize: 5 });
-      bad({ elHeadingSize: 400 });
+      bad({ elHeadingSize: 3 });
+      bad({ elHeadingSize: 1001 });
+      ok({ textStyle: { fontWeight: 650, italic: 12, textSize: 900, letterSpacing: -3, fontFamily: 'Playfair Display', textShadowBlur: 8, textGradFrom: '#ff0000', textGradTo: '#0000ff' } });
+      bad({ textStyle: { fontWeight: 0 } });
+      bad({ textStyle: { fontFamily: 'x";}' } });
+      bad({ textStyle: { nope: 1 } });
+      ok({ speedSeconds: 7 });
       bad({ elTextSize: '18' });
       bad({ elBtnHeight: 10 });
       bad({ elBtnWidth: 5000 });
@@ -107,7 +112,7 @@ describe('section-settings.validator', () => {
       ok({ animation: 'slide-up', animationSpeed: 'slow', animationDelay: 2000, sticky: true, stickyOffset: 72 });
       bad({ animation: 'spin' });
       bad({ animationSpeed: 'warp' });
-      bad({ animationDelay: 2001 });
+      bad({ animationDelay: 60001 });
       bad({ sticky: 'yes' });
       bad({ stickyOffset: 301 });
     });
@@ -427,7 +432,7 @@ describe('section-settings.validator', () => {
       expect(() => validateSectionSettings('hero', { mobileHeightPreset: 'tiny' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('hero', { mobileTextLayout: 'side' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('hero', { showPauseButton: 'yes' })).toThrow(BadRequestException);
-      expect(() => validateSectionSettings('hero', { autoplaySeconds: 2 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('hero', { autoplaySeconds: 0 })).toThrow(BadRequestException);
     });
 
     it('featured_category_grid / blog_posts: validate imageRatio', () => {
@@ -510,7 +515,7 @@ describe('section-settings.validator', () => {
 
     it('hero: custom height, image fit and max width', () => {
       expect(() => validateSectionSettings('hero', { heightPreset: 'custom', customHeight: 600, mobileHeightPreset: 'custom', mobileCustomHeight: 380, imageFit: 'whole', maxWidth: 1200 })).not.toThrow();
-      for (const bad of [{ customHeight: 100 }, { customHeight: 1500 }, { customHeight: 600.5 }, { mobileCustomHeight: '400' }, { maxWidth: 100 }, { maxWidth: 3000 }, { imageFit: 'stretch' }, { heightPreset: 'huge' }]) {
+      for (const bad of [{ customHeight: 10 }, { customHeight: 6000 }, { customHeight: 600.5 }, { mobileCustomHeight: '400' }, { maxWidth: 100 }, { maxWidth: 3000 }, { imageFit: 'stretch' }, { heightPreset: 'huge' }]) {
         expect(() => validateSectionSettings('hero', bad as never)).toThrow(BadRequestException);
       }
     });

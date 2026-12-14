@@ -214,6 +214,8 @@ export class StoreAnnouncementBar {
   // Design (all optional; missing = the original look).
   @Prop({ type: String, enum: ['slide', 'fade', 'marquee'], default: 'slide' }) animation: 'slide' | 'fade' | 'marquee';
   @Prop({ type: String, enum: ['slow', 'normal', 'fast'], default: 'normal' }) marqueeSpeed: 'slow' | 'normal' | 'fast';
+  @Prop({ type: Number, default: null }) marqueeSeconds: number | null;
+  @Prop({ type: Number, default: null }) fontSizePx: number | null;
   @Prop({ type: String, default: null }) bgColor2: string | null;   // gradient end colour
   @Prop({ type: String, enum: ['sm', 'md', 'lg'], default: 'sm' }) fontSize: 'sm' | 'md' | 'lg';
   @Prop({ type: Boolean, default: false }) uppercase: boolean;
