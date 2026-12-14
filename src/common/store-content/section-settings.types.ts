@@ -272,6 +272,8 @@ export interface CollectionListSectionSettings extends BaseSectionSettings {
   /** How many collections to show (1-24). */
   limit?: number;
   imageRatio?: 'default' | 'adapt' | 'portrait' | 'square' | 'landscape';
+  /** theme = the theme's own corners (default) / rounded / circle (round photo). */
+  imageShape?: 'theme' | 'rounded' | 'circle';
   showDescription?: boolean;
   /** Card around each tile: none (default) / thin border / filled background. */
   cardStyle?: 'none' | 'bordered' | 'filled';
@@ -311,7 +313,55 @@ export interface BookingSectionSettings extends BaseSectionSettings {
   showPrice?: boolean;
   showDuration?: boolean;
 }
-export interface ContactFormSectionSettings extends BaseSectionSettings {
+/** The info card (address / phone / email / hours / social icons). Every look key is optional: missing = the theme's own look. */
+export interface ContactCardSettings {
+  cardHeading?: string;
+  cardText?: string;
+  showSocial?: boolean;
+  showIcons?: boolean;
+  socialShape?: 'circle' | 'rounded' | 'plain';
+  socialColor?: 'brand' | 'custom' | null;
+  socialCustomColor?: string;
+  socialFilled?: boolean;
+  /** Width and height of one social button in px (24-72). */
+  socialSize?: number;
+  iconColor?: string;
+  cardBg?: string;
+  cardTextColor?: string;
+  cardBorderColor?: string;
+  cardBorderWidth?: number;
+  cardRadius?: number;
+  cardPadding?: number;
+  cardHeadingSize?: number;
+  cardShadow?: 'none' | 'soft' | 'strong';
+}
+export interface ContactInfoSectionSettings extends BaseSectionSettings, ContactCardSettings {}
+export interface InfoItemBlockSettings {
+  kind: 'address' | 'phone' | 'email' | 'hours' | 'website' | 'custom';
+  label?: string;
+  value: string;
+}
+export interface ContactFormSectionSettings extends BaseSectionSettings, ContactCardSettings {
+  /** Show the info card beside the form (its lines are this section's `info_item` blocks). */
+  showInfo?: boolean;
+  infoPosition?: 'left' | 'right';
+  /** Width of the info card as a percent of the row (25-60). */
+  infoWidth?: number;
+  layoutGap?: number;
+  formBg?: string;
+  formBorderColor?: string;
+  formBorderWidth?: number;
+  formRadius?: number;
+  formPadding?: number;
+  fieldBg?: string;
+  fieldBorderColor?: string;
+  fieldRadius?: number;
+  labelColor?: string;
+  labelSize?: number;
+  buttonBg?: string;
+  buttonColor?: string;
+  buttonRadius?: number;
+  buttonFull?: boolean;
   /** A line of text above the form. */
   intro?: string;
   buttonLabel?: string;
@@ -366,6 +416,7 @@ export interface PromoCardsSectionSettings extends BaseSectionSettings {
 }
 /** "Collection columns": side-by-side columns, each listing one source's products as compact rows (photo, name, price). Every size/colour is the seller's. */
 export type CollectionColumnsSectionSettings = BaseSectionSettings & { [key: string]: unknown };
+export type ProductTabsSectionSettings = BaseSectionSettings & { [key: string]: unknown };
 export type CollectionColumnBlockSettings = { [key: string]: unknown };
 /** "Image mosaic": a free grid of images; each image has its own link and can span several columns/rows. */
 export type ImageMosaicSectionSettings = BaseSectionSettings & { [key: string]: unknown };
@@ -497,6 +548,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   multicolumn: MulticolumnSectionSettings;
   promo_cards: PromoCardsSectionSettings;
   collection_columns: CollectionColumnsSectionSettings;
+  product_tabs: ProductTabsSectionSettings;
   image_mosaic: ImageMosaicSectionSettings;
   logo_list: LogoListSectionSettings;
   marquee: MarqueeSectionSettings;
@@ -511,6 +563,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   recently_viewed: BaseSectionSettings & { limit?: number; columns?: number };
   store_locations: StoreLocationsSectionSettings;
   contact_form: ContactFormSectionSettings;
+  contact_info: ContactInfoSectionSettings;
   booking: BookingSectionSettings;
   related_products: RelatedProductsSectionSettings;
   product_main: ProductMainSectionSettings;
@@ -794,6 +847,7 @@ export const BLOCK_TYPES = [
   'marquee_item',
   'collection_item',
   'location_item',
+  'info_item',
   'product_media',
   'product_title',
   'product_price',
@@ -856,6 +910,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   marquee_item: MarqueeItemBlockSettings;
   collection_item: CollectionItemBlockSettings;
   location_item: LocationItemBlockSettings;
+  info_item: InfoItemBlockSettings;
   product_media: ProductMediaBlockSettings;
   product_title: ProductTitleBlockSettings;
   product_price: ProductPriceBlockSettings;

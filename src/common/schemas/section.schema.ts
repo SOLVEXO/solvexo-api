@@ -54,6 +54,8 @@ export const SECTION_TYPES = [
   'multicolumn',
   'promo_cards',
   'collection_columns',
+  // Tabs, each showing its own product source (collection / category / best sellers / hand-picked). Tabs are `collection_column` blocks.
+  'product_tabs',
   'image_mosaic',
   'logo_list',
   'marquee',
@@ -68,6 +70,7 @@ export const SECTION_TYPES = [
   'recently_viewed',
   'store_locations',
   'contact_form',
+  'contact_info',
   'booking',
   'related_products',
   // Core/locked sections — Phase 4 of the Online Store theme-editor rebuild.

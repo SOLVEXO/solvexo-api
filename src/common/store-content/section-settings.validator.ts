@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import { validateContactFormSettings } from '../../store-contact/contact-form-fields.util';
+import { validateContactCardSettings, validateContactFormLook, validateInfoItemBlock } from './contact-card.validator';
 import type { SectionType } from '../schemas/section.schema';
 import { isAppBlockType } from './app-block.util';
 import { assertContentItems } from './content-items.util';
@@ -715,8 +716,13 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         throw new BadRequestException('settings.showPhone must be true or false');
       }
       validateContactFormSettings(settings);
+      validateContactCardSettings(settings);
+      validateContactFormLook(settings);
       break;
     }
+    case 'contact_info':
+      validateContactCardSettings(settings);
+      break;
     case 'divider':
       oneOf(settings.style, ['line', 'space'] as const, 'settings.style');
       if (settings.height !== undefined && (typeof settings.height !== 'number' || settings.height < 0 || settings.height > 160)) {
@@ -760,6 +766,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       oneOf(settings.imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
       oneOf(settings.layout, ['grid', 'carousel'] as const, 'settings.layout');
       oneOf(settings.tileStyle, ['card', 'simple'] as const, 'settings.tileStyle');
+      oneOf(settings.imageShape, ['theme', 'rounded', 'circle'] as const, 'settings.imageShape');
       oneOf(settings.textAlign, ['left', 'center'] as const, 'settings.textAlign');
       oneOf(settings.cardStyle, ['none', 'bordered', 'filled'] as const, 'settings.cardStyle');
       oneOf(settings.buttonStyle, ['solid', 'outline', 'link'] as const, 'settings.buttonStyle');
@@ -797,6 +804,12 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
     case 'collection_columns':
       assertCollectionColumns(settings);
+      break;
+    case 'product_tabs':
+      assertColumns(settings.columns);
+      assertWholeNumberInRange(settings.limit, 1, 24, 'settings.limit');
+      oneOf(settings.tabStyle, ['pills', 'underline'] as const, 'settings.tabStyle');
+      oneOf(settings.tabAlign, ['left', 'center', 'right'] as const, 'settings.tabAlign');
       break;
     case 'image_mosaic':
       assertImageMosaic(settings);
@@ -1252,6 +1265,11 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.mapUrl) { assertHttpsUrl(settings.mapUrl, 'mapUrl'); maxLen(settings.mapUrl, 500, 'mapUrl'); }
       break;
 
+    // contact_info / contact_form info card lines
+    case 'info_item':
+      validateInfoItemBlock(settings);
+      break;
+
     // multicolumn section blocks
     case 'multicolumn_column':
       assertImageLink(settings);
@@ -1606,6 +1624,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   multicolumn: ['multicolumn_column'],
   promo_cards: ['promo_card'],
   collection_columns: ['collection_column'],
+  product_tabs: ['collection_column'],
   image_mosaic: ['mosaic_image'],
   logo_list: ['logo_item'],
   marquee: ['marquee_item'],
@@ -1619,7 +1638,8 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   collection_banner: [],
   recently_viewed: [],
   store_locations: ['location_item'],
-  contact_form: [],
+  contact_form: ['info_item'],
+  contact_info: ['info_item'],
   booking: [],
   related_products: [],
   product_main: ['product_media', 'product_title', 'product_price', 'product_variant_picker', 'product_quantity', 'product_buy_buttons', 'product_description', 'product_rating', 'product_sku', 'product_wishlist', 'product_share', 'product_specs', 'product_buy_now', 'product_collapsible_tab', 'product_size_chart', 'product_text', 'product_pickup', 'product_trust_badges', 'product_questions', 'product_frequently_bought'],

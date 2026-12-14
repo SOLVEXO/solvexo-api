@@ -214,6 +214,26 @@ describe('section-settings.validator', () => {
       expect(() => validateSectionSettings('custom_html', { html: 'x'.repeat(20001) })).toThrow(BadRequestException);
     });
 
+    it('collection_list: Image shape accepts theme / rounded / circle only', () => {
+      for (const imageShape of ['theme', 'rounded', 'circle']) {
+        expect(() => validateSectionSettings('collection_list', { imageShape })).not.toThrow();
+      }
+      expect(() => validateSectionSettings('collection_list', { imageShape: 'triangle' })).toThrow(BadRequestException);
+    });
+
+    it('product_tabs: validates its own settings and takes collection_column blocks as tabs', () => {
+      expect(() => validateSectionSettings('product_tabs', { heading: 'New products', columns: 4, limit: 8, tabStyle: 'pills', tabAlign: 'left' })).not.toThrow();
+      expect(() => validateSectionSettings('product_tabs', { tabStyle: 'underline', tabAlign: 'center' })).not.toThrow();
+      expect(() => validateSectionSettings('product_tabs', { tabStyle: 'boxes' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('product_tabs', { tabAlign: 'middle' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('product_tabs', { limit: 99 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('product_tabs', { columns: 0 })).toThrow(BadRequestException);
+      // a tab is a collection_column block: heading + source (+ collection / category / products)
+      expect(() => validateBlockSettings('collection_column', { heading: 'Fruits', source: 'collection', collectionId: 'abc', limit: 8 })).not.toThrow();
+      expect(() => validateBlockSettings('collection_column', { heading: 'Best', source: 'bestsellers' })).not.toThrow();
+      expect(() => validateBlockSettings('collection_column', { heading: 'Bad', source: 'nonsense' })).toThrow(BadRequestException);
+    });
+
     it('validates the new block types', () => {
       expect(() => validateBlockSettings('multicolumn_column', { heading: 'Fast', body: 'text', ctaText: 'Go', ctaLink: { linkType: 'home' } })).not.toThrow();
       expect(() => validateBlockSettings('multicolumn_column', { imageUrl: 'http://insecure' })).toThrow(BadRequestException);

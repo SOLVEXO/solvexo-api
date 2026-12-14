@@ -128,6 +128,17 @@ export const STOREFRONT_EN: Record<string, any> = {
   "too_many": "Too many attempts. Please contact the store.",
   "upload_title": "Then send your receipt"
  },
+ "bkq": {
+  "title": "Price details",
+  "subtotal": "Price",
+  "total": "Total"
+ },
+ "bkt": {
+  "itinerary": "Itinerary",
+  "day": "Day {{n}}",
+  "included": "Included",
+  "excluded": "Not included"
+ },
  "blog": {
   "err": {
    "comment": "Failed to submit comment."
@@ -1570,7 +1581,10 @@ export const STOREFRONT_EN: Record<string, any> = {
   "name": "Name",
   "send": "Send",
   "out_of_stock": "Out of stock",
-  "retry": "Retry"
+  "retry": "Retry",
+  "product_tabs": "Product tabs",
+  "tab": "Tab",
+  "no_products_here_yet": "No products here yet."
  },
  "product": {
   "addToCart": "Add to Cart",
@@ -2068,7 +2082,9 @@ export const STOREFRONT_EN: Record<string, any> = {
   "loading_dates": "Loading dates…",
   "pick_date": "Choose a date",
   "full": "Full",
-  "seats_left": "{{n}} seats left"
+  "seats_left": "{{n}} seats left",
+  "needs_min": "Runs with {{min}} travellers ({{n}} booked)",
+  "will_run": "Will run"
  },
  "book": {
   "acceptPolicy": "I accept the cancellation policy:",
