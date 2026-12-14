@@ -431,7 +431,7 @@ function validateCommonSectionDesign(settings: Record<string, any>): void {
       throw new BadRequestException(`settings.${key} must be a colour like #AABBCC`);
     }
   }
-  for (const [key, min, max] of [['elHeadingSize', 10, 160], ['elHeadingSizeMobile', 10, 160], ['elTextSize', 8, 60], ['elTextSizeMobile', 8, 60], ['elBtnFontSize', 8, 48], ['elBtnHeight', 24, 120], ['elBtnWidth', 60, 700], ['elBtnRadius', 0, 100]] as const) {
+  for (const [key, min, max] of [['elHeadingSize', 4, 1000], ['elHeadingSizeMobile', 4, 1000], ['elTextSize', 4, 400], ['elTextSizeMobile', 4, 400], ['elBtnFontSize', 4, 200], ['elBtnHeight', 24, 120], ['elBtnWidth', 60, 700], ['elBtnRadius', 0, 100]] as const) {
     const n = settings[key];
     if (n !== undefined && n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max)) {
       throw new BadRequestException(`settings.${key} must be a number between ${min} and ${max}`);
@@ -507,6 +507,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
   }
   validateCommonSectionDesign(settings);
+  validateTextStyle(settings.textStyle, 'settings.textStyle');
   // Free content layer: any number of positioned items, on EVERY section type.
   assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
 
@@ -893,8 +894,8 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       oneOf(settings.speed, ['slow', 'medium', 'fast'] as const, 'settings.speed');
       oneOf(settings.direction, ['left', 'right'] as const, 'settings.direction');
       oneOf(settings.fontSize, ['small', 'medium', 'large'] as const, 'settings.fontSize');
-      if (settings.fontSizePx !== undefined && settings.fontSizePx !== null && (!Number.isFinite(settings.fontSizePx) || settings.fontSizePx < 8 || settings.fontSizePx > 300)) {
-        throw new BadRequestException('settings.fontSizePx must be a number from 8 to 300');
+      if (settings.fontSizePx !== undefined && settings.fontSizePx !== null && (!Number.isFinite(settings.fontSizePx) || settings.fontSizePx < 1 || settings.fontSizePx > 2000)) {
+        throw new BadRequestException('settings.fontSizePx must be a number from 1 to 2000');
       }
       if (settings.pauseOnHover !== undefined && typeof settings.pauseOnHover !== 'boolean') {
         throw new BadRequestException('settings.pauseOnHover must be true or false');
@@ -1002,17 +1003,56 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
   }
 }
 
+// ── Text styling (shared by block Style and the section `textStyle`); keep equal to web `storefront-themes/textStyle.ts` ──
+const TEXT_STYLE_NUMS: Record<string, [number, number]> = { textSize: [1, 2000], textSizeMobile: [1, 2000], italic: [0, 60], letterSpacing: [-50, 500], lineHeight: [0, 20], wordSpacing: [-50, 500], decorationThickness: [0, 50], underlineOffset: [-20, 100], textShadowX: [-200, 200], textShadowY: [-200, 200], textShadowBlur: [0, 400], textStrokeWidth: [0, 50], textGradAngle: [0, 360], textOpacity: [0, 100], textIndent: [-500, 1000] };
+const TEXT_STYLE_ENUMS: Record<string, string[]> = { textTransform: ['none', 'uppercase', 'lowercase', 'capitalize'], textDecoration: ['none', 'underline', 'line-through', 'overline', 'underline line-through'], decorationStyle: ['solid', 'dotted', 'dashed', 'wavy', 'double'], textWrap: ['balance', 'pretty', 'nowrap'] };
+const TEXT_STYLE_COLORS = ['decorationColor', 'textShadowColor', 'textStrokeColor', 'textGradFrom', 'textGradTo'];
+const FONT_FAMILY_RE = /^[A-Za-z0-9][A-Za-z0-9 \-]{0,59}$/;
+function isTextStyleKey(k: string): boolean {
+  return k in TEXT_STYLE_NUMS || k in TEXT_STYLE_ENUMS || TEXT_STYLE_COLORS.includes(k) || k === 'fontFamily' || k === 'smallCaps' || k === 'fontWeight';
+}
+function checkTextStyleValue(k: string, v: unknown, path: string): void {
+  if (TEXT_STYLE_NUMS[k]) {
+    const [lo, hi] = TEXT_STYLE_NUMS[k];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`${path}.${k} must be a number between ${lo} and ${hi}`);
+  } else if (TEXT_STYLE_ENUMS[k]) {
+    if (typeof v !== 'string' || !TEXT_STYLE_ENUMS[k].includes(v)) throw new BadRequestException(`${path}.${k} is not a valid choice`);
+  } else if (TEXT_STYLE_COLORS.includes(k)) {
+    if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${path}.${k} must be a colour like #112233`);
+  } else if (k === 'fontFamily') {
+    if (typeof v !== 'string' || !FONT_FAMILY_RE.test(v)) throw new BadRequestException(`${path}.fontFamily must be a font name (letters, numbers, spaces and hyphens)`);
+  } else if (k === 'smallCaps') {
+    if (typeof v !== 'boolean') throw new BadRequestException(`${path}.smallCaps must be true or false`);
+  } else if (k === 'fontWeight') {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 1 || v > 1000) throw new BadRequestException(`${path}.fontWeight must be a number from 1 to 1000`);
+  }
+}
+/** Section-level text style (settings.textStyle): the same keys as the block Style text options. */
+function validateTextStyle(style: unknown, path: string): void {
+  if (style === undefined || style === null) return;
+  if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException(`${path} must be an object`);
+  for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
+    if (!isTextStyleKey(k)) throw new BadRequestException(`${path}.${k} is not a known text style option`);
+    checkTextStyleValue(k, v, path);
+  }
+}
+
 // ── Block-level settings (context = the block's `type` string) ─────────────
 
-const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [8, 120], fontSizeMobile: [8, 120], animationDelay: [0, 3000] };
-const BLOCK_STYLE_ENUMS: Record<string, string[]> = { fontWeight: ['normal', 'medium', 'semibold', 'bold', 'black'], textAlign: ['left', 'center', 'right'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
+const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 3000] };
+const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
 const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor'];
 /** No-code block Style (settings.style): numbers in range, enums from a list, colours as #rrggbb; anything else is refused. */
 function validateBlockStyle(style: unknown): void {
   if (style === undefined || style === null) return;
   if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException('settings.style must be an object');
   for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
-    if (BLOCK_STYLE_NUMS[k]) {
+    if (k === 'fontWeight') {
+      // an older named weight or any number 1-1000
+      if (!(typeof v === 'number' ? Number.isFinite(v) && v >= 1 && v <= 1000 : typeof v === 'string' && ['normal', 'medium', 'semibold', 'bold', 'black'].includes(v))) throw new BadRequestException('settings.style.fontWeight must be a number from 1 to 1000');
+    } else if (isTextStyleKey(k)) {
+      checkTextStyleValue(k, v, 'settings.style');
+    } else if (BLOCK_STYLE_NUMS[k]) {
       const [lo, hi] = BLOCK_STYLE_NUMS[k];
       if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`settings.style.${k} must be a number between ${lo} and ${hi}`);
     } else if (BLOCK_STYLE_ENUMS[k]) {
