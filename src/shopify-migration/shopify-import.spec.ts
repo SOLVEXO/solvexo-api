@@ -56,6 +56,7 @@ function fakeDeps(data: Partial<Record<string, any[]>>) {
       updateVariant: async (_pid, vid, patch) => { Object.assign(variants.find((v) => v._id === vid), patch); },
       setSeo: async () => undefined,
     },
+    categories: { resolve: async (names) => ({ categoryId: `cat:${names[0] ?? 'Products'}`, subCategoryId: null }) },
     collections: { create: async () => id(), setProducts: async () => undefined },
     customers: {
       upsertWithEmail: async (c) => { let u = users.find((x) => x.email === c.email); if (!u) { u = { _id: id(), ...c }; users.push(u); } return u._id; },

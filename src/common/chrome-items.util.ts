@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { iconPath } from './icon-path.util';
 
 /**
  * Seller-built items for the storefront "top strip" and the floating contact bar: a plain text, a link/icon, or a link that
@@ -24,6 +25,7 @@ export interface PopupLink {
   label: string;
   url: string;
   icon: string;
+  iconPath?: string;
   bold: boolean;
 }
 
@@ -78,6 +80,8 @@ export interface ChromeItem {
   label: string;
   icon: string;
   iconUrl: string;
+  /** SVG path data of a brand icon picked from the icon library ('' = none). See `iconPath()`. */
+  iconPath: string;
   url: string;
   newTab: boolean;
   bg: string;
@@ -170,7 +174,7 @@ function sanitizeLinks(v: unknown, field: string): PopupLink[] {
     if (!label) throw new BadRequestException(`${field}[${i}] needs a label`);
     const icon = text(r.icon, `${field}[${i}].icon`, 32);
     if (icon && !/^[a-z0-9-]+$/.test(icon)) throw new BadRequestException(`${field}[${i}].icon is not valid`);
-    out.push({ label, url, icon, bold: r.bold === true });
+    out.push({ label, url, icon, iconPath: iconPath(r.iconPath, `${field}[${i}].iconPath`), bold: r.bold === true });
   });
   return out;
 }
@@ -246,6 +250,7 @@ export function sanitizeChromeItems(input: unknown, field: string): ChromeItem[]
       label: text(r.label, `${at}.label`, 80),
       icon,
       iconUrl: image(r.iconUrl, `${at}.iconUrl`),
+      iconPath: iconPath(r.iconPath, `${at}.iconPath`),
       url: kind === 'link' ? href(r.url, `${at}.url`) : '',
       newTab: r.newTab === true,
       bg: color(r.bg, `${at}.bg`),
@@ -255,7 +260,7 @@ export function sanitizeChromeItems(input: unknown, field: string): ChromeItem[]
       bold: r.bold === true,
       popup: kind === 'popup' ? sanitizePopup(r.popup, `${at}.popup`) : null,
     };
-    if (!item.label && !item.icon && !item.iconUrl) throw new BadRequestException(`${at} needs a label or an icon`);
+    if (!item.label && !item.icon && !item.iconUrl && !item.iconPath) throw new BadRequestException(`${at} needs a label or an icon`);
     return item;
   });
 }

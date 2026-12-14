@@ -66,8 +66,9 @@ export async function importWooProducts(deps: WooImporterDeps, since: Date | nul
         const img = await host(v.imageUrl);
         v.input.images = img ? [img] : images.slice(0, 1);
       }
+      const category = await deps.categories.resolve(m.categoryNames);
       if (!existingId) {
-        const res = await deps.products.create({ ...m.product, images, variants: m.variants.map((v) => v.input) });
+        const res = await deps.products.create({ ...m.product, ...category, images, variants: m.variants.map((v) => v.input) });
         await deps.links.set('product', m.wooId, res.productId, { handle: m.path, categoryKeys: m.categoryKeys });
         for (let i = 0; i < m.variants.length; i++) if (res.variantIds[i]) await deps.links.set('variant', m.variants[i].wooId, res.variantIds[i]);
         for (const v of m.variants) if (v.input.sku) skuOwner.set(v.input.sku.toLowerCase(), res.productId);
@@ -76,7 +77,7 @@ export async function importWooProducts(deps: WooImporterDeps, since: Date | nul
         continue;
       }
       // Already brought over: refresh its details and variants (stock is left alone: it is counted here now).
-      await deps.products.edit(existingId, { ...m.product, images });
+      await deps.products.edit(existingId, { ...m.product, ...category, images });
       await deps.links.set('product', m.wooId, existingId, { handle: m.path, categoryKeys: m.categoryKeys });
       const local = await deps.products.variantsOf(existingId);
       const key = (opts: { name: string; value: string }[]) => opts.map((o) => `${o.name.toLowerCase()}=${o.value.toLowerCase()}`).sort().join('|');

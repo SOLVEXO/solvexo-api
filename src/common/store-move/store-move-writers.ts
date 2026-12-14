@@ -7,6 +7,7 @@
  */
 import { Types } from 'mongoose';
 import { slugify } from '../slug.util';
+import { MoveCategory, matchStoreCategory, newCategoryNameFor } from './store-move.util';
 import { ProductsService } from '../../products/products.service';
 import { ProductVariantsService } from '../../product-variants/product-variants.service';
 import { CollectionsService } from '../../collections/collections.service';
@@ -41,6 +42,12 @@ export interface StoreMoveWriters {
     addVariant(productId: string, input: any): Promise<string>;
     updateVariant(productId: string, variantId: string, patch: any): Promise<void>;
     setSeo(productId: string, seo: { metaTitle?: string; metaDescription?: string }): Promise<void>;
+  };
+  categories: {
+    /** The store category (and subcategory) for a product, by the names its source gives it: matched by name against
+     *  the store's own categories; none matching, a main category named after the first one is created (every product
+     *  needs a category here). */
+    resolve(names: string[]): Promise<{ categoryId: string; subCategoryId: string | null }>;
   };
   collections: {
     create(dto: { name: string; description?: string; image?: string; productIds: string[] }): Promise<string>;
@@ -128,6 +135,15 @@ export function buildStoreMoveWriters(ctx: StoreMoveWriterContext): StoreMoveWri
     }
   };
 
+  let categories: MoveCategory[] | null = null;
+  const storeCategories = async () => {
+    if (!categories) {
+      const rows: any[] = await r.categoryModel.find({ storeId, status: 'active', isDelete: false }).select('_id name parentId').lean();
+      categories = rows.map((c) => ({ _id: String(c._id), name: String(c.name ?? ''), parentId: c.parentId ? String(c.parentId) : null }));
+    }
+    return categories;
+  };
+
   return {
     rehostImage: async (url: string) => (await svc(UploadService).uploadFromUrl(url, { folder: ctx.imageFolder, maxDimension: 2048, timeoutMs: 30_000 })).url,
     products: {
@@ -149,6 +165,18 @@ export function buildStoreMoveWriters(ctx: StoreMoveWriterContext): StoreMoveWri
       },
       updateVariant: async (productId: string, variantId: string, patch: any) => { await variants().updateVariant(sellerId, productId, variantId, patch); },
       setSeo: async (productId: string, seo: any) => { await svc(SeoContentService).updateProductSeo(storeId, productId, seo, actor); },
+    },
+    categories: {
+      resolve: async (names) => {
+        const all = await storeCategories();
+        const found = matchStoreCategory(all, names);
+        if (found) return found;
+        const name = newCategoryNameFor(names);
+        const made: any = await r.categoryModel.create({ name, slug: await freeSlug(r.categoryModel, name), parentId: null, storeId, sortOrder: 0, createdBy: sellerId, createdByRole: 'seller' });
+        const c: MoveCategory = { _id: String(made._id), name, parentId: null };
+        all.push(c);
+        return { categoryId: c._id, subCategoryId: null };
+      },
     },
     collections: {
       create: async (dto) => {

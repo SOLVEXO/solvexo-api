@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { I18nModule, AcceptLanguageResolver, QueryResolver, HeaderResolver } from 'nestjs-i18n';
+import { I18nModule, AcceptLanguageResolver, QueryResolver } from 'nestjs-i18n';
 import * as path from 'path';
 
 @Module({
@@ -12,7 +12,7 @@ import * as path from 'path';
       },
       resolvers: [
         { use: QueryResolver, options: ['lang'] },
-        new HeaderResolver(['accept-language']),
+        // Accept-Language alone: a plain HeaderResolver on it cannot read "en-US,en;q=0.9" and warned on every request.
         AcceptLanguageResolver,
       ],
     }),
