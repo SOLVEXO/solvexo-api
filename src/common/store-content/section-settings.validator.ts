@@ -4,6 +4,7 @@ import { validateContactFormSettings } from '../../store-contact/contact-form-fi
 import { validateContactCardSettings, validateContactFormLook, validateInfoItemBlock } from './contact-card.validator';
 import type { SectionType } from '../schemas/section.schema';
 import { isAppBlockType } from './app-block.util';
+import { iconPath as assertIconPath } from '../icon-path.util';
 import { assertContentItems } from './content-items.util';
 import { STORE_DOCUMENT_CATEGORIES } from '../../documents/schemas/store-document.schema';
 import type {
@@ -987,12 +988,29 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.links.length > 10) throw new BadRequestException('links cannot exceed 10 per column');
       for (const link of settings.links) validateBlockSettings('nav_link', link);
       break;
-    case 'social_link':
+    case 'social_link': {
       required(settings.platform, 'platform');
-      oneOf(settings.platform, ['facebook', 'instagram', 'x', 'tiktok', 'youtube', 'linkedin', 'whatsapp'] as const, 'platform');
+      const KNOWN_PLATFORMS = ['facebook', 'instagram', 'x', 'tiktok', 'youtube', 'linkedin', 'whatsapp'] as const;
+      // `custom` = any other site: the seller picks its icon (a brand from the icon library saved as SVG path data, or an uploaded image).
+      const custom = settings.platform === 'custom';
+      if (custom) {
+        maxLen(settings.label, 40, 'label');
+        if (settings.icon !== undefined && settings.icon !== '' && !(typeof settings.icon === 'string' && /^[a-z0-9-]{1,32}$/.test(settings.icon))) {
+          throw new BadRequestException('icon is not valid');
+        }
+        const path = assertIconPath(settings.iconPath, 'iconPath');
+        if (settings.iconUrl) assertHttpsUrl(settings.iconUrl, 'iconUrl');
+        if (typeof settings.url === 'string' && settings.url.trim() !== '' && !path && !settings.iconUrl) {
+          throw new BadRequestException('Pick an icon (or upload one) for this link');
+        }
+      } else {
+        oneOf(settings.platform, KNOWN_PLATFORMS, 'platform');
+      }
       // An empty link is allowed (the storefront simply hides that icon). WhatsApp may hold a phone number.
       if (typeof settings.url === 'string' && settings.url.trim() !== '') {
         const typed = settings.url.trim();
+        // A custom link must be a full https:// address: there is no platform to build a link from a username or a bare domain.
+        if (custom) { assertHttpsUrl(typed, 'url'); break; }
         if (settings.platform === 'whatsapp' && /^\+?[\d\s\-()]{7,20}$/.test(typed)) break;
         // Also accepted (the storefront turns them into https links): `instagram.com/store` and a plain `@username`.
         if (/^(www\.)?(instagram\.com|facebook\.com|fb\.com|fb\.me|x\.com|twitter\.com|tiktok\.com|youtube\.com|youtu\.be|linkedin\.com|wa\.me|linktr\.ee)\/\S*$/i.test(typed)) break;
@@ -1000,6 +1018,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
         assertHttpsUrl(settings.url, 'url');
       }
       break;
+    }
     case 'copyright_text':
       required(settings.text, 'text');
       maxLen(settings.text, 200, 'text');

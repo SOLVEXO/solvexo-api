@@ -67,6 +67,8 @@ export interface MappedWooProduct {
   wooId: string;
   path: string | null;
   categoryKeys: string[];
+  /** The names of its WooCommerce categories (to place it under the store's own categories). */
+  categoryNames: string[];
   product: { name: string; description: string; shortDescription?: string; tags: string[]; status: 'active' | 'draft' };
   seo: { metaTitle?: string; metaDescription?: string } | null;
   imageUrls: string[];
@@ -121,6 +123,7 @@ export function mapWooProduct(p: any, takenSkus: Set<string>, ctx: { currency: s
   const base = {
     wooId: str(p.id), path: wooPath(p.permalink),
     categoryKeys: (p.categories ?? []).map((c: any) => (c?.id ? String(c.id) : c?._key ? String(c._key) : '')).filter(Boolean),
+    categoryNames: (p.categories ?? []).map((c: any) => decodeEntities(str(c?.name)).slice(0, 120)).filter(Boolean),
   };
   const name = decodeEntities(str(p.name)) || 'Untitled product';
   const empty = (skip: string): MappedWooProduct => ({ ...base, product: { name, description: name, tags: [], status: 'draft' }, seo: null, imageUrls: [], variants: [], problems, skip });
@@ -152,6 +155,12 @@ export function mapWooProduct(p: any, takenSkus: Set<string>, ctx: { currency: s
   const seenSkus = new Set<string>();
   const skuOf = (raw: any) => {
     let sku = str(raw);
+    if (/\s/.test(sku)) {
+      // SKUs cannot have spaces here: the spaces become dashes (the same for every run, so the link holds).
+      const fixed = sku.replace(/\s+/g, '-');
+      problems.push(`SKU "${sku}" has spaces; saved as ${fixed}.`);
+      sku = fixed;
+    }
     if (sku && (takenSkus.has(sku.toLowerCase()) || seenSkus.has(sku.toLowerCase()))) {
       problems.push(`SKU ${sku} is used more than once; this copy got a new SKU.`);
       sku = '';

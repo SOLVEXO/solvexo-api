@@ -691,6 +691,10 @@ export class Store {
   })
   sellerType!: SellerType | null;
 
+  /** Set on the example stores Super Admin builds (`demo-stores`), e.g. 'skin-clinic'; null for real stores. */
+  @Prop({ type: String, default: null })
+  demoKind!: string | null;
+
   @Prop({
     type: [String],
     enum: Object.values(ProductType),

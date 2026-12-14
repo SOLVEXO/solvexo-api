@@ -23,6 +23,17 @@ export class MoveReplacedError extends Error {
   constructor() { super('A newer start replaced this run.'); }
 }
 
+/** Thrown inside a run when this server is shutting down (a deploy): the run stops at its next record, leaves the move
+ *  'running' with its step marked, and the job goes back to the queue for the next server to pick up where it stopped. */
+export class MoveInterruptedError extends Error {
+  constructor() { super('The server is shutting down; the move continues on the next one.'); }
+}
+
+let shuttingDown = false;
+/** Tells every running move on this server to stop at its next record (called from the shutdown hook). */
+export function setMoveShutdown(on: boolean) { shuttingDown = on; }
+export function moveShutdownBegun() { return shuttingDown; }
+
 /**
  * While a run works, it marks its move as alive every minute, so a slow step (hundreds of images to copy) is never
  * shown as stalled, and a stall shown means the worker really stopped. `filter` matches the move only while this run
@@ -41,11 +52,13 @@ export function startMoveHeartbeat(migrations: Model<any>, filter: Record<string
   return { get lost() { return lost; }, stop: () => clearInterval(timer) };
 }
 
-/** The records of a step, ending the run (MoveReplacedError) at the next record once a newer start replaced it. */
+/** The records of a step, ending the run at the next record once a newer start replaced it (MoveReplacedError) or this
+ *  server began shutting down (MoveInterruptedError). */
 export function stopWhenReplaced<A extends unknown[], T>(fetch: (...a: A) => AsyncIterable<T>, beat: { readonly lost: boolean }) {
   return async function* (...a: A): AsyncGenerator<T> {
     for await (const x of fetch(...a)) {
       if (beat.lost) throw new MoveReplacedError();
+      if (shuttingDown) throw new MoveInterruptedError();
       yield x;
     }
   };
@@ -74,18 +87,20 @@ export function freshSteps(steps: readonly string[]): Record<string, { status: '
 }
 
 /** Saves a step's progress fields (only those given). */
-export function stepProgressWriter(migrations: Model<any>, storeId: string) {
+export function stepProgressWriter(migrations: Model<any>, key: string | Record<string, unknown>) {
+  const filter = typeof key === 'string' ? { storeId: key } : key;
   return async (step: string, patch: StepPatch | Record<string, unknown>) => {
     const set: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(patch)) set[`steps.${step}.${k}`] = v;
-    await migrations.updateOne({ storeId }, { $set: set });
+    await migrations.updateOne(filter, { $set: set });
   };
 }
 
 /** Adds one problem to the move (the list keeps the latest MAX_PROBLEMS). */
-export function problemWriter(migrations: Model<any>, storeId: string) {
+export function problemWriter(migrations: Model<any>, key: string | Record<string, unknown>) {
+  const filter = typeof key === 'string' ? { storeId: key } : key;
   return async (step: string, ref: string, message: string) => {
-    await migrations.updateOne({ storeId }, { $push: { problems: { $each: [{ step, ref: String(ref).slice(0, 200), message: String(message).slice(0, 300) }], $slice: -MAX_PROBLEMS } } });
+    await migrations.updateOne(filter, { $push: { problems: { $each: [{ step, ref: String(ref).slice(0, 200), message: String(message).slice(0, 300) }], $slice: -MAX_PROBLEMS } } });
   };
 }
 
@@ -149,6 +164,33 @@ export async function upsertMoveDoc(model: Model<any>, storeId: string, set: Rec
   return after;
 }
 
+/**
+ * The store's move record. Looked up by ObjectId first, then by the text form of the id: a record whose storeId was
+ * saved as text is found that way, and repaired on the spot (its storeId set to the ObjectId) so every later write
+ * filtered by `{ storeId }` reaches it. Before, those writes (status, step progress, the heartbeat) were cast to an
+ * ObjectId by Mongoose, matched nothing, and the heartbeat took the miss for "a newer start replaced this run".
+ */
+export async function findMoveDoc(model: Model<any>, storeId: string, log?: Logger, what = 'store move'): Promise<any> {
+  const oid = new Types.ObjectId(storeId);
+  const doc: any = await model.findOne({ storeId: oid }).lean();
+  if (doc) return doc;
+  const byText: any = await model.findOne({ $expr: { $eq: [{ $toString: '$storeId' }, storeId] } }).lean();
+  if (!byText) { log?.warn(`${what} ${storeId}: no move record found`); return null; }
+  if (byText.storeId instanceof Types.ObjectId) return byText;
+  try {
+    await model.updateOne({ _id: byText._id }, { $set: { storeId: oid } });
+    log?.warn(`${what} ${storeId}: the move record kept its store id as text; set to an ObjectId so the run's writes reach it`);
+  } catch (e: unknown) {
+    log?.error(`${what} ${storeId}: could not repair the move record's store id: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return { ...byText, storeId: oid };
+}
+
+/** The filter the run writes the move through: its own `_id` when the record is in hand (never miscast), else the store id. */
+export function moveKey(m: { _id?: unknown } | null | undefined, storeId: string): Record<string, unknown> {
+  return m?._id ? { _id: m._id } : { storeId };
+}
+
 /** Saves a checked connection (its keys encrypted). A failure here used to surface as a bare 500 "Internal server error"
  *  after the keys had already been accepted: it is now logged in full and told to the seller in words. */
 export async function saveMoveConnection<T>(log: Logger, what: string, save: () => Promise<T>): Promise<T> {
@@ -168,4 +210,36 @@ export async function saveMoveConnection<T>(log: Logger, what: string, save: () 
     }
     throw new ServiceUnavailableException('Your keys work, but the connection could not be saved. Try again in a minute.');
   }
+}
+
+/** A store category as the move sees it. */
+export type MoveCategory = { _id: string; name: string; parentId: string | null };
+
+/**
+ * The store category (and subcategory) a product goes under, from the names its source gives it (a WooCommerce
+ * product lists its categories; a Shopify product has a type), matched by name against the store's own categories,
+ * ignoring case. A main category named by the product wins, with a subcategory of it the product also names; else a
+ * subcategory with a name only one subcategory has (its main category comes with it). Null when nothing matches:
+ * the caller then creates a main category named after the product's first category.
+ */
+export function matchStoreCategory(all: MoveCategory[], names: string[]): { categoryId: string; subCategoryId: string | null } | null {
+  const norm = (x: string) => x.trim().toLowerCase();
+  const wanted = names.map(norm).filter((n) => n && n !== 'uncategorized');
+  const roots = wanted.map((n) => all.find((c) => !c.parentId && norm(c.name) === n)).filter((c): c is MoveCategory => !!c);
+  for (const root of roots) {
+    const sub = wanted.map((n) => all.find((c) => c.parentId === root._id && norm(c.name) === n)).find((c) => !!c);
+    if (sub) return { categoryId: root._id, subCategoryId: sub._id };
+  }
+  if (roots[0]) return { categoryId: roots[0]._id, subCategoryId: null };
+  for (const n of wanted) {
+    const subs = all.filter((c) => c.parentId && norm(c.name) === n && all.some((r) => r._id === c.parentId));
+    if (subs.length === 1) return { categoryId: subs[0].parentId!, subCategoryId: subs[0]._id };
+  }
+  return null;
+}
+
+/** The name of the main category made for a product none of the store's categories match: its first category, else "Products". */
+export function newCategoryNameFor(names: string[]): string {
+  const first = names.map((x) => x.trim()).find((n) => n && n.toLowerCase() !== 'uncategorized');
+  return (first ?? 'Products').slice(0, 120);
 }

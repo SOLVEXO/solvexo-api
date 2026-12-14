@@ -52,6 +52,8 @@ export interface MappedVariant {
 export interface MappedProduct {
   shopifyId: string;
   handle: string;
+  /** Its Shopify product type (to place it under the store's own categories). */
+  categoryNames: string[];
   product: { name: string; description: string; tags: string[]; status: 'active' | 'draft' | 'inactive'; vendor?: string };
   seo: { metaTitle?: string; metaDescription?: string } | null;
   imageUrls: string[];
@@ -112,6 +114,7 @@ export function mapProduct(p: any, takenSkus: Set<string>): MappedProduct {
   return {
     shopifyId: gidTail(p.id),
     handle: str(p.handle),
+    categoryNames: str(p.productType) ? [str(p.productType).slice(0, 120)] : [],
     product: {
       name: title.slice(0, 250),
       description: str(p.descriptionHtml) || title,

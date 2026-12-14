@@ -30,7 +30,7 @@ describe('WooCommerce move: products', () => {
   it('maps a simple product: sale price, compare-at, stock, units, SEO, old link', () => {
     const m = mapWooProduct(wooSimple(), new Set(), ctx);
     expect(m.skip).toBeNull();
-    expect(m).toMatchObject({ wooId: '101', path: '/product/blue-pen', categoryKeys: ['15'] });
+    expect(m).toMatchObject({ wooId: '101', path: '/product/blue-pen', categoryKeys: ['15'], categoryNames: ['Pens'] });
     expect(m.product).toEqual({ name: 'Blue Pen', description: '<p>Smooth ink</p>', shortDescription: 'A blue pen', tags: ['writing'], status: 'active' });
     expect(m.seo).toEqual({ metaTitle: 'Blue pen | Pens & Co' }); // the "%%excerpt%%" template is not a description
     expect(m.variants).toHaveLength(1);
@@ -61,6 +61,9 @@ describe('WooCommerce move: products', () => {
     const clash = mapWooProduct(wooSimple(), new Set(['pen-b']), ctx);
     expect(clash.variants[0].input.sku).toBeUndefined();
     expect(clash.problems[0]).toMatch(/PEN-B/);
+    const spaced = mapWooProduct(wooSimple({ sku: 'PEN B 2' }), new Set(), ctx);
+    expect(spaced.variants[0].input.sku).toBe('PEN-B-2');
+    expect(spaced.problems[0]).toMatch(/has spaces; saved as PEN-B-2/);
   });
 });
 

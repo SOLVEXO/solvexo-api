@@ -13,6 +13,7 @@ jest.mock('./woo-importer', () => {
 });
 import * as importer from './woo-importer';
 import { WooMigrationService, sourcesFor } from './woo-migration.service';
+import { MoveInterruptedError, setMoveShutdown } from '../common/store-move/store-move.util';
 
 process.env.INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY = 'k'.repeat(64);
 
@@ -172,6 +173,71 @@ describe('WooCommerce move: starting and running', () => {
     expect(saved().error).toMatch(/^The move could not finish: /);
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
+  });
+
+  it('a job that dies outside the run is recorded with its reason once BullMQ gives it up, never while it will retry', async () => {
+    const running = { storeId, status: 'running', jobId: 'woo-1', steps: {} };
+    const retry = setup(undefined, { ...running });
+    await retry.svc.jobFailed(storeId, 'woo-1', 'killed', true);
+    expect(retry.saved()).toMatchObject({ status: 'running' });
+    const final = setup(undefined, { ...running });
+    await final.svc.jobFailed(storeId, 'woo-1', 'job stalled more than allowable limit', false);
+    expect(final.saved()).toMatchObject({ status: 'failed' });
+    expect(final.saved().error).toMatch(/^The background work stopped: job stalled more than allowable limit\. Start the move again/);
+    expect(final.migrations.updateOne).toHaveBeenCalledWith({ storeId, jobId: { $in: ['woo-1', null] }, status: { $in: ['queued', 'running'] } }, expect.anything());
+  });
+
+  it('a run a deploy interrupts leaves the move running with its step marked, and the job goes back to the queue', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const m = { storeId, status: 'queued', uploads: { products_csv: { counts: {} } }, steps: {}, startedAt: new Date(), jobId: 'woo-1' };
+    const { svc, saved } = setup(undefined, m);
+    const progress = jest.fn(async () => undefined);
+    async function* records() { yield { id: 1 }; yield { id: 2 }; }
+    jest.spyOn(svc, 'depsFor').mockReturnValue({ progress, fetch: records } as any);
+    let handled = 0;
+    (importer.importWooProducts as jest.Mock).mockImplementationOnce(async (deps: any) => {
+      for await (const _ of deps.fetch('products', null)) { handled++; setMoveShutdown(true); }
+    });
+    try {
+      await expect(svc.run(storeId, false, 'woo-1')).rejects.toBeInstanceOf(MoveInterruptedError);
+    } finally {
+      setMoveShutdown(false);
+      warned.mockRestore();
+    }
+    expect(handled).toBe(1);
+    expect(saved()).toMatchObject({ status: 'running', jobId: 'woo-1' });
+    expect(saved().error ?? null).toBeNull();
+    expect(importer.importWooCategories).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalledWith('products', expect.objectContaining({ status: 'failed' }));
+  });
+
+  it('a record whose store id was saved as text: the run writes its status, steps and heartbeat through the record\'s own id', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const _id = new Types.ObjectId();
+    const { svc, migrations, saved } = setup(undefined, { _id, storeId, siteUrl: 'https://shop.example.com', uploads: { products_csv: { fileName: 'p.csv' } }, steps: {}, status: 'queued', jobId: 'j1' });
+    // By ObjectId nothing matches (the stored value is text); the text lookup finds it.
+    migrations.findOne.mockImplementation((f: any) => lean(f?.$expr ? saved() : null));
+    (importer.importWooProducts as jest.Mock).mockImplementationOnce(async () => { await jest.advanceTimersByTimeAsync(61_000); });
+    try {
+      await svc.run(storeId, false, 'j1');
+    } finally { jest.useRealTimers(); }
+    const filters = migrations.updateOne.mock.calls.map((c: any[]) => c[0]);
+    expect(migrations.updateOne).toHaveBeenCalledWith({ _id }, { $set: { storeId: new Types.ObjectId(storeId) } }); // repaired on read
+    expect(filters.filter((f: any) => f._id === _id && !f.jobId).length).toBeGreaterThan(2); // status + steps by _id
+    expect(filters).toContainEqual({ _id, jobId: { $in: ['j1', null] } }); // heartbeat, done
+    expect(filters.some((f: any) => f.storeId && !f._id)).toBe(false); // never by the miscast store id alone
+    expect(saved()).toMatchObject({ status: 'done', steps: expect.objectContaining({ products: 'done' }) }); // the mock flattens steps.<step>.status
+  });
+
+  it('a job run again after its run already finished leaves the result alone', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { svc, saved } = setup(undefined, { storeId, status: 'done', jobId: 'woo-1', uploads: { products_csv: { counts: {} } }, steps: {}, finishedAt: new Date() });
+    await svc.run(storeId, false, 'woo-1');
+    expect(saved()).toMatchObject({ status: 'done' });
+    expect(importer.importWooProducts).not.toHaveBeenCalled();
+    expect(warned.mock.calls.some(([m]) => /already finished \(done\)/.test(String(m)))).toBe(true);
+    warned.mockRestore();
   });
 
   it('an older job stops when a newer start replaced it, and leaves the move alone', async () => {
