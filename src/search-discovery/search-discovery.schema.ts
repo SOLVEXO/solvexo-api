@@ -9,7 +9,7 @@ export class SearchConfig {
   @Prop({ type: [{ _id: false, terms: [String] }], default: [] }) synonyms: { terms: string[] }[];
   /** For an exact query, these products come first. */
   @Prop({ type: [{ _id: false, query: String, productIds: [String] }], default: [] }) pinned: { query: string; productIds: string[] }[];
-  @Prop({ type: [{ _id: false, key: String, enabled: Boolean }], default: [] }) filters: { key: string; enabled: boolean }[];
+  @Prop({ type: [{ _id: false, key: String, enabled: Boolean, label: String }], default: [] }) filters: { key: string; enabled: boolean; label?: string }[];
   /** Which sort choices shoppers get, and in what order (empty = all, default order). */
   @Prop({ type: [{ _id: false, key: String, enabled: Boolean }], default: [] }) sorts: { key: string; enabled: boolean }[];
   /** Show "(12)" product counts next to each filter value. */
