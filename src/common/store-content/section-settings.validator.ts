@@ -13,6 +13,7 @@ import type {
   ProductCatalogSectionSettings,
   FeaturedCategoryGridSectionSettings,
   VideoSectionSettings,
+  MapSectionSettings,
   NewsletterSectionSettings,
   BlogPostsSectionSettings,
   HeroSectionSettings,
@@ -424,11 +425,20 @@ function validateCommonSectionDesign(settings: Record<string, any>): void {
   if (overlay !== undefined && overlay !== null && (typeof overlay !== 'number' || !Number.isFinite(overlay) || overlay < 0 || overlay > 80)) {
     throw new BadRequestException('settings.backgroundOverlay must be a number between 0 and 80');
   }
-  for (const key of ['sectionBgColor', 'borderColor', 'gradientFrom', 'gradientTo', 'textColor', 'headingColor', 'catalogLabelColor', 'catalogFilterColor', 'catalogCountColor', 'catalogNameColor'] as const) {
+  for (const key of ['sectionBgColor', 'borderColor', 'gradientFrom', 'gradientTo', 'textColor', 'headingColor', 'catalogLabelColor', 'catalogFilterColor', 'catalogCountColor', 'catalogNameColor', 'elBtnBg', 'elBtnColor'] as const) {
     const c = settings[key];
     if (c !== undefined && c !== null && c !== '' && (typeof c !== 'string' || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c))) {
       throw new BadRequestException(`settings.${key} must be a colour like #AABBCC`);
     }
+  }
+  for (const [key, min, max] of [['elHeadingSize', 10, 160], ['elHeadingSizeMobile', 10, 160], ['elTextSize', 8, 60], ['elTextSizeMobile', 8, 60], ['elBtnFontSize', 8, 48], ['elBtnHeight', 24, 120], ['elBtnWidth', 60, 700], ['elBtnRadius', 0, 100]] as const) {
+    const n = settings[key];
+    if (n !== undefined && n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max)) {
+      throw new BadRequestException(`settings.${key} must be a number between ${min} and ${max}`);
+    }
+  }
+  if (settings.elBtnFull !== undefined && settings.elBtnFull !== null && typeof settings.elBtnFull !== 'boolean') {
+    throw new BadRequestException('settings.elBtnFull must be true or false');
   }
   for (const [key, max] of [['borderWidth', 8], ['borderRadius', 80]] as const) {
     const n = settings[key];
@@ -648,6 +658,41 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
       }
       maxLen(s.caption, 200, 'settings.caption');
+      break;
+    }
+    case 'map': {
+      const s = settings as MapSectionSettings;
+      // Empty is allowed (a freshly added section); it renders nothing until an address or embed link is set.
+      maxLen(s.address, 300, 'settings.address');
+      if (s.embedUrl !== undefined && s.embedUrl !== null && s.embedUrl !== '') {
+        if (typeof s.embedUrl !== 'string') throw new BadRequestException('settings.embedUrl must be text');
+        // The seller may paste Google's whole <iframe> code: keep only its src, so nothing else can ever be stored.
+        const fromIframe = /<iframe\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(s.embedUrl);
+        const src = (fromIframe ? fromIframe[1] : s.embedUrl).trim().replace(/&amp;/g, '&');
+        if (src.length > 2000 || !/^https:\/\/www\.google\.com\/maps\/embed\?[^\s"'<>]+$/i.test(src)) {
+          throw new BadRequestException('settings.embedUrl must be a Google Maps embed link (Google Maps, Share, Embed a map)');
+        }
+        s.embedUrl = src;
+      }
+      if (s.zoom !== undefined && (typeof s.zoom !== 'number' || !Number.isInteger(s.zoom) || s.zoom < 3 || s.zoom > 20)) {
+        throw new BadRequestException('settings.zoom must be a whole number from 3 to 20');
+      }
+      oneOf(s.mapType, ['roadmap', 'satellite'] as const, 'settings.mapType');
+      oneOf(s.width, ['narrow', 'standard', 'wide', 'full'] as const, 'settings.width');
+      if (s.corners) oneOf(s.corners, ['none', 'small', 'medium', 'large'] as const, 'settings.corners');
+      assertWholeNumberInRange(s.height, 150, 1000, 'settings.height');
+      assertWholeNumberInRange(s.heightMobile, 150, 800, 'settings.heightMobile');
+      oneOf(s.cardPosition, ['none', 'overlay-left', 'overlay-right', 'below', 'beside-left', 'beside-right'] as const, 'settings.cardPosition');
+      maxLen(s.cardTitle, 80, 'settings.cardTitle');
+      maxLen(s.cardText, 400, 'settings.cardText');
+      maxLen(s.phone, 40, 'settings.phone');
+      maxLen(s.email, 120, 'settings.email');
+      maxLen(s.hours, 200, 'settings.hours');
+      maxLen(s.directionsLabel, 40, 'settings.directionsLabel');
+      maxLen(s.caption, 200, 'settings.caption');
+      for (const k of ['grayscale', 'border', 'showDirections'] as const) {
+        if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
       break;
     }
     case 'image_with_text':
@@ -1653,6 +1698,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   testimonials: ['testimonial'],
   faq: ['faq_item'],
   video: [],
+  map: [],
   documents_grid: [],
   featured_category_grid: [],
   trust_badges: ['trust_badge_item'],

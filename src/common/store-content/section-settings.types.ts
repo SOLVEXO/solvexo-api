@@ -63,6 +63,18 @@ export interface BaseSectionSettings {
   textColor?: string | null;
   headingColor?: string | null;
   /** Product-grid sections: colour of the small label above the heading, the filter/sort buttons, the product count and the product names on the cards. */
+  /** "Elements" design group, every section: size of the section's own headings / paragraphs and look of its buttons. Empty = the theme's own look. */
+  elHeadingSize?: number | null;
+  elHeadingSizeMobile?: number | null;
+  elTextSize?: number | null;
+  elTextSizeMobile?: number | null;
+  elBtnBg?: string | null;
+  elBtnColor?: string | null;
+  elBtnFontSize?: number | null;
+  elBtnHeight?: number | null;
+  elBtnWidth?: number | null;
+  elBtnFull?: boolean | null;
+  elBtnRadius?: number | null;
   catalogLabelColor?: string | null;
   catalogFilterColor?: string | null;
   catalogCountColor?: string | null;
@@ -189,6 +201,33 @@ export interface DocumentsGridSectionSettings extends BaseSectionSettings {
   category?: string;
   columns?: number;
   showDescription?: boolean;
+}
+
+/** A Google map. The seller gives an address (or pastes Google's "Embed a map" code); sizes, corners and the info card are theirs. */
+export interface MapSectionSettings extends BaseSectionSettings {
+  /** What the map shows, e.g. "Shahzaib Center, Urdu Bazar, Karachi". Used when `embedUrl` is empty. */
+  address?: string;
+  /** Google's "Embed a map" src (or the whole <iframe> code, reduced to its src on save). Only www.google.com/maps/embed links. */
+  embedUrl?: string;
+  zoom?: number;
+  mapType?: 'roadmap' | 'satellite';
+  width?: 'narrow' | 'standard' | 'wide' | 'full';
+  /** Pixels, desktop / phone. */
+  height?: number;
+  heightMobile?: number;
+  corners?: 'none' | 'small' | 'medium' | 'large';
+  grayscale?: boolean;
+  border?: boolean;
+  /** Where the info card sits; `none` hides it. */
+  cardPosition?: 'none' | 'overlay-left' | 'overlay-right' | 'below' | 'beside-left' | 'beside-right';
+  cardTitle?: string;
+  cardText?: string;
+  phone?: string;
+  email?: string;
+  hours?: string;
+  directionsLabel?: string;
+  showDirections?: boolean;
+  caption?: string;
 }
 
 export interface VideoSectionSettings extends BaseSectionSettings {
@@ -552,6 +591,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   testimonials: TestimonialsSectionSettings;
   faq: FaqSectionSettings;
   video: VideoSectionSettings;
+  map: MapSectionSettings;
   documents_grid: DocumentsGridSectionSettings;
   featured_category_grid: FeaturedCategoryGridSectionSettings;
   trust_badges: TrustBadgesSectionSettings;

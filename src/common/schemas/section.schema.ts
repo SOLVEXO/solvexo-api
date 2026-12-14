@@ -11,6 +11,8 @@ export const SECTION_TYPES = [
   'testimonials',
   'faq',
   'video',
+  // A Google map for an address (or Google's own embed link) with an optional info card.
+  'map',
   // The store's Documents library as cards (cover, name, View, Download).
   'documents_grid',
   // Presentational/merchandising only — see the Store Builder implementation

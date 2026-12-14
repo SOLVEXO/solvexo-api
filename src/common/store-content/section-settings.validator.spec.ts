@@ -83,6 +83,18 @@ describe('section-settings.validator', () => {
       bad({ headingCase: 'lower' });
       bad({ textColor: 'blue' });
     });
+    it('Elements group: heading/text sizes and button look', () => {
+      ok({ elHeadingSize: 48, elHeadingSizeMobile: 28, elTextSize: 18, elTextSizeMobile: 15, elBtnBg: '#112233', elBtnColor: '#ffffff', elBtnFontSize: 16, elBtnHeight: 52, elBtnWidth: 240, elBtnFull: false, elBtnRadius: 8 });
+      ok({ elBtnHeight: null, elBtnFull: null });
+      bad({ elHeadingSize: 5 });
+      bad({ elHeadingSize: 400 });
+      bad({ elTextSize: '18' });
+      bad({ elBtnHeight: 10 });
+      bad({ elBtnWidth: 5000 });
+      bad({ elBtnRadius: -1 });
+      bad({ elBtnBg: 'red' });
+      bad({ elBtnFull: 'yes' });
+    });
     it('product-grid colours (label, filters, count, card text)', () => {
       ok({ catalogLabelColor: '#111111', catalogFilterColor: '#222222', catalogCountColor: '#333333', catalogNameColor: '#444444' });
       ok({ catalogFilterColor: '' });
@@ -109,6 +121,54 @@ describe('section-settings.validator', () => {
       bad({ showLanguages: 'english' });
     });
   });
+  describe('map section', () => {
+    const EMBED = 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3620.5!2d67.0!3d24.8';
+    const ok = (settings: Record<string, any>) => expect(() => validateSectionSettings('map', settings)).not.toThrow();
+    const bad = (settings: Record<string, any>) => expect(() => validateSectionSettings('map', settings)).toThrow(BadRequestException);
+
+    it('is a registered section type', () => {
+      expect(SECTION_TYPES).toContain('map');
+    });
+
+    it('accepts a fresh empty section and a fully filled one', () => {
+      ok({});
+      ok({
+        address: 'Shahzaib Center, Urdu Bazar, Karachi', zoom: 15, mapType: 'satellite', width: 'wide', height: 500, heightMobile: 260, corners: 'large',
+        grayscale: true, border: true, cardPosition: 'beside-right', cardTitle: 'Visit us', cardText: 'Open daily', phone: '0300 1234567',
+        email: 'a@b.com', hours: 'Mon-Sat', showDirections: true, directionsLabel: 'Directions', caption: 'Our shop',
+      });
+    });
+
+    it('keeps only the src when Google\'s whole <iframe> is pasted', () => {
+      const s: Record<string, any> = { embedUrl: `<iframe src="${EMBED}&amp;hl=en" width="600" height="450" loading="lazy"></iframe>` };
+      ok(s);
+      expect(s.embedUrl).toBe(`${EMBED}&hl=en`);
+    });
+
+    it('refuses an embed link that is not Google Maps', () => {
+      bad({ embedUrl: 'https://evil.example/maps/embed?pb=1' });
+      bad({ embedUrl: 'https://www.google.com.evil.example/maps/embed?pb=1' });
+      bad({ embedUrl: 'javascript:alert(1)' });
+      bad({ embedUrl: '<iframe src="https://evil.example/x"></iframe>' });
+      bad({ embedUrl: 123 });
+    });
+
+    it('refuses out-of-range sizes and unknown options', () => {
+      bad({ zoom: 2 });
+      bad({ zoom: 21 });
+      bad({ zoom: 10.5 });
+      bad({ height: 100 });
+      bad({ height: 1001 });
+      bad({ heightMobile: 801 });
+      bad({ width: 'huge' });
+      bad({ corners: 'round' });
+      bad({ mapType: 'terrain' });
+      bad({ cardPosition: 'top' });
+      bad({ address: 'x'.repeat(301) });
+      bad({ grayscale: 'yes' });
+    });
+  });
+
   describe('featured products: rule-based lists', () => {
     const ok = (settings: Record<string, any>) => expect(() => validateSectionSettings('featured_products', settings)).not.toThrow();
     const bad = (settings: Record<string, any>) => expect(() => validateSectionSettings('featured_products', settings)).toThrow(BadRequestException);
