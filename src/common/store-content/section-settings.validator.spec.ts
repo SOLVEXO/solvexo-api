@@ -174,6 +174,30 @@ describe('section-settings.validator', () => {
     });
   });
 
+  describe('featured products: banner beside the products', () => {
+    const base = { source: 'bestsellers', sideBannerOn: true };
+    const ok = (extra: Record<string, any>) => expect(() => validateSectionSettings('featured_products', { ...base, ...extra })).not.toThrow();
+    const bad = (extra: Record<string, any>) => expect(() => validateSectionSettings('featured_products', { ...base, ...extra })).toThrow(BadRequestException);
+
+    it('accepts every banner control', () => {
+      ok({ sideBannerPosition: 'top', sideBannerSpan: 2, sideBannerHeight: 'custom', sideBannerHeightPx: 480, sideBannerOverlay: 40, sideBannerRadius: 24, sideBannerAlign: 'left', sideBannerValign: 'center' });
+      ok({ sideBannerEyebrow: 'NEW', sideBannerText: 'Body', sideBannerButton2: 'More', sideBannerButtonStyle: 'outline', sideBannerMobile: 'hide', sideBannerWholeLink: true });
+      ok({ sideBannerBg: '#112233', sideBannerTextColor: '#ffffff', sideBannerOverlayColor: '#000000', sideBannerButtonBg: '#ff0000', sideBannerButtonText: '#ffffff', sideBannerHeadingSize: 40, sideBannerTextSize: 16, sideBannerGap: 30 });
+    });
+
+    it('refuses wrong values', () => {
+      bad({ sideBannerPosition: 'middle' });
+      bad({ sideBannerSpan: 5 });
+      bad({ sideBannerHeightPx: 50 });
+      bad({ sideBannerOverlay: 120 });
+      bad({ sideBannerBg: 'red' });
+      bad({ sideBannerButtonStyle: 'glow' });
+      bad({ sideBannerMobile: 'sideways' });
+      bad({ sideBannerWholeLink: 'yes' });
+      bad({ sideBannerText: 'x'.repeat(1100) });
+    });
+  });
+
   describe('featured products: rule-based lists', () => {
     const ok = (settings: Record<string, any>) => expect(() => validateSectionSettings('featured_products', settings)).not.toThrow();
     const bad = (settings: Record<string, any>) => expect(() => validateSectionSettings('featured_products', settings)).toThrow(BadRequestException);
