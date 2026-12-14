@@ -292,6 +292,14 @@ export class StorefrontHeader {
   @Prop({ type: String, enum: ['sm', 'md', 'lg'], default: 'md' }) topBarSize: 'sm' | 'md' | 'lg';
   @Prop({ type: Number, default: null }) topBarFontSize: number | null; // px, null = by topBarSize
   @Prop({ type: Number, default: null }) topBarPadY: number | null; // px, null = by topBarSize
+  // Phones only: layout, text behaviour, exact size/padding, what to show.
+  @Prop({ type: String, enum: ['center', 'left', 'split'], default: 'center' }) topBarMobileLayout: 'center' | 'left' | 'split';
+  @Prop({ type: String, enum: ['shrink', 'wrap', 'truncate'], default: 'shrink' }) topBarMobileText: 'shrink' | 'wrap' | 'truncate';
+  @Prop({ type: Number, default: null }) topBarMobileFontSize: number | null;
+  @Prop({ type: Number, default: null }) topBarMobilePadY: number | null;
+  @Prop({ type: Boolean, default: true }) topBarMobileShowPhone: boolean;
+  @Prop({ type: Boolean, default: true }) topBarMobileShowEmail: boolean;
+  @Prop({ type: Boolean, default: false }) topBarMobileHide: boolean;
   // Menu with more items than fit: one scrolling line with arrows ('scroll', default) or the old wrapping rows ('wrap').
   @Prop({ type: String, enum: ['scroll', 'wrap', 'more'], default: 'more' }) menuOverflow: 'scroll' | 'wrap' | 'more';
   @Prop({ type: String, default: null }) preset: string | null;

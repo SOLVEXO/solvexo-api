@@ -111,6 +111,13 @@ export class UpdateHeaderDto {
   @ApiProperty({ required: false, enum: ['sm', 'md', 'lg'] }) @IsOptional() @IsIn(['sm', 'md', 'lg']) topBarSize?: 'sm' | 'md' | 'lg';
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsInt() @Min(8) @Max(48) topBarFontSize?: number | null;
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(80) topBarPadY?: number | null;
+  @ApiProperty({ required: false, enum: ['center', 'left', 'split'] }) @IsOptional() @IsIn(['center', 'left', 'split']) topBarMobileLayout?: 'center' | 'left' | 'split';
+  @ApiProperty({ required: false, enum: ['shrink', 'wrap', 'truncate'] }) @IsOptional() @IsIn(['shrink', 'wrap', 'truncate']) topBarMobileText?: 'shrink' | 'wrap' | 'truncate';
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsInt() @Min(8) @Max(24) topBarMobileFontSize?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(40) topBarMobilePadY?: number | null;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() topBarMobileShowPhone?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() topBarMobileShowEmail?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() topBarMobileHide?: boolean;
   @ApiProperty({ required: false, enum: ['scroll', 'wrap', 'more'] }) @IsOptional() @IsIn(['scroll', 'wrap', 'more']) menuOverflow?: 'scroll' | 'wrap' | 'more';
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(40) preset?: string | null;
 
