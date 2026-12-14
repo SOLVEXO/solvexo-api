@@ -62,6 +62,11 @@ export interface BaseSectionSettings {
   textAlignMobile?: 'default' | 'left' | 'center' | 'right';
   textColor?: string | null;
   headingColor?: string | null;
+  /** Product-grid sections: colour of the small label above the heading, the filter/sort buttons, the product count and the product names on the cards. */
+  catalogLabelColor?: string | null;
+  catalogFilterColor?: string | null;
+  catalogCountColor?: string | null;
+  catalogNameColor?: string | null;
   headingWeight?: 'default' | 'normal' | 'medium' | 'semibold' | 'bold' | 'black';
   headingCase?: 'default' | 'uppercase' | 'lowercase' | 'capitalize' | 'sentence' | 'none';
   animation?: 'none' | 'fade' | 'slide-up' | 'slide-left' | 'slide-right' | 'zoom';

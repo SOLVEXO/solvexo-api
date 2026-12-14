@@ -424,7 +424,7 @@ function validateCommonSectionDesign(settings: Record<string, any>): void {
   if (overlay !== undefined && overlay !== null && (typeof overlay !== 'number' || !Number.isFinite(overlay) || overlay < 0 || overlay > 80)) {
     throw new BadRequestException('settings.backgroundOverlay must be a number between 0 and 80');
   }
-  for (const key of ['sectionBgColor', 'borderColor', 'gradientFrom', 'gradientTo', 'textColor', 'headingColor'] as const) {
+  for (const key of ['sectionBgColor', 'borderColor', 'gradientFrom', 'gradientTo', 'textColor', 'headingColor', 'catalogLabelColor', 'catalogFilterColor', 'catalogCountColor', 'catalogNameColor'] as const) {
     const c = settings[key];
     if (c !== undefined && c !== null && c !== '' && (typeof c !== 'string' || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c))) {
       throw new BadRequestException(`settings.${key} must be a colour like #AABBCC`);

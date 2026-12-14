@@ -83,6 +83,14 @@ describe('section-settings.validator', () => {
       bad({ headingCase: 'lower' });
       bad({ textColor: 'blue' });
     });
+    it('product-grid colours (label, filters, count, card text)', () => {
+      ok({ catalogLabelColor: '#111111', catalogFilterColor: '#222222', catalogCountColor: '#333333', catalogNameColor: '#444444' });
+      ok({ catalogFilterColor: '' });
+      bad({ catalogLabelColor: 'red' });
+      bad({ catalogFilterColor: 'url(x)' });
+      bad({ catalogCountColor: '#12' });
+      bad({ catalogNameColor: 'blue' });
+    });
     it('entrance animation, sticky', () => {
       ok({ animation: 'slide-up', animationSpeed: 'slow', animationDelay: 2000, sticky: true, stickyOffset: 72 });
       bad({ animation: 'spin' });
