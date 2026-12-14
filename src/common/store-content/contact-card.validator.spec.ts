@@ -1,6 +1,13 @@
 import { BadRequestException } from '@nestjs/common';
 import { validateContactCardSettings, validateContactFormLook, validateInfoItemBlock } from './contact-card.validator';
-import { validateBlockSettings, validateSectionSettings } from './section-settings.validator';
+import { SECTION_ALLOWED_BLOCK_TYPES, validateBlockSettings, validateSectionSettings } from './section-settings.validator';
+
+describe('contact sections own their social links', () => {
+  it('lets contact_form and contact_info hold social_link blocks next to info lines', () => {
+    expect(SECTION_ALLOWED_BLOCK_TYPES.contact_form).toEqual(expect.arrayContaining(['info_item', 'social_link']));
+    expect(SECTION_ALLOWED_BLOCK_TYPES.contact_info).toEqual(expect.arrayContaining(['info_item', 'social_link']));
+  });
+});
 
 describe('contact card + form look settings', () => {
   it('accepts a full, valid card and form look', () => {
