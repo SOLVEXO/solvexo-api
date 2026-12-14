@@ -546,6 +546,12 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (s.limit !== undefined && (typeof s.limit !== 'number' || s.limit < 1 || s.limit > 24)) {
         throw new BadRequestException('settings.limit must be between 1 and 24');
       }
+      if (settings.sideBannerOn !== undefined && typeof settings.sideBannerOn !== 'boolean') throw new BadRequestException('settings.sideBannerOn must be true or false');
+      if (settings.sideBannerImage) assertHttpsUrl(settings.sideBannerImage, 'settings.sideBannerImage');
+      maxLen(settings.sideBannerHeading, 80, 'settings.sideBannerHeading');
+      maxLen(settings.sideBannerButton, 40, 'settings.sideBannerButton');
+      oneOf(settings.sideBannerPosition, ['left', 'right'] as const, 'settings.sideBannerPosition');
+      assertLinkTarget(settings.sideBannerLink, 'settings.sideBannerLink');
       assertColumns(s.columns);
       oneOf((s as any).tileStyle, ['card', 'simple'] as const, 'settings.tileStyle');
       oneOf((s as any).imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
