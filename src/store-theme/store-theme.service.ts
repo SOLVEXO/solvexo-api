@@ -888,7 +888,7 @@ export class StoreThemeService {
     const headerKeys = ['logoPosition', 'menuPosition', 'logoWidth', 'mobileLogoWidth', 'sticky', 'showSearch', 'showAccount', 'showWishlist', 'showCart', 'iconSet', 'iconSize', 'iconStroke', 'iconTooltips', 'iconLabels', 'iconTipStyle', 'iconTipPosition', 'iconTipSearch', 'iconTipAccount', 'iconTipWishlist', 'iconTipCart', 'dropdownBg', 'dropdownRadius', 'dropdownShadow', 'dropdownHover', 'showShopMenu',
       'shopMenuLabel', 'includePagesInNav', 'showDefaultBlogLink', 'blogLinkLabel', 'bgColor', 'textColor', 'paddingY', 'showDivider', 'dividerColor', 'headerShadow', 'headerPadPx', 'headerPadPxMobile', 'headerBgMobile', 'stickyMode', 'transparentOnHome', 'transparentTextColor',
       'navFontSize', 'navUppercase', 'navHoverStyle', 'searchStyle', 'searchPosition', 'iconsPosition', 'iconsOrder', 'ctaPosition', 'ctaLabel', 'ctaLink', 'topBarEnabled', 'topBarText', 'topBarPhone',
-      'topBarEmail', 'topBarBg', 'topBarTextColor', 'topBarSize', 'topBarFontSize', 'topBarPadY', 'menuOverflow', 'preset'] as const;
+      'topBarEmail', 'topBarBg', 'topBarTextColor', 'topBarSize', 'topBarFontSize', 'topBarPadY', 'topBarMobileLayout', 'topBarMobileText', 'topBarMobileFontSize', 'topBarMobilePadY', 'topBarMobileShowPhone', 'topBarMobileShowEmail', 'topBarMobileHide', 'menuOverflow', 'preset'] as const;
     if (dto.topBarItems !== undefined) set['draft.header.topBarItems'] = sanitizeChromeItems(dto.topBarItems, 'topBarItems');
     const trimmed = new Set(['shopMenuLabel', 'blogLinkLabel', 'ctaLabel', 'ctaLink', 'topBarText', 'topBarPhone', 'topBarEmail', 'preset']);
     for (const key of headerKeys) {
