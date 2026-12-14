@@ -673,6 +673,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.template !== undefined && settings.template !== null) oneOf(settings.template, ['equal', '1-2', '2-1', '1-2-1', '1-3', '3-1', '2-1-1', '1-1-2'] as const, 'settings.template');
       if (settings.gap !== undefined && (typeof settings.gap !== 'number' || settings.gap < 0 || settings.gap > 120)) throw new BadRequestException('settings.gap must be between 0 and 120');
       if (settings.verticalAlign !== undefined && settings.verticalAlign !== null) oneOf(settings.verticalAlign, ['start', 'center', 'end', 'stretch'] as const, 'settings.verticalAlign');
+      if (settings.textTone !== undefined && settings.textTone !== null) oneOf(settings.textTone, ['auto', 'light', 'dark'] as const, 'settings.textTone');
       if (settings.maxWidth !== undefined && settings.maxWidth !== null && (typeof settings.maxWidth !== 'number' || settings.maxWidth < 320 || settings.maxWidth > 2400)) throw new BadRequestException('settings.maxWidth must be between 320 and 2400');
       break;
     }
@@ -853,8 +854,11 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'settings.imageUrl');
       oneOf(settings.focalPoint, FOCAL_POINTS, 'settings.focalPoint');
       maxLen(settings.subheading, 200, 'settings.subheading');
+      maxLen(settings.eyebrow, 60, 'settings.eyebrow');
       maxLen(settings.ctaText, 40, 'settings.ctaText');
       assertLinkTarget(settings.ctaLink, 'settings.ctaLink');
+      maxLen(settings.ctaText2, 40, 'settings.ctaText2');
+      assertLinkTarget(settings.ctaLink2, 'settings.ctaLink2');
       oneOf(settings.heightPreset, ['small', 'medium', 'large', 'adapt', 'custom'] as const, 'settings.heightPreset');
       if (settings.customHeight !== undefined) assertWholeNumberInRange(settings.customHeight, 150, 1400, 'settings.customHeight');
       oneOf(settings.mobileHeightPreset, ['same', 'small', 'medium', 'large', 'custom'] as const, 'settings.mobileHeightPreset');
@@ -1267,7 +1271,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       maxLen(settings.buttonLabel, 40, 'buttonLabel');
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'imageUrl');
       if (settings.link) assertLinkTarget(settings.link, 'link');
-      if (settings.buttonStyle !== undefined && settings.buttonStyle !== null) oneOf(settings.buttonStyle, ['solid', 'outline', 'link'] as const, 'buttonStyle');
+      if (settings.buttonStyle !== undefined && settings.buttonStyle !== null) oneOf(settings.buttonStyle, ['solid', 'outline', 'light', 'link'] as const, 'buttonStyle');
       if (settings.headingTag !== undefined && settings.headingTag !== null) oneOf(settings.headingTag, ['h1', 'h2', 'h3', 'h4'] as const, 'headingTag');
       if (settings.height !== undefined && (typeof settings.height !== 'number' || settings.height < 0 || settings.height > 600)) throw new BadRequestException('height must be 0 to 600');
       break;
