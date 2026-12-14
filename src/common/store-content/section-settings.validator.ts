@@ -673,7 +673,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         const fromIframe = /<iframe\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(s.embedUrl);
         const src = (fromIframe ? fromIframe[1] : s.embedUrl).trim().replace(/&amp;/g, '&');
         if (src.length > 2000 || !/^https:\/\/www\.google\.com\/maps\/embed\?[^\s"'<>]+$/i.test(src)) {
-          throw new BadRequestException('settings.embedUrl must be a Google Maps embed link (Google Maps, Share, Embed a map)');
+          throw new BadRequestException('The embed code must come from Google Maps: open the place, then Share, then Embed a map, then Copy HTML');
         }
         s.embedUrl = src;
       }
