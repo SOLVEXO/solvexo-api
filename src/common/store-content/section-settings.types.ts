@@ -462,6 +462,18 @@ export interface MarqueeSectionSettings extends BaseSectionSettings {
   speed?: 'slow' | 'medium' | 'fast';
   direction?: 'left' | 'right';
   pauseOnHover?: boolean;
+  /** What sits between two messages: the small dot (default), a picked icon / uploaded image (sepIcon*), or nothing. */
+  separator?: 'dot' | 'icon' | 'none';
+  sepIcon?: string;
+  sepIconPath?: string;
+  sepIconUrl?: string;
+  separatorSize?: number;
+  separatorColor?: string;
+  /** Space between a message and the separator (px). */
+  itemGap?: number;
+  itemIconPosition?: 'before' | 'after';
+  itemIconSize?: number;
+  itemIconColor?: string;
 }
 export interface CustomHtmlSectionSettings extends BaseSectionSettings {
   /** Seller HTML, sanitized again at render time (no scripts, no event handlers, no javascript: URLs). */
@@ -494,6 +506,10 @@ export interface LogoItemBlockSettings {
 export interface MarqueeItemBlockSettings {
   text: string;
   link?: LinkTarget;
+  /** Optional icon (name + saved SVG path) or uploaded image shown beside the text. */
+  icon?: string;
+  iconPath?: string;
+  iconUrl?: string;
 }
 
 // ── Core/locked sections (Phase 4) — see `SECTION_TYPES`'s own comment.

@@ -187,6 +187,13 @@ describe('section-settings.validator', () => {
       expect(() => validateSectionSettings('logo_list', { logoHeight: 10 })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('marquee', { speed: 'fast', direction: 'right' })).not.toThrow();
       expect(() => validateSectionSettings('marquee', { speed: 'warp' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { separator: 'icon', sepIcon: 'star', sepIconPath: 'M1 1h2z', separatorSize: 40, separatorColor: '#ffffff', itemGap: 120, itemIconSize: 60, itemIconColor: '#111111', itemIconPosition: 'after' })).not.toThrow();
+      expect(() => validateSectionSettings('marquee', { separator: 'image', sepIconUrl: 'https://img.test/s.png' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { separator: 'icon', sepIconUrl: 'https://img.test/s.png', separatorSize: 300, itemGap: 400 })).not.toThrow();
+      expect(() => validateSectionSettings('marquee', { separatorSize: 301 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { itemGap: 401 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { separatorColor: 'red' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { sepIconUrl: 'http://x' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('image_banner', { imageUrl: 'https://x.test/a.jpg', overlayOpacity: 30, textColor: '#fff' })).not.toThrow();
       expect(() => validateSectionSettings('image_banner', { imageUrl: 'javascript:alert(1)' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('image_banner', { overlayOpacity: 90 })).toThrow(BadRequestException);
@@ -244,6 +251,12 @@ describe('section-settings.validator', () => {
       expect(() => validateBlockSettings('collection_item', { title: 'x'.repeat(121) })).toThrow(BadRequestException);
       expect(() => validateBlockSettings('marquee_item', { text: 'Free shipping' })).not.toThrow();
       expect(() => validateBlockSettings('marquee_item', { text: '' })).toThrow(BadRequestException);
+      // an icon-only / image-only item is allowed; a bad icon is not
+      expect(() => validateBlockSettings('marquee_item', { text: '', icon: 'whatsapp', iconPath: 'M12 2L2 22h20z' })).not.toThrow();
+      expect(() => validateBlockSettings('marquee_item', { text: '', iconUrl: 'https://img.test/a.png' })).not.toThrow();
+      expect(() => validateBlockSettings('marquee_item', { text: 'Hi', iconUrl: 'http://insecure' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('marquee_item', { text: 'Hi', iconPath: '<script>' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('marquee_item', { text: 'Hi', icon: 'Bad Icon!' })).toThrow(BadRequestException);
     });
   });
 

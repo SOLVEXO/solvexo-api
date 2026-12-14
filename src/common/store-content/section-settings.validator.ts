@@ -113,6 +113,18 @@ function assertMosaicImage(settings: Record<string, any>): void {
   oneOf(settings.focalPoint, FOCAL_POINTS, 'focalPoint');
 }
 
+/** A picked brand icon (name + saved SVG path) or an uploaded image: same three keys the footer's social links use, optionally prefixed. */
+function assertPickedIcon(settings: Record<string, any>, prefix: '' | 'sep'): void {
+  const key = (k: string) => (prefix ? prefix + k[0].toUpperCase() + k.slice(1) : k);
+  const icon = settings[key('icon')];
+  if (icon !== undefined && icon !== null && icon !== '' && !(typeof icon === 'string' && /^[a-z0-9-]{1,32}$/.test(icon))) {
+    throw new BadRequestException(`${key('icon')} is not valid`);
+  }
+  assertIconPath(settings[key('iconPath')], key('iconPath'));
+  const url = settings[key('iconUrl')];
+  if (url) assertHttpsUrl(url, key('iconUrl'));
+}
+
 function assertCollectionColumn(settings: Record<string, any>): void {
   oneOf(settings.source, PRODUCT_SOURCES, 'source');
   for (const k of ['collectionId', 'categoryId'] as const) {
@@ -842,6 +854,14 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.pauseOnHover !== undefined && typeof settings.pauseOnHover !== 'boolean') {
         throw new BadRequestException('settings.pauseOnHover must be true or false');
       }
+      oneOf(settings.separator, ['dot', 'icon', 'none'] as const, 'settings.separator');
+      oneOf(settings.itemIconPosition, ['before', 'after'] as const, 'settings.itemIconPosition');
+      assertWholeNumberInRange(settings.separatorSize, 6, 300, 'settings.separatorSize');
+      assertWholeNumberInRange(settings.itemGap, 0, 400, 'settings.itemGap');
+      assertWholeNumberInRange(settings.itemIconSize, 8, 300, 'settings.itemIconSize');
+      assertOptionalHex(settings.separatorColor, 'separatorColor');
+      assertOptionalHex(settings.itemIconColor, 'itemIconColor');
+      assertPickedIcon(settings, 'sep');
       break;
     }
     case 'custom_html': {
@@ -1362,7 +1382,9 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // marquee section blocks
     case 'marquee_item':
-      required(settings.text, 'text');
+      assertPickedIcon(settings, '');
+      // An item may be only an icon / image (a logo strip): text is required only when there is no icon at all.
+      if (!(settings.iconUrl || settings.iconPath || settings.icon)) required(settings.text, 'text');
       maxLen(settings.text, 120, 'text');
       assertLinkTarget(settings.link, 'link');
       break;
