@@ -6,7 +6,7 @@ import { MENU_LINK_TYPES, MENU_STYLES, type MenuLinkType, type MenuStyle } from 
 
 export class MenuItemChildDto {
   @ApiProperty() @IsString() id: string;
-  @ApiProperty() @IsString() @MaxLength(40) label: string;
+  @ApiProperty() @IsString() @MaxLength(300) label: string;
   @ApiProperty({ enum: MENU_LINK_TYPES }) @IsIn(MENU_LINK_TYPES) linkType: MenuLinkType;
   @ApiProperty({ required: false }) @IsOptional() @IsString() pageSlug?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() url?: string | null;
@@ -17,7 +17,7 @@ export class MenuItemChildDto {
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() highlight?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() newTab?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(2048) imageUrl?: string | null;
-  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(12) badge?: string | null;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(40) badge?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(7) badgeColor?: string | null;
   @ApiProperty({ required: false, description: 'No-code Style of this link (validated like a block style)' }) @IsOptional() @IsObject() style?: Record<string, any> | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(12) showTo?: string | null;
@@ -34,7 +34,7 @@ export class MenuItemChildDto {
 export class MenuItemDto {
   @ApiProperty() @IsString() id: string;
   @ApiProperty({ required: false, enum: MENU_STYLES }) @IsOptional() @IsIn(MENU_STYLES) menuStyle?: MenuStyle;
-  @ApiProperty() @IsString() @MaxLength(40) label: string;
+  @ApiProperty() @IsString() @MaxLength(300) label: string;
   @ApiProperty({ enum: MENU_LINK_TYPES }) @IsIn(MENU_LINK_TYPES) linkType: MenuLinkType;
   @ApiProperty({ required: false }) @IsOptional() @IsString() pageSlug?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() url?: string | null;
@@ -45,7 +45,7 @@ export class MenuItemDto {
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() highlight?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() newTab?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(2048) imageUrl?: string | null;
-  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(12) badge?: string | null;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(40) badge?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(7) badgeColor?: string | null;
   @ApiProperty({ required: false, description: 'No-code Style of this link (validated like a block style)' }) @IsOptional() @IsObject() style?: Record<string, any> | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(12) showTo?: string | null;
@@ -62,7 +62,7 @@ export class MenuItemDto {
 }
 
 export class CreateMenuDto {
-  @ApiProperty() @IsString() @MaxLength(60)
+  @ApiProperty() @IsString() @MaxLength(300)
   name: string;
 
   @ApiProperty({ type: [MenuItemDto], required: false })
@@ -71,7 +71,7 @@ export class CreateMenuDto {
 }
 
 export class UpdateMenuDto {
-  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(60)
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(300)
   name?: string;
 
   @ApiProperty({ type: [MenuItemDto], required: false })

@@ -33,12 +33,12 @@ export class UpdateFooterDto {
   logoWidth?: number | null;
 
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showNewsletter?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(60) newsletterHeading?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(160) newsletterText?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) newsletterHeading?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) newsletterText?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showDefaultColumns?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(40) shopColumnHeading?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(40) accountColumnHeading?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(24) blogLinkLabel?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) shopColumnHeading?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) accountColumnHeading?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) blogLinkLabel?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) bgColor?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) textColor?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() blockLayout?: boolean;

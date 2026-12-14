@@ -63,19 +63,19 @@ export class UpdateHeaderDto {
   @ApiProperty({ required: false, enum: ['none', 'below'] }) @IsOptional() @IsIn(['none', 'below']) iconLabels?: 'none' | 'below';
   @ApiProperty({ required: false, enum: ['theme', 'dark', 'light', 'brand'] }) @IsOptional() @IsIn(['theme', 'dark', 'light', 'brand']) iconTipStyle?: 'theme' | 'dark' | 'light' | 'brand';
   @ApiProperty({ required: false, enum: ['below', 'above'] }) @IsOptional() @IsIn(['below', 'above']) iconTipPosition?: 'below' | 'above';
-  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) iconTipSearch?: string | null;
-  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) iconTipAccount?: string | null;
-  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) iconTipWishlist?: string | null;
-  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) iconTipCart?: string | null;
+  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(500) iconTipSearch?: string | null;
+  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(500) iconTipAccount?: string | null;
+  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(500) iconTipWishlist?: string | null;
+  @ApiProperty({ required: false, nullable: true, maxLength: 30 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(500) iconTipCart?: string | null;
   @ApiProperty({ required: false, enum: ['theme', 'light', 'dark', 'brand'] }) @IsOptional() @IsIn(['theme', 'light', 'dark', 'brand']) dropdownBg?: 'theme' | 'light' | 'dark' | 'brand';
   @ApiProperty({ required: false, enum: ['theme', 'square', 'soft', 'round'] }) @IsOptional() @IsIn(['theme', 'square', 'soft', 'round']) dropdownRadius?: 'theme' | 'square' | 'soft' | 'round';
   @ApiProperty({ required: false, enum: ['theme', 'none', 'soft', 'strong'] }) @IsOptional() @IsIn(['theme', 'none', 'soft', 'strong']) dropdownShadow?: 'theme' | 'none' | 'soft' | 'strong';
   @ApiProperty({ required: false, enum: ['theme', 'tint', 'underline', 'none'] }) @IsOptional() @IsIn(['theme', 'tint', 'underline', 'none']) dropdownHover?: 'theme' | 'tint' | 'underline' | 'none';
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showShopMenu?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(24) shopMenuLabel?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) shopMenuLabel?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() includePagesInNav?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showDefaultBlogLink?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(24) blogLinkLabel?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) blogLinkLabel?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) bgColor?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) textColor?: string | null;
   @ApiProperty({ required: false, enum: ['compact', 'normal', 'spacious'] }) @IsOptional() @IsIn(['compact', 'normal', 'spacious']) paddingY?: 'compact' | 'normal' | 'spacious';
@@ -98,12 +98,12 @@ export class UpdateHeaderDto {
   @ApiProperty({ required: false, type: [String], description: 'Order of the header icons, e.g. search,account,wishlist,cart.' })
   @IsOptional() @IsArray() @ArrayMaxSize(4) @IsIn(['search', 'account', 'wishlist', 'cart'], { each: true }) iconsOrder?: string[];
   @ApiProperty({ required: false, nullable: true, enum: ['menu', 'right'] }) @IsOptional() @IsIn(['menu', 'right']) ctaPosition?: 'menu' | 'right';
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(30) ctaLabel?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) ctaLabel?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined && v !== '') @Matches(/^(https?:\/\/\S+|\/(?!\/)\S*)$/i, { message: 'Button link must start with https://, http:// or /' }) @MaxLength(500) ctaLink?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() topBarEnabled?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(120) topBarText?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(40) topBarPhone?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined && v !== '') @Matches(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, { message: 'Top bar email is not a valid address' }) @MaxLength(120) topBarEmail?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) topBarText?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) topBarPhone?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined && v !== '') @Matches(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, { message: 'Top bar email is not a valid address' }) @MaxLength(500) topBarEmail?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) topBarBg?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) topBarTextColor?: string | null;
   @ApiProperty({ required: false, description: 'Seller-built top-strip items (text / link / popup); validated in the service' })

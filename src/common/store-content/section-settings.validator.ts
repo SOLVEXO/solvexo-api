@@ -1644,7 +1644,7 @@ const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'link'])
 function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: boolean): void {
   const badge = item.badge;
   if (badge !== undefined && badge !== null && badge !== '') {
-    if (typeof badge !== 'string' || badge.length > 12 || /[<>]/.test(badge)) throw new BadRequestException(`${prefix}badge can be at most 12 characters, without < or >`);
+    if (typeof badge !== 'string' || badge.length > 40 || /[<>]/.test(badge)) throw new BadRequestException(`${prefix}badge can be at most 40 characters, without < or >`);
   }
   const color = item.badgeColor;
   if (color !== undefined && color !== null && color !== '' && (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color))) {
@@ -1667,7 +1667,7 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new BadRequestException(`${at} is invalid`);
     for (const k of Object.keys(p)) if (!PROMO_KEYS.has(k)) throw new BadRequestException(`${at}.${k} is not a promo card field`);
     assertOptionalImageUrl(p.imageUrl, `${at}.imageUrl`);
-    for (const [k, max] of [['title', 60], ['text', 140], ['buttonLabel', 30]] as const) {
+    for (const [k, max] of [['title', 300], ['text', 500], ['buttonLabel', 200]] as const) {
       const v = p[k];
       if (v === undefined || v === null || v === '') continue;
       if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${at}.${k} can be at most ${max} characters, without < or >`);
