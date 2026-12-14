@@ -11,6 +11,8 @@ export const CARD_SHADOWS = ['none', 'soft', 'strong'] as const;
 export const SOCIAL_SHAPES = ['circle', 'rounded', 'plain'] as const;
 export const SOCIAL_COLORS = ['brand', 'custom'] as const;
 export const INFO_POSITIONS = ['left', 'right'] as const;
+export const ICON_STYLES = ['plain', 'square', 'circle'] as const;
+export const LAYOUT_ALIGNS = ['stretch', 'start', 'center', 'end'] as const;
 
 const bad = (msg: string): never => { throw new BadRequestException(msg); };
 
@@ -38,21 +40,44 @@ function text(v: unknown, max: number, key: string): void {
 export function validateContactCardSettings(s: Record<string, any>): void {
   text(s.cardHeading, 80, 'cardHeading');
   text(s.cardText, 600, 'cardText');
+  text(s.cardEyebrow, 60, 'cardEyebrow');
+  text(s.formEyebrow, 60, 'formEyebrow');
+  text(s.formHeading, 80, 'formHeading');
+  hex(s.eyebrowColor, 'eyebrowColor');
   flag(s.showSocial, 'showSocial');
   flag(s.showIcons, 'showIcons');
   flag(s.socialFilled, 'socialFilled');
   oneOf(s.socialShape, SOCIAL_SHAPES, 'socialShape');
   oneOf(s.socialColor, SOCIAL_COLORS, 'socialColor');
   hex(s.socialCustomColor, 'socialCustomColor');
-  range(s.socialSize, 24, 72, 'socialSize');
+  range(s.socialSize, 12, 200, 'socialSize');
   hex(s.iconColor, 'iconColor');
   hex(s.cardBg, 'cardBg');
   hex(s.cardTextColor, 'cardTextColor');
   hex(s.cardBorderColor, 'cardBorderColor');
-  range(s.cardBorderWidth, 0, 8, 'cardBorderWidth');
-  range(s.cardRadius, 0, 60, 'cardRadius');
-  range(s.cardPadding, 0, 80, 'cardPadding');
-  range(s.cardHeadingSize, 14, 60, 'cardHeadingSize');
+  range(s.cardBorderWidth, 0, 40, 'cardBorderWidth');
+  range(s.cardRadius, 0, 300, 'cardRadius');
+  range(s.cardPadding, 0, 300, 'cardPadding');
+  range(s.cardHeadingSize, 8, 200, 'cardHeadingSize');
+  range(s.formHeadingSize, 8, 200, 'formHeadingSize');
+  range(s.eyebrowSize, 8, 80, 'eyebrowSize');
+  range(s.eyebrowWeight, 100, 900, 'eyebrowWeight');
+  range(s.eyebrowTracking, 0, 30, 'eyebrowTracking');
+  flag(s.eyebrowUpper, 'eyebrowUpper');
+  hex(s.headingColor, 'headingColor');
+  range(s.headingWeight, 100, 900, 'headingWeight');
+  range(s.cardTextSize, 8, 80, 'cardTextSize');
+  range(s.itemValueSize, 8, 80, 'itemValueSize');
+  range(s.itemLabelSize, 8, 60, 'itemLabelSize');
+  range(s.itemGap, 0, 120, 'itemGap');
+  flag(s.showDividers, 'showDividers');
+  hex(s.dividerColor, 'dividerColor');
+  range(s.dividerWidth, 1, 20, 'dividerWidth');
+  oneOf(s.iconStyle, ICON_STYLES, 'iconStyle');
+  range(s.iconSize, 8, 120, 'iconSize');
+  hex(s.iconBg, 'iconBg');
+  range(s.iconBoxSize, 16, 240, 'iconBoxSize');
+  range(s.iconBoxRadius, 0, 120, 'iconBoxRadius');
   oneOf(s.cardShadow, CARD_SHADOWS, 'cardShadow');
 }
 
@@ -60,21 +85,22 @@ export function validateContactCardSettings(s: Record<string, any>): void {
 export function validateContactFormLook(s: Record<string, any>): void {
   flag(s.showInfo, 'showInfo');
   oneOf(s.infoPosition, INFO_POSITIONS, 'infoPosition');
-  range(s.infoWidth, 25, 60, 'infoWidth');
-  range(s.layoutGap, 0, 80, 'layoutGap');
+  range(s.infoWidth, 10, 90, 'infoWidth');
+  oneOf(s.layoutAlign, LAYOUT_ALIGNS, 'layoutAlign');
+  range(s.layoutGap, 0, 400, 'layoutGap');
   hex(s.formBg, 'formBg');
   hex(s.formBorderColor, 'formBorderColor');
-  range(s.formBorderWidth, 0, 8, 'formBorderWidth');
-  range(s.formRadius, 0, 60, 'formRadius');
-  range(s.formPadding, 0, 80, 'formPadding');
+  range(s.formBorderWidth, 0, 40, 'formBorderWidth');
+  range(s.formRadius, 0, 300, 'formRadius');
+  range(s.formPadding, 0, 300, 'formPadding');
   hex(s.fieldBg, 'fieldBg');
   hex(s.fieldBorderColor, 'fieldBorderColor');
-  range(s.fieldRadius, 0, 40, 'fieldRadius');
+  range(s.fieldRadius, 0, 300, 'fieldRadius');
   hex(s.labelColor, 'labelColor');
-  range(s.labelSize, 11, 20, 'labelSize');
+  range(s.labelSize, 8, 48, 'labelSize');
   hex(s.buttonBg, 'buttonBg');
   hex(s.buttonColor, 'buttonColor');
-  range(s.buttonRadius, 0, 40, 'buttonRadius');
+  range(s.buttonRadius, 0, 300, 'buttonRadius');
   flag(s.buttonFull, 'buttonFull');
 }
 

@@ -317,6 +317,11 @@ export interface BookingSectionSettings extends BaseSectionSettings {
 export interface ContactCardSettings {
   cardHeading?: string;
   cardText?: string;
+  /** Small label above the card heading / above the form heading; colour for both. */
+  cardEyebrow?: string;
+  formEyebrow?: string;
+  formHeading?: string;
+  eyebrowColor?: string;
   showSocial?: boolean;
   showIcons?: boolean;
   socialShape?: 'circle' | 'rounded' | 'plain';
