@@ -161,7 +161,10 @@ function assertColumns(value: unknown): void {
 
 export const TRUST_ICONS = ['truck', 'return', 'shield', 'lock', 'headset', 'award', 'gift', 'clock', 'leaf', 'heart', 'check', 'star'] as const;
 
+// Sellers must not be stopped by tight text limits: every plain-text field gets at least this many characters (the request body cap still protects the server).
+const MIN_TEXT_LIMIT = 1000;
 function maxLen(value: unknown, max: number, field: string): void {
+  if (max < MIN_TEXT_LIMIT && !/url|link|slug|anchor|color|colour|id$/i.test(field)) max = MIN_TEXT_LIMIT;
   if (typeof value === 'string' && value.length > max) {
     throw new BadRequestException(`${field} must be ${max} characters or fewer`);
   }
@@ -298,8 +301,8 @@ export function assertLinkTarget(link: unknown, field: string): void {
  *  anchor id and section-scoped custom CSS. All optional. */
 /** Seller overrides for a theme's own words (labels, button text). Blank = theme default. */
 const COPY_OVERRIDE_LIMITS: Record<string, number> = {
-  eyebrow: 60, viewAllLabel: 30, placeholder: 60, buttonLabel: 30, successMessage: 200, endedText: 60,
-  nameLabel: 40, emailLabel: 40, phoneLabel: 40, messageLabel: 40, directionsLabel: 40,
+  eyebrow: 500, viewAllLabel: 200, placeholder: 300, buttonLabel: 200, successMessage: 1000, endedText: 300,
+  nameLabel: 200, emailLabel: 200, phoneLabel: 200, messageLabel: 200, directionsLabel: 200,
 };
 function validateCopyOverrides(settings: Record<string, any>, prefix: string): void {
   if (settings.showEyebrow !== undefined && typeof settings.showEyebrow !== 'boolean') {
@@ -346,6 +349,7 @@ function validateSectionDesignV2(settings: Record<string, any>): void {
   choice('textAlignMobile', ['default', 'left', 'center', 'right'] as const);
   choice('headingWeight', ['default', 'normal', 'medium', 'semibold', 'bold', 'black'] as const);
   choice('headingCase', ['default', 'uppercase', 'lowercase', 'capitalize', 'sentence', 'none'] as const);
+  choice('eyebrowCase', ['default', 'uppercase', 'lowercase', 'capitalize', 'none'] as const);
   choice('animation', ['none', 'fade', 'slide-up', 'slide-left', 'slide-right', 'zoom'] as const);
   choice('animationSpeed', ['fast', 'normal', 'slow'] as const);
 
@@ -432,7 +436,7 @@ function validateCommonSectionDesign(settings: Record<string, any>): void {
       throw new BadRequestException(`settings.${key} must be a colour like #AABBCC`);
     }
   }
-  for (const [key, min, max] of [['elHeadingSize', 4, 1000], ['elHeadingSizeMobile', 4, 1000], ['elTextSize', 4, 400], ['elTextSizeMobile', 4, 400], ['elBtnFontSize', 4, 200], ['elBtnHeight', 24, 120], ['elBtnWidth', 60, 700], ['elBtnRadius', 0, 100]] as const) {
+  for (const [key, min, max] of [['eyebrowSize', 4, 400], ['eyebrowSizeMobile', 4, 400], ['eyebrowWeight', 100, 900], ['eyebrowSpacing', -10, 100], ['elHeadingSize', 4, 1000], ['elHeadingSizeMobile', 4, 1000], ['elTextSize', 4, 400], ['elTextSizeMobile', 4, 400], ['elBtnFontSize', 4, 200], ['elBtnHeight', 24, 120], ['elBtnWidth', 60, 700], ['elBtnRadius', 0, 100]] as const) {
     const n = settings[key];
     if (n !== undefined && n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max)) {
       throw new BadRequestException(`settings.${key} must be a number between ${min} and ${max}`);

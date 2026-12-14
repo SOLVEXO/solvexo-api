@@ -76,6 +76,11 @@ export interface BaseSectionSettings {
   elBtnFull?: boolean | null;
   elBtnRadius?: number | null;
   catalogLabelColor?: string | null;
+  eyebrowSize?: number | null;
+  eyebrowSizeMobile?: number | null;
+  eyebrowWeight?: number | null;
+  eyebrowSpacing?: number | null;
+  eyebrowCase?: 'default' | 'uppercase' | 'lowercase' | 'capitalize' | 'none' | null;
   catalogFilterColor?: string | null;
   catalogCountColor?: string | null;
   catalogNameColor?: string | null;
