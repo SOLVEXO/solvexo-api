@@ -64,8 +64,8 @@ export function validateContactCardSettings(s: Record<string, any>): void {
   range(s.eyebrowWeight, 100, 900, 'eyebrowWeight');
   range(s.eyebrowTracking, 0, 30, 'eyebrowTracking');
   flag(s.eyebrowUpper, 'eyebrowUpper');
-  hex(s.headingColor, 'headingColor');
-  range(s.headingWeight, 100, 900, 'headingWeight');
+  hex(s.cardHeadingColor, 'cardHeadingColor');
+  range(s.cardHeadingWeight, 100, 900, 'cardHeadingWeight');
   range(s.cardTextSize, 8, 80, 'cardTextSize');
   range(s.itemValueSize, 8, 80, 'itemValueSize');
   range(s.itemLabelSize, 8, 60, 'itemLabelSize');

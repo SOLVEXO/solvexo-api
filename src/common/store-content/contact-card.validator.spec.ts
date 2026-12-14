@@ -25,9 +25,19 @@ describe('contact card + form look settings', () => {
     [{ cardBg: 'red' }],
     [{ cardBg: 'url(javascript:alert(1))' }],
     [{ socialCustomColor: '#12345' }],
-    [{ cardRadius: 999 }],
+    [{ cardRadius: 301 }],
+    [{ cardHeadingSize: 7 }],
+    [{ formHeadingSize: 7 }],
+    [{ cardHeadingSize: 201 }],
+    [{ eyebrowSize: 5 }],
+    [{ eyebrowUpper: 'yes' }],
+    [{ cardHeadingColor: 'red' }],
+    [{ iconStyle: 'hexagon' }],
+    [{ iconBg: '#12' }],
+    [{ dividerWidth: 0 }],
+    [{ itemGap: 500 }],
     [{ cardBorderWidth: -1 }],
-    [{ socialSize: 10 }],
+    [{ socialSize: 11 }],
     [{ socialShape: 'triangle' }],
     [{ cardShadow: 'huge' }],
     [{ showSocial: 'yes' }],
@@ -37,12 +47,14 @@ describe('contact card + form look settings', () => {
   });
 
   it.each([
-    [{ infoWidth: 10 }],
-    [{ infoWidth: 90 }],
+    [{ infoWidth: 9 }],
+    [{ infoWidth: 91 }],
+    [{ layoutAlign: 'diagonal' }],
+    [{ layoutGap: 401 }],
     [{ infoPosition: 'top' }],
     [{ buttonBg: 'blue' }],
     [{ fieldBorderColor: '#fff' }],
-    [{ labelSize: 40 }],
+    [{ labelSize: 49 }],
     [{ buttonFull: 'true' }],
   ])('refuses a bad form look %j', (s) => {
     expect(() => validateContactFormLook(s as Record<string, unknown>)).toThrow(BadRequestException);
@@ -63,6 +75,8 @@ describe('contact card + form look settings', () => {
     expect(() => validateSectionSettings('contact_info', { cardHeading: 'Hi', cardBg: '#ffffff' })).not.toThrow();
     expect(() => validateSectionSettings('contact_info', { cardBg: 'red' })).toThrow(BadRequestException);
     expect(() => validateSectionSettings('contact_form', { showInfo: true, infoWidth: 99 })).toThrow(BadRequestException);
+    expect(() => validateSectionSettings('contact_form', { showInfo: true, infoWidth: 15, layoutGap: 300, layoutAlign: 'center', formHeadingSize: 120 })).not.toThrow();
+    expect(() => validateSectionSettings('contact_info', { cardEyebrow: 'CONTACT INFO', eyebrowSize: 14, eyebrowWeight: 700, eyebrowTracking: 2, eyebrowUpper: false, cardHeadingColor: '#1a1a3a', cardHeadingWeight: 800, iconStyle: 'square', iconBg: '#468478', iconSize: 22, iconBoxSize: 60, iconBoxRadius: 6, showDividers: true, dividerColor: '#e5e5e5', dividerWidth: 1, itemGap: 24, itemValueSize: 16, itemLabelSize: 20, cardTextSize: 16, cardHeadingSize: 120, cardRadius: 200 })).not.toThrow();
     expect(() => validateBlockSettings('info_item', { kind: 'phone', value: '+92 300 1234567' })).not.toThrow();
     expect(() => validateBlockSettings('info_item', { kind: 'phone', value: '' })).toThrow(BadRequestException);
   });
