@@ -64,3 +64,6 @@ config/firebase-service-account.json
 dev/.data/
 dev/.logs/
 dev/.run/
+
+# demo-tour API settings (created by hand, never committed)
+.env.demo
