@@ -40,7 +40,7 @@ export class SeoSchemaGeneratorService {
       schema.offers = {
         '@type': 'Offer',
         price: input.price,
-        priceCurrency: input.currency ?? 'USD',
+        priceCurrency: input.currency || 'PKR',
         availability: `https://schema.org/${input.availability ?? 'InStock'}`,
         url: productUrl,
       };
