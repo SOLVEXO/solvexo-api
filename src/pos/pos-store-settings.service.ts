@@ -52,6 +52,62 @@ export class PosStoreSettingsService {
     };
   }
 
+  /**
+   * Store branding for the till (name + logo), resolved exactly as the web storefront's header does:
+   * name = Store.name; logo = the live header's custom logo when `logoSource === 'custom'`, otherwise Store.logo.
+   * Read-only, tenant-checked, no employee token (the PIN screen shows it before anyone signs in).
+   */
+  async getBranding(req: Req, storeId: string) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const store: any = await this.r.storeModel.findOne({ _id: storeId }).select('name logo updatedAt').lean();
+    // The PUBLISHED (live) theme only — `header` is the live copy; edits sitting in `draft` change neither the logo nor the stamp.
+    const theme: any = await this.r.storeThemeModel.findOne({ storeId, status: 'active' }).select('header.logoSource header.customLogoUrl lastPublishedAt updatedAt').lean();
+    const custom = theme?.header?.logoSource === 'custom' ? String(theme?.header?.customLogoUrl ?? '').trim() : '';
+    const logoUrl = custom || (store?.logo ? String(store.logo).trim() : '') || null;
+    // updatedAt moves when ANY input moves: the store (name / logo) or the live theme (its last publish; updatedAt for a theme never published).
+    const stamps = [store?.updatedAt, theme?.lastPublishedAt ?? theme?.updatedAt].filter(Boolean).map((d: any) => new Date(d).getTime());
+    return { success: true, data: { storeId, displayName: store?.name ?? '', logoUrl, updatedAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : null } };
+  }
+
+  // ── P3 label templates (per store, synced to every till) ─────────────────────────────────────────────────────────────────────────────────
+  /** Cleans one template (the till's label design); throws a 400 naming the field. Pure. */
+  static cleanLabelTemplate(t: any, i: number): Record<string, any> {
+    const int = (v: any, lo: number, hi: number, field: string) => { if (!Number.isInteger(v) || v < lo || v > hi) throw bad('LABEL_TEMPLATE_INVALID', `Template ${i + 1}: ${field} must be a whole number from ${lo} to ${hi}.`); return v; };
+    const name = typeof t?.name === 'string' ? t.name.trim().slice(0, 40) : '';
+    if (!name) throw bad('LABEL_TEMPLATE_INVALID', `Template ${i + 1}: give it a name.`);
+    const barcodeType = t?.barcodeType === 'code128' ? 'code128' : t?.barcodeType === 'ean13' || t?.barcodeType === undefined ? 'ean13' : null;
+    if (!barcodeType) throw bad('LABEL_TEMPLATE_INVALID', `Template ${i + 1}: barcode must be EAN-13 or Code 128.`);
+    const flag = (k: string, d: boolean) => (typeof t?.[k] === 'boolean' ? t[k] : d);
+    return {
+      id: typeof t?.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) ? t.id : `t${Date.now().toString(36)}${i}`,
+      name, widthMm: int(t?.widthMm, 15, 110, 'width (mm)'), heightMm: int(t?.heightMm, 10, 200, 'height (mm)'), barcodeType,
+      showStoreName: flag('showStoreName', true), showVariant: flag('showVariant', true), showPrice: flag('showPrice', true), showSku: flag('showSku', false), showExpiry: flag('showExpiry', false), showLot: flag('showLot', false),
+      isDefault: t?.isDefault === true,
+    };
+  }
+
+  async getLabelTemplates(req: Req, storeId: string) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates labelTemplatesUpdatedAt').lean();
+    return { success: true, data: { templates: s?.labelTemplates ?? [], updatedAt: s?.labelTemplatesUpdatedAt ? new Date(s.labelTemplatesUpdatedAt).toISOString() : null } };
+  }
+
+  /** Replaces the store's label designs (managers and the owner — the `catalog.edit` action). Audited with the before / after names. */
+  async putLabelTemplates(req: Req, storeId: string, body: any, t: Tokens) {
+    const a = await this.auth.authorize(req, { storeId, action: 'catalog.edit', employeeToken: t.employee });
+    if (!Array.isArray(body?.templates) || body.templates.length > 20) throw bad('LABEL_TEMPLATE_INVALID', 'Send a list of at most 20 label templates.');
+    const cleaned = body.templates.map((x: any, i: number) => PosStoreSettingsService.cleanLabelTemplate(x, i));
+    const ids = new Set<string>();
+    for (const c of cleaned) { if (ids.has(c.id)) c.id = `${c.id}-${ids.size}`; ids.add(c.id); }
+    const firstDefault = cleaned.findIndex((c: any) => c.isDefault);
+    cleaned.forEach((c: any, i: number) => { c.isDefault = cleaned.length > 0 && i === (firstDefault === -1 ? 0 : firstDefault); });
+    const before: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates').lean();
+    const now = new Date();
+    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { labelTemplates: cleaned, labelTemplatesUpdatedAt: now }, $setOnInsert: { storeId } }, { upsert: true });
+    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'label_templates_updated', targetId: null, targetType: 'settings', metadata: { before: (before?.labelTemplates ?? []).map((x: any) => x.name), after: cleaned.map((x: any) => x.name) } }]);
+    return { success: true, data: { templates: cleaned, updatedAt: now.toISOString() } };
+  }
+
   async get(req: Req, storeId: string, t: Tokens) {
     await this.pos.verifyStoreOwnership(storeId, req.user.userId);
     const a = await this.auth.authorize(req, { storeId, action: 'settings.approvalLimits.view', employeeToken: t.employee }); // managers + owner read

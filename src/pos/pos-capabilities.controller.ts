@@ -26,6 +26,8 @@ export const POS_CAPABILITIES = {
     'fiscalContract', // G6.1 contract v1 (display lines, message, willRetry, logo)
     'fiscalIssues', // G6.1 issues + owner retry
     'connectorUi', // G6.1 connectors.ui
+    'labelTemplates', // P3 per-store label designs synced to every till (GET/PUT store/label-templates)
+    'barcodeGenerate', // P2 in-store EAN-13 generate (one / bulk with dry run) + typed-barcode check (POST catalog-admin/barcodes/...)
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],
 } as const;

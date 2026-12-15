@@ -65,6 +65,9 @@ export class PosSettings {
   /** G5.6: the receipt logo the owner uploaded for printing (tills turn it into a 1-bit bitmap per paper width); null = none. Printed when receipt.showLogo is on. */
   @Prop({ type: String, default: null }) receiptLogoUrl: string | null;
   @Prop({ type: Object, default: {} }) alertPrefs: Record<string, boolean>;
+  // P3: the store's label designs (synced to every till); validated by PosStoreSettingsService.putLabelTemplates
+  @Prop({ type: [Object], default: [] }) labelTemplates: Record<string, any>[];
+  @Prop({ type: Date, default: null }) labelTemplatesUpdatedAt: Date | null;
   @Prop({ type: Object, default: {} }) securityPrefs: Record<string, any>;
   /** G5.3–G5.5: provider-dependent features, each OFF until the admin / owner turns it on (email / SMS receipts, external card terminal, card gateway, fiscal) */
   @Prop({ type: Object, default: {} }) connectorPrefs: Record<string, any>;
