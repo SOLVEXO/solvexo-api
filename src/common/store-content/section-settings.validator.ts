@@ -1289,7 +1289,8 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // hero section blocks
     case 'hero_slide':
-      assertHttpsUrl(settings.imageUrl, 'imageUrl');
+      // A slide the seller has just added has no picture yet (editor autosave): empty is fine, anything else must be https.
+      if (settings.imageUrl !== '') assertHttpsUrl(settings.imageUrl, 'imageUrl');
       for (const k of ['videoUrl', 'mobileVideoUrl'] as const) {
         if (settings[k]) {
           assertHttpsUrl(settings[k], k);
