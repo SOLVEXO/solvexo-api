@@ -52,6 +52,23 @@ export class PosStoreSettingsService {
     };
   }
 
+  /**
+   * Store branding for the till (name + logo), resolved exactly as the web storefront's header does:
+   * name = Store.name; logo = the live header's custom logo when `logoSource === 'custom'`, otherwise Store.logo.
+   * Read-only, tenant-checked, no employee token (the PIN screen shows it before anyone signs in).
+   */
+  async getBranding(req: Req, storeId: string) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const store: any = await this.r.storeModel.findOne({ _id: storeId }).select('name logo updatedAt').lean();
+    // The PUBLISHED (live) theme only — `header` is the live copy; edits sitting in `draft` change neither the logo nor the stamp.
+    const theme: any = await this.r.storeThemeModel.findOne({ storeId, status: 'active' }).select('header.logoSource header.customLogoUrl lastPublishedAt updatedAt').lean();
+    const custom = theme?.header?.logoSource === 'custom' ? String(theme?.header?.customLogoUrl ?? '').trim() : '';
+    const logoUrl = custom || (store?.logo ? String(store.logo).trim() : '') || null;
+    // updatedAt moves when ANY input moves: the store (name / logo) or the live theme (its last publish; updatedAt for a theme never published).
+    const stamps = [store?.updatedAt, theme?.lastPublishedAt ?? theme?.updatedAt].filter(Boolean).map((d: any) => new Date(d).getTime());
+    return { success: true, data: { storeId, displayName: store?.name ?? '', logoUrl, updatedAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : null } };
+  }
+
   async get(req: Req, storeId: string, t: Tokens) {
     await this.pos.verifyStoreOwnership(storeId, req.user.userId);
     const a = await this.auth.authorize(req, { storeId, action: 'settings.approvalLimits.view', employeeToken: t.employee }); // managers + owner read
