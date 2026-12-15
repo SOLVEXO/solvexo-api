@@ -10,6 +10,7 @@ import { PosService } from './pos.service';
 import { PosAuthorizer } from './pos-authorizer.service';
 import { PosAction } from './pos-permissions.config';
 import { localDay, localKey } from './pos-day.util';
+import { generateInStoreEan13, validateBarcode } from '../products/barcode.util';
 
 type Req = any;
 interface Tokens { employee?: string }
@@ -22,6 +23,15 @@ const minor = (v: any, field: string, allowNegative = false): number => {
   if (!isSafeMinor(v) || (!allowNegative && v < 0)) throw err(400, 'INVALID_AMOUNT', `${field} must be a whole number of minor units${allowNegative ? '' : ' (0 or more)'}`);
   return v;
 };
+/** A barcode typed on the till: blank → none; otherwise EAN-13 / UPC-A / EAN-8 need a correct check digit, anything else is free Code 128 text. */
+const cleanBarcode = (v: any): string | undefined => {
+  if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) return undefined;
+  const c = validateBarcode(v);
+  if (!c.ok) throw err(400, c.code, c.message, c.expectedCheckDigit !== undefined ? { expectedCheckDigit: c.expectedCheckDigit } : {});
+  return c.value;
+};
+const BULK_BARCODE_LIMIT = 5000;
+const NO_BARCODE = [{ barcode: null }, { barcode: '' }, { barcode: { $exists: false } }];
 const oid = (v: any, code: string, what: string) => { if (typeof v !== 'string' || !Types.ObjectId.isValid(v)) throw err(404, code, `${what} not found`); return v; };
 
 /**
@@ -74,8 +84,9 @@ export class PosCatalogAdminService {
     const variants = body.variants.map((v: any) => {
       const priceMinor = minor(v?.priceMinor, 'priceMinor');
       extras.push({ costMinor: v?.costMinor !== undefined && v?.costMinor !== null ? minor(v.costMinor, 'costMinor') : null, hsCode: str(v?.hsCode, 20), trackLots: v?.trackLots === true, reorderPoint: Number.isInteger(v?.reorderPoint) && v.reorderPoint >= 0 ? v.reorderPoint : null });
-      return { price: fromMinor(priceMinor, exp), sku: str(v?.sku, 64) ?? undefined, barcode: str(v?.barcode, 64) ?? undefined, stock: Number.isInteger(v?.stock) && v.stock >= 0 ? v.stock : 0, unlimitedStock: v?.unlimitedStock === true, options: Array.isArray(v?.options) ? v.options : [], isDefault: v?.isDefault === true };
+      return { price: fromMinor(priceMinor, exp), sku: str(v?.sku, 64) ?? undefined, barcode: cleanBarcode(v?.barcode), stock: Number.isInteger(v?.stock) && v.stock >= 0 ? v.stock : 0, unlimitedStock: v?.unlimitedStock === true, options: Array.isArray(v?.options) ? v.options : [], isDefault: v?.isDefault === true };
     });
+    await this.assertBarcodesFree(storeId, variants.map((v: any) => v.barcode));
     let created: any;
     try {
       created = await this.products.addPhysicalProduct(req.user.userId, { storeId, name, categoryId: body?.categoryId ?? undefined, description: str(body?.description, 2000) ?? '', status: body?.status === 'draft' ? 'draft' : 'active', isListedOnSolvexo: false, variants });
@@ -112,8 +123,8 @@ export class PosCatalogAdminService {
     if (siblings.some((s) => key(s.options ?? []) === key(options))) throw err(409, 'VARIANT_EXISTS', 'A variant with these attributes already exists');
     const sku = str(body?.sku, 64) ?? `${String(p._id).slice(-6).toUpperCase()}-${siblings.length + 1}`;
     if (await this.r.productVariantModel.findOne({ storeId, sku, isDelete: false }).select('_id').lean()) throw err(409, 'SKU_TAKEN', `SKU "${sku}" is already used`);
-    const barcode = str(body?.barcode, 64);
-    if (barcode && await this.r.productVariantModel.findOne({ storeId, barcode, isDelete: false }).select('_id').lean()) throw err(409, 'BARCODE_TAKEN', 'That barcode is already on another product');
+    const barcode = cleanBarcode(body?.barcode);
+    if (barcode) await this.assertBarcodesFree(storeId, [barcode]);
     const store: any = await this.r.storeModel.findById(storeId).select('baseCurrency').lean();
     const costMinor = body?.costMinor !== undefined && body?.costMinor !== null ? minor(body.costMinor, 'costMinor') : null;
     const doc = await this.r.productVariantModel.create({
@@ -326,5 +337,93 @@ export class PosCatalogAdminService {
     if (!c) throw err(404, 'CUSTOMER_NOT_FOUND', 'Customer not found');
     await this.audit(storeId, a.employeeId, 'customer_price_book_set', customerId, { priceBookId: bookId });
     return { success: true, data: { customerId, priceBookId: bookId } };
+  }
+
+  // ── barcodes (P2) ────────────────────────────────────────────────────────────
+  /** Refuses a barcode a live variant of this store already carries (and the same code twice in one request), naming the item that has it. */
+  private async assertBarcodesFree(storeId: string, codes: Array<string | undefined>, exceptVariantId?: string) {
+    const list = codes.filter((c): c is string => !!c);
+    const dup = list.find((c, i) => list.indexOf(c) !== i);
+    if (dup) throw err(409, 'BARCODE_TAKEN', `Barcode ${dup} is used twice in this request — every variant needs its own.`);
+    for (const barcode of list) {
+      const hit: any = await this.r.productVariantModel.findOne({ storeId, barcode, isDelete: false, ...(exceptVariantId ? { _id: { $ne: exceptVariantId } } : {}) }).select('sku productId').lean();
+      if (!hit) continue;
+      const prod: any = await this.r.productModel.findById(hit.productId).select('name').lean();
+      throw err(409, 'BARCODE_TAKEN', `Barcode ${barcode} is already used by ${prod?.name ?? 'another product'}${hit.sku ? ` (${hit.sku})` : ''} in this store.`, { usedBy: { variantId: String(hit._id), sku: hit.sku ?? null, product: prod?.name ?? null } });
+    }
+  }
+
+  /** Is this barcode acceptable for this store (shape, check digit, not used by another live variant)? Nothing is written. */
+  async checkBarcode(req: Req, storeId: string, body: any, t: Tokens) {
+    await this.gate(req, storeId, 'catalog.edit', t);
+    const c = validateBarcode(body?.barcode);
+    if (!c.ok) return { success: true, data: { valid: false, code: c.code, message: c.message, expectedCheckDigit: c.expectedCheckDigit ?? null } };
+    const variantId = typeof body?.variantId === 'string' && Types.ObjectId.isValid(body.variantId) ? body.variantId : undefined;
+    try { await this.assertBarcodesFree(storeId, [c.value], variantId); } catch (e: any) {
+      if (e?.response?.code === 'BARCODE_TAKEN') return { success: true, data: { valid: false, code: 'BARCODE_TAKEN', message: e.response.message, kind: c.kind, usedBy: e.response.usedBy ?? null } };
+      throw e;
+    }
+    return { success: true, data: { valid: true, kind: c.kind, barcode: c.value } };
+  }
+
+  /**
+   * Gives ONE variant a new in-store EAN-13 (prefix 20–29, valid check digit, unique in the store). NEVER overwrites: the write only matches a
+   * variant that has no barcode, so two tills racing, or a barcode typed a second ago, can't be replaced. A clash is retried with a new number.
+   */
+  private async assignBarcode(storeId: string, variantId: string): Promise<{ ok: true; barcode: string } | { ok: false; reason: 'HAS_BARCODE' | 'EXHAUSTED' }> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const barcode = generateInStoreEan13();
+      if (await this.r.productVariantModel.exists({ storeId, barcode, isDelete: false })) continue;
+      try {
+        const res = await this.r.productVariantModel.updateOne({ _id: variantId, storeId, isDelete: false, $or: NO_BARCODE }, { $set: { barcode } });
+        if (!res.matchedCount) return { ok: false, reason: 'HAS_BARCODE' };
+        return { ok: true, barcode };
+      } catch (e: any) {
+        if (e?.code === 11000) continue; // the unique index caught a clash we could not see — try another number
+        throw e;
+      }
+    }
+    return { ok: false, reason: 'EXHAUSTED' };
+  }
+
+  async generateBarcode(req: Req, storeId: string, variantId: string, t: Tokens) {
+    const a = await this.gate(req, storeId, 'catalog.edit', t);
+    oid(variantId, 'VARIANT_NOT_FOUND', 'Variant');
+    const v: any = await this.r.productVariantModel.findOne({ _id: variantId, storeId, isDelete: false }).select('sku barcode productId').lean();
+    if (!v) throw err(404, 'VARIANT_NOT_FOUND', 'Variant not found');
+    if (typeof v.barcode === 'string' && v.barcode.trim()) throw err(409, 'BARCODE_EXISTS', `This item already has a barcode (${v.barcode}); it is never replaced automatically.`, { barcode: v.barcode });
+    const r = await this.assignBarcode(storeId, variantId);
+    if (!r.ok) throw r.reason === 'HAS_BARCODE' ? err(409, 'BARCODE_EXISTS', 'This item just got a barcode from another till; it is never replaced automatically.') : err(409, 'BARCODE_GENERATION_FAILED', 'Could not find a free barcode number — try again.');
+    await this.audit(storeId, a.employeeId, 'barcode_generated', variantId, { sku: v.sku ?? null, barcode: r.barcode });
+    return { success: true, data: { variantId, barcode: r.barcode, kind: 'ean13' } };
+  }
+
+  /** Live, active, physical variants of this store with no barcode (the set the bulk action works on). */
+  private async variantsWithoutBarcode(storeId: string): Promise<any[]> {
+    const pids: any[] = await this.r.productModel.distinct('_id', { storeId, isDelete: false, $or: [{ type: 'physical' }, { type: { $exists: false } }] });
+    return this.r.productVariantModel.find({ storeId, isDelete: false, status: { $ne: 'archived' }, productId: { $in: pids }, $or: NO_BARCODE }).select('_id sku').sort({ _id: 1 }).lean();
+  }
+
+  /**
+   * Bulk "generate for all variants without a barcode". Two steps by design: `dryRun: true` returns how many variants it would touch (nothing is
+   * written); applying needs `expectedCount` = that number, and is refused (409 COUNT_CHANGED, with the new count) if the catalog moved in between.
+   * At most 5,000 per call; `remaining` says whether to call again. One audit entry per call (count + the first 20 variant → barcode pairs).
+   */
+  async bulkGenerateBarcodes(req: Req, storeId: string, body: any, t: Tokens) {
+    const a = await this.gate(req, storeId, 'catalog.edit', t);
+    const todo = await this.variantsWithoutBarcode(storeId);
+    const count = todo.length;
+    if (body?.dryRun !== false) return { success: true, data: { dryRun: true, count, willProcess: Math.min(count, BULK_BARCODE_LIMIT), remainingAfter: Math.max(0, count - BULK_BARCODE_LIMIT) } };
+    if (!Number.isInteger(body?.expectedCount)) throw err(400, 'EXPECTED_COUNT_REQUIRED', 'Run the dry run first and send its count as expectedCount.');
+    if (body.expectedCount !== count) throw err(409, 'COUNT_CHANGED', `The number of items without a barcode changed (now ${count}). Review the count and confirm again.`, { count });
+    const batch = todo.slice(0, BULK_BARCODE_LIMIT);
+    const done: Array<[string, string]> = [];
+    let skipped = 0;
+    for (const v of batch) {
+      const r = await this.assignBarcode(storeId, String(v._id));
+      if (r.ok) done.push([String(v._id), r.barcode]); else skipped++;
+    }
+    await this.audit(storeId, a.employeeId, 'barcodes_bulk_generated', null, { generated: done.length, skipped, requested: count, sample: done.slice(0, 20) });
+    return { success: true, data: { dryRun: false, generated: done.length, skipped, remaining: Math.max(0, count - batch.length) + skipped } };
   }
 }

@@ -63,6 +63,9 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PATCH /api/pos/catalog-admin/price-books/:storeId/:id': 'manager-with-limit',
   'POST /api/pos/catalog-admin/price-books/:storeId/customers/:customerId': 'manager-with-limit',
   'POST /api/pos/catalog-admin/products/:storeId': 'manager-with-limit',
+  'POST /api/pos/catalog-admin/barcodes/:storeId/check': 'manager-with-limit', // P2: validate a typed barcode (shape, check digit, duplicate) — writes nothing
+  'POST /api/pos/catalog-admin/barcodes/:storeId/variants/:variantId/generate': 'manager-with-limit', // P2: in-store EAN-13 for one variant, never overwrites, audited
+  'POST /api/pos/catalog-admin/barcodes/:storeId/bulk-generate': 'manager-with-limit', // P2: dry run first (count), apply needs expectedCount; audited
   'POST /api/pos/catalog-admin/products/:storeId/:productId/variants': 'manager-with-limit',
   'POST /api/pos/catalog-admin/products/:storeId/:productId/variants/:variantId/archive': 'manager-with-limit',
   'PATCH /api/pos/catalog/:storeId/variants/:variantId': 'manager-with-limit',

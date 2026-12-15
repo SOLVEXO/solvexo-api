@@ -2,6 +2,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
 import { InventoryService } from '../inventory/inventory.service';
+import { validateBarcode } from '../products/barcode.util';
 import { normalizeBarcode } from '../products/product-input.util';
 import { fromMinor, isoExponent, toMinor } from '@/common/money-minor.util';
 import { PosService } from './pos.service';
@@ -54,7 +55,10 @@ export class PosCatalogService {
       if (price !== variant.price) { vSet.price = price; before.price = variant.price; after.price = price; }
     }
     if (dto.barcode !== undefined) {
-      const barcode = normalizeBarcode(dto.barcode);
+      const typed = normalizeBarcode(dto.barcode);
+      const checked = typed === null ? null : validateBarcode(typed);
+      if (checked && !checked.ok) throw new BadRequestException({ statusCode: 400, code: checked.code, message: checked.message, ...(checked.expectedCheckDigit !== undefined ? { expectedCheckDigit: checked.expectedCheckDigit } : {}) });
+      const barcode = checked && checked.ok ? checked.value : null;
       if (barcode) await this.assertBarcodeFree(storeId, barcode, variantId);
       if (barcode !== (variant.barcode ?? null)) { vSet.barcode = barcode; before.barcode = variant.barcode ?? null; after.barcode = barcode; }
     }
