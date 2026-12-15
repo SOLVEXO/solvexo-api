@@ -786,6 +786,24 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.maxWidth !== undefined && settings.maxWidth !== null && (typeof settings.maxWidth !== 'number' || settings.maxWidth < 320 || settings.maxWidth > 2400)) throw new BadRequestException('settings.maxWidth must be between 320 and 2400');
       break;
     }
+    case 'hero_split': {
+      assertWholeNumberInRange(settings.sideWidth, 15, 60, 'settings.sideWidth');
+      assertWholeNumberInRange(settings.sideCount, 1, 3, 'settings.sideCount');
+      assertWholeNumberInRange(settings.gap, 0, 80, 'settings.gap');
+      assertWholeNumberInRange(settings.height, 200, 900, 'settings.height');
+      assertWholeNumberInRange(settings.mobileHeight, 160, 700, 'settings.mobileHeight');
+      assertWholeNumberInRange(settings.radius, 0, 60, 'settings.radius');
+      assertWholeNumberInRange(settings.maxWidth, 320, 2400, 'settings.maxWidth');
+      oneOf(settings.sideLayout, ['stack', 'row'] as const, 'settings.sideLayout');
+      oneOf(settings.pagination, ['dots', 'none'] as const, 'settings.pagination');
+      for (const key of ['autoplay', 'showArrows', 'sideSlider', 'stackOnMobile'] as const) {
+        if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw new BadRequestException(`settings.${key} must be true or false`);
+      }
+      if (settings.autoplaySeconds !== undefined && (typeof settings.autoplaySeconds !== 'number' || settings.autoplaySeconds < 1 || settings.autoplaySeconds > 600)) {
+        throw new BadRequestException('settings.autoplaySeconds must be a number between 1 and 600');
+      }
+      break;
+    }
     case 'related_products': {
       oneOf(settings.source, ['related', 'complementary', 'category', 'collection', 'manual'] as const, 'settings.source');
       if (settings.productIds !== undefined) {
@@ -1488,6 +1506,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // promo_cards section blocks (free-form cards with their own layout and colours)
     case 'promo_card':
+      oneOf(settings.slot, ['auto', '1', '2', '3'] as const, 'slot');
       assertImageLink(settings);
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'imageUrl');
       if (settings.layout !== undefined && settings.layout !== '') oneOf(settings.layout, PROMO_LAYOUTS, 'layout');
@@ -1834,6 +1853,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   stats_counter: ['stat_item'],
   gallery_grid: ['gallery_image'],
   layout_grid: ['layout_item'],
+  hero_split: ['hero_slide', 'promo_card'],
   multicolumn: ['multicolumn_column'],
   promo_cards: ['promo_card'],
   collection_columns: ['collection_column'],

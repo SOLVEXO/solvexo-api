@@ -636,6 +636,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   team_grid: TeamGridSectionSettings;
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
+  hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean };
   layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
   multicolumn: MulticolumnSectionSettings;
   promo_cards: PromoCardsSectionSettings;
