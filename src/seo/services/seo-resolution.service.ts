@@ -4,6 +4,7 @@ import { DatabaseService } from '@/database/databaseservice';
 import { RedisService } from '@/redis/redis.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
 import { SeoSchemaGeneratorService } from './seo-schema-generator.service';
+import { availableStock } from '@/common/stock-availability.util';
 
 export type SeoEntityType = 'product' | 'category' | 'store';
 
@@ -103,8 +104,10 @@ export class SeoResolutionService {
     const title = seo.metaTitle
       || (storeName ? `${product.name} – ${storeName}` : product.name);
 
+    // The description is rich text (often imported HTML): tags and entities must never reach a meta tag or a search snippet.
+    const plainDescription = plainText(product.description);
     const description = seo.metaDescription
-      || truncate(product.description, 160);
+      || truncate(plainDescription, 160);
 
     const ogImage = seo.ogImage || product.images?.[0] || storeSeo.ogImage || null;
     // Product pages belong to the merchant storefront domain, not the
@@ -116,14 +119,17 @@ export class SeoResolutionService {
       this.schemaGenerator.buildProductSchema({
         productId: product._id.toString(),
         name: product.name,
-        description: product.description,
+        description: truncate(plainDescription, 5000),
         images: product.images ?? [],
         slug: product.slug,
         price: defaultVariant?.price ?? null,
-        availability: defaultVariant?.stock > 0 || product.type === 'digital' ? 'InStock' : 'OutOfStock',
+        // Prices are in the store's own currency (older stores without one were backfilled as PKR).
+        currency: (store as any)?.baseCurrency || 'PKR',
+        availability: isSellable(product, variants as SellableVariant[]) ? 'InStock' : 'OutOfStock',
         storeName,
         averageRating: product.averageRating,
-        ratingCount: product.ratingSum,
+        // `ratingSum` is the total of the stars; the number of ratings is `totalRatings`.
+        ratingCount: product.totalRatings,
         url: canonicalUrl,
       }),
       this.schemaGenerator.buildBreadcrumbSchema([
@@ -194,7 +200,7 @@ export class SeoResolutionService {
 
     // Only the seller sets a store's title/description (Shopify): the platform admin's meta templates never apply here.
     const title = seo.metaTitle || store.name;
-    const description = seo.metaDescription || truncate(store.description ?? '', 160);
+    const description = seo.metaDescription || truncate(plainText(store.description), 160);
     const canonicalUrl = seo.canonicalUrlOverride || getStorefrontOrigin(store as any);
 
     return {
@@ -213,7 +219,7 @@ export class SeoResolutionService {
         storeId: store._id.toString(),
         name: store.name,
         slug: store.slug,
-        description: store.description,
+        description: plainText(store.description) || undefined,
         logo: store.logo,
         url: canonicalUrl,
       })],
@@ -244,4 +250,35 @@ function getStorefrontOrigin(store: { primaryDomain?: string | null; slug?: stri
   const domain = store.primaryDomain?.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, '');
   if (domain && /^[a-z0-9.-]+(?::\d+)?$/.test(domain)) return `https://${domain}`;
   return store.slug ? `https://${store.slug}.solvexo.store` : PLATFORM_ORIGIN;
+}
+
+/**
+ * Can a buyer order this product online right now? The same rule the cart and the theme use: anything that is not a
+ * physical good, or any variant with unlimited stock (stock not tracked), backorders, an open preorder or units on hand.
+ */
+type SellableVariant = Parameters<typeof availableStock>[0] & { unlimitedStock?: boolean | null; allowBackorder?: boolean | null; preorder?: { enabled?: boolean | null } | null };
+
+export function isSellable(product: { type?: string | null }, variants: SellableVariant[]): boolean {
+  if (product?.type && product.type !== 'physical') return true;
+  return (variants ?? []).some((v) => !!v && !!(v.unlimitedStock || v.allowBackorder || v.preorder?.enabled || availableStock(v) > 0));
+}
+
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"', ndash: '–', mdash: '—', hellip: '…' };
+
+/** Rich text / HTML → one line of plain text for meta descriptions and JSON-LD. */
+export function plainText(html: string | null | undefined): string {
+  if (!html) return '';
+  return String(html)
+    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_m: string, hex: string) => safeChar(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m: string, dec: string) => safeChar(Number(dec)))
+    .replace(/&([a-z]+);/gi, (m: string, name: string) => ENTITIES[name.toLowerCase()] ?? m)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function safeChar(code: number): string {
+  return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
 }
