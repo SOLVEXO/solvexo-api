@@ -639,7 +639,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
   layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
-  hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean; bannerWidth?: string; gapTop?: number; gapSide?: number; imageFit?: string; transition?: string; arrowStyle?: string; arrowsOnPhone?: boolean; paginationPosition?: string; pauseOnHover?: boolean; showPauseButton?: boolean };
+  hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean; bannerWidth?: string; gapTop?: number; gapSide?: number; imageFit?: string; transition?: string; arrowStyle?: string; arrowsOnPhone?: boolean; paginationPosition?: string; pauseOnHover?: boolean; showPauseButton?: boolean; heightPreset?: string; customHeight?: number; mobileHeightPreset?: string; mobileCustomHeight?: number; mobileTextLayout?: string };
   multicolumn: MulticolumnSectionSettings;
   promo_cards: PromoCardsSectionSettings;
   collection_columns: CollectionColumnsSectionSettings;

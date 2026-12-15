@@ -816,6 +816,11 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       oneOf(settings.paginationPosition, ['auto', 'left', 'center', 'right'] as const, 'settings.paginationPosition');
       assertWholeNumberInRange(settings.gapTop, 0, 200, 'settings.gapTop');
       assertWholeNumberInRange(settings.gapSide, 0, 200, 'settings.gapSide');
+      oneOf(settings.heightPreset, ['adapt', 'small', 'medium', 'large', 'custom'] as const, 'settings.heightPreset');
+      oneOf(settings.mobileHeightPreset, ['same', 'adapt', 'small', 'medium', 'large', 'custom'] as const, 'settings.mobileHeightPreset');
+      oneOf(settings.mobileTextLayout, ['overlay', 'below'] as const, 'settings.mobileTextLayout');
+      assertWholeNumberInRange(settings.customHeight, 150, 1400, 'settings.customHeight');
+      assertWholeNumberInRange(settings.mobileCustomHeight, 120, 1000, 'settings.mobileCustomHeight');
       for (const key of ['autoplay', 'showArrows', 'sideSlider', 'stackOnMobile', 'pauseOnHover', 'showPauseButton', 'arrowsOnPhone'] as const) {
         if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw new BadRequestException(`settings.${key} must be true or false`);
       }
