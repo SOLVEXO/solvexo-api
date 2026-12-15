@@ -83,11 +83,36 @@ describe('section-settings.validator', () => {
       bad({ headingCase: 'lower' });
       bad({ textColor: 'blue' });
     });
+    it('Elements group: heading/text sizes and button look', () => {
+      ok({ elHeadingSize: 48, elHeadingSizeMobile: 28, elTextSize: 18, elTextSizeMobile: 15, elBtnBg: '#112233', elBtnColor: '#ffffff', elBtnFontSize: 16, elBtnHeight: 52, elBtnWidth: 240, elBtnFull: false, elBtnRadius: 8 });
+      ok({ elBtnHeight: null, elBtnFull: null });
+      bad({ elHeadingSize: 3 });
+      bad({ elHeadingSize: 1001 });
+      ok({ textStyle: { fontWeight: 650, italic: 12, textSize: 900, letterSpacing: -3, fontFamily: 'Playfair Display', textShadowBlur: 8, textGradFrom: '#ff0000', textGradTo: '#0000ff' } });
+      bad({ textStyle: { fontWeight: 0 } });
+      bad({ textStyle: { fontFamily: 'x";}' } });
+      bad({ textStyle: { nope: 1 } });
+      ok({ speedSeconds: 7 });
+      bad({ elTextSize: '18' });
+      bad({ elBtnHeight: 10 });
+      bad({ elBtnWidth: 5000 });
+      bad({ elBtnRadius: -1 });
+      bad({ elBtnBg: 'red' });
+      bad({ elBtnFull: 'yes' });
+    });
+    it('product-grid colours (label, filters, count, card text)', () => {
+      ok({ catalogLabelColor: '#111111', catalogFilterColor: '#222222', catalogCountColor: '#333333', catalogNameColor: '#444444' });
+      ok({ catalogFilterColor: '' });
+      bad({ catalogLabelColor: 'red' });
+      bad({ catalogFilterColor: 'url(x)' });
+      bad({ catalogCountColor: '#12' });
+      bad({ catalogNameColor: 'blue' });
+    });
     it('entrance animation, sticky', () => {
       ok({ animation: 'slide-up', animationSpeed: 'slow', animationDelay: 2000, sticky: true, stickyOffset: 72 });
       bad({ animation: 'spin' });
       bad({ animationSpeed: 'warp' });
-      bad({ animationDelay: 2001 });
+      bad({ animationDelay: 60001 });
       bad({ sticky: 'yes' });
       bad({ stickyOffset: 301 });
     });
@@ -101,6 +126,80 @@ describe('section-settings.validator', () => {
       bad({ showLanguages: 'english' });
     });
   });
+  describe('map section', () => {
+    const EMBED = 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3620.5!2d67.0!3d24.8';
+    const ok = (settings: Record<string, any>) => expect(() => validateSectionSettings('map', settings)).not.toThrow();
+    const bad = (settings: Record<string, any>) => expect(() => validateSectionSettings('map', settings)).toThrow(BadRequestException);
+
+    it('is a registered section type', () => {
+      expect(SECTION_TYPES).toContain('map');
+    });
+
+    it('accepts a fresh empty section and a fully filled one', () => {
+      ok({});
+      ok({
+        address: 'Shahzaib Center, Urdu Bazar, Karachi', zoom: 15, mapType: 'satellite', width: 'wide', height: 500, heightMobile: 260, corners: 'large',
+        grayscale: true, border: true, cardPosition: 'beside-right', cardTitle: 'Visit us', cardText: 'Open daily', phone: '0300 1234567',
+        email: 'a@b.com', hours: 'Mon-Sat', showDirections: true, directionsLabel: 'Directions', caption: 'Our shop',
+      });
+    });
+
+    it('keeps only the src when Google\'s whole <iframe> is pasted', () => {
+      const s: Record<string, any> = { embedUrl: `<iframe src="${EMBED}&amp;hl=en" width="600" height="450" loading="lazy"></iframe>` };
+      ok(s);
+      expect(s.embedUrl).toBe(`${EMBED}&hl=en`);
+    });
+
+    it('refuses an embed link that is not Google Maps', () => {
+      bad({ embedUrl: 'https://evil.example/maps/embed?pb=1' });
+      bad({ embedUrl: 'https://www.google.com.evil.example/maps/embed?pb=1' });
+      bad({ embedUrl: 'javascript:alert(1)' });
+      bad({ embedUrl: '<iframe src="https://evil.example/x"></iframe>' });
+      bad({ embedUrl: 123 });
+    });
+
+    it('refuses out-of-range sizes and unknown options', () => {
+      bad({ zoom: 2 });
+      bad({ zoom: 21 });
+      bad({ zoom: 10.5 });
+      bad({ height: 100 });
+      bad({ height: 1001 });
+      bad({ heightMobile: 801 });
+      bad({ width: 'huge' });
+      bad({ corners: 'round' });
+      bad({ mapType: 'terrain' });
+      bad({ cardPosition: 'top' });
+      bad({ address: 'x'.repeat(301) });
+      bad({ grayscale: 'yes' });
+    });
+  });
+
+  describe('featured products: banner beside the products', () => {
+    const base = { source: 'bestsellers', sideBannerOn: true };
+    const ok = (extra: Record<string, any>) => expect(() => validateSectionSettings('featured_products', { ...base, ...extra })).not.toThrow();
+    const bad = (extra: Record<string, any>) => expect(() => validateSectionSettings('featured_products', { ...base, ...extra })).toThrow(BadRequestException);
+
+    it('accepts every banner control', () => {
+      ok({ sideBannerPosition: 'top', sideBannerSpan: 2, sideBannerHeight: 'custom', sideBannerHeightPx: 480, sideBannerOverlay: 40, sideBannerRadius: 24, sideBannerAlign: 'left', sideBannerValign: 'center' });
+      ok({ sideBannerEyebrow: 'NEW', sideBannerText: 'Body', sideBannerButton2: 'More', sideBannerButtonStyle: 'outline', sideBannerMobile: 'hide', sideBannerWholeLink: true });
+      ok({ sideBannerBg: '#112233', sideBannerTextColor: '#ffffff', sideBannerOverlayColor: '#000000', sideBannerButtonBg: '#ff0000', sideBannerButtonText: '#ffffff', sideBannerHeadingSize: 40, sideBannerTextSize: 16, sideBannerGap: 30 });
+    });
+
+    it('refuses wrong values', () => {
+      bad({ sideBannerPosition: 'middle' });
+      bad({ sideBannerSpan: 7 });
+      bad({ sideBannerFit: 'stretch' });
+      bad({ sideBannerImages: ['http://x.com/a.png'] });
+      bad({ sideBannerHeightPx: 50 });
+      bad({ sideBannerOverlay: 120 });
+      bad({ sideBannerBg: 'red' });
+      bad({ sideBannerButtonStyle: 'glow' });
+      bad({ sideBannerMobile: 'sideways' });
+      bad({ sideBannerWholeLink: 'yes' });
+      bad({ sideBannerText: 'x'.repeat(1100) });
+    });
+  });
+
   describe('featured products: rule-based lists', () => {
     const ok = (settings: Record<string, any>) => expect(() => validateSectionSettings('featured_products', settings)).not.toThrow();
     const bad = (settings: Record<string, any>) => expect(() => validateSectionSettings('featured_products', settings)).toThrow(BadRequestException);
@@ -187,6 +286,13 @@ describe('section-settings.validator', () => {
       expect(() => validateSectionSettings('logo_list', { logoHeight: 10 })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('marquee', { speed: 'fast', direction: 'right' })).not.toThrow();
       expect(() => validateSectionSettings('marquee', { speed: 'warp' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { separator: 'icon', sepIcon: 'star', sepIconPath: 'M1 1h2z', separatorSize: 40, separatorColor: '#ffffff', itemGap: 120, itemIconSize: 60, itemIconColor: '#111111', itemIconPosition: 'after' })).not.toThrow();
+      expect(() => validateSectionSettings('marquee', { separator: 'image', sepIconUrl: 'https://img.test/s.png' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { separator: 'icon', sepIconUrl: 'https://img.test/s.png', separatorSize: 300, itemGap: 400 })).not.toThrow();
+      expect(() => validateSectionSettings('marquee', { separatorSize: 301 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { itemGap: 401 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { separatorColor: 'red' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('marquee', { sepIconUrl: 'http://x' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('image_banner', { imageUrl: 'https://x.test/a.jpg', overlayOpacity: 30, textColor: '#fff' })).not.toThrow();
       expect(() => validateSectionSettings('image_banner', { imageUrl: 'javascript:alert(1)' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('image_banner', { overlayOpacity: 90 })).toThrow(BadRequestException);
@@ -214,6 +320,26 @@ describe('section-settings.validator', () => {
       expect(() => validateSectionSettings('custom_html', { html: 'x'.repeat(20001) })).toThrow(BadRequestException);
     });
 
+    it('collection_list: Image shape accepts theme / rounded / circle only', () => {
+      for (const imageShape of ['theme', 'rounded', 'circle']) {
+        expect(() => validateSectionSettings('collection_list', { imageShape })).not.toThrow();
+      }
+      expect(() => validateSectionSettings('collection_list', { imageShape: 'triangle' })).toThrow(BadRequestException);
+    });
+
+    it('product_tabs: validates its own settings and takes collection_column blocks as tabs', () => {
+      expect(() => validateSectionSettings('product_tabs', { heading: 'New products', columns: 4, limit: 8, tabStyle: 'pills', tabAlign: 'left' })).not.toThrow();
+      expect(() => validateSectionSettings('product_tabs', { tabStyle: 'underline', tabAlign: 'center' })).not.toThrow();
+      expect(() => validateSectionSettings('product_tabs', { tabStyle: 'boxes' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('product_tabs', { tabAlign: 'middle' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('product_tabs', { limit: 99 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('product_tabs', { columns: 0 })).toThrow(BadRequestException);
+      // a tab is a collection_column block: heading + source (+ collection / category / products)
+      expect(() => validateBlockSettings('collection_column', { heading: 'Fruits', source: 'collection', collectionId: 'abc', limit: 8 })).not.toThrow();
+      expect(() => validateBlockSettings('collection_column', { heading: 'Best', source: 'bestsellers' })).not.toThrow();
+      expect(() => validateBlockSettings('collection_column', { heading: 'Bad', source: 'nonsense' })).toThrow(BadRequestException);
+    });
+
     it('validates the new block types', () => {
       expect(() => validateBlockSettings('multicolumn_column', { heading: 'Fast', body: 'text', ctaText: 'Go', ctaLink: { linkType: 'home' } })).not.toThrow();
       expect(() => validateBlockSettings('multicolumn_column', { imageUrl: 'http://insecure' })).toThrow(BadRequestException);
@@ -224,6 +350,12 @@ describe('section-settings.validator', () => {
       expect(() => validateBlockSettings('collection_item', { title: 'x'.repeat(121) })).toThrow(BadRequestException);
       expect(() => validateBlockSettings('marquee_item', { text: 'Free shipping' })).not.toThrow();
       expect(() => validateBlockSettings('marquee_item', { text: '' })).toThrow(BadRequestException);
+      // an icon-only / image-only item is allowed; a bad icon is not
+      expect(() => validateBlockSettings('marquee_item', { text: '', icon: 'whatsapp', iconPath: 'M12 2L2 22h20z' })).not.toThrow();
+      expect(() => validateBlockSettings('marquee_item', { text: '', iconUrl: 'https://img.test/a.png' })).not.toThrow();
+      expect(() => validateBlockSettings('marquee_item', { text: 'Hi', iconUrl: 'http://insecure' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('marquee_item', { text: 'Hi', iconPath: '<script>' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('marquee_item', { text: 'Hi', icon: 'Bad Icon!' })).toThrow(BadRequestException);
     });
   });
 
@@ -326,7 +458,7 @@ describe('section-settings.validator', () => {
       expect(() => validateSectionSettings('hero', { mobileHeightPreset: 'tiny' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('hero', { mobileTextLayout: 'side' })).toThrow(BadRequestException);
       expect(() => validateSectionSettings('hero', { showPauseButton: 'yes' })).toThrow(BadRequestException);
-      expect(() => validateSectionSettings('hero', { autoplaySeconds: 2 })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('hero', { autoplaySeconds: 0 })).toThrow(BadRequestException);
     });
 
     it('featured_category_grid / blog_posts: validate imageRatio', () => {
@@ -409,7 +541,7 @@ describe('section-settings.validator', () => {
 
     it('hero: custom height, image fit and max width', () => {
       expect(() => validateSectionSettings('hero', { heightPreset: 'custom', customHeight: 600, mobileHeightPreset: 'custom', mobileCustomHeight: 380, imageFit: 'whole', maxWidth: 1200 })).not.toThrow();
-      for (const bad of [{ customHeight: 100 }, { customHeight: 1500 }, { customHeight: 600.5 }, { mobileCustomHeight: '400' }, { maxWidth: 100 }, { maxWidth: 3000 }, { imageFit: 'stretch' }, { heightPreset: 'huge' }]) {
+      for (const bad of [{ customHeight: 10 }, { customHeight: 6000 }, { customHeight: 600.5 }, { mobileCustomHeight: '400' }, { maxWidth: 100 }, { maxWidth: 3000 }, { imageFit: 'stretch' }, { heightPreset: 'huge' }]) {
         expect(() => validateSectionSettings('hero', bad as never)).toThrow(BadRequestException);
       }
     });
@@ -584,6 +716,39 @@ describe('section-settings.validator', () => {
       expect(() => validateBlockSettings('product_text', {})).not.toThrow();
       expect(() => validateBlockSettings('product_text', { text: 'x'.repeat(1001) })).toThrow(BadRequestException);
       expect(() => validateBlockSettings('product_text', { size: 'huge' })).toThrow(BadRequestException);
+    });
+  });
+
+  describe('video settings (Video section, hero slide, blog/rich-text block, Free Layout item)', () => {
+    const cloud = 'https://res.cloudinary.com/demo/video/upload/v1/clip.mp4';
+    it('video section: new options validate, bad ones are refused', () => {
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', width: 'full', aspectRatio: '21:9', corners: 'large', fit: 'contain', autoplay: true, loop: true, showControls: false, caption: 'Hi', coverImageUrl: 'https://x.com/a.jpg' })).not.toThrow();
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', width: 'huge' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', autoplay: 'yes' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', coverImageUrl: 'javascript:alert(1)' })).toThrow(BadRequestException);
+      expect(() => validateSectionSettings('video', { videoUrl: 'https://youtu.be/abc', caption: 'x'.repeat(201) })).toThrow(BadRequestException);
+    });
+    it('hero slide: optional background and phone video must be https links', () => {
+      const base = { imageUrl: 'https://x.com/a.jpg' };
+      expect(() => validateBlockSettings('hero_slide', { ...base, videoUrl: cloud, mobileVideoUrl: 'https://cdn.example.com/p.mp4' })).not.toThrow();
+      expect(() => validateBlockSettings('hero_slide', { ...base })).not.toThrow();
+      expect(() => validateBlockSettings('hero_slide', { ...base, videoUrl: 'http://x.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('hero_slide', { ...base, mobileVideoUrl: 'https://x.com/a b.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('hero_slide', { ...base, videoUrl: 'https://x.com/a.mp4?"onload=1' })).toThrow(BadRequestException);
+    });
+    it('blog / rich-text video block: upload or link, cover, switches, caption', () => {
+      expect(() => validateBlockSettings('video', { videoFileUrl: cloud, coverImageUrl: 'https://x.com/c.jpg', aspectRatio: '9:16', autoplay: false, loop: true, caption: 'Demo' })).not.toThrow();
+      expect(() => validateBlockSettings('video', { videoUrl: 'https://vimeo.com/123456' })).not.toThrow();
+      expect(() => validateBlockSettings('video', { videoFileUrl: 'https://evil.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('video', { videoUrl: 'ftp://x.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('video', { videoUrl: 'https://x.com/a.mp4', aspectRatio: '5:4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('video', { videoUrl: 'https://x.com/a.mp4', loop: 'maybe' })).toThrow(BadRequestException);
+    });
+    it('rich_text sections accept the video block; Free Layout items accept kind video', () => {
+      expect(SECTION_ALLOWED_BLOCK_TYPES.rich_text).toContain('video');
+      expect(() => validateBlockSettings('layout_item', { kind: 'video', column: 2, videoUrl: 'https://youtu.be/abc', aspectRatio: '16:9' })).not.toThrow();
+      expect(() => validateBlockSettings('layout_item', { kind: 'video', videoFileUrl: 'https://evil.com/a.mp4' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'clip' })).toThrow(BadRequestException);
     });
   });
 });

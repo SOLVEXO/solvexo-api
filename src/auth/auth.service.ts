@@ -342,6 +342,15 @@ export class AuthService {
         );
       }
 
+      // Accounts created through Google/Apple sign-in have no password.
+      // bcrypt.compare() throws on a missing hash, so answer it properly
+      // instead of leaking the library error to the login screen.
+      if (!existingUser.password) {
+        throw new UnauthorizedException(
+          'This account has no password. Please use "Continue with Google", or reset your password with "Forgot password".',
+        );
+      }
+
       const isPasswordMatch = await bcrypt.compare(
         password,
         existingUser.password,

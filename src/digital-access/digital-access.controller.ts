@@ -5,6 +5,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsInt, IsNotEmpty, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import type { Response } from 'express';
+import { Readable } from 'stream';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -64,6 +65,35 @@ export class DigitalBuyerController {
     return this.delivery.mintToken(storeId, req.user.userId, dto.productId, dto.fileIndex, ctxOf(req));
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Post('stream-token')
+  streamToken(@Req() req: any, @Body() dto: DownloadTokenDto) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, dto.storeId);
+    return this.delivery.mintStream(storeId, req.user.userId, dto.productId, dto.fileIndex, ctxOf(req));
+  }
+
+  /** Public on purpose (a <video>/<audio> tag cannot send a bearer token): the signed token is the capability and access is re-checked on every request. */
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
+  @Get('stream/:token')
+  async stream(@Req() req: any, @Res() res: Response, @Param('token') token: string) {
+    const { res: upstream, mimeType } = await this.delivery.openStream(token, req.headers?.range);
+    res.status(upstream.status);
+    for (const h of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+      const v = upstream.headers.get(h);
+      if (v) res.setHeader(h, v);
+    }
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, no-store');
+    const body = Readable.fromWeb(upstream.body as any);
+    req.on('close', () => body.destroy());
+    body.on('error', () => res.end());
+    body.pipe(res);
+  }
+
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('recover')
   recover(@Req() req: any, @Body() dto: RecoverDto) {
@@ -82,6 +112,13 @@ export class DigitalBuyerController {
   async recoveredToken(@Req() req: any, @Param('rt') rt: string, @Body() dto: RecoveredTokenDto) {
     const { storeId, customerId } = await this.delivery.resolveRecovery(rt);
     return this.delivery.mintToken(storeId, customerId, dto.productId, dto.fileIndex, ctxOf(req));
+  }
+
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Post('recovered/:rt/stream-token')
+  async recoveredStream(@Req() req: any, @Param('rt') rt: string, @Body() dto: RecoveredTokenDto) {
+    const { storeId, customerId } = await this.delivery.resolveRecovery(rt);
+    return this.delivery.mintStream(storeId, customerId, dto.productId, dto.fileIndex, ctxOf(req));
   }
 
   // Token-only (browser download link): single use, 5 min.

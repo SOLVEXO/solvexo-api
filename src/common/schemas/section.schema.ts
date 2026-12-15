@@ -11,6 +11,8 @@ export const SECTION_TYPES = [
   'testimonials',
   'faq',
   'video',
+  // A Google map for an address (or Google's own embed link) with an optional info card.
+  'map',
   // The store's Documents library as cards (cover, name, View, Download).
   'documents_grid',
   // Presentational/merchandising only — see the Store Builder implementation
@@ -50,10 +52,13 @@ export const SECTION_TYPES = [
   'stats_counter',
   'gallery_grid',
   'layout_grid',
+  'hero_split',
   // Shopify-parity section library (see `section-settings.types.ts`).
   'multicolumn',
   'promo_cards',
   'collection_columns',
+  // Tabs, each showing its own product source (collection / category / best sellers / hand-picked). Tabs are `collection_column` blocks.
+  'product_tabs',
   'image_mosaic',
   'logo_list',
   'marquee',
@@ -68,6 +73,8 @@ export const SECTION_TYPES = [
   'recently_viewed',
   'store_locations',
   'contact_form',
+  'contact_info',
+  'booking',
   'related_products',
   // Core/locked sections — Phase 4 of the Online Store theme-editor rebuild.
   // Every one of these is ALWAYS pre-seeded into its owning

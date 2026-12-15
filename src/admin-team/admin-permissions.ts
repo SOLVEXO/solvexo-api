@@ -22,6 +22,7 @@ export const ADMIN_PERMISSIONS = [
   'team.manage', // roles, admins, approvals
   'sales.access', // Sales Ops: own leads, tasks and emails
   'sales.manage', // Sales Ops: every lead, assignment and templates
+  'books.manage', // Company books: Solvexo's own ledger — expenses, assets, journal entries, month lock
   'payroll.manage', // People & Payroll: pay profiles, incentive plans, claims, leave and payroll for the whole team
   'partner.portal', // A partner (reseller / agent): only their own referrals, commissions and payouts
 ] as const;
@@ -61,6 +62,7 @@ export const ADMIN_PRESET_ROLES: {
       'clients.view',
       'activity.view',
       'payroll.manage',
+      'books.manage',
     ],
   },
   {

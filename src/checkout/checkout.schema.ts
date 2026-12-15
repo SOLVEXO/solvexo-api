@@ -88,6 +88,15 @@ export class CheckoutItem {
   @Prop({ required: true })
   totalPrice: number;
 
+  @Prop({ type: String, default: null })
+  quantityOfferLabel: string | null;
+
+  @Prop({ type: Number, default: 0 })
+  quantityOfferDiscountUSD: number;
+
+  @Prop({ type: Number, default: null })
+  quantityOfferRatio: number | null;
+
   // Set only when a subscriber discount was applied server-side. `price`/
   // `totalPrice` above already reflect the discounted amount — these are
   // kept for receipt display ("you saved $X") and analytics.
@@ -317,6 +326,10 @@ export class Checkout {
   // Shopify cart note: what the buyer asks of the seller (gift message, delivery hint); copied onto the order.
   @Prop({ type: String, default: '', maxlength: 500 })
   customerNote: string;
+
+  // Answers to the seller's extra checkout questions (field id -> value).
+  @Prop({ type: Object, default: {} })
+  customFields: Record<string, string>;
 
   // 'pickup' when the chosen shipping zone is local pickup — no delivery address is needed then.
   @Prop({ type: String, enum: ['ship', 'pickup'], default: 'ship' })

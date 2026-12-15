@@ -33,6 +33,7 @@ export const STORE_WIDGETS: Record<string, WidgetSpec> = {
   recent_activity: { sizes: ['third', 'medium', 'large'], settings: { limit: LIMIT } },
   recent_orders: { sizes: ['third', 'medium', 'large'], settings: { limit: LIMIT } },
   traffic_sources: { sizes: ['third', 'medium', 'large'], settings: { range: { type: 'enum', values: RANGES } } },
+  today_appointments: { sizes: ['third', 'medium', 'large'], settings: { limit: LIMIT } },
   top_products: { sizes: ['third', 'medium', 'large'], settings: { limit: LIMIT } },
   cod_protection: { sizes: ['third', 'medium'], settings: { range: { type: 'enum', values: RANGES } } },
 };

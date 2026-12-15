@@ -7,6 +7,7 @@ import { DigitalAccess, DigitalAccessSchema, DeliveryLog, DeliveryLogSchema } fr
 import { DigitalAccessService } from './digital-access.service';
 import { MembershipsModule } from '../memberships/memberships.module';
 import { LicensesModule } from '../licenses/licenses.module';
+import { TicketsModule } from '../tickets/tickets.module';
 import { DigitalMailerModule } from './digital-mailer.module';
 import { DigitalDeliveryService } from './digital-delivery.service';
 import { DigitalBuyerController, DigitalSellerController } from './digital-access.controller';
@@ -19,6 +20,7 @@ import { AdminDigitalController } from './admin-digital.controller';
     UploadModule,
     MembershipsModule,
     LicensesModule,
+    TicketsModule,
     DigitalMailerModule,
     MongooseModule.forFeature([
       { name: DigitalAccess.name, schema: DigitalAccessSchema },

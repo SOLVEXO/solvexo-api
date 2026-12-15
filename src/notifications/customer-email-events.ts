@@ -40,11 +40,21 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'membership_expired',
   'membership_proof_rejected',
   'membership_renewal_approved',
+  'booking_confirmed',
+  'booking_reminder',
+  'booking_waitlist_open',
+  'booking_followup',
+  'booking_cancelled',
+  'booking_advance_requested',
+  'booking_advance_rejected',
+  'booking_advance_expired',
+  'booking_balance_reminder',
+  'booking_run_confirmed',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
 
-export type CustomerEmailGroup = 'orders' | 'returns' | 'invoices' | 'digital';
+export type CustomerEmailGroup = 'orders' | 'returns' | 'invoices' | 'digital' | 'bookings';
 
 export interface CustomerEmailEventDef {
   /** Where the email is listed on the seller's Customer emails page. */
@@ -309,6 +319,105 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     resendable: false,
     canDisable: false,
   },
+  booking_confirmed: {
+    group: 'bookings',
+    label: 'Appointment confirmed',
+    description: 'Sent when an appointment is booked, confirmed by the store or moved to a new time.',
+    defaultSubject: 'Your appointment with {{storeName}} is confirmed',
+    defaultBody:
+      'Hi {{customerName}},\n\nYour appointment is confirmed:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nYou can see, change or cancel it here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingLocation', 'bookingNote', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_reminder: {
+    group: 'bookings',
+    label: 'Appointment reminder',
+    description: 'Sent before an appointment. How long before is set per service (Appointments > Services > Reminder).',
+    defaultSubject: 'Reminder: {{serviceName}} on {{bookingDate}}',
+    defaultBody:
+      'Hi {{customerName}},\n\nA reminder of your appointment with {{storeName}}:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nNeed to change it?\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingLocation', 'bookingNote', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_waitlist_open: {
+    group: 'bookings',
+    label: 'A time opened up (waiting list)',
+    description: 'Sent once to a customer on the waiting list when a time becomes free on the day they wanted.',
+    defaultSubject: 'A time opened up at {{storeName}}',
+    defaultBody: 'Hi {{customerName}},\n\nA time just opened up for {{serviceName}} on {{bookingDate}}.\nTimes go fast: book it here before someone else does:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_cancelled: {
+    group: 'bookings',
+    label: 'Appointment cancelled',
+    description: 'Sent when an appointment is cancelled, by the customer or by the store, with a link to book another time.',
+    defaultSubject: 'Your appointment with {{storeName}} was cancelled',
+    defaultBody:
+      'Hi {{customerName}},\n\nThis appointment was cancelled:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n\n{{bookingNote}}\nYou can book another time here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingNote', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_advance_requested: {
+    group: 'bookings',
+    label: 'Advance needed to hold the booking',
+    description: 'Sent right after booking a service that asks for an advance. Tells the customer how much to send, where, and by when, and links to upload the receipt.',
+    defaultSubject: 'Send {{paymentAmount}} to hold your {{serviceName}} booking',
+    defaultBody:
+      'Hi {{customerName}},\n\nYour time is held until {{paymentDeadline}}:\n{{serviceName}}\n{{bookingDate}} at {{bookingTime}}\n\nTo confirm it, send {{paymentAmount}} to {{storeName}}:\n{{paymentInstructions}}\n\nThen upload your receipt here:\n{{bookingUrl}}\n\nIf the advance does not arrive in time, the time is released for someone else.',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'paymentAmount', 'paymentDeadline', 'paymentInstructions', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_advance_rejected: {
+    group: 'bookings',
+    label: 'Receipt not accepted',
+    description: 'Sent when the store could not match the receipt a customer sent. The customer can send another one.',
+    defaultSubject: '{{storeName}} could not confirm your payment',
+    defaultBody:
+      'Hi {{customerName}},\n\nWe could not accept the receipt you sent for {{serviceName}} on {{bookingDate}} at {{bookingTime}}.\n\nReason: {{rejectionReason}}\n\nPlease send a correct receipt here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'rejectionReason', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_run_confirmed: {
+    group: 'bookings',
+    label: 'Trip confirmed',
+    description: 'Sent to every traveller when a trip or class that needed a minimum number of people has enough bookings and will run.',
+    defaultSubject: 'Good news: your {{serviceName}} on {{bookingDate}} will run',
+    defaultBody:
+      'Hi {{customerName}},\n\nEnough people have booked, so your {{serviceName}} on {{bookingDate}} at {{bookingTime}} is going ahead.\n\nYou can see or change your booking here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_advance_expired: {
+    group: 'bookings',
+    label: 'Held time released',
+    description: 'Sent when a booking waiting for its advance runs out of time and the time is released.',
+    defaultSubject: 'Your held time at {{storeName}} was released',
+    defaultBody:
+      'Hi {{customerName}},\n\nWe did not receive the advance for {{serviceName}} on {{bookingDate}} at {{bookingTime}}, so the time was released.\n\nYou can book again here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_balance_reminder: {
+    group: 'bookings',
+    label: 'Balance due',
+    description: 'Sent a few days before the balance of a booking is due, and again on the due day.',
+    defaultSubject: 'Balance of {{paymentAmount}} due for {{serviceName}}',
+    defaultBody:
+      'Hi {{customerName}},\n\nThe remaining {{paymentAmount}} for your {{serviceName}} booking on {{bookingDate}} at {{bookingTime}} is due by {{paymentDeadline}}.\n\nSend it to {{storeName}}:\n{{paymentInstructions}}\n\nThen upload your receipt here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'paymentAmount', 'paymentDeadline', 'paymentInstructions', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_followup: {
+    group: 'bookings',
+    label: 'Thank you + book again',
+    description: 'Sent a day or two after an appointment is completed: thanks the customer and links straight back to the same service. Off until you switch it on.',
+    defaultSubject: 'Thank you for visiting {{storeName}}',
+    defaultBody: 'Hi {{customerName}},\n\nThank you for your {{serviceName}} appointment on {{bookingDate}}. We hope everything went well.\n\nWhen you are ready for the next one, you can book it here:\n{{bookingUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingUrl'],
+    resendable: false,
+    defaultEnabled: false,
+  },
   digital_file_updated: {
     group: 'digital',
     label: "Digital file updated",
@@ -468,6 +577,15 @@ export const CUSTOMER_EMAIL_SAMPLE_VARS: Record<string, string> = {
   planName: 'Gold',
   membershipUrl: 'https://example.com/memberships',
   renewalDate: '30 Oct 2026',
+  serviceName: 'Haircut',
+  bookingDate: 'Thu, 10 Dec 2026',
+  bookingTime: '14:30',
+  bookingLocation: 'Main store, 12 Market Road, Karachi',
+  bookingNote: 'Video link: https://meet.example.com/abc',
+  bookingUrl: 'https://example.com/book',
   rejectionReason: 'The amount on the receipt does not match.',
+  paymentAmount: 'PKR 2,000',
+  paymentDeadline: 'Thu, 10 Dec 2026, 18:00',
+  paymentInstructions: 'Bank: Meezan Bank\nAccount title: Main Store\nAccount no: 0123456789',
   periodEnd: '2026-12-01',
 };

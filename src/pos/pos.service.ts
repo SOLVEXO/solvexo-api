@@ -196,6 +196,20 @@ export class PosService {
     return actor;
   }
 
+  /**
+   * WEB back office only (pos-web.controller): the till's money actions (refund, void, cash in/out, resolving a flagged sale) ask for a manager PIN
+   * session, which a person on the dashboard does not have. After the web controller has already checked login, `pos.*` permission, plan and
+   * store, it asks for a 2-minute manager session for exactly that call. `employeeId` is the seller / staff member who is logged in (so the audit
+   * log names them, not a till employee), `web:true` marks it. It is never returned to the browser.
+   */
+  webManagerToken(storeId: string, sellerId: string, actorId: string): string {
+    return jwt.sign(
+      { employeeId: String(actorId), storeId, sellerId, role: 'manager', type: 'pos_employee', web: true, iatMs: Date.now() },
+      requireJwtSecret(),
+      { expiresIn: '2m', jwtid: randomUUID() },
+    );
+  }
+
   // Atomic per-store counter — countDocuments() would race under concurrent
   // checkouts (two terminals could read the same count and mint the same
   // saleNumber); $inc via findOneAndUpdate is race-free.

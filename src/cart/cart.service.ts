@@ -1,4 +1,7 @@
 import { preorderCanFill, preorderPublicView } from '../common/preorder.util';
+import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '../common/pay-what-you-want.util';
+import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
+import { pickTier, tierUnitPrice } from '../common/quantity-offers.util';
 import { availableStock } from '../common/stock-availability.util';
 import {
   Injectable,
@@ -81,7 +84,13 @@ export class CartService {
           ? variant.images
           : product.images || [];
 
+      // "Name your price": validate the amount now (a clear error at the add button); checkout validates it again.
+      const pwywOn = isPayWhatYouWant(product);
+      const customAmount = pwywOn ? resolvePayWhatYouWantPrice(product, dto.customAmount, variant.price) : null;
+      if (pwywOn && quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+
       const newItem = {
+        customAmount: pwywOn && dto.customAmount !== undefined && dto.customAmount !== null ? customAmount : null,
         productId: dto.productId,
         productVariantId: dto.productVariantId,
         name: product.name,
@@ -114,7 +123,12 @@ export class CartService {
       );
 
       if (existingIndex > -1) {
-        cart.items[existingIndex].quantity += quantity;
+        if (pwywOn) {
+          // one unit only: adding it again just changes the amount
+          (cart.items[existingIndex] as any).customAmount = newItem.customAmount;
+        } else {
+          cart.items[existingIndex].quantity += quantity;
+        }
       } else {
         cart.items.push(newItem as any);
       }
@@ -229,7 +243,7 @@ export class CartService {
       const products = productIds.length
         ? await this.databaseService.repositories.productModel
             .find({ _id: { $in: productIds } })
-            .select('images sellerId status isDelete orderMinQuantity orderMaxQuantity orderQuantityStep isBundle')
+            .select('images sellerId status isDelete orderMinQuantity orderMaxQuantity orderQuantityStep isBundle type name payWhatYouWant quantityOffers')
             .lean()
         : [];
       const productById = new Map(
@@ -266,6 +280,8 @@ export class CartService {
       const b2bCtx = this.b2bContext ? await this.b2bContext.getContext(storeId, String(userId)) : null;
       const b2bEntries = b2bCtx && this.b2bContext ? await this.b2bContext.loadEntries(b2bCtx, variantIds.map(String)) : new Map();
 
+      const offerCtx = await loadOfferContext(this.databaseService.repositories as any, storeId);
+
       // Cart items map karo
       const items = cart.items.map((item) => {
         let unitPrice = item.price;
@@ -282,6 +298,22 @@ export class CartService {
               b2bError = typeof res === 'object' ? res.message : e?.message ?? 'Not available';
               b2bBlocked = !(typeof res === 'object' && res.code === 'B2B_QUANTITY_RULE');
             }
+          }
+        }
+        // "Name your price": the buyer's own amount (never below the seller's minimum; a changed setting falls back safely)
+        const pwywProduct = productById.get(item.productId);
+        if (isPayWhatYouWant(pwywProduct)) {
+          try { unitPrice = resolvePayWhatYouWantPrice(pwywProduct, (item as any).customAmount, variantById.get(String(item.productVariantId))?.price ?? item.price); }
+          catch { unitPrice = (pwywProduct as any).payWhatYouWant.minPrice; }
+        }
+        // Quantity offer ("2 pcs = 5% off"): server-side, retail buyers only (wholesale and name-your-price keep their own price).
+        let quantityOffer: { label: string; qty: number; listUnitPrice: number } | null = null;
+        if (!b2bCtx && !isPayWhatYouWant(pwywProduct)) {
+          const base = variantById.get(String(item.productVariantId))?.price;
+          const tier = typeof base === 'number' ? pickTier(tiersForProduct(pwywProduct, offerCtx), item.quantity) : null;
+          if (tier && typeof base === 'number') {
+            const discounted = tierUnitPrice(base, tier);
+            if (discounted < base) { quantityOffer = { label: tier.label, qty: tier.qty, listUnitPrice: base }; unitPrice = discounted; }
           }
         }
         // Ek item ka total
@@ -312,6 +344,8 @@ export class CartService {
           image: images,
           options: (item as any).options ?? [],
 
+          payWhatYouWant: isPayWhatYouWant(pwywProduct) ? { enabled: true, minPrice: (pwywProduct as any).payWhatYouWant.minPrice } : null,
+          quantityOffer,
           unitPrice, // single product price (the buyer's wholesale price for approved company buyers)
           b2bPriced: !!b2bCtx && !b2bError,
           b2bError,

@@ -24,7 +24,11 @@ describe('PaymentService — COD enforcement', () => {
 
   beforeEach(() => {
     checkoutModel = { findOne: jest.fn(), findByIdAndUpdate: jest.fn().mockResolvedValue({}) };
-    storeModel = { find: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }) }) };
+    storeModel = {
+      find: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }) }),
+      // assertCustomFieldsFilled reads the store's checkout fields first (none here).
+      findById: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue({ checkoutFields: [] }) }) }),
+    };
 
     const db = { repositories: { checkoutModel, storeModel } } as unknown as DatabaseService;
     const notificationsService = { notify: jest.fn(), notifyAdmins: jest.fn().mockResolvedValue(0), sendStaffOrderEmails: jest.fn().mockResolvedValue(0), sendCustomerEmail: jest.fn().mockResolvedValue('sent') } as unknown as NotificationsService;

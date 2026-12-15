@@ -6,7 +6,7 @@ import { PosPlansService } from './pos-plans.service';
 import { PosPlansWebhookService } from './webhooks/pos-plans-webhook.service';
 import { assertWithinPosPlanLimit } from './pos-plan-limits.util';
 import { PosService } from '../pos/pos.service';
-import { MongoHarness, seedStore, startMongoHarness } from '../pos/testing/mongo-harness';
+import { MongoHarness, seedPlatformPlan, seedStore, startMongoHarness } from '../pos/testing/mongo-harness';
 
 /** 5E: the POS plan billing lifecycle against a REAL MongoDB — webhook idempotency, stacking, refunds/disputes, admin interplay, plan limits. */
 jest.setTimeout(120_000);
@@ -28,7 +28,16 @@ const paid = (s: any, planId: string, id: string, days = 30, pi = `pi_${id}`) =>
   data: { object: { id, mode: 'payment', payment_status: 'paid', payment_intent: pi, metadata: { type: 'pos_purchase', storeId: s.storeId, sellerId: s.sellerId, planId, durationInDays: String(days) } } },
 });
 const latest = async (storeId: string): Promise<any> => h.repos.posPurchaseModel.findOne({ storeId }).sort({ purchasedAt: -1 }).lean();
-const status = async (s: any) => ((await plans().getStatus(s.storeId, s.sellerId)) as any).data;
+/**
+ * The old POS purchase ledger's own state (latest purchase: active until `expiresAt`). POS is part of the platform plan now,
+ * so `getStatus` no longer reads this ledger (see the last test); the webhook and admin tools still keep it straight as history.
+ */
+const status = async (s: any) => {
+  const p = await latest(s.storeId);
+  if (!p) return { status: 'none' };
+  const left = new Date(p.expiresAt).getTime() - Date.now();
+  return { status: left > 0 ? 'active' : 'expired', daysRemaining: left > 0 ? Math.ceil(left / DAY) : 0, planName: p.planNameSnapshot };
+};
 const tick = () => new Promise((r) => setTimeout(r, 15)); // purchasedAt ordering
 
 describe('webhook: purchase', () => {
@@ -264,5 +273,20 @@ describe('optional plan limits', () => {
     await expect(assertWithinPosPlanLimit(h.repos as any, s.storeId, 'locations', 5)).resolves.toBeUndefined();
     await admin().grantManually({ storeId: s.storeId, days: 5, reason: 'x' } as any, actor);
     await expect(assertWithinPosPlanLimit(h.repos as any, s.storeId, 'locations', 5)).resolves.toBeUndefined();
+  });
+});
+
+describe('POS status follows the platform plan', () => {
+  it('reports active only when the store\u2019s platform plan includes POS, whatever the old purchases say', async () => {
+    const s = await seedStore(h); const planId = await mkPlan();
+    await webhook().handleEvent(paid(s, planId, 'cs_hist'));
+    expect((await plans().getStatus(s.storeId, s.sellerId) as any).data.status).toBe('none'); // a purchase alone is history now
+    await seedPlatformPlan(h, s.storeId, { posAllowed: true, name: 'Grow' });
+    expect((await plans().getStatus(s.storeId, s.sellerId) as any).data).toMatchObject({ status: 'active', planName: 'Grow', includedInPlan: true, expiresAt: null });
+  });
+
+  it('buying POS separately is closed', async () => {
+    const s = await seedStore(h); const planId = await mkPlan();
+    await expect(plans().createCheckoutSession(s.storeId, s.sellerId, { planId, successUrl: 'https://x/ok', cancelUrl: 'https://x/no' } as any)).rejects.toMatchObject({ response: { code: 'POS_INCLUDED_IN_PLAN' } });
   });
 });

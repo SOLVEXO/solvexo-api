@@ -38,8 +38,8 @@ describe('announcement bar settings', () => {
       rotateSeconds: 8, closable: false, bgColor: '#112233', textColor: '#ffffff', placement: 'above', align: 'center', messageHidden: true,
     });
     expect(store.announcementBar.moreMessages).toEqual([
-      { message: 'Two', ctaLabel: 'Shop', ctaLink: '/collections/sale', hidden: false, couponCode: null },
-      { message: 'Three', ctaLabel: null, ctaLink: null, hidden: true, couponCode: null },
+      { message: 'Two', ctaLabel: 'Shop', ctaLink: '/collections/sale', hidden: false, couponCode: null, icon: null, bg: null, fg: null },
+      { message: 'Three', ctaLabel: null, ctaLink: null, hidden: true, couponCode: null, icon: null, bg: null, fg: null },
     ]);
     expect(store.announcementBar.messageHidden).toBe(true);
     expect(store.announcementBar).toMatchObject({ rotateSeconds: 8, closable: false, bgColor: '#112233', textColor: '#ffffff', placement: 'above', align: 'center' });

@@ -37,6 +37,10 @@ export interface BulkRowResult {
   outcome: BulkRowOutcome;
   /** Optional human note, e.g. "Already exists (SKU ABC-1)". Shown for skipped rows. */
   note?: string;
+  /** For an updated row: "Field: before → after" lines (shown in the preview). */
+  changes?: string[];
+  /** Non-blocking problem(s) the seller should review (e.g. a broken image link). The row is still saved. */
+  warnings?: string[];
 }
 
 /** Throw from a row handler to fail ONE row with a user-facing reason. */
@@ -63,10 +67,14 @@ export interface BulkImportData {
   /** Capped at MAX_REPORTED_FAILURES; `failedCount` is always the true number. */
   failed: BulkRowFailure[];
   skippedRows: BulkSkippedRow[];
+  /** Updated rows with what changes (capped at 200 rows). */
+  changedRows?: { row: number; changes: string[] }[];
   /** Header order for rebuilding the failed-rows file. */
   columns: string[];
   /** Optional lines for the result screen (e.g. "Tax Exempt is not used yet"). */
   notices?: string[];
+  /** Non-blocking problems the seller should review (e.g. "Row 4 — image link broken"). */
+  warnings?: string[];
 }
 
 export const MAX_REPORTED_FAILURES = 1000;
@@ -180,6 +188,8 @@ export async function runBulkImport(opts: RunBulkImportOptions) {
   const exampleRow = columns.map((c) => c.example.trim());
   const failed: BulkRowFailure[] = [];
   const skippedRows: BulkSkippedRow[] = [];
+  const changedRows: { row: number; changes: string[] }[] = [];
+  const warnings: string[] = [];
   let created = 0;
   let updated = 0;
   let skipped = 0;
@@ -224,11 +234,15 @@ export async function runBulkImport(opts: RunBulkImportOptions) {
     try {
       const res = await handler(job.record, job.rowNumber);
       if (res.outcome === 'created') created++;
-      else if (res.outcome === 'updated') updated++;
+      else if (res.outcome === 'updated') {
+        updated++;
+        if (res.changes?.length && changedRows.length < 200) changedRows.push({ row: job.rowNumber, changes: res.changes });
+      }
       else {
         skipped++;
         skippedRows.push({ row: job.rowNumber, note: res.note ?? 'Already exists — skipped' });
       }
+      if (res.warnings?.length) for (const w of res.warnings) warnings.push(`Row ${job.rowNumber} — ${w}`);
     } catch (err: any) {
       const msg =
         err instanceof BulkRowError || err?.getStatus
@@ -245,6 +259,7 @@ export async function runBulkImport(opts: RunBulkImportOptions) {
 
   failed.sort((a, b) => a.row - b.row);
   skippedRows.sort((a, b) => a.row - b.row);
+  changedRows.sort((a, b) => a.row - b.row);
 
   const parts = [`${created} added`];
   if (updated) parts.push(`${updated} updated`);
@@ -258,7 +273,9 @@ export async function runBulkImport(opts: RunBulkImportOptions) {
     failedCount,
     failed,
     skippedRows,
+    ...(changedRows.length ? { changedRows } : {}),
     columns: columns.map((c) => c.key),
+    ...(warnings.length ? { warnings } : {}),
   };
   return {
     success: true,

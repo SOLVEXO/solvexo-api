@@ -105,6 +105,20 @@ export function normalizeImages(raw: unknown): string[] {
   return out;
 }
 
+/** Up to 5 extra product videos (after the first one in `videoUrl`): each one a valid https link, duplicates and empties dropped. */
+export const MAX_MORE_VIDEOS = 5;
+export function normalizeMoreVideos(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new BadRequestException('moreVideos must be a list of links');
+  const out: string[] = [];
+  for (const item of raw) {
+    const url = normalizeVideoUrl(item);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  if (out.length > MAX_MORE_VIDEOS) throw new BadRequestException(`A product can have up to ${MAX_MORE_VIDEOS + 1} videos`);
+  return out;
+}
+
 /** Optional product video: '' (none) or any https link (an uploaded file, YouTube / Vimeo, a direct video file or a page). */
 export function normalizeVideoUrl(raw: unknown): string {
   if (raw === undefined || raw === null) return '';

@@ -2,11 +2,15 @@ import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge
 import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
-import { normalizeDigital } from './digital-input.util';
+import { normalizeDigital, publicDigitalView } from './digital-input.util';
+import { parseDigitalVersions, VERSION_OPTION_NAME } from './digital-versions.util';
+import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
+import { copiesLeft } from '../common/digital-copies.util';
 
 const pickNewFile = (b: any) => ({ url: b?.url, name: b?.name, size: b?.size, mimeType: b?.mimeType });
 import {
   Injectable,
+  Optional,
   UnauthorizedException,
   BadRequestException,
   ForbiddenException,
@@ -17,11 +21,11 @@ import {
 } from '@nestjs/common';
 import { assertBarcodesFreeInStore, barcodeConflictFromDuplicate } from './barcode-unique.util';
 import { translatedHandleClause } from '../common/translated-handle.util';
-import { InjectConnection } from '@nestjs/mongoose';
-import { ClientSession, Connection, Types, isValidObjectId } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { ClientSession, Connection, Model, Types, isValidObjectId } from 'mongoose';
 import {
   PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
-  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl } from './product-input.util';
+  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { softDeleteProducts } from './product-cascade.util';
 import { normalizeComplementaryIds } from './complementary-products.util';
 import { buildStoreProductFilter, productSort } from './product-list-filter.util';
@@ -35,6 +39,7 @@ import { MarketingService } from '@/marketing/marketing.service';
 import { EducationLevel } from './schemas/product.schema';
 import { toCsv } from '@/analytics/utils/csv.util';
 import { importProductsCsv as importProductsCsvRows, PRODUCT_SPEC_PAIRS } from './product-bulk-import';
+import { importDigitalProductsCsvRows } from './digital-bulk-import';
 import { EducationLevelService } from './education-level.service';
 import { UploadService } from '@/upload/upload.service';
 import { generateUniqueSlug } from '@/common/slug.util';
@@ -48,6 +53,9 @@ import { optionNameSet, optionsKey, validateOptions } from './variant-options.ut
 import { toDimensionCm } from '@/shipping-rates/shipping-math.util';
 import { parseCustomsInput } from '@/shipping-rates/customs.util';
 import { parseSellingOptions } from './selling-options.util';
+import { normalizePayWhatYouWant } from '../common/pay-what-you-want.util';
+import { normalizeQuantityTiers, normalizeStoreQuantityOffer, effectiveTiers, offerAllowedFor } from '../common/quantity-offers.util';
+import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 
 const EDUCATION_LEVEL_VALUES: string[] = Object.values(EducationLevel);
 /** Shopify allows 2000 variants per product; a store builder UI is unusable far earlier, so keep a sane ceiling. */
@@ -64,6 +72,7 @@ export class ProductsService {
     private uploadService: UploadService,
     private redisService: RedisService,
     @InjectConnection() private readonly connection: Connection,
+    @Optional() @InjectModel(DigitalKeyStock.name) private readonly keyStockModel?: Model<DigitalKeyStockDocument>,
   ) {}
 
   /**
@@ -82,6 +91,50 @@ export class ProductsService {
     store.productTypes = next;
   }
 
+  /** True when a digital product can run out and has: a key-stock product with no unsold key left, or a product whose
+   *  "copies limit" is used up. A failed lookup answers false (the product stays buyable; checkout still refuses it). */
+  /** Tiers shown on the product page: the product's own, else the store-wide rule. Never for pay-what-you-want. */
+  private async effectiveTiersFor(product: any, store: any) {
+    if (!offerAllowedFor(product)) return [];
+    const so = store?.quantityOffers;
+    let inCol = false;
+    if (!(product.quantityOffers?.length) && so?.enabled && so.collectionIds?.length) {
+      const hit = await this.databaseService.repositories.collectionModel.exists({ storeId: String(product.storeId), _id: { $in: so.collectionIds }, isDelete: false, productIds: String(product._id) });
+      inCol = !!hit;
+    }
+    return effectiveTiers(product, so, inCol);
+  }
+
+  /** Seller: read / save the store-wide quantity offer. */
+  async getStoreQuantityOffer(sellerId: string, storeId: string) {
+    await verifyStoreOwnershipOrForbidden(this.databaseService.repositories.storeModel, storeId, sellerId);
+    const st: any = await this.databaseService.repositories.storeModel.findById(storeId).select('quantityOffers').lean();
+    return st?.quantityOffers ?? { enabled: false, collectionIds: [], tiers: [] };
+  }
+
+  async setStoreQuantityOffer(sellerId: string, storeId: string, body: any) {
+    await verifyStoreOwnershipOrForbidden(this.databaseService.repositories.storeModel, storeId, sellerId);
+    const offer = normalizeStoreQuantityOffer(body);
+    if (offer.enabled && !offer.tiers.length) throw new BadRequestException('Add at least one offer before turning it on');
+    await this.databaseService.repositories.storeModel.updateOne({ _id: storeId }, { $set: { quantityOffers: offer } });
+    return offer;
+  }
+
+  private async keysSoldOut(product: any): Promise<boolean> {
+    if (product?.type !== 'digital') return false;
+    try {
+      if (product?.digital?.keyStock?.enabled) {
+        const model = this.keyStockModel;
+        if (!model) return false;
+        return (await model.countDocuments({ storeId: String(product.storeId), productId: String(product._id), status: 'available' })) === 0;
+      }
+      if (!product?.digital?.copiesLimit) return false;
+      return (await copiesLeft(this.databaseService.repositories.orderModel as any, product)) === 0;
+    } catch {
+      return false;
+    }
+  }
+
   // Strips the private Cloudinary file manifest (publicId/name/size/mimeType)
   // from a digital product's `digital.files` before it's shown to a
   // non-owner — pre-purchase browsers only need to know *how many* files
@@ -92,15 +145,7 @@ export class ProductsService {
     product: T,
   ): T {
     if (!product?.digital) return product;
-    const { files, preview, ...safeDigital } = product.digital;
-    return {
-      ...product,
-      digital: {
-        ...safeDigital,
-        fileCount: Array.isArray(files) ? files.length : 0,
-        previewAvailable: !!preview?.enabled,
-      },
-    };
+    return { ...product, digital: publicDigitalView(product.digital) };
   }
 
   /**
@@ -720,7 +765,9 @@ export class ProductsService {
   private async getTopSellingProducts(storeId: string, from: Date, limit: number, customerId?: string | null) {
     const { orderModel, productModel } = this.databaseService.repositories;
     const sales = await aggregateProductSales(orderModel, from, new Date(), { 'sellerOrders.storeId': storeId });
-    const topIds = [...sales].sort((a, b) => b.unitsSold - a.unitsSold).slice(0, limit).map((s) => s.productId);
+    // Orders brought over from another platform can hold lines with no store product behind them ("woocommerce:123",
+    // "woocommerce:fee"): they are sales, but nothing to show, and a non-id would make the lookup throw.
+    const topIds = [...sales].filter((s) => isValidObjectId(s.productId)).sort((a, b) => b.unitsSold - a.unitsSold).slice(0, limit).map((s) => String(s.productId));
     if (!topIds.length) return { success: true, data: { products: [] } };
 
     const products = await productModel.find({ _id: { $in: topIds }, storeId, status: 'active', isDelete: false }).lean();
@@ -812,7 +859,7 @@ export class ProductsService {
         _id: product.storeId,
         isDelete: false,
       })
-      .select('slug name logo followersCount status')
+      .select('slug name logo followersCount status quantityOffers')
       .lean();
 
     // A suspended/rejected store's product must not be directly viewable
@@ -827,9 +874,13 @@ export class ProductsService {
       };
     }
 
+    const keysGone = await this.keysSoldOut(product);
+    const offerTiers = await this.effectiveTiersFor(product, store);
     const [productWithSeller] = ([
       this.sanitizeDigitalForPublicView({
         ...product,
+        ...(keysGone ? { keysSoldOut: true } : {}),
+        quantityOffers: offerTiers,
         sellerName: seller ? seller.name : null,
         sellerVerified: seller ? !!seller.isVerified : false,
         storeSlug: store ? store.slug : null,
@@ -864,8 +915,10 @@ export class ProductsService {
     // straight through with no sanitization.
     // the public view never carries cost (costPrice / costPriceMinor — G3.0)
     // Pre-order: expose only what a buyer needs (label, date, message, remaining) — never the raw sold counter/limit.
-    const publicVariants = variants.map((v: any) => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = v; return { ...rest, preorder: preorderPublicView(preorder, availableStock(v)) }; });
-    const publicDefaultVariant = defaultVariant ? (() => { const { costPrice: _c, costPriceMinor: _cm, preorder, ...rest } = defaultVariant as any; return { ...rest, preorder: preorderPublicView(preorder, availableStock(defaultVariant as any)) }; })() : null;
+    // `keysSoldOut` (key-stock digital products only) tells the storefront this variant can't be bought right now.
+    const soldOutFlag = keysGone ? { keysSoldOut: true } : {};
+    const publicVariants = variants.map((v: any) => { const { costPrice: _c, costPriceMinor: _cm, digitalFileIndexes: _di, preorder, ...rest } = v; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(v)) }; });
+    const publicDefaultVariant = defaultVariant ? (() => { const { costPrice: _c, costPriceMinor: _cm, digitalFileIndexes: _di, preorder, ...rest } = defaultVariant as any; return { ...rest, ...soldOutFlag, preorder: preorderPublicView(preorder, availableStock(defaultVariant as any)) }; })() : null;
 
     // Bundles: "includes" list + derived availability (min over components of floor(available / qty)); null = unlimited.
     let bundle: { components: { name: string; image: string | null; quantity: number }[]; available: number | null } | null = null;
@@ -953,6 +1006,7 @@ export class ProductsService {
 
     const productWithSeller = this.sanitizeDigitalForPublicView({
       ...product,
+      ...((await this.keysSoldOut(product)) ? { keysSoldOut: true } : {}),
       sellerName: seller ? seller.name : null,
     });
 
@@ -1037,6 +1091,16 @@ export class ProductsService {
 
   private withTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
     return this.connection.transaction(fn);
+  }
+
+  /** Digital bundle members must be live digital products of THIS store and not bundles themselves (no nesting). */
+  private async assertBundleMembers(storeId: string, ids: string[], selfId: string): Promise<void> {
+    if (!ids.length) return;
+    const found: any[] = await this.databaseService.repositories.productModel
+      .find({ _id: { $in: ids }, storeId, type: 'digital', isDelete: false }).select('digital.bundleProductIds').lean();
+    if (found.length !== ids.length) throw new BadRequestException('A bundle can only hold digital products of your own store');
+    if (ids.includes(String(selfId))) throw new BadRequestException('A bundle cannot contain itself');
+    if (found.some((p) => (p.digital?.bundleProductIds ?? []).length > 0)) throw new BadRequestException('A product that is already a bundle cannot be put inside another bundle');
   }
 
   /** A Mongo duplicate-key error (a concurrent request won the race) becomes a readable 409 instead of a raw 500. */
@@ -1217,12 +1281,14 @@ export class ProductsService {
             supplierId: await this.resolveSupplierId(storeId, body.supplierId),
             shippingProfileId,
             ...parseSellingOptions(body),
+            quantityOffers: normalizeQuantityTiers(body.quantityOffers),
             productType: 'physical',
             type: 'physical',
             categoryId,
             subCategoryId: subCategoryId ?? null,
             images,
             videoUrl: normalizeVideoUrl(body.videoUrl),
+            moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
             tags,
             digital: null,
@@ -1308,6 +1374,67 @@ export class ProductsService {
     return { success: true, data: { fileIndex, version, name: next.name, storeId: String(product.storeId), productName: product.name, changelog } };
   }
 
+  /**
+   * Digital "versions": replaces the variant list of a digital product (Basic / Pro, ePub / PDF ...).
+   * Each version = one variant with its own price and `digitalFileIndexes` (empty = every file).
+   * Rows with an id update that variant, rows without one create it, variants not sent are soft-deleted
+   * (their SKU is freed; buyers keep access through the DigitalAccess scope they were granted).
+   */
+  async setDigitalVersions(sellerId: string, productId: string, body: any) {
+    const { productModel, productVariantModel } = this.databaseService.repositories;
+    const product: any = await productModel.findOne({ _id: productId, sellerId, isDelete: false }).lean();
+    if (!product || product.type !== 'digital') throw new NotFoundException('Digital product not found');
+    const storeId = String(product.storeId);
+    const liveIdx = (product.digital?.files ?? []).map((f: any, i: number) => (f?.archived ? -1 : i)).filter((i: number) => i >= 0);
+    const { versions, named } = parseDigitalVersions(body?.versions, liveIdx);
+
+    const existing: any[] = await productVariantModel.find({ productId: String(productId), isDelete: false }).lean();
+    const byId = new Map(existing.map((v) => [String(v._id), v]));
+    for (const v of versions) if (v.id && !byId.has(v.id)) throw new BadRequestException('A version does not belong to this product');
+    const keepIds = new Set(versions.filter((v) => v.id).map((v) => v.id as string));
+    const toRemove = existing.filter((v) => !keepIds.has(String(v._id)));
+
+    const fresh = versions.filter((v) => !v.id);
+    const taken = [...existing.map((v) => v.sku).filter(Boolean)];
+    const newSkus = generateSkus(String(productId), fresh.length, taken, existing.length + 1);
+    const currency = existing[0]?.currency;
+    if (!currency) throw new BadRequestException('Product has no variant to copy the currency from');
+    const option = (name: string) => (named ? [{ name: VERSION_OPTION_NAME, value: name }] : []);
+
+    try {
+      await this.withTransaction(async (session) => {
+        let skuAt = 0;
+        for (const [i, v] of versions.entries()) {
+          const common = {
+            price: v.price,
+            compareAtPrice: v.compareAtPrice,
+            options: option(v.name),
+            digitalFileIndexes: v.fileIndexes,
+            unlimitedStock: true,
+            isDefault: i === 0,
+          };
+          if (v.id) {
+            await productVariantModel.updateOne({ _id: v.id, productId: String(productId) }, { $set: common }, { session });
+          } else {
+            await (productVariantModel as any).create(
+              [{ ...common, productId: String(productId), storeId, sku: newSkus[skuAt++], currency, stock: 0, shippingWeight: null, images: [] }],
+              { session },
+            );
+          }
+        }
+        if (toRemove.length) {
+          await productVariantModel.updateMany({ _id: { $in: toRemove.map((v) => v._id) } }, { $set: { isDelete: true, isDefault: false } }, { session });
+        }
+      });
+    } catch (err) {
+      throw await this.rethrowDuplicate(err);
+    }
+
+    await this.redisService.del(`seo:meta:product:${productId}`).catch(() => undefined);
+    void StorefrontCachePurgeService.purge(storeId);
+    return { success: true, data: { count: versions.length } };
+  }
+
   async addDigitalProduct(sellerId: string, body: any) {
     const { storeModel, sellerModel, productModel, productVariantModel } = this.databaseService.repositories;
 
@@ -1375,6 +1502,7 @@ export class ProductsService {
     const digitalPayload = normalizedDigital ? await this.prepareDigitalPreview(null, normalizedDigital) : null;
 
     const productId = new Types.ObjectId();
+    await this.assertBundleMembers(String(storeId), normalizedDigital?.bundleProductIds ?? [], String(productId));
     const [sku] = generateSkus(String(productId), 1, []);
     const slug = await generateUniqueSlug(productModel, name, { scope: { storeId } });
 
@@ -1400,9 +1528,13 @@ export class ProductsService {
             normalizedCustomLevel: normalizedFields.normalizedCustomLevel,
             images,
             videoUrl: normalizeVideoUrl(body.videoUrl),
+            moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
             tags,
             digital: digitalPayload,
+            ...parseSellingOptions({ vendor: body.vendor }),
+            quantityOffers: normalizeQuantityTiers(body.quantityOffers),
+            payWhatYouWant: normalizePayWhatYouWant(body.payWhatYouWant),
             isListedOnSolvexo: isListedOnSolvexo ?? false,
             status,
             scheduledAt,
@@ -1419,6 +1551,9 @@ export class ProductsService {
             compareAtPrice,
             options: [],
             stock: 0,
+            // Shopify: a digital product doesn't "Track quantity", so it is never sold out. Key-stock products
+            // are limited by their loaded keys instead (see availableKeys in checkout).
+            unlimitedStock: true,
             shippingWeight: null,
             images: [],
             isDefault: true,
@@ -1609,6 +1744,7 @@ export class ProductsService {
     if (subCategoryId !== undefined) productUpdate.subCategoryId = subCategoryId;
     if (images !== undefined) productUpdate.images = normalizeImages(images);
     if (body?.videoUrl !== undefined) productUpdate.videoUrl = normalizeVideoUrl(body.videoUrl);
+    if (body?.moreVideos !== undefined) productUpdate.moreVideos = normalizeMoreVideos(body.moreVideos);
     if (body?.videoFirst !== undefined) productUpdate.videoFirst = body.videoFirst === true;
     if (tags !== undefined) productUpdate.tags = normalizeTags(tags);
     if (isListedOnSolvexo !== undefined) productUpdate.isListedOnSolvexo = !!isListedOnSolvexo;
@@ -1626,6 +1762,10 @@ export class ProductsService {
       productUpdate.shippingProfileId = await this.resolveShippingProfileId(String(product.storeId), requestedShippingProfileId);
     }
     Object.assign(productUpdate, parseSellingOptions(body, product as any));
+    if (body.quantityOffers !== undefined) productUpdate.quantityOffers = normalizeQuantityTiers(body.quantityOffers);
+    if (body.payWhatYouWant !== undefined && product.type === 'digital') {
+      productUpdate.payWhatYouWant = normalizePayWhatYouWant(body.payWhatYouWant, (product as any).payWhatYouWant);
+    }
     if (status !== undefined) {
       const nextStatus = normalizeStatus(status);
       if (nextStatus === 'active' || nextStatus === 'scheduled') {
@@ -1640,6 +1780,11 @@ export class ProductsService {
     }
     if (digital !== undefined && product.type === 'digital') {
       const nextDigital = normalizeDigital(digital, product.digital);
+      await this.assertBundleMembers(String(product.storeId), nextDigital?.bundleProductIds ?? [], String(productId));
+      // A product that other bundles contain cannot itself become a bundle (no nesting).
+      if ((nextDigital?.bundleProductIds ?? []).length > 0 && (await this.databaseService.repositories.productModel.exists({ type: 'digital', isDelete: false, 'digital.bundleProductIds': String(productId) }))) {
+        throw new BadRequestException('This product is part of another bundle, so it cannot be a bundle itself');
+      }
       // Switching license keys ON is a plan feature; leaving them on (or switching off) for a store that downgraded is always allowed.
       if (nextDigital?.licenseKeys?.enabled && !product.digital?.licenseKeys?.enabled) {
         await this.entitlementsService.assertFeatureAllowed(String(product.storeId), 'digitalLicensesAllowed', 'License keys');
@@ -1920,6 +2065,7 @@ export class ProductsService {
         defaultVariant && defaultVariant.taxable === false ? 'no' : 'yes',
         defaultVariant?.images?.[0] ?? product.images?.[0] ?? '',
         product.videoUrl ?? '',
+        (product.moreVideos ?? []).join(' | '),
         product.shortDescription ?? '',
         product.tabs?.[0]?.title ?? '',
         product.tabs?.[0]?.content ?? '',
@@ -1930,7 +2076,7 @@ export class ProductsService {
     }
 
     return toCsv(
-      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
+      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'More Video URLs', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
       rows,
     );
   }
@@ -1945,11 +2091,12 @@ export class ProductsService {
     csvText: string,
     updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
     addVariant: (sellerId: string, productId: string, dto: any) => Promise<any>,
+    opts: { dryRun?: boolean } = {},
   ) {
-    const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
+    const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel, collectionModel, supplierModel, shippingProfileModel } = this.databaseService.repositories;
     return importProductsCsvRows(
       {
-        repos: { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel },
+        repos: { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel, collectionModel, supplierModel, shippingProfileModel },
         addPhysicalProduct: (s, body) => this.addPhysicalProduct(s, body),
         editProduct: (s, body) => this.editProduct(s, body),
         updateVariant,
@@ -1958,6 +2105,32 @@ export class ProductsService {
       sellerId,
       storeId,
       csvText,
+      opts,
+    );
+  }
+
+  /** Bulk import of DIGITAL products (files are downloaded from public https links into private storage). */
+  async importDigitalProductsCsv(
+    sellerId: string,
+    storeId: string,
+    csvText: string,
+    updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
+    opts: { dryRun?: boolean } = {},
+  ) {
+    const { storeModel, categoryModel, productModel, productVariantModel, collectionModel } = this.databaseService.repositories;
+    return importDigitalProductsCsvRows(
+      {
+        repos: { storeModel, categoryModel, productModel, productVariantModel, collectionModel },
+        addDigitalProduct: (s, body) => this.addDigitalProduct(s, body),
+        editProduct: (s, body) => this.editProduct(s, body),
+        updateVariant,
+        upload: this.uploadService,
+        assertFeature: (sid, feature, label) => this.entitlementsService.assertFeatureAllowed(sid, feature as any, label),
+      },
+      sellerId,
+      storeId,
+      csvText,
+      opts,
     );
   }
 

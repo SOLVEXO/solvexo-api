@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import type { PriceRule } from '../utils/pricing.util';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 
@@ -47,6 +48,57 @@ export class BookableService {
   // StoreLocation reference.
   @Prop({ type: Object, default: null })
   inPersonAddress: InPersonAddress | null;
+
+  // 'online': the buyer pays by card when booking (needs the store's Stripe Connect account).
+  // 'pay_later': the booking is confirmed at once and the seller collects the price themselves (cash, transfer, wallet) when the
+  // appointment happens, so it works for stores in any country. No money passes through the platform either way.
+  @Prop({ type: String, enum: ['online', 'pay_later'], default: 'online' }) paymentMode: string;
+  /** slots = the customer picks a free time (weekly hours). departures = the customer books seats on a fixed date the seller added. */
+  @Prop({ type: String, enum: ['slots', 'departures'], default: 'slots' }) bookingMode: string;
+
+  // Hours before the appointment the customer is reminded (in-app + email). 0 = no reminder.
+  @Prop({ type: Number, default: 24, min: 0, max: 72 }) reminderHours: number;
+
+  // Scheduling rules: free minutes after each appointment, earliest/latest a customer may book, and an advance paid by card.
+  @Prop({ type: Number, default: 0, min: 0, max: 120 }) bufferMinutes: number;
+  // Travel time added after each visit at the customer's address (only for services that are visit-only).
+  @Prop({ type: Number, default: 0, min: 0, max: 180 }) travelMinutes: number;
+  // Rooms / chairs / machines this service needs: a time is only bookable while at least one of them is free.
+  @Prop({ type: [String], default: [] }) resourceIds: string[];
+  @Prop({ type: Number, default: 0, min: 0, max: 720 }) minNoticeHours: number;
+  @Prop({ type: Number, default: 90, min: 1, max: 365 }) maxAdvanceDays: number;
+  // With paymentMode 'online' this is the part charged by card when booking. With 'pay_later' it is an ADVANCE the customer sends
+  // by transfer (bank / Easypaisa / JazzCash) and proves with a receipt; the seller approves it and only then is the booking confirmed.
+  @Prop({ type: Number, default: 0, min: 0, max: 90 }) depositPercent: number;
+  /** How long seats stay held while the advance has not arrived (1-168 hours). Only used with an advance. */
+  @Prop({ type: Number, default: 24, min: 1, max: 168 }) advanceHoldHours: number;
+  /** The rest of the price is due this many days before the start (0 = pay it at the appointment, no balance reminders). */
+  @Prop({ type: Number, default: 0, min: 0, max: 60 }) balanceDueDaysBefore: number;
+  /**
+   * Cancellation tiers: cancelling with LESS than `withinHours` before the start costs `chargePercent` % of the price. The tier with the
+   * smallest `withinHours` still above the hours left wins; none = free. Empty = the older window + fee settings below are used.
+   */
+  /** Weekend / season / evening / last-minute price rules (see utils/pricing.util.ts). */
+  @Prop({ type: [Object], default: [] }) priceRules: PriceRule[];
+  /** Trip / class page content: the plan day by day and what the price covers. */
+  @Prop({ type: [Object], default: [] }) itinerary: { title: string; text: string }[];
+  @Prop({ type: [String], default: [] }) included: string[];
+  @Prop({ type: [String], default: [] }) excluded: string[];
+  @Prop({ type: [Object], default: [] }) cancellationTiers: { withinHours: number; chargePercent: number }[];
+
+  // Questions asked while booking, paid extras, the cancellation policy shown (and accepted) at booking, what happens to a late
+  // cancel / no-show, and how many people one booking may cover (a class).
+  @Prop({ type: [Object], default: [] }) questions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
+  @Prop({ type: [Object], default: [] }) addons: { id: string; name: string; price: number }[];
+  /** Named prices the customer picks a quantity of (Adult / Child ...). Empty = the one flat `price`. */
+  /** Asked about EACH person on a booking (name, age, passport...). Empty = nothing is asked per person. */
+  @Prop({ type: [Object], default: [] }) personQuestions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
+  @Prop({ type: [Object], default: [] }) priceOptions: { id: string; name: string; price: number; min: number; max: number }[];
+  @Prop({ type: String, default: '' }) cancellationPolicy: string;
+  // 'block' = no cancelling inside the free-cancellation window; 'allow' = allowed, but the fee below is recorded for the seller to collect.
+  @Prop({ type: String, enum: ['block', 'allow'], default: 'block' }) lateCancelPolicy: string;
+  @Prop({ type: Number, default: 0, min: 0, max: 100 }) noShowFeePercent: number;
+  @Prop({ type: Number, default: 1, min: 1, max: 50 }) maxPartySize: number;
 
   @Prop({ type: String, enum: ['active', 'inactive', 'draft'], default: 'draft' }) status: string;
   @Prop({ default: false }) isDelete: boolean;

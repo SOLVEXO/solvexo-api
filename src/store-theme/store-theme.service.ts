@@ -142,9 +142,18 @@ export class StoreThemeService {
   }
 
   /** Overlays a locked Brand Kit onto a theme's color object (used when a theme is installed or applied). */
-  private async overlayBrandKit<T extends Record<string, any>>(storeId: string, theme: T): Promise<T> {
+  private async overlayBrandKit<T extends Record<string, any>>(storeId: string, theme: T, themeDefinitionId?: string): Promise<T> {
     const patch = await this.lockedBrandPatch(storeId);
-    return patch ? { ...theme, ...patch } : theme;
+    if (!patch) return theme;
+    const out: Record<string, any> = { ...theme, ...patch };
+    if (this.kitRadiusShape(themeDefinitionId, patch)) out.themeSettings = { ...((theme as any).themeSettings ?? {}), techShape: 'brand' };
+    return out as T;
+  }
+
+  /** Tech has its own "Shape" control for corners; a kit that sets any corner radius switches it to "Brand Kit" so the kit wins there. */
+  private kitRadiusShape(themeDefinitionId: string | undefined, patch: Record<string, any>) {
+    return themeDefinitionId === 'theme-04-tech'
+      && ['buttonRadius', 'imageRadius', 'sectionRadius', 'inputRadius', 'productCardRadius'].some(k => !!patch[k]);
   }
 
   async getBrandKit(storeId: string, sellerId: string) {
@@ -204,7 +213,9 @@ export class StoreThemeService {
     });
     const instance = await this.resolveInstance(storeId, installedThemeId);
     const set: Record<string, string> = {};
-    for (const [k, v] of Object.entries(this.brandKitPatch(kit as any))) set[`draft.theme.${k}`] = v;
+    const kitPatch = this.brandKitPatch(kit as any);
+    for (const [k, v] of Object.entries(kitPatch)) set[`draft.theme.${k}`] = v;
+    if (this.kitRadiusShape((instance as any).themeDefinitionId, kitPatch)) set['draft.theme.themeSettings.techShape'] = 'brand';
     const updated = await this.storeThemeModel.findOneAndUpdate({ _id: instance._id }, { $set: set }, { new: true });
     return { success: true, message: 'Brand colors saved to your draft — publish to make them live.', data: { brandKit: kit, theme: updated } };
   }
@@ -298,7 +309,7 @@ export class StoreThemeService {
     if (existing) return { success: true, message: 'Theme already installed', data: existing };
 
     const seed = {
-      theme: await this.overlayBrandKit(storeId, (dto.theme ?? {}) as Record<string, any>),
+      theme: await this.overlayBrandKit(storeId, (dto.theme ?? {}) as Record<string, any>, dto.themeDefinitionId),
       header: dto.header ?? {},
       footer: dto.footer ?? {},
       identityBanner: dto.identityBanner ?? {},
@@ -479,7 +490,7 @@ export class StoreThemeService {
     const updated = await this.storeThemeModel.findOneAndUpdate(
       { _id: instance._id },
       { $set: {
-        'draft.theme': await this.overlayBrandKit(storeId, ((themeDef.theme as any)?.toObject?.() ?? themeDef.theme ?? {}) as Record<string, any>),
+        'draft.theme': await this.overlayBrandKit(storeId, ((themeDef.theme as any)?.toObject?.() ?? themeDef.theme ?? {}) as Record<string, any>, (instance as any).themeDefinitionId),
         'draft.header': header,
         'draft.footer': footer,
         'draft.identityBanner': themeDef.identityBanner,
@@ -619,15 +630,18 @@ export class StoreThemeService {
    *  with. The disclosed cost: the editor's own live preview doesn't yet
    *  reflect an attached menu's real items, only the true published
    *  storefront does — a follow-up, not a correctness risk. */
-  async getPublic(storeId: string) {
+  async getPublic(storeId: string): Promise<{ success: boolean; data: any }> {
     const theme = await this.storeThemeModel
       .findOne({ storeId, status: 'active' }, { draft: 0, versions: 0, previewToken: 0 })
       .lean();
-    if (theme?.header) {
-      theme.header = await this.resolveHeaderMenu(storeId, theme.header) as any;
-    }
-    if (theme?.footer) {
-      theme.footer = await this.resolveFooterMenu(storeId, theme.footer) as any;
+    // The two menu lookups do not depend on each other: one round trip instead of two.
+    if (theme?.header || theme?.footer) {
+      const [header, footer] = await Promise.all([
+        theme.header ? this.resolveHeaderMenu(storeId, theme.header) : undefined,
+        theme.footer ? this.resolveFooterMenu(storeId, theme.footer) : undefined,
+      ]);
+      if (theme.header) theme.header = header as any;
+      if (theme.footer) theme.footer = footer as any;
     }
     return { success: true, data: theme };
   }
@@ -810,7 +824,7 @@ export class StoreThemeService {
     if (existing.length >= StoreThemeService.MAX_COLOR_SCHEMES) {
       throw new BadRequestException(`Cannot save more than ${StoreThemeService.MAX_COLOR_SCHEMES} color schemes`);
     }
-    const scheme = { id: new Types.ObjectId().toString(), name: dto.name, bgColor: dto.bgColor, textColor: dto.textColor, primaryColor: dto.primaryColor, mutedColor: dto.mutedColor ?? null, borderColor: dto.borderColor ?? null, saleColor: dto.saleColor ?? null };
+    const scheme = { id: new Types.ObjectId().toString(), name: dto.name, bgColor: dto.bgColor, textColor: dto.textColor, primaryColor: dto.primaryColor, mutedColor: dto.mutedColor ?? null, borderColor: dto.borderColor ?? null, saleColor: dto.saleColor ?? null, extra: dto.extra ?? null };
     const updated = await this.storeThemeModel.findOneAndUpdate(
       { _id: instance._id },
       { $push: { 'draft.theme.colorSchemes': scheme } },
@@ -872,9 +886,9 @@ export class StoreThemeService {
     if (dto.headerStyle !== undefined) set['draft.header.headerStyle'] = dto.headerStyle;
     if (dto.menuId !== undefined) set['draft.header.menuId'] = dto.menuId;
     const headerKeys = ['logoPosition', 'menuPosition', 'logoWidth', 'mobileLogoWidth', 'sticky', 'showSearch', 'showAccount', 'showWishlist', 'showCart', 'iconSet', 'iconSize', 'iconStroke', 'iconTooltips', 'iconLabels', 'iconTipStyle', 'iconTipPosition', 'iconTipSearch', 'iconTipAccount', 'iconTipWishlist', 'iconTipCart', 'dropdownBg', 'dropdownRadius', 'dropdownShadow', 'dropdownHover', 'showShopMenu',
-      'shopMenuLabel', 'includePagesInNav', 'showDefaultBlogLink', 'blogLinkLabel', 'bgColor', 'textColor', 'paddingY', 'showDivider', 'stickyMode', 'transparentOnHome', 'transparentTextColor',
-      'navFontSize', 'navUppercase', 'navHoverStyle', 'searchStyle', 'searchPosition', 'ctaLabel', 'ctaLink', 'topBarEnabled', 'topBarText', 'topBarPhone',
-      'topBarEmail', 'topBarBg', 'topBarTextColor', 'topBarSize', 'topBarFontSize', 'topBarPadY', 'menuOverflow', 'preset'] as const;
+      'shopMenuLabel', 'includePagesInNav', 'showDefaultBlogLink', 'blogLinkLabel', 'bgColor', 'textColor', 'paddingY', 'showDivider', 'dividerColor', 'headerShadow', 'headerPadPx', 'headerPadPxMobile', 'headerBgMobile', 'stickyMode', 'transparentOnHome', 'transparentTextColor',
+      'navFontSize', 'navUppercase', 'navHoverStyle', 'searchStyle', 'searchPosition', 'iconsPosition', 'iconsOrder', 'ctaPosition', 'ctaLabel', 'ctaLink', 'topBarEnabled', 'topBarText', 'topBarPhone',
+      'topBarEmail', 'topBarBg', 'topBarTextColor', 'topBarSize', 'topBarFontSize', 'topBarPadY', 'topBarMobileLayout', 'topBarMobileText', 'topBarMobileFontSize', 'topBarMobilePadY', 'topBarMobileShowPhone', 'topBarMobileShowEmail', 'topBarMobileHide', 'menuOverflow', 'preset'] as const;
     if (dto.topBarItems !== undefined) set['draft.header.topBarItems'] = sanitizeChromeItems(dto.topBarItems, 'topBarItems');
     const trimmed = new Set(['shopMenuLabel', 'blogLinkLabel', 'ctaLabel', 'ctaLink', 'topBarText', 'topBarPhone', 'topBarEmail', 'preset']);
     for (const key of headerKeys) {
@@ -905,7 +919,7 @@ export class StoreThemeService {
       throw new BadRequestException('Upload the big footer logo or choose another option');
     }
     const footerKeys = ['logoSource', 'logoUrl', 'logoWidth', 'showNewsletter', 'newsletterHeading', 'newsletterText',
-      'showDefaultColumns', 'shopColumnHeading', 'accountColumnHeading', 'blogLinkLabel', 'bgColor', 'textColor', 'blockLayout', 'paddingY', 'bgImageUrl', 'bgOverlay', 'align', 'headingUppercase', 'socialStyle', 'socialColor', 'socialCustomColor', 'socialFilled', 'socialSize',
+      'showDefaultColumns', 'shopColumnHeading', 'accountColumnHeading', 'blogLinkLabel', 'bgColor', 'textColor', 'blockLayout', 'paddingY', 'bgImageUrl', 'bgOverlay', 'align', 'headingUppercase', 'columnGap', 'rowGap', 'columnsJustify', 'columnsAlign', 'headingSize', 'headingWeight', 'linkSize', 'linkGap', 'linkHover', 'socialStyle', 'socialColor', 'socialCustomColor', 'socialFilled', 'socialSize',
       'newsletterTop', 'mobileAccordion', 'showPolicyLinks', 'showCurrency', 'showBackToTop', 'showPoweredBy', 'poweredByText', 'poweredByUrl', 'footerShape', 'wordmarkSource', 'wordmarkUrl', 'wordmarkWidth', 'bottomLayout', 'preset'] as const;
     for (const key of footerKeys) {
       if (dto[key] === undefined) continue;

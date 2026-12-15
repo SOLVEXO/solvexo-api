@@ -34,6 +34,9 @@ export class ColorScheme {
   @Prop({ type: String, default: null }) mutedColor: string | null;
   @Prop({ type: String, default: null }) borderColor: string | null;
   @Prop({ type: String, default: null }) saleColor: string | null;
+  // Extra named colour roles for themes with richer schemes (e.g. secondary background, highlight, button/input colours).
+  // Keys and values are validated in CreateColorSchemeDto; themes read the keys they know and ignore the rest.
+  @Prop({ type: Object, default: null }) extra: Record<string, string> | null;
 }
 export const ColorSchemeSchema = SchemaFactory.createForClass(ColorScheme);
 
@@ -259,6 +262,11 @@ export class StorefrontHeader {
   @Prop({ type: String, default: null }) textColor: string | null;
   @Prop({ type: String, enum: ['compact', 'normal', 'spacious'], default: 'normal' }) paddingY: 'compact' | 'normal' | 'spacious';
   @Prop({ type: Boolean, default: true }) showDivider: boolean;
+  @Prop({ type: String, default: null }) dividerColor: string | null; // colour of the line under the header; null = the theme's own
+  @Prop({ type: Number, default: null }) headerPadPx: number | null; // header top/bottom space in px; null = the theme's own
+  @Prop({ type: Number, default: null }) headerPadPxMobile: number | null; // same, on phones/tablets (under 1024px)
+  @Prop({ type: String, default: null }) headerBgMobile: string | null; // own background on phones/tablets
+  @Prop({ type: String, default: null }) headerShadow: string | null; // none | soft | strong; null = the theme's own
   // Premium header controls; every default reproduces the earlier look.
   @Prop({ type: String, enum: ['off', 'always', 'scroll-up'], default: null }) stickyMode: 'off' | 'always' | 'scroll-up' | null; // null = follow `sticky`
   @Prop({ type: Boolean, default: false }) transparentOnHome: boolean;
@@ -267,6 +275,9 @@ export class StorefrontHeader {
   @Prop({ type: Boolean, default: false }) navUppercase: boolean;
   @Prop({ type: String, enum: ['none', 'underline', 'pill'], default: 'none' }) navHoverStyle: 'none' | 'underline' | 'pill';
   @Prop({ type: String, enum: ['icon', 'bar'], default: 'icon' }) searchStyle: 'icon' | 'bar';
+  @Prop({ type: String, default: null }) iconsPosition: string | null; // where the icons group sits (left / center / right); null = the theme's own
+  @Prop({ type: [String], default: [] }) iconsOrder: string[]; // order of the header icons (search / account / wishlist / cart); empty = the theme's own
+  @Prop({ type: String, default: null }) ctaPosition: string | null; // where the header button sits (menu / right); null = the theme's own
   @Prop({ type: String, default: 'icons' }) searchPosition: string; // bar only: next to the icons, or centered on its own row
   @Prop({ type: String, default: null }) ctaLabel: string | null;
   @Prop({ type: String, default: null }) ctaLink: string | null;
@@ -281,6 +292,14 @@ export class StorefrontHeader {
   @Prop({ type: String, enum: ['sm', 'md', 'lg'], default: 'md' }) topBarSize: 'sm' | 'md' | 'lg';
   @Prop({ type: Number, default: null }) topBarFontSize: number | null; // px, null = by topBarSize
   @Prop({ type: Number, default: null }) topBarPadY: number | null; // px, null = by topBarSize
+  // Phones only: layout, text behaviour, exact size/padding, what to show.
+  @Prop({ type: String, enum: ['center', 'left', 'split'], default: 'center' }) topBarMobileLayout: 'center' | 'left' | 'split';
+  @Prop({ type: String, enum: ['shrink', 'wrap', 'truncate'], default: 'shrink' }) topBarMobileText: 'shrink' | 'wrap' | 'truncate';
+  @Prop({ type: Number, default: null }) topBarMobileFontSize: number | null;
+  @Prop({ type: Number, default: null }) topBarMobilePadY: number | null;
+  @Prop({ type: Boolean, default: true }) topBarMobileShowPhone: boolean;
+  @Prop({ type: Boolean, default: true }) topBarMobileShowEmail: boolean;
+  @Prop({ type: Boolean, default: false }) topBarMobileHide: boolean;
   // Menu with more items than fit: one scrolling line with arrows ('scroll', default) or the old wrapping rows ('wrap').
   @Prop({ type: String, enum: ['scroll', 'wrap', 'more'], default: 'more' }) menuOverflow: 'scroll' | 'wrap' | 'more';
   @Prop({ type: String, default: null }) preset: string | null;
@@ -355,6 +374,16 @@ export class StorefrontFooter {
   @Prop({ type: Number, default: 60 }) wordmarkWidth: number;          // 20–100 % of the footer width
   // Bottom bar: 'classic' = copyright + links in one row; 'stacked' = currency/language left and payment icons right, copyright centred below.
   @Prop({ type: String, enum: ['classic', 'stacked'], default: 'classic' }) bottomLayout: 'classic' | 'stacked';
+  // Row/column engine: gaps in px (null = 40), how a row's columns share the width, and their vertical alignment.
+  @Prop({ type: Number, default: null }) columnGap: number | null;
+  @Prop({ type: Number, default: null }) rowGap: number | null;
+  @Prop({ type: String, default: null }) columnsJustify: string | null; // start | center | end | between
+  @Prop({ type: String, default: null }) columnsAlign: string | null;
+  @Prop({ type: Number, default: null }) headingSize: number | null; // footer column heading font size in px
+  @Prop({ type: Number, default: null }) headingWeight: number | null; // 400-800
+  @Prop({ type: Number, default: null }) linkSize: number | null; // footer link font size in px
+  @Prop({ type: Number, default: null }) linkGap: number | null; // space between links in px
+  @Prop({ type: String, default: null }) linkHover: string | null; // fade | underline | none // start | center | end | stretch
   @Prop({ type: String, default: null }) preset: string | null;
 }
 export const StorefrontFooterSchema = SchemaFactory.createForClass(StorefrontFooter);

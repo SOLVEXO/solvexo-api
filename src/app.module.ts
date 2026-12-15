@@ -92,6 +92,11 @@ import { AdminClientsModule } from './admin-clients/admin-clients.module';
 import { AdminDigestModule } from './admin-digest/admin-digest.module';
 import { SalesOpsModule } from './sales-ops/sales-ops.module';
 import { PayrollModule } from './payroll/payroll.module';
+import { CompanyBookModule } from './company-book/company-book.module';
+import { ShopifyMigrationModule } from './shopify-migration/shopify-migration.module';
+import { WooMigrationModule } from './woo-migration/woo-migration.module';
+import { PlanBankTransferModule } from './plan-bank-transfer/plan-bank-transfer.module';
+import { CustomInvoicesModule } from './custom-invoices/custom-invoices.module';
 import { SiteAnalyticsModule } from './site-analytics/site-analytics.module';
 import { AdminMarketingModule } from './admin-marketing/admin-marketing.module';
 import { ShippingZonesModule } from './shipping-zones/shipping-zones.module';
@@ -134,6 +139,7 @@ import { MetaobjectsModule } from './metaobjects/metaobjects.module';
 import { MenusModule } from './menus/menus.module';
 import { DraftOrdersModule } from './draft-orders/draft-orders.module';
 import { StoreBlogModule } from './store-blog/store-blog.module';
+import { DemoStoresModule } from './demo-stores/demo-stores.module';
 import { PromotionsModule } from './promotions/promotions.module';
 import { MarketsModule } from './markets/markets.module';
 import { TranslationsModule } from './translations/translations.module';
@@ -254,6 +260,11 @@ import { AppI18nModule } from './i18n/i18n.module';
     AdminDigestModule,
     SalesOpsModule,
     PayrollModule,
+    CompanyBookModule,
+    ShopifyMigrationModule,
+    WooMigrationModule,
+    PlanBankTransferModule,
+    CustomInvoicesModule,
     SiteAnalyticsModule,
     AdminMarketingModule,
     ShippingZonesModule,
@@ -296,6 +307,7 @@ import { AppI18nModule } from './i18n/i18n.module';
     MenusModule,
     DraftOrdersModule,
     StoreBlogModule,
+    DemoStoresModule,
     PromotionsModule,
     MarketsModule,
     TranslationsModule,

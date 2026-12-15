@@ -20,7 +20,7 @@ export class Address {
   recipientName: string;
 
   // 📞 phone number
-  @Prop({ type: String, required: true })
+  @Prop({ type: String, default: '' })
   phoneNumber: string;
 
   // 🏠 street / P.O Box
@@ -32,15 +32,15 @@ export class Address {
   addressLine2: string;
 
   // 🌍 state
-  @Prop({ type: String, required: true })
+  @Prop({ type: String, default: '' })
   state: string;
 
   // 🏙 city
-  @Prop({ type: String, required: true })
+  @Prop({ type: String, default: '' })
   city: string;
 
   // 📮 zip code
-  @Prop({ type: String, required: true })
+  @Prop({ type: String, default: '' })
   zipCode: string;
 
   // 🌎 ISO-3166 alpha-2 country code (e.g. 'US', 'PK'). Optional/nullable —

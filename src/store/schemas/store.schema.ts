@@ -14,6 +14,17 @@ export enum SellerType {
   MIX = 'mix',
 }
 
+/** What kind of digital things the seller sells. Guidance only (setup tasks, Digital page tab order): never restricts anything. */
+export enum DigitalKind {
+  EBOOKS_PRINTABLES = 'ebooks_printables',
+  TEMPLATES_DESIGN = 'templates_design',
+  MEDIA = 'media',
+  SOFTWARE = 'software',
+  COURSES = 'courses',
+  MEMBERSHIPS = 'memberships',
+  KEYS_VOUCHERS = 'keys_vouchers',
+}
+
 export enum ProductType {
   PHYSICAL_PRODUCTS = 'physical_products',
   DIGITAL_DOWNLOADS = 'digital_downloads',
@@ -195,11 +206,16 @@ export class StoreAnnouncementBar {
   // old single-message bar: below the header, closable, left-aligned, the type's own colours.
   @Prop({ type: Boolean, default: false }) messageHidden: boolean;
   @Prop({ type: String, default: null }) couponCode: string | null;
-  @Prop({ type: [{ _id: false, message: String, ctaLabel: { type: String, default: null }, ctaLink: { type: String, default: null }, hidden: { type: Boolean, default: false }, couponCode: { type: String, default: null } }], default: [] })
-  moreMessages: { message: string; ctaLabel: string | null; ctaLink: string | null; hidden?: boolean; couponCode?: string | null }[];
+  @Prop({ type: String, default: null }) messageIcon: string | null; // look of the FIRST message; the others carry their own icon/bg/fg
+  @Prop({ type: String, default: null }) messageBg: string | null;
+  @Prop({ type: String, default: null }) messageFg: string | null;
+  @Prop({ type: [{ _id: false, message: String, ctaLabel: { type: String, default: null }, ctaLink: { type: String, default: null }, hidden: { type: Boolean, default: false }, couponCode: { type: String, default: null }, icon: { type: String, default: null }, bg: { type: String, default: null }, fg: { type: String, default: null } }], default: [] })
+  moreMessages: { message: string; ctaLabel: string | null; ctaLink: string | null; hidden?: boolean; couponCode?: string | null; icon?: string | null; bg?: string | null; fg?: string | null }[];
   // Design (all optional; missing = the original look).
   @Prop({ type: String, enum: ['slide', 'fade', 'marquee'], default: 'slide' }) animation: 'slide' | 'fade' | 'marquee';
   @Prop({ type: String, enum: ['slow', 'normal', 'fast'], default: 'normal' }) marqueeSpeed: 'slow' | 'normal' | 'fast';
+  @Prop({ type: Number, default: null }) marqueeSeconds: number | null;
+  @Prop({ type: Number, default: null }) fontSizePx: number | null;
   @Prop({ type: String, default: null }) bgColor2: string | null;   // gradient end colour
   @Prop({ type: String, enum: ['sm', 'md', 'lg'], default: 'sm' }) fontSize: 'sm' | 'md' | 'lg';
   @Prop({ type: Boolean, default: false }) uppercase: boolean;
@@ -211,6 +227,8 @@ export class StoreAnnouncementBar {
   @Prop({ type: String, default: null }) preset: string | null;
   @Prop({ type: String, enum: ['underline', 'button'], default: 'underline' }) linkStyle: 'underline' | 'button';
   @Prop({ type: String, enum: ['sm', 'md', 'lg'], default: 'md' }) barHeight: 'sm' | 'md' | 'lg';
+  @Prop({ type: String, enum: ['all', 'home'], default: 'all' }) showOn: 'all' | 'home';
+  @Prop({ type: String, default: null }) borderColor: string | null;
   @Prop({ type: Number, default: 5 }) rotateSeconds: number;
   @Prop({ type: Boolean, default: true }) closable: boolean;
   @Prop({ type: String, default: null }) bgColor: string | null;
@@ -625,6 +643,18 @@ export class Store {
   @Prop({ type: Boolean, default: true })
   taxRegistered!: boolean;
 
+  // Store-wide quantity offer ("any 2 items = 5% off"). A product's own offer wins over it. Empty collectionIds = every product.
+  @Prop({
+    type: {
+      enabled: { type: Boolean, default: false },
+      collectionIds: { type: [String], default: [] },
+      tiers: { type: [{ qty: Number, label: String, type: { type: String }, value: Number, _id: false }], default: [] },
+    },
+    _id: false,
+    default: () => ({ enabled: false, collectionIds: [], tiers: [] }),
+  })
+  quantityOffers!: { enabled: boolean; collectionIds: string[]; tiers: { qty: number; label: string; type: 'percent' | 'fixed'; value: number }[] };
+
   // Digital downloads: what happens when one customer downloads from many distinct IPs in 24h.
   @Prop({ type: String, enum: ['off', 'soft-flag', 'block'], default: 'soft-flag' })
   digitalAbuseMode!: string;
@@ -663,6 +693,10 @@ export class Store {
   })
   sellerType!: SellerType | null;
 
+  /** Set on the example stores Super Admin builds (`demo-stores`), e.g. 'skin-clinic'; null for real stores. */
+  @Prop({ type: String, default: null })
+  demoKind!: string | null;
+
   @Prop({
     type: [String],
     enum: Object.values(ProductType),
@@ -676,6 +710,14 @@ export class Store {
     default: [],
   })
   enabledTools!: StoreTool[];
+
+  // Which digital things the seller sells (ebooks, courses, software, ...): drives setup guidance and the Digital page tab order.
+  @Prop({
+    type: [String],
+    enum: Object.values(DigitalKind),
+    default: [],
+  })
+  digitalKinds!: DigitalKind[];
 
   @Prop({
     type: String,
@@ -822,6 +864,26 @@ export class Store {
   // 'required' = buyers must sign in / register before checking out.
   @Prop({ type: String, enum: ['optional', 'required'], default: 'optional' })
   customerAccounts: 'optional' | 'required';
+
+  // Shopify "Checkout > Customer information": how each optional address field behaves at checkout.
+  // Keys: phone, addressLine2, city, state, zipCode; values 'required' | 'optional' | 'hidden'. Missing key = theme default.
+  @Prop({ type: Object, default: null })
+  checkoutForm: Record<string, 'required' | 'optional' | 'hidden'> | null;
+
+  // Seller's own wording for the address fields (phone, addressLine2, city, state, zipCode) and up to 5 extra checkout questions.
+  @Prop({ type: Object, default: null })
+  checkoutLabels: Record<string, string> | null;
+
+  // Seller's own message on the order confirmation (thank-you) page.
+  @Prop({ type: String, default: '', maxlength: 500 })
+  checkoutThankYou: string;
+
+  // Cart page extras: a free-shipping progress bar (amount in the store currency) and a short message under the Checkout button.
+  @Prop({ type: Object, default: null })
+  cartSettings: { freeShippingAbove?: number | null; message?: string } | null;
+
+  @Prop({ type: [Object], default: [] })
+  checkoutFields: Array<{ id: string; label: string; type: 'text' | 'select' | 'checkbox'; options: string[]; required: boolean }>;
 
   // Wholesale-only store: only approved B2B company buyers may add to cart or check out (enforced on the server; the
   // storefront also hides prices and buy buttons from everyone else). Retail stores leave this off.
@@ -975,6 +1037,12 @@ export class Store {
   // backend and the frontend picker read from) — never hand-guessed here.
   @Prop({ type: [String], default: null })
   dashboardMetrics: string[] | null;
+
+  // Colour theme of the seller dashboard sidebar (picked from the palette
+  // shortcut in the sidebar). `null` = the default "Carbon" look every store
+  // had before this existed. See sidebar-theme.const.ts.
+  @Prop({ type: Object, default: null })
+  sidebarTheme: { preset: string; bg?: string; accent?: string } | null;
 
   // Opt-in per-store review moderation gate — off by default so every
   // existing store keeps today's behavior (a review publishes the instant

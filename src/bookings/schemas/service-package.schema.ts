@@ -18,6 +18,9 @@ export class ServicePackage {
   @Prop({ type: Number, required: true }) validityDays: number;
 
   @Prop({ type: String, enum: ['active', 'archived'], default: 'active' }) status: string;
+
+  /** 'pay_later' = the customer pays the seller directly (cash / transfer) and the seller marks it paid. Empty = follow the service's own payment mode. */
+  @Prop({ type: String, enum: ['online', 'pay_later', null], default: null }) paymentMode: string | null;
 }
 
 export const ServicePackageSchema = SchemaFactory.createForClass(ServicePackage);

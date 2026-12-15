@@ -30,6 +30,15 @@ export class StorefrontSeoController {
   @Get('document')
   async document(@Query('host') host: string, @Query('path') path: string) {
     const [meta, store] = await Promise.all([this.documentMeta(host, path), this.resolveStore(host)]);
+    // A store's primary domain is the one address it lives on (Shopify): any other host (the free <slug>.solvexo.store address,
+    // a secondary domain) is sent there by the server, before any script loads. The browser used to do this after downloading
+    // the whole app, so a visitor on the free address loaded everything twice. Never for a store without a different primary.
+    const requestHost = String(host ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
+    const primary = String((store as any).primaryDomain ?? '').trim().toLowerCase();
+    if (primary && primary !== requestHost && /^[a-z0-9.-]+$/.test(primary) && !(meta as any).redirect) {
+      const target = typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') ? path : '/';
+      return { redirect: `https://${primary}${target}`, statusCode: 301 };
+    }
     // The tab icon is ONLY the seller's uploaded favicon (never the logo or the platform icon).
     // `googleSiteVerification`: the seller's Google Merchant / Search Console token, rendered into <head> by the Vercel shell.
     return (meta as any).redirect ? meta : { ...(meta as any), favicon: (store as any).faviconUrl || null, googleSiteVerification: (store as any).seo?.googleSiteVerification || null };

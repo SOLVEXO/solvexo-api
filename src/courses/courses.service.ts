@@ -8,6 +8,7 @@ import { DigitalAccessService } from '../digital-access/digital-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { Course, CourseDocument, CourseEnrollment, EnrollmentDocument } from './course.schema';
 import { certificateId, isUnlocked, sanitizeCourse, scoreQuiz, unlockDate } from './course.util';
+import { importCoursesCsv } from './course-bulk-import';
 import { signCourseStreamToken, verifyCourseStreamToken } from '../common/course-stream-token.util';
 
 const DEAD_ITEM = ['cancelled', 'refunded'];
@@ -27,6 +28,10 @@ export class CoursesService {
   ) {}
 
   // ---------------- seller ----------------
+
+  importCsv(storeId: string, text: string, dryRun = false) {
+    return importCoursesCsv({ courseModel: this.courseModel, productModel: this.db.repositories.productModel, create: (s, b) => this.create(s, b), upload: this.upload }, storeId, text, { dryRun });
+  }
 
   create(storeId: string, body: any) { return this.courseModel.create({ storeId, ...sanitizeCourse(body) }); }
 

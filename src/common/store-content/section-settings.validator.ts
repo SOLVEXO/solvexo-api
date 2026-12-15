@@ -1,8 +1,10 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import { validateContactFormSettings } from '../../store-contact/contact-form-fields.util';
+import { validateContactCardSettings, validateContactFormLook, validateInfoItemBlock } from './contact-card.validator';
 import type { SectionType } from '../schemas/section.schema';
 import { isAppBlockType } from './app-block.util';
+import { iconPath as assertIconPath } from '../icon-path.util';
 import { assertContentItems } from './content-items.util';
 import { STORE_DOCUMENT_CATEGORIES } from '../../documents/schemas/store-document.schema';
 import type {
@@ -11,6 +13,7 @@ import type {
   ProductCatalogSectionSettings,
   FeaturedCategoryGridSectionSettings,
   VideoSectionSettings,
+  MapSectionSettings,
   NewsletterSectionSettings,
   BlogPostsSectionSettings,
   HeroSectionSettings,
@@ -111,6 +114,18 @@ function assertMosaicImage(settings: Record<string, any>): void {
   oneOf(settings.focalPoint, FOCAL_POINTS, 'focalPoint');
 }
 
+/** A picked brand icon (name + saved SVG path) or an uploaded image: same three keys the footer's social links use, optionally prefixed. */
+function assertPickedIcon(settings: Record<string, any>, prefix: '' | 'sep'): void {
+  const key = (k: string) => (prefix ? prefix + k[0].toUpperCase() + k.slice(1) : k);
+  const icon = settings[key('icon')];
+  if (icon !== undefined && icon !== null && icon !== '' && !(typeof icon === 'string' && /^[a-z0-9-]{1,32}$/.test(icon))) {
+    throw new BadRequestException(`${key('icon')} is not valid`);
+  }
+  assertIconPath(settings[key('iconPath')], key('iconPath'));
+  const url = settings[key('iconUrl')];
+  if (url) assertHttpsUrl(url, key('iconUrl'));
+}
+
 function assertCollectionColumn(settings: Record<string, any>): void {
   oneOf(settings.source, PRODUCT_SOURCES, 'source');
   for (const k of ['collectionId', 'categoryId'] as const) {
@@ -146,7 +161,10 @@ function assertColumns(value: unknown): void {
 
 export const TRUST_ICONS = ['truck', 'return', 'shield', 'lock', 'headset', 'award', 'gift', 'clock', 'leaf', 'heart', 'check', 'star'] as const;
 
+// Sellers must not be stopped by tight text limits: every plain-text field gets at least this many characters (the request body cap still protects the server).
+const MIN_TEXT_LIMIT = 1000;
 function maxLen(value: unknown, max: number, field: string): void {
+  if (max < MIN_TEXT_LIMIT && !/url|link|slug|anchor|color|colour|id$/i.test(field)) max = MIN_TEXT_LIMIT;
   if (typeof value === 'string' && value.length > max) {
     throw new BadRequestException(`${field} must be ${max} characters or fewer`);
   }
@@ -164,7 +182,7 @@ function assertSafeRichText(value: unknown, field: string): void {
 }
 
 const FOOTER_COLUMN_BLOCKS = new Set(['footer_brand', 'footer_column', 'footer_text', 'footer_contact', 'footer_newsletter', 'footer_image']);
-const FOOTER_COLUMN_WIDTHS = ['auto', 'quarter', 'third', 'half', 'full'] as const;
+const FOOTER_COLUMN_WIDTHS = ['auto', 'sixth', 'fifth', 'quarter', 'third', 'half', 'twothirds', 'threequarters', 'full'] as const;
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], field: string): void {
   if (value !== undefined && !allowed.includes(value as T)) {
@@ -179,6 +197,25 @@ function assertHttpsUrl(value: unknown, field: string): void {
   }
 }
 
+/** Shared by every block that can carry a video: an uploaded (Cloudinary) file OR a plain https link, a https cover image, and boolean play switches. */
+function assertVideoSource(settings: Record<string, any>, where: string): void {
+  if (settings.videoFileUrl) {
+    if (typeof settings.videoFileUrl !== 'string' || !/^https:\/\/res\.cloudinary\.com\//i.test(settings.videoFileUrl)) {
+      throw new BadRequestException(`${where}: videoFileUrl must be an uploaded video file`);
+    }
+  }
+  if (settings.videoUrl) {
+    if (typeof settings.videoUrl !== 'string' || !/^https:\/\/[^\s"'<>\\]+$/i.test(settings.videoUrl) || settings.videoUrl.length > 2000) {
+      throw new BadRequestException(`${where}: videoUrl must be a valid https:// video link`);
+    }
+  }
+  if (settings.coverImageUrl) assertHttpsUrl(settings.coverImageUrl, `${where}.coverImageUrl`);
+  oneOf(settings.aspectRatio, ['16:9', '4:3', '1:1', '21:9', '9:16'] as const, `${where}.aspectRatio`);
+  for (const k of ['autoplay', 'loop'] as const) {
+    if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
+  }
+}
+
 // 'category'/'collection' let a nav link, footer link, or hero/image-with-text
 // CTA point at the store's own category-browse or collection-detail page —
 // see the Store Builder plan's Phase 4. Shape-only validation here (is a real
@@ -187,7 +224,7 @@ function assertHttpsUrl(value: unknown, field: string): void {
 // category/collection actually belongs to this store before saving — this
 // validator has no DB access and never invents ownership guarantees it can't
 // actually check.
-export const LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone', 'document'] as const;
+export const LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'bookings', 'email', 'phone', 'document'] as const;
 /** Menu items only: a label that opens its dropdown on hover and goes nowhere on click. */
 export const NAV_LINK_TYPES = [...LINK_TYPES, 'none'] as const;
 
@@ -264,8 +301,8 @@ export function assertLinkTarget(link: unknown, field: string): void {
  *  anchor id and section-scoped custom CSS. All optional. */
 /** Seller overrides for a theme's own words (labels, button text). Blank = theme default. */
 const COPY_OVERRIDE_LIMITS: Record<string, number> = {
-  eyebrow: 60, viewAllLabel: 30, placeholder: 60, buttonLabel: 30, successMessage: 200, endedText: 60,
-  nameLabel: 40, emailLabel: 40, phoneLabel: 40, messageLabel: 40, directionsLabel: 40,
+  eyebrow: 500, viewAllLabel: 200, placeholder: 300, buttonLabel: 200, successMessage: 1000, endedText: 300,
+  nameLabel: 200, emailLabel: 200, phoneLabel: 200, messageLabel: 200, directionsLabel: 200,
 };
 function validateCopyOverrides(settings: Record<string, any>, prefix: string): void {
   if (settings.showEyebrow !== undefined && typeof settings.showEyebrow !== 'boolean') {
@@ -292,7 +329,8 @@ function validateSectionDesignV2(settings: Record<string, any>): void {
   for (const key of ['spacingTopMobile', 'spacingBottomMobile']) numberIn(key, 160, -160); // margins: may be negative
   for (const key of ['paddingTopMobile', 'paddingBottomMobile']) numberIn(key, 160);
   numberIn('gradientAngle', 360);
-  numberIn('animationDelay', 2000);
+  numberIn('animationDelay', 60000);
+  numberIn('animationDuration', 60000, 20);
   numberIn('stickyOffset', 300);
 
   const video = settings.backgroundVideoUrl;
@@ -311,6 +349,7 @@ function validateSectionDesignV2(settings: Record<string, any>): void {
   choice('textAlignMobile', ['default', 'left', 'center', 'right'] as const);
   choice('headingWeight', ['default', 'normal', 'medium', 'semibold', 'bold', 'black'] as const);
   choice('headingCase', ['default', 'uppercase', 'lowercase', 'capitalize', 'sentence', 'none'] as const);
+  choice('eyebrowCase', ['default', 'uppercase', 'lowercase', 'capitalize', 'none'] as const);
   choice('animation', ['none', 'fade', 'slide-up', 'slide-left', 'slide-right', 'zoom'] as const);
   choice('animationSpeed', ['fast', 'normal', 'slow'] as const);
 
@@ -391,11 +430,20 @@ function validateCommonSectionDesign(settings: Record<string, any>): void {
   if (overlay !== undefined && overlay !== null && (typeof overlay !== 'number' || !Number.isFinite(overlay) || overlay < 0 || overlay > 80)) {
     throw new BadRequestException('settings.backgroundOverlay must be a number between 0 and 80');
   }
-  for (const key of ['sectionBgColor', 'borderColor', 'gradientFrom', 'gradientTo', 'textColor', 'headingColor'] as const) {
+  for (const key of ['sectionBgColor', 'borderColor', 'gradientFrom', 'gradientTo', 'textColor', 'headingColor', 'catalogLabelColor', 'catalogFilterColor', 'catalogCountColor', 'catalogNameColor', 'elBtnBg', 'elBtnColor'] as const) {
     const c = settings[key];
     if (c !== undefined && c !== null && c !== '' && (typeof c !== 'string' || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c))) {
       throw new BadRequestException(`settings.${key} must be a colour like #AABBCC`);
     }
+  }
+  for (const [key, min, max] of [['eyebrowSize', 4, 400], ['eyebrowSizeMobile', 4, 400], ['eyebrowWeight', 100, 900], ['eyebrowSpacing', -10, 100], ['elHeadingSize', 4, 1000], ['elHeadingSizeMobile', 4, 1000], ['elTextSize', 4, 400], ['elTextSizeMobile', 4, 400], ['elBtnFontSize', 4, 200], ['elBtnHeight', 24, 120], ['elBtnWidth', 60, 700], ['elBtnRadius', 0, 100]] as const) {
+    const n = settings[key];
+    if (n !== undefined && n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max)) {
+      throw new BadRequestException(`settings.${key} must be a number between ${min} and ${max}`);
+    }
+  }
+  if (settings.elBtnFull !== undefined && settings.elBtnFull !== null && typeof settings.elBtnFull !== 'boolean') {
+    throw new BadRequestException('settings.elBtnFull must be true or false');
   }
   for (const [key, max] of [['borderWidth', 8], ['borderRadius', 80]] as const) {
     const n = settings[key];
@@ -464,6 +512,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
   }
   validateCommonSectionDesign(settings);
+  validateTextStyle(settings.textStyle, 'settings.textStyle');
   // Free content layer: any number of positioned items, on EVERY section type.
   assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
 
@@ -473,9 +522,13 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       oneOf(s.heightPreset, ['small', 'medium', 'large', 'adapt', 'custom'] as const, 'settings.heightPreset');
       oneOf(s.mobileHeightPreset, ['same', 'small', 'medium', 'large', 'adapt', 'custom'] as const, 'settings.mobileHeightPreset');
       oneOf(s.imageFit, ['fill', 'whole'] as const, 'settings.imageFit');
-      assertWholeNumberInRange(s.customHeight, 150, 1400, 'settings.customHeight');
-      assertWholeNumberInRange(s.mobileCustomHeight, 150, 1400, 'settings.mobileCustomHeight');
+      assertWholeNumberInRange(s.customHeight, 20, 5000, 'settings.customHeight');
+      assertWholeNumberInRange(s.mobileCustomHeight, 20, 5000, 'settings.mobileCustomHeight');
       assertWholeNumberInRange(s.maxWidth, 320, 2400, 'settings.maxWidth');
+      oneOf(s.bannerWidth, ['contained', 'full', 'screen'] as const, 'settings.bannerWidth');
+      assertWholeNumberInRange(s.gapTop, 0, 200, 'settings.gapTop');
+      assertWholeNumberInRange(s.gapSide, 0, 200, 'settings.gapSide');
+      assertWholeNumberInRange(s.cornerRadius, 0, 80, 'settings.cornerRadius');
       oneOf(s.mobileTextLayout, ['overlay', 'below'] as const, 'settings.mobileTextLayout');
       oneOf(s.pagination, ['dots', 'counter', 'none'] as const, 'settings.pagination');
       oneOf(s.transition, ['slide', 'fade'] as const, 'settings.transition');
@@ -487,8 +540,8 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         }
       }
       if (s.autoplaySeconds !== undefined
-        && (typeof s.autoplaySeconds !== 'number' || !Number.isFinite(s.autoplaySeconds) || s.autoplaySeconds < 3 || s.autoplaySeconds > 10)) {
-        throw new BadRequestException('settings.autoplaySeconds must be a number between 3 and 10');
+        && (typeof s.autoplaySeconds !== 'number' || !Number.isFinite(s.autoplaySeconds) || s.autoplaySeconds < 1 || s.autoplaySeconds > 600)) {
+        throw new BadRequestException('settings.autoplaySeconds must be a number between 1 and 600');
       }
       break;
     }
@@ -508,8 +561,17 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       required(s.source, 'settings.source');
       oneOf(s.source, ['manual', 'category', 'collection', 'bestsellers', 'newArrivals', 'trending', 'pinned', 'onSale', 'rules'] as const, 'settings.source');
       validateProductRules(settings);
-      if (s.source === 'category') required(s.categoryId, 'settings.categoryId');
-      if (s.source === 'collection') required(s.collectionId, 'settings.collectionId');
+      // A category / collection source may be saved while the seller is still choosing (the editor
+      // autosaves the moment the source changes): nothing picked yet = the section shows nothing on the store.
+      // The seller can pick several; the older single `categoryId` / `collectionId` keeps working.
+      for (const k of ['categoryIds', 'collectionIds'] as const) {
+        const list = (settings as Record<string, unknown>)[k];
+        if (list === undefined || list === null) continue;
+        if (!Array.isArray(list) || list.some((id: unknown) => typeof id !== 'string')) {
+          throw new BadRequestException(`settings.${k} must be a list of ids`);
+        }
+        if (list.length > 12) throw new BadRequestException(`settings.${k} cannot exceed 12 items`);
+      }
       // Hand-picked (or the older pin list): an empty pick is allowed while the
       // seller is still choosing: the section then shows nothing on the storefront (never "all products").
       if (s.productIds !== undefined && s.productIds !== null) {
@@ -521,6 +583,41 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (s.limit !== undefined && (typeof s.limit !== 'number' || s.limit < 1 || s.limit > 24)) {
         throw new BadRequestException('settings.limit must be between 1 and 24');
       }
+      if (settings.sideBannerOn !== undefined && typeof settings.sideBannerOn !== 'boolean') throw new BadRequestException('settings.sideBannerOn must be true or false');
+      if (settings.sideBannerImage) assertHttpsUrl(settings.sideBannerImage, 'settings.sideBannerImage');
+      maxLen(settings.sideBannerHeading, 80, 'settings.sideBannerHeading');
+      maxLen(settings.sideBannerButton, 40, 'settings.sideBannerButton');
+      oneOf(settings.sideBannerPosition, ['left', 'right', 'top', 'bottom'] as const, 'settings.sideBannerPosition');
+      assertLinkTarget(settings.sideBannerLink, 'settings.sideBannerLink');
+      // Side banner, full control: every field is optional and an unset one keeps the original look.
+      maxLen(settings.sideBannerEyebrow, 60, 'settings.sideBannerEyebrow');
+      maxLen(settings.sideBannerText, 240, 'settings.sideBannerText');
+      maxLen(settings.sideBannerButton2, 40, 'settings.sideBannerButton2');
+      assertLinkTarget(settings.sideBannerLink2, 'settings.sideBannerLink2');
+      assertWholeNumberInRange(settings.sideBannerSpan, 1, 6, 'settings.sideBannerSpan');
+      oneOf(settings.sideBannerFit, ['full', 'fill'] as const, 'settings.sideBannerFit');
+      if (settings.sideBannerImages !== undefined) {
+        if (!Array.isArray(settings.sideBannerImages) || settings.sideBannerImages.length > 5) throw new BadRequestException('settings.sideBannerImages must be a list of up to 5 pictures');
+        settings.sideBannerImages.forEach((u: unknown) => assertHttpsUrl(u, 'settings.sideBannerImages'));
+      }
+      oneOf(settings.sideBannerHeight, ['match', 'picture', 'custom'] as const, 'settings.sideBannerHeight');
+      if (settings.sideBannerStickyText !== undefined && typeof settings.sideBannerStickyText !== 'boolean') throw new BadRequestException('settings.sideBannerStickyText must be true or false');
+      assertWholeNumberInRange(settings.sideBannerHeightPx, 120, 1400, 'settings.sideBannerHeightPx');
+      assertWholeNumberInRange(settings.sideBannerOverlay, 0, 90, 'settings.sideBannerOverlay');
+      assertWholeNumberInRange(settings.sideBannerRadius, 0, 80, 'settings.sideBannerRadius');
+      assertWholeNumberInRange(settings.sideBannerHeadingSize, 12, 96, 'settings.sideBannerHeadingSize');
+      assertWholeNumberInRange(settings.sideBannerTextSize, 10, 40, 'settings.sideBannerTextSize');
+      assertWholeNumberInRange(settings.sideBannerGap, 0, 120, 'settings.sideBannerGap');
+      oneOf(settings.sideBannerAlign, ['left', 'center', 'right'] as const, 'settings.sideBannerAlign');
+      oneOf(settings.sideBannerValign, ['top', 'center', 'bottom'] as const, 'settings.sideBannerValign');
+      oneOf(settings.sideBannerButtonStyle, ['solid', 'outline', 'link'] as const, 'settings.sideBannerButtonStyle');
+      oneOf(settings.sideBannerMobile, ['above', 'below', 'hide'] as const, 'settings.sideBannerMobile');
+      if (settings.sideBannerWholeLink !== undefined && typeof settings.sideBannerWholeLink !== 'boolean') throw new BadRequestException('settings.sideBannerWholeLink must be true or false');
+      assertOptionalHex(settings.sideBannerBg, 'sideBannerBg');
+      assertOptionalHex(settings.sideBannerTextColor, 'sideBannerTextColor');
+      assertOptionalHex(settings.sideBannerOverlayColor, 'sideBannerOverlayColor');
+      assertOptionalHex(settings.sideBannerButtonBg, 'sideBannerButtonBg');
+      assertOptionalHex(settings.sideBannerButtonText, 'sideBannerButtonText');
       assertColumns(s.columns);
       oneOf((s as any).tileStyle, ['card', 'simple'] as const, 'settings.tileStyle');
       oneOf((s as any).imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
@@ -558,6 +655,19 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       }
       if (!Array.isArray(s.categoryIds)) s.categoryIds = [];
       if (s.categoryIds.length > 12) throw new BadRequestException('settings.categoryIds cannot exceed 12 categories');
+      // Optional per-card choices (own title / photo / link). Anything the seller leaves out falls back to the category itself.
+      const tiles = (s as { tiles?: unknown }).tiles;
+      if (tiles !== undefined && tiles !== null) {
+        if (!Array.isArray(tiles) || tiles.length > 12) throw new BadRequestException('settings.tiles must be a list of up to 12 cards');
+        tiles.forEach((raw: unknown, i: number) => {
+          if (!raw || typeof raw !== 'object') throw new BadRequestException(`settings.tiles[${i}] is invalid`);
+          const t = raw as Record<string, unknown>;
+          if (typeof t.categoryId !== 'string' || !t.categoryId) throw new BadRequestException(`settings.tiles[${i}].categoryId is required`);
+          if (t.title !== undefined && t.title !== null) maxLen(t.title, 80, `settings.tiles[${i}].title`);
+          if (t.imageUrl !== undefined && t.imageUrl !== null && t.imageUrl !== '') assertHttpsUrl(t.imageUrl, `settings.tiles[${i}].imageUrl`);
+          assertLinkTarget(t.link, `settings.tiles[${i}].link`);
+        });
+      }
       assertColumns(s.columns);
       oneOf(s.imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
       break;
@@ -596,7 +706,52 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
           throw new BadRequestException('settings.videoUrl must be a valid https:// video link, or upload a video file');
         }
       }
-      oneOf(s.aspectRatio, ['16:9', '4:3', '1:1'] as const, 'settings.aspectRatio');
+      oneOf(s.aspectRatio, ['16:9', '4:3', '1:1', '21:9', '9:16'] as const, 'settings.aspectRatio');
+      oneOf(s.width, ['narrow', 'standard', 'wide', 'full'] as const, 'settings.width');
+      if (s.corners) oneOf(s.corners, ['none', 'small', 'medium', 'large'] as const, 'settings.corners');
+      if (s.cornersPx !== undefined && s.cornersPx !== null && (typeof s.cornersPx !== 'number' || !Number.isFinite(s.cornersPx) || s.cornersPx < 0 || s.cornersPx > 500)) throw new BadRequestException('settings.cornersPx must be a number from 0 to 500');
+      oneOf(s.fit, ['cover', 'contain'] as const, 'settings.fit');
+      if (s.coverImageUrl) assertHttpsUrl(s.coverImageUrl, 'settings.coverImageUrl');
+      for (const k of ['autoplay', 'loop', 'muted', 'showControls'] as const) {
+        if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
+      maxLen(s.caption, 200, 'settings.caption');
+      break;
+    }
+    case 'map': {
+      const s = settings as MapSectionSettings;
+      // Empty is allowed (a freshly added section); it renders nothing until an address or embed link is set.
+      maxLen(s.address, 300, 'settings.address');
+      if (s.embedUrl !== undefined && s.embedUrl !== null && s.embedUrl !== '') {
+        if (typeof s.embedUrl !== 'string') throw new BadRequestException('settings.embedUrl must be text');
+        // The seller may paste Google's whole <iframe> code: keep only its src, so nothing else can ever be stored.
+        const fromIframe = /<iframe\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(s.embedUrl);
+        const src = (fromIframe ? fromIframe[1] : s.embedUrl).trim().replace(/&amp;/g, '&');
+        if (src.length > 2000 || !/^https:\/\/www\.google\.com\/maps\/embed\?[^\s"'<>]+$/i.test(src)) {
+          throw new BadRequestException('The embed code must come from Google Maps: open the place, then Share, then Embed a map, then Copy HTML');
+        }
+        s.embedUrl = src;
+      }
+      if (s.zoom !== undefined && (typeof s.zoom !== 'number' || !Number.isInteger(s.zoom) || s.zoom < 3 || s.zoom > 20)) {
+        throw new BadRequestException('settings.zoom must be a whole number from 3 to 20');
+      }
+      oneOf(s.mapType, ['roadmap', 'satellite'] as const, 'settings.mapType');
+      oneOf(s.width, ['narrow', 'standard', 'wide', 'full'] as const, 'settings.width');
+      if (s.corners) oneOf(s.corners, ['none', 'small', 'medium', 'large'] as const, 'settings.corners');
+      if (s.cornersPx !== undefined && s.cornersPx !== null && (typeof s.cornersPx !== 'number' || !Number.isFinite(s.cornersPx) || s.cornersPx < 0 || s.cornersPx > 500)) throw new BadRequestException('settings.cornersPx must be a number from 0 to 500');
+      assertWholeNumberInRange(s.height, 150, 1000, 'settings.height');
+      assertWholeNumberInRange(s.heightMobile, 150, 800, 'settings.heightMobile');
+      oneOf(s.cardPosition, ['none', 'overlay-left', 'overlay-right', 'below', 'beside-left', 'beside-right'] as const, 'settings.cardPosition');
+      maxLen(s.cardTitle, 80, 'settings.cardTitle');
+      maxLen(s.cardText, 400, 'settings.cardText');
+      maxLen(s.phone, 40, 'settings.phone');
+      maxLen(s.email, 120, 'settings.email');
+      maxLen(s.hours, 200, 'settings.hours');
+      maxLen(s.directionsLabel, 40, 'settings.directionsLabel');
+      maxLen(s.caption, 200, 'settings.caption');
+      for (const k of ['grayscale', 'border', 'showDirections'] as const) {
+        if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
       break;
     }
     case 'image_with_text':
@@ -608,8 +763,8 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       oneOf(settings.imagePosition, ['top', 'left', 'right', 'bottom', 'none'] as const, 'settings.imagePosition');
       oneOf(settings.pagination, ['dots', 'none'] as const, 'settings.pagination');
       oneOf(settings.transition, ['slide', 'fade'] as const, 'settings.transition');
-      if (settings.autoplaySeconds !== undefined && (!Number.isInteger(settings.autoplaySeconds) || settings.autoplaySeconds < 3 || settings.autoplaySeconds > 10)) {
-        throw new BadRequestException('settings.autoplaySeconds must be a whole number from 3 to 10');
+      if (settings.autoplaySeconds !== undefined && (!Number.isInteger(settings.autoplaySeconds) || settings.autoplaySeconds < 1 || settings.autoplaySeconds > 600)) {
+        throw new BadRequestException('settings.autoplaySeconds must be a whole number from 1 to 600');
       }
       break;
     }
@@ -640,7 +795,38 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.template !== undefined && settings.template !== null) oneOf(settings.template, ['equal', '1-2', '2-1', '1-2-1', '1-3', '3-1', '2-1-1', '1-1-2'] as const, 'settings.template');
       if (settings.gap !== undefined && (typeof settings.gap !== 'number' || settings.gap < 0 || settings.gap > 120)) throw new BadRequestException('settings.gap must be between 0 and 120');
       if (settings.verticalAlign !== undefined && settings.verticalAlign !== null) oneOf(settings.verticalAlign, ['start', 'center', 'end', 'stretch'] as const, 'settings.verticalAlign');
+      if (settings.textTone !== undefined && settings.textTone !== null) oneOf(settings.textTone, ['auto', 'light', 'dark'] as const, 'settings.textTone');
       if (settings.maxWidth !== undefined && settings.maxWidth !== null && (typeof settings.maxWidth !== 'number' || settings.maxWidth < 320 || settings.maxWidth > 2400)) throw new BadRequestException('settings.maxWidth must be between 320 and 2400');
+      break;
+    }
+    case 'hero_split': {
+      assertWholeNumberInRange(settings.sideWidth, 15, 60, 'settings.sideWidth');
+      assertWholeNumberInRange(settings.sideCount, 1, 3, 'settings.sideCount');
+      assertWholeNumberInRange(settings.gap, 0, 80, 'settings.gap');
+      assertWholeNumberInRange(settings.height, 200, 900, 'settings.height');
+      assertWholeNumberInRange(settings.mobileHeight, 160, 700, 'settings.mobileHeight');
+      assertWholeNumberInRange(settings.radius, 0, 60, 'settings.radius');
+      assertWholeNumberInRange(settings.maxWidth, 320, 2400, 'settings.maxWidth');
+      oneOf(settings.sideLayout, ['stack', 'row'] as const, 'settings.sideLayout');
+      oneOf(settings.pagination, ['dots', 'counter', 'none'] as const, 'settings.pagination');
+      oneOf(settings.bannerWidth, ['contained', 'full', 'screen'] as const, 'settings.bannerWidth');
+      oneOf(settings.imageFit, ['fill', 'whole'] as const, 'settings.imageFit');
+      oneOf(settings.transition, ['slide', 'fade'] as const, 'settings.transition');
+      oneOf(settings.arrowStyle, ['circle', 'square', 'plain'] as const, 'settings.arrowStyle');
+      oneOf(settings.paginationPosition, ['auto', 'left', 'center', 'right'] as const, 'settings.paginationPosition');
+      assertWholeNumberInRange(settings.gapTop, 0, 200, 'settings.gapTop');
+      assertWholeNumberInRange(settings.gapSide, 0, 200, 'settings.gapSide');
+      oneOf(settings.heightPreset, ['adapt', 'small', 'medium', 'large', 'custom'] as const, 'settings.heightPreset');
+      oneOf(settings.mobileHeightPreset, ['same', 'adapt', 'small', 'medium', 'large', 'custom'] as const, 'settings.mobileHeightPreset');
+      oneOf(settings.mobileTextLayout, ['overlay', 'below'] as const, 'settings.mobileTextLayout');
+      assertWholeNumberInRange(settings.customHeight, 150, 1400, 'settings.customHeight');
+      assertWholeNumberInRange(settings.mobileCustomHeight, 120, 1000, 'settings.mobileCustomHeight');
+      for (const key of ['autoplay', 'showArrows', 'sideSlider', 'stackOnMobile', 'pauseOnHover', 'showPauseButton', 'arrowsOnPhone'] as const) {
+        if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw new BadRequestException(`settings.${key} must be true or false`);
+      }
+      if (settings.autoplaySeconds !== undefined && (typeof settings.autoplaySeconds !== 'number' || settings.autoplaySeconds < 1 || settings.autoplaySeconds > 600)) {
+        throw new BadRequestException('settings.autoplaySeconds must be a number between 1 and 600');
+      }
       break;
     }
     case 'related_products': {
@@ -650,12 +836,34 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
           throw new BadRequestException('settings.productIds must be a list of up to 24 product ids');
         }
       }
-      if (settings.source === 'category') required(settings.categoryId, 'settings.categoryId');
-      if (settings.source === 'collection') required(settings.collectionId, 'settings.collectionId');
+      // Nothing picked yet is allowed (the editor autosaves while the seller is choosing): the section then shows nothing.
+      for (const k of ['categoryIds', 'collectionIds'] as const) {
+        const list = settings[k];
+        if (list === undefined || list === null) continue;
+        if (!Array.isArray(list) || list.some((id: unknown) => typeof id !== 'string')) throw new BadRequestException(`settings.${k} must be a list of ids`);
+        if (list.length > 12) throw new BadRequestException(`settings.${k} cannot exceed 12 items`);
+      }
       assertColumns(settings.columns);
       const limit = settings.limit;
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 2 || limit > 12)) {
         throw new BadRequestException('settings.limit must be a whole number from 2 to 12');
+      }
+      break;
+    }
+    case 'booking': {
+      maxLen(settings.intro, 300, 'settings.intro');
+      maxLen(settings.buttonLabel, 30, 'settings.buttonLabel');
+      oneOf(settings.layout, ['grid', 'list', 'banner', 'quick'] as const, 'settings.layout');
+      if (settings.limit !== undefined && (!Number.isInteger(settings.limit) || settings.limit < 1 || settings.limit > 12)) {
+        throw new BadRequestException('settings.limit must be a whole number from 1 to 12');
+      }
+      if (settings.serviceIds !== undefined) {
+        if (!Array.isArray(settings.serviceIds) || settings.serviceIds.length > 12 || settings.serviceIds.some((x: unknown) => typeof x !== 'string' || !/^[a-f0-9]{24}$/i.test(x))) {
+          throw new BadRequestException('settings.serviceIds must be up to 12 service ids');
+        }
+      }
+      for (const k of ['showPrice', 'showDuration'] as const) {
+        if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
       }
       break;
     }
@@ -667,8 +875,13 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         throw new BadRequestException('settings.showPhone must be true or false');
       }
       validateContactFormSettings(settings);
+      validateContactCardSettings(settings);
+      validateContactFormLook(settings);
       break;
     }
+    case 'contact_info':
+      validateContactCardSettings(settings);
+      break;
     case 'divider':
       oneOf(settings.style, ['line', 'space'] as const, 'settings.style');
       if (settings.height !== undefined && (typeof settings.height !== 'number' || settings.height < 0 || settings.height > 160)) {
@@ -712,6 +925,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       oneOf(settings.imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
       oneOf(settings.layout, ['grid', 'carousel'] as const, 'settings.layout');
       oneOf(settings.tileStyle, ['card', 'simple'] as const, 'settings.tileStyle');
+      oneOf(settings.imageShape, ['theme', 'rounded', 'circle'] as const, 'settings.imageShape');
       oneOf(settings.textAlign, ['left', 'center'] as const, 'settings.textAlign');
       oneOf(settings.cardStyle, ['none', 'bordered', 'filled'] as const, 'settings.cardStyle');
       oneOf(settings.buttonStyle, ['solid', 'outline', 'link'] as const, 'settings.buttonStyle');
@@ -734,6 +948,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
     case 'promo_cards': {
       assertWholeNumberInRange(settings.columns, 1, 12, 'settings.columns');
+      oneOf(settings.display, ['grid', 'slider'] as const, 'settings.display');
       oneOf(settings.layout, PROMO_LAYOUTS, 'settings.layout');
       assertWholeNumberInRange(settings.cardHeight, 0, 2000, 'settings.cardHeight');
       assertWholeNumberInRange(settings.imageWidth, 10, 90, 'settings.imageWidth');
@@ -749,6 +964,12 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     case 'collection_columns':
       assertCollectionColumns(settings);
       break;
+    case 'product_tabs':
+      assertColumns(settings.columns);
+      assertWholeNumberInRange(settings.limit, 1, 24, 'settings.limit');
+      oneOf(settings.tabStyle, ['pills', 'underline'] as const, 'settings.tabStyle');
+      oneOf(settings.tabAlign, ['left', 'center', 'right'] as const, 'settings.tabAlign');
+      break;
     case 'image_mosaic':
       assertImageMosaic(settings);
       break;
@@ -760,18 +981,48 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.grayscale !== undefined && typeof settings.grayscale !== 'boolean') {
         throw new BadRequestException('settings.grayscale must be true or false');
       }
+      // Brand List look (all optional; unset = the theme's own default)
+      oneOf(settings.layout, ['theme', 'row', 'grid', 'marquee'] as const, 'settings.layout');
+      oneOf(settings.align, ['theme', 'left', 'center', 'right'] as const, 'settings.align');
+      oneOf(settings.cellBg, ['theme', 'transparent', 'white', 'dark', 'custom'] as const, 'settings.cellBg');
+      oneOf(settings.hover, ['colour', 'zoom', 'lift', 'none'] as const, 'settings.hover');
+      oneOf(settings.gridStyle, ['theme', 'lines', 'spaced'] as const, 'settings.gridStyle');
+      oneOf(settings.direction, ['left', 'right'] as const, 'settings.direction');
+      assertWholeNumberInRange(settings.columns, 2, 8, 'settings.columns');
+      assertWholeNumberInRange(settings.logoWidth, 40, 400, 'settings.logoWidth');
+      assertWholeNumberInRange(settings.gap, 0, 120, 'settings.gap');
+      assertWholeNumberInRange(settings.cellRadius, 0, 80, 'settings.cellRadius');
+      assertWholeNumberInRange(settings.opacity, 20, 100, 'settings.opacity');
+      assertWholeNumberInRange(settings.speedSeconds, 5, 240, 'settings.speedSeconds');
+      if (settings.cellColor !== undefined && settings.cellColor !== null && settings.cellColor !== '' && !/^#[0-9a-fA-F]{6}$/.test(String(settings.cellColor))) {
+        throw new BadRequestException('settings.cellColor must be a #RRGGBB colour');
+      }
+      for (const k of ['cellBorder', 'cardShadow', 'pauseOnHover'] as const) {
+        if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
       break;
     }
     case 'marquee': {
       oneOf(settings.speed, ['slow', 'medium', 'fast'] as const, 'settings.speed');
+      if (settings.speedSeconds !== undefined && settings.speedSeconds !== null && (typeof settings.speedSeconds !== 'number' || !Number.isFinite(settings.speedSeconds) || settings.speedSeconds < 1 || settings.speedSeconds > 3600)) {
+        throw new BadRequestException('settings.speedSeconds must be a number from 1 to 3600');
+      }
       oneOf(settings.direction, ['left', 'right'] as const, 'settings.direction');
       oneOf(settings.fontSize, ['small', 'medium', 'large'] as const, 'settings.fontSize');
-      if (settings.fontSizePx !== undefined && settings.fontSizePx !== null && (!Number.isFinite(settings.fontSizePx) || settings.fontSizePx < 8 || settings.fontSizePx > 300)) {
-        throw new BadRequestException('settings.fontSizePx must be a number from 8 to 300');
+      if (settings.fontSizePx !== undefined && settings.fontSizePx !== null && (!Number.isFinite(settings.fontSizePx) || settings.fontSizePx < 1 || settings.fontSizePx > 2000)) {
+        throw new BadRequestException('settings.fontSizePx must be a number from 1 to 2000');
       }
       if (settings.pauseOnHover !== undefined && typeof settings.pauseOnHover !== 'boolean') {
         throw new BadRequestException('settings.pauseOnHover must be true or false');
       }
+      oneOf(settings.separator, ['dot', 'icon', 'none'] as const, 'settings.separator');
+      oneOf(settings.itemIconPosition, ['before', 'after'] as const, 'settings.itemIconPosition');
+      assertWholeNumberInRange(settings.separatorSize, 6, 300, 'settings.separatorSize');
+      assertWholeNumberInRange(settings.itemGap, 0, 400, 'settings.itemGap');
+      assertWholeNumberInRange(settings.itemIconSize, 8, 300, 'settings.itemIconSize');
+      assertOptionalHex(settings.separatorColor, 'separatorColor');
+      assertOptionalHex(settings.itemIconColor, 'itemIconColor');
+      assertPickedIcon(settings, 'sep');
       break;
     }
     case 'custom_html': {
@@ -790,12 +1041,15 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'settings.imageUrl');
       oneOf(settings.focalPoint, FOCAL_POINTS, 'settings.focalPoint');
       maxLen(settings.subheading, 200, 'settings.subheading');
+      maxLen(settings.eyebrow, 60, 'settings.eyebrow');
       maxLen(settings.ctaText, 40, 'settings.ctaText');
       assertLinkTarget(settings.ctaLink, 'settings.ctaLink');
+      maxLen(settings.ctaText2, 40, 'settings.ctaText2');
+      assertLinkTarget(settings.ctaLink2, 'settings.ctaLink2');
       oneOf(settings.heightPreset, ['small', 'medium', 'large', 'adapt', 'custom'] as const, 'settings.heightPreset');
-      if (settings.customHeight !== undefined) assertWholeNumberInRange(settings.customHeight, 150, 1400, 'settings.customHeight');
+      if (settings.customHeight !== undefined) assertWholeNumberInRange(settings.customHeight, 20, 5000, 'settings.customHeight');
       oneOf(settings.mobileHeightPreset, ['same', 'small', 'medium', 'large', 'custom'] as const, 'settings.mobileHeightPreset');
-      if (settings.mobileCustomHeight !== undefined) assertWholeNumberInRange(settings.mobileCustomHeight, 150, 1400, 'settings.mobileCustomHeight');
+      if (settings.mobileCustomHeight !== undefined) assertWholeNumberInRange(settings.mobileCustomHeight, 20, 5000, 'settings.mobileCustomHeight');
       oneOf(settings.contentAlign, ['left', 'center', 'right'] as const, 'settings.contentAlign');
       oneOf(settings.contentPosition, ['top', 'middle', 'bottom'] as const, 'settings.contentPosition');
       oneOf(settings.contentWidth, ['narrow', 'normal', 'wide'] as const, 'settings.contentWidth');
@@ -864,17 +1118,56 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
   }
 }
 
+// ── Text styling (shared by block Style and the section `textStyle`); keep equal to web `storefront-themes/textStyle.ts` ──
+const TEXT_STYLE_NUMS: Record<string, [number, number]> = { textSize: [1, 2000], textSizeMobile: [1, 2000], italic: [0, 60], letterSpacing: [-50, 500], lineHeight: [0, 20], wordSpacing: [-50, 500], decorationThickness: [0, 50], underlineOffset: [-20, 100], textShadowX: [-200, 200], textShadowY: [-200, 200], textShadowBlur: [0, 400], textStrokeWidth: [0, 50], textGradAngle: [0, 360], textOpacity: [0, 100], textIndent: [-500, 1000] };
+const TEXT_STYLE_ENUMS: Record<string, string[]> = { textTransform: ['none', 'uppercase', 'lowercase', 'capitalize'], textDecoration: ['none', 'underline', 'line-through', 'overline', 'underline line-through'], decorationStyle: ['solid', 'dotted', 'dashed', 'wavy', 'double'], textWrap: ['balance', 'pretty', 'nowrap'] };
+const TEXT_STYLE_COLORS = ['decorationColor', 'textShadowColor', 'textStrokeColor', 'textGradFrom', 'textGradTo'];
+const FONT_FAMILY_RE = /^[A-Za-z0-9][A-Za-z0-9 \-]{0,59}$/;
+function isTextStyleKey(k: string): boolean {
+  return k in TEXT_STYLE_NUMS || k in TEXT_STYLE_ENUMS || TEXT_STYLE_COLORS.includes(k) || k === 'fontFamily' || k === 'smallCaps' || k === 'fontWeight';
+}
+function checkTextStyleValue(k: string, v: unknown, path: string): void {
+  if (TEXT_STYLE_NUMS[k]) {
+    const [lo, hi] = TEXT_STYLE_NUMS[k];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`${path}.${k} must be a number between ${lo} and ${hi}`);
+  } else if (TEXT_STYLE_ENUMS[k]) {
+    if (typeof v !== 'string' || !TEXT_STYLE_ENUMS[k].includes(v)) throw new BadRequestException(`${path}.${k} is not a valid choice`);
+  } else if (TEXT_STYLE_COLORS.includes(k)) {
+    if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${path}.${k} must be a colour like #112233`);
+  } else if (k === 'fontFamily') {
+    if (typeof v !== 'string' || !FONT_FAMILY_RE.test(v)) throw new BadRequestException(`${path}.fontFamily must be a font name (letters, numbers, spaces and hyphens)`);
+  } else if (k === 'smallCaps') {
+    if (typeof v !== 'boolean') throw new BadRequestException(`${path}.smallCaps must be true or false`);
+  } else if (k === 'fontWeight') {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 1 || v > 1000) throw new BadRequestException(`${path}.fontWeight must be a number from 1 to 1000`);
+  }
+}
+/** Section-level text style (settings.textStyle): the same keys as the block Style text options. */
+function validateTextStyle(style: unknown, path: string): void {
+  if (style === undefined || style === null) return;
+  if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException(`${path} must be an object`);
+  for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
+    if (!isTextStyleKey(k)) throw new BadRequestException(`${path}.${k} is not a known text style option`);
+    checkTextStyleValue(k, v, path);
+  }
+}
+
 // ── Block-level settings (context = the block's `type` string) ─────────────
 
-const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [8, 120], fontSizeMobile: [8, 120], animationDelay: [0, 3000] };
-const BLOCK_STYLE_ENUMS: Record<string, string[]> = { fontWeight: ['normal', 'medium', 'semibold', 'bold', 'black'], textAlign: ['left', 'center', 'right'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
+const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 60000], animationDuration: [20, 60000], loopSeconds: [0.1, 600] };
+const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
 const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor'];
 /** No-code block Style (settings.style): numbers in range, enums from a list, colours as #rrggbb; anything else is refused. */
 function validateBlockStyle(style: unknown): void {
   if (style === undefined || style === null) return;
   if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException('settings.style must be an object');
   for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
-    if (BLOCK_STYLE_NUMS[k]) {
+    if (k === 'fontWeight') {
+      // an older named weight or any number 1-1000
+      if (!(typeof v === 'number' ? Number.isFinite(v) && v >= 1 && v <= 1000 : typeof v === 'string' && ['normal', 'medium', 'semibold', 'bold', 'black'].includes(v))) throw new BadRequestException('settings.style.fontWeight must be a number from 1 to 1000');
+    } else if (isTextStyleKey(k)) {
+      checkTextStyleValue(k, v, 'settings.style');
+    } else if (BLOCK_STYLE_NUMS[k]) {
       const [lo, hi] = BLOCK_STYLE_NUMS[k];
       if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`settings.style.${k} must be a number between ${lo} and ${hi}`);
     } else if (BLOCK_STYLE_ENUMS[k]) {
@@ -892,6 +1185,10 @@ export function validateBlockSettings(blockType: string, settings: Record<string
   if (!BLOCKS_WITH_OWN_STYLE.has(blockType)) validateBlockStyle(settings.style);
   validateCopyOverrides(settings, 'settings');
   if (FOOTER_COLUMN_BLOCKS.has(blockType) && settings.width !== null) oneOf(settings.width, FOOTER_COLUMN_WIDTHS, 'width');
+  if (FOOTER_COLUMN_BLOCKS.has(blockType)) {
+    if (settings.row !== undefined && settings.row !== null && !(Number.isInteger(settings.row) && (settings.row as number) >= 1 && (settings.row as number) <= 6)) throw new BadRequestException('row must be a whole number from 1 to 6');
+    if (settings.valign !== undefined && settings.valign !== null) oneOf(settings.valign, ['start', 'center', 'end'] as const, 'valign');
+  }
   switch (blockType) {
     // Header/footer blocks (StoreTheme)
     case 'nav_link':
@@ -921,12 +1218,29 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.links.length > 10) throw new BadRequestException('links cannot exceed 10 per column');
       for (const link of settings.links) validateBlockSettings('nav_link', link);
       break;
-    case 'social_link':
+    case 'social_link': {
       required(settings.platform, 'platform');
-      oneOf(settings.platform, ['facebook', 'instagram', 'x', 'tiktok', 'youtube', 'linkedin', 'whatsapp'] as const, 'platform');
+      const KNOWN_PLATFORMS = ['facebook', 'instagram', 'x', 'tiktok', 'youtube', 'linkedin', 'whatsapp'] as const;
+      // `custom` = any other site: the seller picks its icon (a brand from the icon library saved as SVG path data, or an uploaded image).
+      const custom = settings.platform === 'custom';
+      if (custom) {
+        maxLen(settings.label, 40, 'label');
+        if (settings.icon !== undefined && settings.icon !== '' && !(typeof settings.icon === 'string' && /^[a-z0-9-]{1,32}$/.test(settings.icon))) {
+          throw new BadRequestException('icon is not valid');
+        }
+        const path = assertIconPath(settings.iconPath, 'iconPath');
+        if (settings.iconUrl) assertHttpsUrl(settings.iconUrl, 'iconUrl');
+        if (typeof settings.url === 'string' && settings.url.trim() !== '' && !path && !settings.iconUrl) {
+          throw new BadRequestException('Pick an icon (or upload one) for this link');
+        }
+      } else {
+        oneOf(settings.platform, KNOWN_PLATFORMS, 'platform');
+      }
       // An empty link is allowed (the storefront simply hides that icon). WhatsApp may hold a phone number.
       if (typeof settings.url === 'string' && settings.url.trim() !== '') {
         const typed = settings.url.trim();
+        // A custom link must be a full https:// address: there is no platform to build a link from a username or a bare domain.
+        if (custom) { assertHttpsUrl(typed, 'url'); break; }
         if (settings.platform === 'whatsapp' && /^\+?[\d\s\-()]{7,20}$/.test(typed)) break;
         // Also accepted (the storefront turns them into https links): `instagram.com/store` and a plain `@username`.
         if (/^(www\.)?(instagram\.com|facebook\.com|fb\.com|fb\.me|x\.com|twitter\.com|tiktok\.com|youtube\.com|youtu\.be|linkedin\.com|wa\.me|linktr\.ee)\/\S*$/i.test(typed)) break;
@@ -934,6 +1248,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
         assertHttpsUrl(settings.url, 'url');
       }
       break;
+    }
     case 'copyright_text':
       required(settings.text, 'text');
       maxLen(settings.text, 200, 'text');
@@ -986,7 +1301,15 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // hero section blocks
     case 'hero_slide':
-      assertHttpsUrl(settings.imageUrl, 'imageUrl');
+      // A slide the seller has just added has no picture yet (editor autosave): empty is fine, anything else must be https.
+      if (settings.imageUrl !== '') assertHttpsUrl(settings.imageUrl, 'imageUrl');
+      for (const k of ['videoUrl', 'mobileVideoUrl'] as const) {
+        if (settings[k]) {
+          assertHttpsUrl(settings[k], k);
+          maxLen(settings[k], 2000, k);
+          if (!/^https:\/\/[^\s"'<>()\\]+$/i.test(settings[k])) throw new BadRequestException(`${k} contains characters that are not allowed in a link`);
+        }
+      }
       maxLen(settings.heading, 100, 'heading');
       maxLen(settings.subheading, 200, 'subheading');
       maxLen(settings.ctaText, 40, 'ctaText');
@@ -1044,6 +1367,11 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       oneOf(settings.style, ['bullet', 'numbered'] as const, 'style');
       break;
     case 'divider':
+      break;
+    // blog / rich_text video block
+    case 'video':
+      assertVideoSource(settings, 'video');
+      maxLen(settings.caption, 200, 'caption');
       break;
 
     // image_with_text section blocks
@@ -1162,14 +1490,15 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // layout_grid section blocks (free layout: an item sits in a column)
     case 'layout_item':
-      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'spacer', 'divider'] as const, 'kind');
+      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'spacer', 'divider'] as const, 'kind');
+      assertVideoSource(settings, 'layout_item');
       if (settings.column !== undefined && (!Number.isInteger(settings.column) || settings.column < 1 || settings.column > 8)) throw new BadRequestException('column must be 1 to 8');
       maxLen(settings.text, 5000, 'text');
       maxLen(settings.alt, 150, 'alt');
       maxLen(settings.buttonLabel, 40, 'buttonLabel');
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'imageUrl');
       if (settings.link) assertLinkTarget(settings.link, 'link');
-      if (settings.buttonStyle !== undefined && settings.buttonStyle !== null) oneOf(settings.buttonStyle, ['solid', 'outline', 'link'] as const, 'buttonStyle');
+      if (settings.buttonStyle !== undefined && settings.buttonStyle !== null) oneOf(settings.buttonStyle, ['solid', 'outline', 'light', 'link'] as const, 'buttonStyle');
       if (settings.headingTag !== undefined && settings.headingTag !== null) oneOf(settings.headingTag, ['h1', 'h2', 'h3', 'h4'] as const, 'headingTag');
       if (settings.height !== undefined && (typeof settings.height !== 'number' || settings.height < 0 || settings.height > 600)) throw new BadRequestException('height must be 0 to 600');
       break;
@@ -1186,6 +1515,11 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.mapUrl) { assertHttpsUrl(settings.mapUrl, 'mapUrl'); maxLen(settings.mapUrl, 500, 'mapUrl'); }
       break;
 
+    // contact_info / contact_form info card lines
+    case 'info_item':
+      validateInfoItemBlock(settings);
+      break;
+
     // multicolumn section blocks
     case 'multicolumn_column':
       assertImageLink(settings);
@@ -1198,6 +1532,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // promo_cards section blocks (free-form cards with their own layout and colours)
     case 'promo_card':
+      oneOf(settings.slot, ['auto', '1', '2', '3'] as const, 'slot');
       assertImageLink(settings);
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'imageUrl');
       if (settings.layout !== undefined && settings.layout !== '') oneOf(settings.layout, PROMO_LAYOUTS, 'layout');
@@ -1249,7 +1584,9 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // marquee section blocks
     case 'marquee_item':
-      required(settings.text, 'text');
+      assertPickedIcon(settings, '');
+      // An item may be only an icon / image (a logo strip): text is required only when there is no icon at all.
+      if (!(settings.iconUrl || settings.iconPath || settings.icon)) required(settings.text, 'text');
       maxLen(settings.text, 120, 'text');
       assertLinkTarget(settings.link, 'link');
       break;
@@ -1275,6 +1612,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       oneOf(settings.pickerStyle, ['pills', 'dropdown', 'swatches', 'images'] as const, 'settings.pickerStyle');
       oneOf(settings.swatchShape, ['circle', 'square'] as const, 'settings.swatchShape');
       oneOf(settings.swatchSize, ['sm', 'md', 'lg'] as const, 'settings.swatchSize');
+      if (settings.swatchPx !== undefined && settings.swatchPx !== null && (typeof settings.swatchPx !== 'number' || !Number.isFinite(settings.swatchPx) || settings.swatchPx < 8 || settings.swatchPx > 300)) throw new BadRequestException('settings.swatchPx must be a number from 8 to 300');
       break;
     // Blocks a seller adds to Main Product (Shopify Dawn): plain text only.
     case 'product_buy_now':
@@ -1303,6 +1641,9 @@ export function validateBlockSettings(blockType: string, settings: Record<string
     case 'product_text':
       maxLen(settings.text, 1000, 'settings.text');
       oneOf(settings.size, ['small', 'medium', 'large'] as const, 'settings.size');
+      if (settings.sizePx !== undefined && settings.sizePx !== null && (typeof settings.sizePx !== 'number' || !Number.isFinite(settings.sizePx) || settings.sizePx < 1 || settings.sizePx > 1000)) {
+        throw new BadRequestException('settings.sizePx must be a number from 1 to 1000');
+      }
       break;
     case 'product_buy_buttons':
       for (const k of ['addToCartLabel', 'soldOutLabel', 'preorderLabel', 'addedLabel'] as const) maxLen(settings[k], 30, `settings.${k}`);
@@ -1410,7 +1751,7 @@ const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'link'])
 function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: boolean): void {
   const badge = item.badge;
   if (badge !== undefined && badge !== null && badge !== '') {
-    if (typeof badge !== 'string' || badge.length > 12 || /[<>]/.test(badge)) throw new BadRequestException(`${prefix}badge can be at most 12 characters, without < or >`);
+    if (typeof badge !== 'string' || badge.length > 40 || /[<>]/.test(badge)) throw new BadRequestException(`${prefix}badge can be at most 40 characters, without < or >`);
   }
   const color = item.badgeColor;
   if (color !== undefined && color !== null && color !== '' && (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color))) {
@@ -1433,7 +1774,7 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new BadRequestException(`${at} is invalid`);
     for (const k of Object.keys(p)) if (!PROMO_KEYS.has(k)) throw new BadRequestException(`${at}.${k} is not a promo card field`);
     assertOptionalImageUrl(p.imageUrl, `${at}.imageUrl`);
-    for (const [k, max] of [['title', 60], ['text', 140], ['buttonLabel', 30]] as const) {
+    for (const [k, max] of [['title', 300], ['text', 500], ['buttonLabel', 200]] as const) {
       const v = p[k];
       if (v === undefined || v === null || v === '') continue;
       if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${at}.${k} can be at most ${max} characters, without < or >`);
@@ -1511,13 +1852,14 @@ export function validateBlocksOfType(blocks: { type: string; settings: Record<st
 export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   saved_section: [],
   hero: ['hero_slide'],
-  rich_text: ['paragraph', 'heading', 'image', 'quote', 'list', 'divider'],
+  rich_text: ['paragraph', 'heading', 'image', 'video', 'quote', 'list', 'divider'],
   featured_products: [],
   product_catalog: [],
   image_with_text: ['image_text_pair'],
   testimonials: ['testimonial'],
   faq: ['faq_item'],
   video: [],
+  map: [],
   documents_grid: [],
   featured_category_grid: [],
   trust_badges: ['trust_badge_item'],
@@ -1537,9 +1879,11 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   stats_counter: ['stat_item'],
   gallery_grid: ['gallery_image'],
   layout_grid: ['layout_item'],
+  hero_split: ['hero_slide', 'promo_card'],
   multicolumn: ['multicolumn_column'],
   promo_cards: ['promo_card'],
   collection_columns: ['collection_column'],
+  product_tabs: ['collection_column'],
   image_mosaic: ['mosaic_image'],
   logo_list: ['logo_item'],
   marquee: ['marquee_item'],
@@ -1553,7 +1897,9 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   collection_banner: [],
   recently_viewed: [],
   store_locations: ['location_item'],
-  contact_form: [],
+  contact_form: ['info_item', 'social_link'],
+  contact_info: ['info_item', 'social_link'],
+  booking: [],
   related_products: [],
   product_main: ['product_media', 'product_title', 'product_price', 'product_variant_picker', 'product_quantity', 'product_buy_buttons', 'product_description', 'product_rating', 'product_sku', 'product_wishlist', 'product_share', 'product_specs', 'product_buy_now', 'product_collapsible_tab', 'product_size_chart', 'product_text', 'product_pickup', 'product_trust_badges', 'product_questions', 'product_frequently_bought'],
   search_results: [],

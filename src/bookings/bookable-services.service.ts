@@ -1,8 +1,21 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { ServiceResource, ServiceResourceDocument } from './schemas/service-resource.schema';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { computeAvailableSlots } from './utils/slot-calculator.util';
+import { BookingSlotsService } from './booking-slots.service';
+import { Optional } from '@nestjs/common';
+import { sanitizeQuestions, sanitizeAddons } from './utils/service-extras.util';
+import { sanitizePriceOptions } from './utils/price-options.util';
+import { sanitizePersonQuestions } from './utils/person-details.util';
+import { normalizePriceRules } from './utils/pricing.util';
+import { normalizeBulletList, normalizeItinerary } from './utils/tour-content.util';
+import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
+import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { UpdateAvailabilityDto } from './dto/update-availability.dto';
@@ -18,10 +31,20 @@ import { UpdatePackageDto } from './dto/update-package.dto';
  */
 @Injectable()
 export class BookableServicesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, @Optional() private readonly engine?: BookingSlotsService, @Optional() @InjectModel(ServiceResource.name) private readonly resourceModel?: Model<ServiceResourceDocument>) {}
 
   // ── Shorthand getters ────────────────────────────────────────────────────
   private get serviceModel()      { return this.db.repositories.bookableServiceModel; }
+
+  /** Every resource id must be a live room/equipment of THIS store. */
+  private async cleanResourceIds(storeId: string, ids?: string[]): Promise<string[]> {
+    const unique = [...new Set((ids ?? []).map(String))];
+    if (!unique.length) return [];
+    if (!this.resourceModel) return [];
+    const ok = await this.resourceModel.countDocuments({ _id: { $in: unique }, storeId, isDelete: false });
+    if (ok !== unique.length) throw new BadRequestException('One of the chosen rooms or equipment does not belong to this store.');
+    return unique;
+  }
   private get availabilityModel() { return this.db.repositories.serviceAvailabilityModel; }
   private get packageModel()      { return this.db.repositories.servicePackageModel; }
   private get bookingModel()      { return this.db.repositories.bookingModel; }
@@ -55,6 +78,18 @@ export class BookableServicesService {
     return slug;
   }
 
+  /**
+   * A service that asks an advance (paid at the appointment + a deposit) tells the customer where to send it. Without the seller's
+   * payment details the customer would be asked for money with nowhere to send it, so the service cannot be saved like that.
+   */
+  private async assertAdvanceHasPaymentDetails(storeId: string, paymentMode: string, depositPercent: number) {
+    if (paymentMode !== 'pay_later' || !(Number(depositPercent) > 0)) return;
+    const details = await snapshotPaymentInstructions(this.db, storeId);
+    if (!details.length) {
+      throw new BadRequestException('Add your bank or wallet details in your payment settings first. An advance needs somewhere to be sent.');
+    }
+  }
+
   private assertLocationConsistency(locationTypes: string[], inPersonAddress: any) {
     if (locationTypes.includes('in_person') && !inPersonAddress) {
       throw new BadRequestException('inPersonAddress is required when locationTypes includes "in_person"');
@@ -71,6 +106,11 @@ export class BookableServicesService {
 
     const slug = await this.uniqueSlug(storeId, dto.name);
 
+    const isFree = dto.price === 0 && !(dto.priceOptions ?? []).some((o: any) => Number(o?.price) > 0);
+    const paymentMode = isFree ? 'pay_later' : (dto.paymentMode ?? 'online');
+    const depositPercent = isFree ? 0 : (dto.depositPercent ?? 0);
+    await this.assertAdvanceHasPaymentDetails(storeId, paymentMode, depositPercent);
+
     const service = await this.serviceModel.create({
       sellerId,
       storeId,
@@ -86,6 +126,30 @@ export class BookableServicesService {
       cancellationWindowHours: dto.cancellationWindowHours ?? 24,
       locationTypes: dto.locationTypes,
       inPersonAddress: dto.inPersonAddress ?? null,
+      paymentMode,
+      reminderHours: dto.reminderHours ?? 24,
+      bufferMinutes: dto.bufferMinutes ?? 0,
+      travelMinutes: dto.travelMinutes ?? 0,
+      resourceIds: await this.cleanResourceIds(storeId, dto.resourceIds),
+      minNoticeHours: dto.minNoticeHours ?? 0,
+      maxAdvanceDays: dto.maxAdvanceDays ?? 90,
+      depositPercent,
+      advanceHoldHours: dto.advanceHoldHours ?? 24,
+      balanceDueDaysBefore: dto.balanceDueDaysBefore ?? 0,
+      cancellationTiers: normalizeCancellationTiers(dto.cancellationTiers),
+      priceRules: normalizePriceRules((dto as any).priceRules),
+      itinerary: normalizeItinerary(dto.itinerary),
+      included: normalizeBulletList(dto.included),
+      excluded: normalizeBulletList(dto.excluded),
+      questions: sanitizeQuestions(dto.questions),
+      addons: sanitizeAddons(dto.addons),
+      bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
+      priceOptions: sanitizePriceOptions(dto.priceOptions),
+      personQuestions: sanitizePersonQuestions(dto.personQuestions),
+      cancellationPolicy: (dto.cancellationPolicy ?? '').trim(),
+      lateCancelPolicy: dto.lateCancelPolicy ?? 'block',
+      noShowFeePercent: dto.noShowFeePercent ?? 0,
+      maxPartySize: dto.maxPartySize ?? 1,
       status: dto.status ?? 'draft',
     });
 
@@ -131,6 +195,33 @@ export class BookableServicesService {
     if (dto.locationTypes !== undefined) service.locationTypes = dto.locationTypes;
     if (dto.inPersonAddress !== undefined) service.inPersonAddress = dto.inPersonAddress ?? null;
     if (dto.status !== undefined) service.status = dto.status;
+    if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
+    if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
+    if (dto.bufferMinutes !== undefined) service.bufferMinutes = dto.bufferMinutes;
+    if (dto.travelMinutes !== undefined) service.travelMinutes = dto.travelMinutes;
+    if (dto.resourceIds !== undefined) service.resourceIds = await this.cleanResourceIds(String(service.storeId), dto.resourceIds);
+    if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;
+    if (dto.maxAdvanceDays !== undefined) service.maxAdvanceDays = dto.maxAdvanceDays;
+    if (dto.depositPercent !== undefined) service.depositPercent = dto.depositPercent;
+    if (dto.advanceHoldHours !== undefined) service.advanceHoldHours = dto.advanceHoldHours;
+    if (dto.balanceDueDaysBefore !== undefined) service.balanceDueDaysBefore = dto.balanceDueDaysBefore;
+    if (dto.cancellationTiers !== undefined) service.cancellationTiers = normalizeCancellationTiers(dto.cancellationTiers);
+    if ((dto as any).priceRules !== undefined) (service as any).priceRules = normalizePriceRules((dto as any).priceRules);
+    if (dto.itinerary !== undefined) (service as any).itinerary = normalizeItinerary(dto.itinerary);
+    if (dto.included !== undefined) (service as any).included = normalizeBulletList(dto.included);
+    if (dto.excluded !== undefined) (service as any).excluded = normalizeBulletList(dto.excluded);
+    if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
+    if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
+    if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';
+    if (dto.priceOptions !== undefined) service.priceOptions = sanitizePriceOptions(dto.priceOptions);
+    if (dto.personQuestions !== undefined) service.personQuestions = sanitizePersonQuestions(dto.personQuestions);
+    if (dto.cancellationPolicy !== undefined) service.cancellationPolicy = dto.cancellationPolicy.trim();
+    if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;
+    if (dto.noShowFeePercent !== undefined) service.noShowFeePercent = dto.noShowFeePercent;
+    if (dto.maxPartySize !== undefined) service.maxPartySize = dto.maxPartySize;
+    if (service.price === 0 && !(service.priceOptions ?? []).some((o) => o.price > 0)) { service.paymentMode = 'pay_later'; service.depositPercent = 0; } // a free service has nothing to charge or to ask an advance for
+    // With payment at the appointment a deposit is an ADVANCE the customer sends by transfer: the seller's payment details must exist.
+    await this.assertAdvanceHasPaymentDetails(String(service.storeId), service.paymentMode, service.depositPercent);
 
     this.assertLocationConsistency(service.locationTypes, service.inPersonAddress);
 
@@ -182,7 +273,18 @@ export class BookableServicesService {
       { upsert: true, new: true },
     );
 
-    return { success: true, data: availability };
+    // Days marked closed that already have appointments: the seller must move or cancel those (nothing is changed here).
+    const conflicts: { date: string; count: number }[] = [];
+    for (const e of dto.exceptions ?? []) {
+      if (e.type !== 'closed') continue;
+      const start = new Date(e.date);
+      const end = new Date(start.getTime() + 24 * 3_600_000);
+      // eslint-disable-next-line no-await-in-loop
+      const count = await this.bookingModel.countDocuments({ serviceId, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: start, $lt: end } });
+      if (count > 0) conflicts.push({ date: start.toISOString().slice(0, 10), count });
+    }
+
+    return { success: true, data: availability, conflicts };
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -202,6 +304,7 @@ export class BookableServicesService {
       price: dto.price,
       currency: dto.currency ?? service.currency ?? 'USD',
       validityDays: dto.validityDays,
+      paymentMode: dto.paymentMode ?? null,
       status: 'active',
     });
 
@@ -231,6 +334,7 @@ export class BookableServicesService {
     if (dto.price !== undefined) pkg.price = dto.price;
     if (dto.currency !== undefined) pkg.currency = dto.currency;
     if (dto.validityDays !== undefined) pkg.validityDays = dto.validityDays;
+    if (dto.paymentMode !== undefined) pkg.paymentMode = dto.paymentMode;
     if (dto.status !== undefined) pkg.status = dto.status;
 
     await pkg.save();
@@ -259,30 +363,51 @@ export class BookableServicesService {
       .sort({ createdAt: -1 })
       .lean();
 
-    return { success: true, data: services };
+    // The store's clock: the page needs it to put an appointment in the customer's calendar at the right hour.
+    const timeZone = resolveStoreTimeZone(store as any);
+    return { success: true, data: services.map((sv: any) => ({ ...sv, timeZone })) };
   }
 
   async getServiceDetail(storeId: string, serviceId: string) {
     const service = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found');
 
-    const packages = await this.packageModel.find({ serviceId, status: 'active' }).lean();
-    return { success: true, data: { ...service, packages } };
+    const rawPackages = await this.packageModel.find({ serviceId, status: 'active' }).lean();
+    // Tells the page whether the client pays the store directly (no card) so the button can say so.
+    const packages = rawPackages.map((p: any) => ({ ...p, paysLater: (p.paymentMode ?? ((service as any).paymentMode === 'pay_later' ? 'pay_later' : 'online')) === 'pay_later' }));
+    const providers = this.engine ? await this.engine.publicProviders(service) : [];
+    const store = await this.storeModel.findById(storeId).select('timezone country').lean();
+    return { success: true, data: { ...service, packages, providers, timeZone: resolveStoreTimeZone(store as any) } };
   }
 
-  async getSlots(storeId: string, serviceId: string, dateStr: string) {
+  /** Free times for the OWNER (walk-in / phone bookings): no "book N hours ahead" or "at most N days ahead" limits, past times still refused. */
+  async getSellerSlots(sellerId: string, storeId: string, serviceId: string, dateStr: string, providerId?: string) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const service = await this.verifyServiceInStore(storeId, serviceId);
+    const d = new Date(dateStr);
+    if (!dateStr || isNaN(d.getTime())) throw new BadRequestException('date query parameter is required (YYYY-MM-DD)');
+    if (!this.engine) return { success: true, data: [] };
+    return { success: true, data: await this.engine.slots(service.toObject ? service.toObject() : service, d, { providerId: providerId || null, skipNotice: true }) };
+  }
+
+  async getSlots(storeId: string, serviceId: string, dateStr: string, providerId?: string) {
     if (!dateStr) throw new BadRequestException('date query parameter is required (YYYY-MM-DD)');
 
     const service = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found');
+    if (this.engine) {
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) throw new BadRequestException('Invalid date');
+      return { success: true, data: await this.engine.slots(service, d, { providerId: providerId || null }) };
+    }
 
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
     const availability = await this.availabilityModel.findOne({ serviceId }).lean();
 
-    const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(date); dayEnd.setHours(23, 59, 59, 999);
+    const dayStart = new Date(date); dayStart.setUTCHours(0, 0, 0, 0);
+    const dayEnd = new Date(date); dayEnd.setUTCHours(23, 59, 59, 999);
     const existingBookings = await this.bookingModel
       .find({ serviceId, date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } })
       .select('startTime')

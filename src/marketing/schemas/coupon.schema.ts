@@ -55,6 +55,16 @@ export class Coupon {
   @Prop({ type: Number, default: 0 })
   usageCount: number;
 
+  // Times a buyer tried this code and was refused (expired, used up, not eligible...) - shown to the seller as a warning.
+  @Prop({ type: Number, default: 0 })
+  failedAttempts: number;
+
+  @Prop({ type: Date, default: null })
+  lastFailedAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  lastFailReason: string | null;
+
   // Shopify "Minimum purchase requirements: minimum quantity of items" — counted on the items this coupon can discount.
   @Prop({ type: Number, default: null })
   minQuantity: number | null;

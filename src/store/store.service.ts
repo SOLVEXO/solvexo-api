@@ -1,4 +1,8 @@
 /* eslint-disable prettier/prettier */
+import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
+import { publicDigitalView } from '../products/digital-input.util';
+import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
+import { maxSavePct } from '../common/quantity-offers.util';
 import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 import { compileSegmentFilter, normalizeSegmentFilter, type CompiledSegment } from '../customer-segments/segment-filter.util';
 import { normalizeFloatingContact } from './floating-contact.util';
@@ -15,7 +19,10 @@ import { availableStock, AVAILABLE_STOCK_EXPR } from '@/common/stock-availabilit
 import { importCustomersCsv } from './customer-bulk-import';
 import { isSupportedLanguage } from '@/common/supported-languages.const';
 import { ConfigService } from '@nestjs/config';
-import { isValidObjectId } from 'mongoose';
+import { isValidObjectId, type Model } from 'mongoose';
+import { InjectModel } from '@nestjs/mongoose';
+import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
+import { copiesLeft } from '../common/digital-copies.util';
 import { listRegisteredCustomerIds, isRegisteredStoreCustomer, toObjectIds } from './store-customer-identity';
 import { promises as dns } from 'dns';
 import * as bcrypt from 'bcrypt';
@@ -29,7 +36,7 @@ import {
   type BusinessType, type VerificationDocumentType, type VerificationDocument,
   type VerificationStatus,
 } from './schemas/store.schema';
-import { buildSellerPersonalization, SELLER_PROFILES, CAPABILITIES } from './seller-personalization';
+import { buildSellerPersonalization, SELLER_PROFILES, CAPABILITIES, DEFAULT_DIGITAL_KINDS, normalizeDigitalKinds } from './seller-personalization';
 import { ProductType as CatalogProductType } from '../products/schemas/product.schema';
 import { getVerificationRequirements, isFieldSatisfied, VERIFICATION_DECLARATION_VERSION } from './verification-requirements.config';
 import type { RequirementOptions } from './verification-requirements.config';
@@ -59,6 +66,7 @@ import { StoreThemeService } from '../store-theme/store-theme.service';
 import { StorePagesService } from '../store-pages/store-pages.service';
 import { CollectionsService } from '../collections/collections.service';
 import { DASHBOARD_METRIC_IDS } from './store-dashboard-metrics.const';
+import { SIDEBAR_THEME_PRESETS, HEX_COLOR, type StoredSidebarTheme } from './sidebar-theme.const';
 import { setMarketingConsent } from '../newsletter/newsletter-consent.util';
 import { parseTaxOverrides } from '../tax/tax-rules.util';
 import { isValidTaxId } from '../platform-tax/platform-tax.util';
@@ -121,6 +129,8 @@ export class StoreService {
     private readonly marketPricingService: MarketPricingService,
     @Optional() private readonly searchDiscovery?: SearchDiscoveryService,
     @Optional() private readonly sellerTrust?: SellerTrustService,
+    // Read-only: the shop list needs "does this key-stock product still have an unsold key".
+    @Optional() @InjectModel(DigitalKeyStock.name) private readonly keyStockModel?: Model<DigitalKeyStockDocument>,
   ) {}
 
   /** Thin passthrough — AdminConfigService is already injected here for
@@ -189,6 +199,7 @@ export class StoreService {
 
   async createStore(sellerId: string, body: any) {
     const { name, logo, description, sellerType, productTypes, baseCurrency, platformPlanId } = body;
+    const digitalKinds = body.digitalKinds === undefined ? [] : normalizeDigitalKinds(body.digitalKinds);
 
     if (!name) throw new BadRequestException('Store name is required');
 
@@ -265,6 +276,7 @@ export class StoreService {
       logo: logo ?? null,
       description: description ?? null,
       sellerType: sellerType ?? null,
+      digitalKinds,
       productTypes: finalProductTypes,
       enabledTools: resolveTools(finalProductTypes),
       baseCurrency,
@@ -339,7 +351,7 @@ export class StoreService {
     return {
       success: true,
       data: {
-        profiles: Object.fromEntries(Object.entries(SELLER_PROFILES).map(([id, p]) => [id, { defaultProductTypes: p.defaultProductTypes }])),
+        profiles: Object.fromEntries(Object.entries(SELLER_PROFILES).map(([id, p]) => [id, { defaultProductTypes: p.defaultProductTypes, defaultDigitalKinds: DEFAULT_DIGITAL_KINDS[id as SellerType] ?? [] }])),
         capabilities: CAPABILITIES,
       },
     };
@@ -348,13 +360,16 @@ export class StoreService {
   /** Per-store personalization: seller type + selling categories + real counts from the store's own data. Owner-scoped. */
   async getSellerPersonalization(sellerId: string, storeId: string) {
     const store = await this.findOwnedStoreOrThrow(sellerId, storeId);
-    const { productModel, supplierModel } = this.databaseService.repositories;
-    const [physicalProducts, digitalProducts, suppliers] = await Promise.all([
+    const { productModel, supplierModel, bookableServiceModel } = this.databaseService.repositories;
+    const [physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts, services] = await Promise.all([
       productModel.countDocuments({ storeId, isDelete: false, productType: CatalogProductType.PHYSICAL }),
       productModel.countDocuments({ storeId, isDelete: false, productType: { $in: [CatalogProductType.DIGITAL, CatalogProductType.EDUCATIONAL] } }),
       supplierModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
+      productModel.countDocuments({ storeId, isDelete: false, type: 'digital', 'digital.licenseKeys.enabled': true }),
+      productModel.countDocuments({ storeId, isDelete: false, type: 'digital', 'digital.keyStock.enabled': true }),
+      bookableServiceModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
     ]);
-    return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers }) };
+    return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts, services }) };
   }
 
   /** Documents are stored as Cloudinary private-type publicIds (never a bare
@@ -1026,6 +1041,32 @@ export class StoreService {
     return { success: true, message: 'Storefront visibility updated', data: { privacyMode: store.privacyMode } };
   }
 
+  /** Seller dashboard sidebar colour theme. `preset: 'carbon'` (the default) clears the field so the store is
+   *  stored exactly like one that never picked a theme. `custom` needs both colours as #rrggbb. */
+  async updateSidebarTheme(sellerId: string, storeId: string, body: { preset?: unknown; bg?: unknown; accent?: unknown }) {
+    const preset = typeof body?.preset === 'string' ? body.preset : '';
+    if (!(SIDEBAR_THEME_PRESETS as readonly string[]).includes(preset)) {
+      throw new BadRequestException('Unknown sidebar theme');
+    }
+    let value: StoredSidebarTheme | null = null;
+    if (preset === 'custom') {
+      if (typeof body.bg !== 'string' || !HEX_COLOR.test(body.bg) || typeof body.accent !== 'string' || !HEX_COLOR.test(body.accent)) {
+        throw new BadRequestException('A custom theme needs a background and an accent colour (#rrggbb)');
+      }
+      value = { preset: 'custom', bg: body.bg.toLowerCase(), accent: body.accent.toLowerCase() };
+    } else if (preset !== 'carbon') {
+      value = { preset: preset as StoredSidebarTheme['preset'] };
+    }
+
+    const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId').lean();
+    if (!store) throw new NotFoundException('Store not found');
+    if (store.sellerId !== sellerId) throw new UnauthorizedException('Unauthorized');
+
+    // One narrow write, never `store.save()` (see updateStorePrivacy).
+    await this.databaseService.repositories.storeModel.updateOne({ _id: storeId, sellerId }, { $set: { sidebarTheme: value } });
+    return { success: true, message: 'Sidebar theme updated', data: { sidebarTheme: value } };
+  }
+
   /** Public — a storefront visitor submitting the password gate. Deliberately
    *  minimal (no lockout/attempt-counter): the storefront password gate is a
    *  visibility convenience, not an account-security boundary (see the
@@ -1195,11 +1236,14 @@ export class StoreService {
       if (body[k] && Number.isNaN(new Date(body[k]).getTime())) throw new BadRequestException(`${k} is not a valid date`);
     }
 
+    const ICONS = ['info', 'sale', 'coupon', 'warning', 'shipping', 'holiday'];
+    const HEX = /^#[0-9a-fA-F]{6}$/;
+    const msgLook = (m: any) => ({ icon: ICONS.includes(m?.icon) ? m.icon : null, bg: typeof m?.bg === 'string' && HEX.test(m.bg) ? m.bg : null, fg: typeof m?.fg === 'string' && HEX.test(m.fg) ? m.fg : null });
     const LINK_RE = /^(https?:\/\/\S+|\/(?!\/)\S*)$/i;
     const rawMore = body.moreMessages === undefined || body.moreMessages === null ? [] : body.moreMessages;
     if (!Array.isArray(rawMore) || rawMore.length > 9) throw new BadRequestException('moreMessages can hold up to 9 extra messages');
     const moreMessages = rawMore
-      .map((m: any) => ({ message: text(m?.message, 200, 'moreMessages[].message'), ctaLabel: text(m?.ctaLabel, 40, 'moreMessages[].ctaLabel'), ctaLink: text(m?.ctaLink, 500, 'moreMessages[].ctaLink'), hidden: m?.hidden === true, couponCode: text(m?.couponCode, 40, 'moreMessages[].couponCode') }))
+      .map((m: any) => ({ message: text(m?.message, 200, 'moreMessages[].message'), ctaLabel: text(m?.ctaLabel, 40, 'moreMessages[].ctaLabel'), ctaLink: text(m?.ctaLink, 500, 'moreMessages[].ctaLink'), hidden: m?.hidden === true, ...msgLook(m), couponCode: text(m?.couponCode, 40, 'moreMessages[].couponCode') }))
       .filter((m: any) => m.message) as { message: string; ctaLabel: string | null; ctaLink: string | null; hidden: boolean; couponCode: string | null }[];
     const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T, field: string): T => {
       if (v === undefined || v === null || v === '') return fallback;
@@ -1209,8 +1253,13 @@ export class StoreService {
     if (body.countdownEndAt && Number.isNaN(new Date(body.countdownEndAt).getTime())) throw new BadRequestException('countdownEndAt is not a valid date');
     const design = {
       couponCode: text(body.couponCode, 40, 'couponCode'),
+      messageIcon: msgLook({ icon: body.messageIcon }).icon,
+      messageBg: msgLook({ bg: body.messageBg }).bg,
+      messageFg: msgLook({ fg: body.messageFg }).fg,
       animation: pick(body.animation, ['slide', 'fade', 'marquee'] as const, 'slide', 'animation'),
       marqueeSpeed: pick(body.marqueeSpeed, ['slow', 'normal', 'fast'] as const, 'normal', 'marqueeSpeed'),
+      marqueeSeconds: (() => { const n = body.marqueeSeconds; if (n === undefined || n === null || n === '') return null; if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 3600) throw new BadRequestException('marqueeSeconds must be a number from 1 to 3600'); return n; })(),
+      fontSizePx: (() => { const n = body.fontSizePx; if (n === undefined || n === null || n === '') return null; if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 400) throw new BadRequestException('fontSizePx must be a number from 1 to 400'); return n; })(),
       fontSize: pick(body.fontSize, ['sm', 'md', 'lg'] as const, 'sm', 'fontSize'),
       uppercase: body.uppercase === true,
       bold: body.bold === true,
@@ -1221,12 +1270,14 @@ export class StoreService {
       preset: text(body.preset, 40, 'preset'),
       linkStyle: pick(body.linkStyle, ['underline', 'button'] as const, 'underline', 'linkStyle'),
       barHeight: pick(body.barHeight, ['sm', 'md', 'lg'] as const, 'md', 'barHeight'),
+      showOn: pick(body.showOn, ['all', 'home'] as const, 'all', 'showOn'),
+      borderColor: typeof body.borderColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.borderColor) ? body.borderColor : null,
     };
     for (const m of moreMessages) {
       if (m.ctaLink && !LINK_RE.test(m.ctaLink)) throw new BadRequestException('moreMessages[].ctaLink must start with https://, http:// or /');
     }
     const rotateSeconds = body.rotateSeconds === undefined || body.rotateSeconds === null ? 5 : Number(body.rotateSeconds);
-    if (!Number.isInteger(rotateSeconds) || rotateSeconds < 3 || rotateSeconds > 15) throw new BadRequestException('rotateSeconds must be a whole number from 3 to 15');
+    if (!Number.isInteger(rotateSeconds) || rotateSeconds < 1 || rotateSeconds > 600) throw new BadRequestException('rotateSeconds must be a whole number from 1 to 600');
     const colour = (v: unknown, field: string) => {
       if (v === undefined || v === null || v === '') return null;
       if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${field} must be a hex colour like #1a1a1a`);
@@ -1549,6 +1600,7 @@ export class StoreService {
       updateData.mailingAddress = addr || null;
     }
     if (sellerType !== undefined) updateData.sellerType = sellerType;
+    if (body.digitalKinds !== undefined) updateData.digitalKinds = normalizeDigitalKinds(body.digitalKinds);
     if (codEnabled !== undefined) updateData.codEnabled = !!codEnabled;
     if (paymentCaptureMethod !== undefined) {
       if (!['automatic', 'manual'].includes(paymentCaptureMethod)) {
@@ -1699,6 +1751,33 @@ export class StoreService {
       if (customerAccounts !== 'optional' && customerAccounts !== 'required') throw new BadRequestException("customerAccounts must be 'optional' or 'required'");
       updateData.customerAccounts = customerAccounts;
     }
+    if (body.checkoutForm !== undefined) {
+      const cf = body.checkoutForm;
+      if (cf !== null && (typeof cf !== 'object' || Array.isArray(cf))) throw new BadRequestException('checkoutForm must be an object');
+      const allowedKeys = ['phone', 'addressLine2', 'city', 'state', 'zipCode', 'orderNote', 'discountBox', 'marketingBox', 'registerPhone', 'registerAddress'];
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(cf ?? {})) {
+        if (!allowedKeys.includes(k)) throw new BadRequestException(`Unknown checkout field: ${k}`);
+        if (v !== 'required' && v !== 'optional' && v !== 'hidden') throw new BadRequestException(`${k} must be required, optional or hidden`);
+        clean[k] = v;
+      }
+      updateData.checkoutForm = cf === null ? null : clean;
+    }
+    if (body.cartSettings !== undefined) {
+      const c = body.cartSettings;
+      if (c !== null && (typeof c !== 'object' || Array.isArray(c))) throw new BadRequestException('cartSettings must be an object');
+      const above = c?.freeShippingAbove;
+      if (above != null && (typeof above !== 'number' || !Number.isFinite(above) || above < 0 || above > 100000000)) throw new BadRequestException('Free shipping amount must be a positive number');
+      const message = typeof c?.message === 'string' ? c.message.trim() : '';
+      if (message.length > 120) throw new BadRequestException('The cart message can be up to 120 characters');
+      updateData.cartSettings = c === null ? null : { freeShippingAbove: above ? above : null, message };
+    }
+    if (body.checkoutThankYou !== undefined) {
+      if (typeof body.checkoutThankYou !== 'string' || body.checkoutThankYou.length > 500) throw new BadRequestException('The thank-you message can be up to 500 characters');
+      updateData.checkoutThankYou = body.checkoutThankYou.trim();
+    }
+    if (body.checkoutLabels !== undefined) updateData.checkoutLabels = sanitizeLabels(body.checkoutLabels);
+    if (body.checkoutFields !== undefined) updateData.checkoutFields = sanitizeFieldDefs(body.checkoutFields);
     if (body.wholesaleOnly !== undefined) {
       if (typeof body.wholesaleOnly !== 'boolean') throw new BadRequestException('wholesaleOnly must be true or false');
       updateData.wholesaleOnly = body.wholesaleOnly;
@@ -1748,6 +1827,11 @@ export class StoreService {
     const profileChanges: string[] = [];
     if (sellerType !== undefined && (store.sellerType ?? null) !== (sellerType ?? null)) {
       profileChanges.push(`seller type ${store.sellerType ?? 'not set'} -> ${sellerType ?? 'not set'}`);
+    }
+    if (updateData.digitalKinds) {
+      const before = [...(store.digitalKinds ?? [])].sort().join(',');
+      const after = [...updateData.digitalKinds].sort().join(',');
+      if (before !== after) profileChanges.push(`digital kinds ${before || 'none'} -> ${after || 'none'}`);
     }
     if (updateData.productTypes) {
       const before = [...(store.productTypes ?? [])].sort().join(',');
@@ -1860,6 +1944,19 @@ export class StoreService {
    *  a smaller plan keeps its base currency + the first extras that fit).
    *  `null` still means "every platform currency" when the plan is unlimited. */
   private async effectiveEnabledCurrencies(store: any): Promise<string[] | null> {
+    // The plan + limits lookup is several database round trips and this runs on every cold storefront visit: keep the answer for a minute.
+    const key = `${String(store._id)}|${(store.enabledCurrencies ?? []).join(',')}|${store.baseCurrency ?? ''}`;
+    const hit = StoreService.currencyCache.get(key);
+    if (hit && Date.now() - hit.at < 60_000) return hit.value;
+    const value = await this.computeEffectiveEnabledCurrencies(store);
+    if (StoreService.currencyCache.size > 2000) StoreService.currencyCache.clear();
+    StoreService.currencyCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  private static readonly currencyCache = new Map<string, { at: number; value: string[] | null }>();
+
+  private async computeEffectiveEnabledCurrencies(store: any): Promise<string[] | null> {
     const stored: string[] | null = store.enabledCurrencies && store.enabledCurrencies.length > 0 ? store.enabledCurrencies : null;
     const { maxMarkets } = await this.entitlementsService.getLimits(String(store._id));
     if (maxMarkets === -1) return stored;
@@ -1874,8 +1971,8 @@ export class StoreService {
       && (!bar.startAt || new Date(bar.startAt).getTime() <= now)
       && (!bar.endAt || new Date(bar.endAt).getTime() >= now);
     const visibleAnnouncements = [
-      ...(bar?.message && !bar.messageHidden ? [{ message: bar.message, ctaLabel: bar.ctaLabel ?? null, ctaLink: bar.ctaLink ?? null, couponCode: bar.couponCode ?? null }] : []),
-      ...(bar?.moreMessages ?? []).filter((m: any) => m.message && !m.hidden).map((m: any) => ({ message: m.message, ctaLabel: m.ctaLabel ?? null, ctaLink: m.ctaLink ?? null, couponCode: m.couponCode ?? null })),
+      ...(bar?.message && !bar.messageHidden ? [{ message: bar.message, ctaLabel: bar.ctaLabel ?? null, ctaLink: bar.ctaLink ?? null, couponCode: bar.couponCode ?? null, icon: bar.messageIcon ?? null, bg: bar.messageBg ?? null, fg: bar.messageFg ?? null }] : []),
+      ...(bar?.moreMessages ?? []).filter((m: any) => m.message && !m.hidden).map((m: any) => ({ message: m.message, ctaLabel: m.ctaLabel ?? null, ctaLink: m.ctaLink ?? null, couponCode: m.couponCode ?? null, icon: m.icon ?? null, bg: m.bg ?? null, fg: m.fg ?? null })),
     ];
 
     return {
@@ -1920,6 +2017,8 @@ export class StoreService {
         sellerType: store.sellerType ?? null,
         // lets the storefront show Library / Courses / Memberships / Licenses links only where they matter
         sellsDigital: (store.productTypes ?? []).some((p: string) => p === 'digital_downloads' || p === 'educational_resources'),
+        // lets the storefront show a "My bookings" link only for stores that take appointments
+        sellsBookings: (store.productTypes ?? []).includes('services_bookings'),
         badges: store.badges ?? [],
         createdAt: store.createdAt,
         // Not sensitive (never the hash) — the storefront needs it up front
@@ -1944,6 +2043,11 @@ export class StoreService {
         canonicalHost: store.primaryDomain ?? (store.slug ? `${store.slug}.solvexo.store` : null),
         // Shopify "Customer accounts": whether a visitor may check out as a guest.
         guestCheckoutEnabled: store.customerAccounts !== 'required',
+        checkoutForm: store.checkoutForm ?? null,
+        checkoutLabels: store.checkoutLabels ?? null,
+        checkoutThankYou: store.checkoutThankYou ?? '',
+        cartSettings: store.cartSettings ?? null,
+        checkoutFields: store.checkoutFields ?? [],
         // Only approved wholesale buyers may buy (the storefront hides prices and buy buttons from everyone else).
         wholesaleOnly: !!store.wholesaleOnly,
         // Purely cosmetic — no effect on consent/enforcement, just how the
@@ -1956,10 +2060,11 @@ export class StoreService {
           message: visibleAnnouncements[0].message, type: bar.type, ctaLabel: visibleAnnouncements[0].ctaLabel, ctaLink: visibleAnnouncements[0].ctaLink,
           moreMessages: visibleAnnouncements.slice(1), rotateSeconds: bar.rotateSeconds ?? 5, closable: bar.closable !== false,
           bgColor: bar.bgColor ?? null, textColor: bar.textColor ?? null, placement: bar.placement ?? 'below', align: bar.align ?? 'left',
-          couponCode: visibleAnnouncements[0].couponCode, bgColor2: bar.bgColor2 ?? null, animation: bar.animation ?? 'slide',
-          marqueeSpeed: bar.marqueeSpeed ?? 'normal', fontSize: bar.fontSize ?? 'sm', uppercase: !!bar.uppercase, bold: !!bar.bold,
+          couponCode: visibleAnnouncements[0].couponCode, messageIcon: visibleAnnouncements[0].icon, messageBg: visibleAnnouncements[0].bg, messageFg: visibleAnnouncements[0].fg, bgColor2: bar.bgColor2 ?? null, animation: bar.animation ?? 'slide',
+          marqueeSpeed: bar.marqueeSpeed ?? 'normal', marqueeSeconds: bar.marqueeSeconds ?? null, fontSizePx: bar.fontSizePx ?? null, fontSize: bar.fontSize ?? 'sm', uppercase: !!bar.uppercase, bold: !!bar.bold,
           showIcon: bar.showIcon !== false, device: bar.device ?? 'all', dismissFor: bar.dismissFor ?? 'forever',
           countdownEndAt: bar.countdownEndAt ?? null, linkStyle: bar.linkStyle ?? 'underline', barHeight: bar.barHeight ?? 'md',
+          showOn: bar.showOn ?? 'all', borderColor: bar.borderColor ?? null,
         } : null,
       },
     };
@@ -2174,8 +2279,12 @@ export class StoreService {
     // string can be EITHER kind, so match both — a main category then includes
     // all its products (with or without a subcategory), a subcategory only its
     // own. (Collection rules already match both fields the same way.)
-    if (query.categoryId && query.categoryId !== 'all') {
-      filter.$or = [{ categoryId: query.categoryId }, { subCategoryId: query.categoryId }];
+    // `categoryId` may hold several ids separated by commas (a section where the seller picked more than one).
+    const categoryIdList = String(query.categoryId ?? '').split(',').map((x: string) => x.trim()).filter(Boolean).slice(0, 12);
+    if (categoryIdList.length === 1 && categoryIdList[0] !== 'all') {
+      filter.$or = [{ categoryId: categoryIdList[0] }, { subCategoryId: categoryIdList[0] }];
+    } else if (categoryIdList.length > 1) {
+      filter.$or = [{ categoryId: { $in: categoryIdList } }, { subCategoryId: { $in: categoryIdList } }];
     }
     if (query.tag && query.tag !== 'all') filter.tags = query.tag;
     if (query.search && String(query.search).trim()) {
@@ -2197,8 +2306,16 @@ export class StoreService {
       const pins = await this.searchDiscovery?.pinned(storeId, String(query.search));
       if (pins?.length) collectionOrder = pins;
     }
-    if (query.collectionId && query.collectionId !== 'all') {
-      const ids = await this.collectionsService.resolveProductIds(storeId, query.collectionId);
+    // `collectionId` may hold several ids separated by commas: the products of all of them, first collection first.
+    const collectionIdList = String(query.collectionId ?? '').split(',').map((x: string) => x.trim()).filter((x: string) => x && x !== 'all').slice(0, 12);
+    if (collectionIdList.length) {
+      const seen = new Set<string>();
+      const ids: any[] = [];
+      for (const cid of collectionIdList) {
+        for (const pid of await this.collectionsService.resolveProductIds(storeId, cid)) {
+          if (!seen.has(String(pid))) { seen.add(String(pid)); ids.push(pid); }
+        }
+      }
       filter._id = { $in: ids.length ? ids : ['000000000000000000000000'] };
       if ([undefined, null, '', 'newest', 'manual', 'default'].includes(query.sort)) collectionOrder = ids.map(String);
     }
@@ -2453,10 +2570,32 @@ export class StoreService {
       for (const c of cats) cardCategoryNames.set(String(c._id), c.name);
     }
 
+    // A digital product sold from loaded keys is the one digital kind that CAN run out: sold out when no unsold key is left.
+    const keyProductIds = products.filter((p: any) => p.type === 'digital' && p.digital?.keyStock?.enabled).map((p: any) => String(p._id));
+    const keyProductsWithKeys = new Set<string>();
+    if (keyProductIds.length && this.keyStockModel) {
+      const rows: any[] = await this.keyStockModel.distinct('productId', { storeId, productId: { $in: keyProductIds }, status: 'available' }).catch(() => keyProductIds);
+      for (const id of rows) keyProductsWithKeys.add(String(id));
+    } else {
+      for (const id of keyProductIds) keyProductsWithKeys.add(id);
+    }
+
+    // A digital product with a "copies limit" is sold out once every copy is sold (counted from the orders).
+    const copiesGone = new Set<string>();
+    for (const p of products as any[]) {
+      if (p.type !== 'digital' || p.digital?.keyStock?.enabled || !p.digital?.copiesLimit) continue;
+      const left = await copiesLeft(this.databaseService.repositories.orderModel as any, p).catch(() => null);
+      if (left === 0) copiesGone.add(String(p._id));
+    }
+
+    const offerCtx = await loadOfferContext(this.databaseService.repositories as any, storeId).catch(() => null);
     const enrichedProducts = products.map((p: any) => {
       const variant = cheapestByProduct.get(p._id.toString());
+      const offerPct = offerCtx ? maxSavePct(tiersForProduct(p, offerCtx), variant?.price ?? 0) : 0;
       const base: any = {
         ...p,
+        ...(offerPct > 0 ? { quantityOfferPct: offerPct } : {}),
+        ...(p.digital ? { digital: publicDigitalView(p.digital) } : {}),
         categoryName:        p.categoryId ? cardCategoryNames.get(String(p.categoryId)) ?? '' : '',
         subCategoryName:     p.subCategoryId ? cardCategoryNames.get(String(p.subCategoryId)) ?? '' : '',
         variants:            variantsByProduct.get(p._id.toString()) ?? [],
@@ -2466,7 +2605,9 @@ export class StoreService {
         variantId:           variant?._id ?? null,
         stock:               variant?.stock ?? null,
         compareAtPrice:      variant?.compareAtPrice ?? null,
-        inStock:             (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0),
+        // Shopify: a digital product doesn't track quantity, so the shop list never says "Sold out" for it
+        // (same answer as the product page). Key-stock products are sold out when every key is sold.
+        inStock:             (p.type === 'digital' && !copiesGone.has(String(p._id)) && (!p.digital?.keyStock?.enabled || keyProductsWithKeys.has(String(p._id)))) || (p.type !== 'digital' && (variantsByProduct.get(p._id.toString()) ?? []).some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0)),
       };
       return base;
     });
@@ -3193,9 +3334,31 @@ export class StoreService {
       data: {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         summary: { totalOrders: totals?.totalOrders ?? 0, totalRevenue: totals?.totalRevenue ?? 0, subscribed: totals?.subscribed ?? 0 },
-        customers,
+        customers: await this.withBookingStats(storeId, customers),
       },
     };
+  }
+
+  /** Appointments of the people on this page (count, what they paid, the latest one), so a customer who books shows it in Customers. */
+  private async withBookingStats(storeId: string, rows: any[]): Promise<any[]> {
+    // Clients who gave only a phone number have a placeholder login address (.invalid): never shown.
+    rows = rows.map((r) => (typeof r.email === 'string' && r.email.toLowerCase().endsWith('.invalid') ? { ...r, email: '' } : r));
+    const { bookingModel } = this.databaseService.repositories as any;
+    const ids = rows.map((r) => String(r._id)).filter((id) => /^[a-f0-9]{24}$/i.test(id));
+    if (!ids.length || !bookingModel) return rows;
+    try {
+      const stats: any[] = await bookingModel.aggregate([
+        { $match: { storeId, buyerId: { $in: ids }, status: { $in: ['confirmed', 'completed', 'pending_payment', 'no_show'] } } },
+        { $group: { _id: '$buyerId', count: { $sum: 1 }, spent: { $sum: { $ifNull: ['$amountPaid', 0] } }, last: { $max: '$date' } } },
+      ]);
+      const by = new Map(stats.map((x) => [String(x._id), x]));
+      return rows.map((r) => {
+        const b: any = by.get(String(r._id));
+        return b ? { ...r, bookingCount: b.count, bookingSpent: Math.round(b.spent * 100) / 100, lastBookingAt: b.last } : { ...r, bookingCount: 0 };
+      });
+    } catch {
+      return rows; // appointment figures are a bonus: never break the customer list over them
+    }
   }
 
   /** Platform-admin variant of `getStoreCustomers` above — same pipeline and

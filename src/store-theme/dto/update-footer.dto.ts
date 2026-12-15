@@ -33,12 +33,12 @@ export class UpdateFooterDto {
   logoWidth?: number | null;
 
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showNewsletter?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(60) newsletterHeading?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(160) newsletterText?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) newsletterHeading?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) newsletterText?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showDefaultColumns?: boolean;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(40) shopColumnHeading?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(40) accountColumnHeading?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(24) blogLinkLabel?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) shopColumnHeading?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) accountColumnHeading?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) blogLinkLabel?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) bgColor?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) textColor?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() blockLayout?: boolean;
@@ -46,6 +46,15 @@ export class UpdateFooterDto {
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined && v !== '') @Matches(/^https:\/\//i, { message: 'Background image must be an https:// URL' }) @MaxLength(2048) bgImageUrl?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(85) bgOverlay?: number;
   @ApiProperty({ required: false, enum: ['left', 'center'] }) @IsOptional() @IsIn(['left', 'center']) align?: 'left' | 'center';
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(0) @Max(160) columnGap?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(0) @Max(160) rowGap?: number | null;
+  @ApiProperty({ required: false, nullable: true, enum: ['start', 'center', 'end', 'between'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['start', 'center', 'end', 'between']) columnsJustify?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(10) @Max(32) headingSize?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn([400, 500, 600, 700, 800]) headingWeight?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(11) @Max(24) linkSize?: number | null;
+  @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(0) @Max(40) linkGap?: number | null;
+  @ApiProperty({ required: false, nullable: true, enum: ['fade', 'underline', 'none'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['fade', 'underline', 'none']) linkHover?: string | null;
+  @ApiProperty({ required: false, nullable: true, enum: ['start', 'center', 'end', 'stretch'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['start', 'center', 'end', 'stretch']) columnsAlign?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() headingUppercase?: boolean;
   @ApiProperty({ required: false, nullable: true, enum: ['plain', 'circle', 'square'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['plain', 'circle', 'square']) socialStyle?: 'plain' | 'circle' | 'square' | null;
   @ApiProperty({ required: false, nullable: true, enum: ['brand', 'custom'], description: 'Social icon colour: null = theme, brand = each platform\'s own colour, custom = socialCustomColor' })

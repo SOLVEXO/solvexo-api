@@ -133,7 +133,8 @@ export interface IPaymentGateway {
     metadata?: Record<string, string>;
   }): Promise<CheckoutSessionResult>;
 
-  refund(providerChargeId: string, amountUSD: number, reason?: string): Promise<RefundResult>;
+  /** `reverseTransfer`: the charge was a destination charge to a seller's connected account, so the refund must pull the money back from it. */
+  refund(providerChargeId: string, amountUSD: number, reason?: string, opts?: { reverseTransfer?: boolean }): Promise<RefundResult>;
 
   /** Swaps the price on an already-running provider subscription (upgrade/downgrade), with provider-native proration.
    *  `resetBillingCycleAnchor` (default false, existing behavior unchanged): pass true only when the CALLER has already

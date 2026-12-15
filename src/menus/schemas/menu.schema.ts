@@ -10,7 +10,7 @@ export type MenuDocument = HydratedDocument<Menu>;
 // is the exact same link-target shape, just living in its own reusable,
 // named entity instead of being embedded one-off inside a Header/Footer
 // block. Kept in sync by hand since this is a different schema file.
-export const MENU_LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'email', 'phone', 'document', 'none'] as const;
+export const MENU_LINK_TYPES = ['home', 'page', 'blog', 'search', 'external', 'category', 'collection', 'product', 'cart', 'account', 'faqs', 'bookings', 'email', 'phone', 'document', 'none'] as const;
 export type MenuLinkType = (typeof MENU_LINK_TYPES)[number];
 
 // How a TOP-LEVEL item's children are presented by the storefront theme:
@@ -32,6 +32,8 @@ export class MenuItemChild {
   @Prop({ type: String, default: null }) categoryId: string | null;
   @Prop({ type: String, default: null }) collectionId: string | null;
   @Prop({ type: String, default: null }) productId: string | null;
+  /** `bookings` links: one appointment service (null = the page with every service). */
+  @Prop({ type: String, default: null }) serviceId: string | null;
   @Prop({ type: Boolean, default: false }) highlight: boolean;
   @Prop({ type: Boolean, default: false }) newTab: boolean;
   /** Optional mega-panel tile image (the storefront falls back to the linked category/collection image). */
@@ -69,6 +71,8 @@ export class MenuItem {
   @Prop({ type: String, default: null }) categoryId: string | null;
   @Prop({ type: String, default: null }) collectionId: string | null;
   @Prop({ type: String, default: null }) productId: string | null;
+  /** `bookings` links: one appointment service (null = the page with every service). */
+  @Prop({ type: String, default: null }) serviceId: string | null;
   @Prop({ type: Boolean, default: false }) highlight: boolean;
   @Prop({ type: Boolean, default: false }) newTab: boolean;
   @Prop({ type: String, enum: MENU_STYLES, default: 'dropdown' }) menuStyle: MenuStyle;

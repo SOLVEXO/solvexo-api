@@ -62,6 +62,28 @@ export interface BaseSectionSettings {
   textAlignMobile?: 'default' | 'left' | 'center' | 'right';
   textColor?: string | null;
   headingColor?: string | null;
+  /** Product-grid sections: colour of the small label above the heading, the filter/sort buttons, the product count and the product names on the cards. */
+  /** "Elements" design group, every section: size of the section's own headings / paragraphs and look of its buttons. Empty = the theme's own look. */
+  elHeadingSize?: number | null;
+  elHeadingSizeMobile?: number | null;
+  elTextSize?: number | null;
+  elTextSizeMobile?: number | null;
+  elBtnBg?: string | null;
+  elBtnColor?: string | null;
+  elBtnFontSize?: number | null;
+  elBtnHeight?: number | null;
+  elBtnWidth?: number | null;
+  elBtnFull?: boolean | null;
+  elBtnRadius?: number | null;
+  catalogLabelColor?: string | null;
+  eyebrowSize?: number | null;
+  eyebrowSizeMobile?: number | null;
+  eyebrowWeight?: number | null;
+  eyebrowSpacing?: number | null;
+  eyebrowCase?: 'default' | 'uppercase' | 'lowercase' | 'capitalize' | 'none' | null;
+  catalogFilterColor?: string | null;
+  catalogCountColor?: string | null;
+  catalogNameColor?: string | null;
   headingWeight?: 'default' | 'normal' | 'medium' | 'semibold' | 'bold' | 'black';
   headingCase?: 'default' | 'uppercase' | 'lowercase' | 'capitalize' | 'sentence' | 'none';
   animation?: 'none' | 'fade' | 'slide-up' | 'slide-left' | 'slide-right' | 'zoom';
@@ -100,6 +122,13 @@ export interface HeroSectionSettings extends BaseSectionSettings {
   mobileCustomHeight?: number;
   /** Optional max width of the whole slideshow in px (320 to 2400); absent = the theme's page width. */
   maxWidth?: number;
+  /** Banner frame: `contained` (theme page width), `full` (edge to edge) or `screen` (no gaps at all). */
+  bannerWidth?: 'contained' | 'full' | 'screen';
+  /** Gap above / at the sides of the banner in px (0 to 200); absent = the theme's own gap. */
+  gapTop?: number;
+  gapSide?: number;
+  /** Banner corner radius in px (0 to 80); absent = the theme's own. */
+  cornerRadius?: number;
   /** Phones: put the slide text over the image (default) or in its own area below it. */
   mobileTextLayout?: 'overlay' | 'below';
   /** Slideshow behaviour (Shopify parity). Absent = autoplay on, 5 s, no arrows, no pause button, dots, slide. */
@@ -122,6 +151,9 @@ export interface FeaturedProductsSectionSettings extends BaseSectionSettings {
   source: 'manual' | 'category' | 'collection' | 'bestsellers' | 'newArrivals' | 'trending' | 'pinned' | 'onSale' | 'rules';
   categoryId?: string;
   collectionId?: string;
+  /** Several categories / collections (up to 12). The single `categoryId` / `collectionId` above is the older form and still works. */
+  categoryIds?: string[];
+  collectionIds?: string[];
   /** Source "rules": products that match ALL of these (all optional). Tags / vendors: any-of within the list. Prices are in the store's currency. */
   ruleTags?: string[];
   ruleVendors?: string[];
@@ -179,16 +211,56 @@ export interface DocumentsGridSectionSettings extends BaseSectionSettings {
   showDescription?: boolean;
 }
 
+/** A Google map. The seller gives an address (or pastes Google's "Embed a map" code); sizes, corners and the info card are theirs. */
+export interface MapSectionSettings extends BaseSectionSettings {
+  /** What the map shows, e.g. "Shahzaib Center, Urdu Bazar, Karachi". Used when `embedUrl` is empty. */
+  address?: string;
+  /** Google's "Embed a map" src (or the whole <iframe> code, reduced to its src on save). Only www.google.com/maps/embed links. */
+  embedUrl?: string;
+  zoom?: number;
+  mapType?: 'roadmap' | 'satellite';
+  width?: 'narrow' | 'standard' | 'wide' | 'full';
+  /** Pixels, desktop / phone. */
+  height?: number;
+  heightMobile?: number;
+  corners?: 'none' | 'small' | 'medium' | 'large';
+  cornersPx?: number;
+  grayscale?: boolean;
+  border?: boolean;
+  /** Where the info card sits; `none` hides it. */
+  cardPosition?: 'none' | 'overlay-left' | 'overlay-right' | 'below' | 'beside-left' | 'beside-right';
+  cardTitle?: string;
+  cardText?: string;
+  phone?: string;
+  email?: string;
+  hours?: string;
+  directionsLabel?: string;
+  showDirections?: boolean;
+  caption?: string;
+}
+
 export interface VideoSectionSettings extends BaseSectionSettings {
   /** Must be a youtube.com/youtu.be/vimeo.com https:// link. */
   videoUrl?: string;
   /** Alternative to `videoUrl`: an uploaded (Cloudinary-hosted) video file. */
   videoFileUrl?: string;
-  aspectRatio?: '16:9' | '4:3' | '1:1';
+  aspectRatio?: '16:9' | '4:3' | '1:1' | '21:9' | '9:16';
+  width?: 'narrow' | 'standard' | 'wide' | 'full';
+  corners?: 'none' | 'small' | 'medium' | 'large';
+  cornersPx?: number;
+  fit?: 'cover' | 'contain';
+  coverImageUrl?: string;
+  autoplay?: boolean;
+  loop?: boolean;
+  muted?: boolean;
+  showControls?: boolean;
+  caption?: string;
 }
 export interface FeaturedCategoryGridSectionSettings extends BaseSectionSettings {
   /** Required, 1-12 items. */
   categoryIds: string[];
+  /** Optional per-card choices: the card's own title, photo and link (blank = the category's own). */
+  tiles?: Array<{ categoryId: string; title?: string; imageUrl?: string; link?: Record<string, unknown> }>;
   columns?: 2 | 3 | 4;
   /** Absent / `default` = square tiles. */
   imageRatio?: 'default' | 'adapt' | 'portrait' | 'square' | 'landscape';
@@ -256,6 +328,8 @@ export interface CollectionListSectionSettings extends BaseSectionSettings {
   /** How many collections to show (1-24). */
   limit?: number;
   imageRatio?: 'default' | 'adapt' | 'portrait' | 'square' | 'landscape';
+  /** theme = the theme's own corners (default) / rounded / circle (round photo). */
+  imageShape?: 'theme' | 'rounded' | 'circle';
   showDescription?: boolean;
   /** Card around each tile: none (default) / thin border / filled background. */
   cardStyle?: 'none' | 'bordered' | 'filled';
@@ -284,7 +358,71 @@ export interface RelatedProductsSectionSettings extends BaseSectionSettings {
   /** How many related products (2-12). */
   limit?: number;
 }
-export interface ContactFormSectionSettings extends BaseSectionSettings {
+export interface BookingSectionSettings extends BaseSectionSettings {
+  intro?: string;
+  /** How the services are laid out; each theme draws every one of them in its own style. */
+  layout?: 'grid' | 'list' | 'banner' | 'quick';
+  /** Services to show (empty = all active ones, up to `limit`). */
+  serviceIds?: string[];
+  limit?: number;
+  buttonLabel?: string;
+  showPrice?: boolean;
+  showDuration?: boolean;
+}
+/** The info card (address / phone / email / hours / social icons). Every look key is optional: missing = the theme's own look. */
+export interface ContactCardSettings {
+  cardHeading?: string;
+  cardText?: string;
+  /** Small label above the card heading / above the form heading; colour for both. */
+  cardEyebrow?: string;
+  formEyebrow?: string;
+  formHeading?: string;
+  eyebrowColor?: string;
+  showSocial?: boolean;
+  showIcons?: boolean;
+  socialShape?: 'circle' | 'rounded' | 'plain';
+  socialColor?: 'brand' | 'custom' | null;
+  socialCustomColor?: string;
+  socialFilled?: boolean;
+  /** Width and height of one social button in px (24-72). */
+  socialSize?: number;
+  iconColor?: string;
+  cardBg?: string;
+  cardTextColor?: string;
+  cardBorderColor?: string;
+  cardBorderWidth?: number;
+  cardRadius?: number;
+  cardPadding?: number;
+  cardHeadingSize?: number;
+  cardShadow?: 'none' | 'soft' | 'strong';
+}
+export interface ContactInfoSectionSettings extends BaseSectionSettings, ContactCardSettings {}
+export interface InfoItemBlockSettings {
+  kind: 'address' | 'phone' | 'email' | 'hours' | 'website' | 'custom';
+  label?: string;
+  value: string;
+}
+export interface ContactFormSectionSettings extends BaseSectionSettings, ContactCardSettings {
+  /** Show the info card beside the form (its lines are this section's `info_item` blocks). */
+  showInfo?: boolean;
+  infoPosition?: 'left' | 'right';
+  /** Width of the info card as a percent of the row (25-60). */
+  infoWidth?: number;
+  layoutGap?: number;
+  formBg?: string;
+  formBorderColor?: string;
+  formBorderWidth?: number;
+  formRadius?: number;
+  formPadding?: number;
+  fieldBg?: string;
+  fieldBorderColor?: string;
+  fieldRadius?: number;
+  labelColor?: string;
+  labelSize?: number;
+  buttonBg?: string;
+  buttonColor?: string;
+  buttonRadius?: number;
+  buttonFull?: boolean;
   /** A line of text above the form. */
   intro?: string;
   buttonLabel?: string;
@@ -319,6 +457,8 @@ export type PromoCardLayout = 'image-left' | 'image-right' | 'image-top' | 'imag
 export interface PromoCardsSectionSettings extends BaseSectionSettings {
   /** Grid columns on desktop, 1-12 (cards can span several). */
   columns?: number;
+  /** `grid` (default) wraps cards into rows; `slider` keeps them in one horizontal swipe/scroll row. */
+  display?: 'grid' | 'slider';
   layout?: PromoCardLayout;
   /** Card height in px, 0 or empty = fit the content. */
   cardHeight?: number;
@@ -337,6 +477,7 @@ export interface PromoCardsSectionSettings extends BaseSectionSettings {
 }
 /** "Collection columns": side-by-side columns, each listing one source's products as compact rows (photo, name, price). Every size/colour is the seller's. */
 export type CollectionColumnsSectionSettings = BaseSectionSettings & { [key: string]: unknown };
+export type ProductTabsSectionSettings = BaseSectionSettings & { [key: string]: unknown };
 export type CollectionColumnBlockSettings = { [key: string]: unknown };
 /** "Image mosaic": a free grid of images; each image has its own link and can span several columns/rows. */
 export type ImageMosaicSectionSettings = BaseSectionSettings & { [key: string]: unknown };
@@ -372,11 +513,39 @@ export interface LogoListSectionSettings extends BaseSectionSettings {
   /** Logo height in px, 24-120. */
   logoHeight?: number;
   grayscale?: boolean;
+  layout?: 'theme' | 'row' | 'grid' | 'marquee';
+  columns?: number;
+  logoWidth?: number;
+  gap?: number;
+  align?: 'theme' | 'left' | 'center' | 'right';
+  cellBg?: 'theme' | 'transparent' | 'white' | 'dark' | 'custom';
+  cellColor?: string;
+  cellBorder?: boolean;
+  cellRadius?: number;
+  cardShadow?: boolean;
+  gridStyle?: 'theme' | 'lines' | 'spaced';
+  opacity?: number;
+  hover?: 'colour' | 'zoom' | 'lift' | 'none';
+  speedSeconds?: number;
+  direction?: 'left' | 'right';
+  pauseOnHover?: boolean;
 }
 export interface MarqueeSectionSettings extends BaseSectionSettings {
   speed?: 'slow' | 'medium' | 'fast';
   direction?: 'left' | 'right';
   pauseOnHover?: boolean;
+  /** What sits between two messages: the small dot (default), a picked icon / uploaded image (sepIcon*), or nothing. */
+  separator?: 'dot' | 'icon' | 'none';
+  sepIcon?: string;
+  sepIconPath?: string;
+  sepIconUrl?: string;
+  separatorSize?: number;
+  separatorColor?: string;
+  /** Space between a message and the separator (px). */
+  itemGap?: number;
+  itemIconPosition?: 'before' | 'after';
+  itemIconSize?: number;
+  itemIconColor?: string;
 }
 export interface CustomHtmlSectionSettings extends BaseSectionSettings {
   /** Seller HTML, sanitized again at render time (no scripts, no event handlers, no javascript: URLs). */
@@ -409,6 +578,10 @@ export interface LogoItemBlockSettings {
 export interface MarqueeItemBlockSettings {
   text: string;
   link?: LinkTarget;
+  /** Optional icon (name + saved SVG path) or uploaded image shown beside the text. */
+  icon?: string;
+  iconPath?: string;
+  iconUrl?: string;
 }
 
 // ── Core/locked sections (Phase 4) — see `SECTION_TYPES`'s own comment.
@@ -446,6 +619,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   testimonials: TestimonialsSectionSettings;
   faq: FaqSectionSettings;
   video: VideoSectionSettings;
+  map: MapSectionSettings;
   documents_grid: DocumentsGridSectionSettings;
   featured_category_grid: FeaturedCategoryGridSectionSettings;
   trust_badges: TrustBadgesSectionSettings;
@@ -465,9 +639,11 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
   layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
+  hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean; bannerWidth?: string; gapTop?: number; gapSide?: number; imageFit?: string; transition?: string; arrowStyle?: string; arrowsOnPhone?: boolean; paginationPosition?: string; pauseOnHover?: boolean; showPauseButton?: boolean; heightPreset?: string; customHeight?: number; mobileHeightPreset?: string; mobileCustomHeight?: number; mobileTextLayout?: string };
   multicolumn: MulticolumnSectionSettings;
   promo_cards: PromoCardsSectionSettings;
   collection_columns: CollectionColumnsSectionSettings;
+  product_tabs: ProductTabsSectionSettings;
   image_mosaic: ImageMosaicSectionSettings;
   logo_list: LogoListSectionSettings;
   marquee: MarqueeSectionSettings;
@@ -482,6 +658,8 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   recently_viewed: BaseSectionSettings & { limit?: number; columns?: number };
   store_locations: StoreLocationsSectionSettings;
   contact_form: ContactFormSectionSettings;
+  contact_info: ContactInfoSectionSettings;
+  booking: BookingSectionSettings;
   related_products: RelatedProductsSectionSettings;
   product_main: ProductMainSectionSettings;
   search_results: SearchResultsSectionSettings;
@@ -522,8 +700,14 @@ export interface FooterColumnBlockSettings {
   links: NavLinkBlockSettings[];
 }
 export interface SocialLinkBlockSettings {
-  platform: 'facebook' | 'instagram' | 'x' | 'tiktok' | 'youtube' | 'linkedin' | 'whatsapp';
+  /** `custom` = any other site: it carries its own icon (`iconPath` or `iconUrl`) and a `label`. */
+  platform: 'facebook' | 'instagram' | 'x' | 'tiktok' | 'youtube' | 'linkedin' | 'whatsapp' | 'custom';
   url: string;
+  /** `custom` only: the icon's name (e.g. 'snapchat'), its SVG path data, or an uploaded image, and a display name. */
+  icon?: string;
+  iconPath?: string;
+  iconUrl?: string;
+  label?: string;
 }
 export interface CopyrightTextBlockSettings {
   text: string;
@@ -562,6 +746,17 @@ export interface HeadingBlockSettings {
   dynamicSourceNamespace?: string;
   dynamicSourceKey?: string;
 }
+/** Blog / rich-text video block: an uploaded file or a https link, with optional cover, ratio and play switches. */
+export interface VideoBlockSettings {
+  videoUrl?: string;
+  videoFileUrl?: string;
+  coverImageUrl?: string;
+  aspectRatio?: '16:9' | '4:3' | '1:1' | '21:9' | '9:16';
+  autoplay?: boolean;
+  loop?: boolean;
+  caption?: string;
+}
+
 export interface ImageBlockSettings {
   imageUrl: string;
   caption?: string;
@@ -728,6 +923,7 @@ export const BLOCK_TYPES = [
   'quote',
   'list',
   'divider',
+  'video',
   'image_text_pair',
   'testimonial',
   'faq_item',
@@ -752,6 +948,7 @@ export const BLOCK_TYPES = [
   'marquee_item',
   'collection_item',
   'location_item',
+  'info_item',
   'product_media',
   'product_title',
   'product_price',
@@ -786,6 +983,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   paragraph: ParagraphBlockSettings;
   heading: HeadingBlockSettings;
   image: ImageBlockSettings;
+  video: VideoBlockSettings;
   quote: QuoteBlockSettings;
   list: ListBlockSettings;
   divider: DividerBlockSettings;
@@ -813,6 +1011,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   marquee_item: MarqueeItemBlockSettings;
   collection_item: CollectionItemBlockSettings;
   location_item: LocationItemBlockSettings;
+  info_item: InfoItemBlockSettings;
   product_media: ProductMediaBlockSettings;
   product_title: ProductTitleBlockSettings;
   product_price: ProductPriceBlockSettings;

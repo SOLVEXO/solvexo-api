@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsOptional, IsNumber, IsInt, IsPositive, IsEnum } from 'class-validator';
+import { IsString, IsOptional, IsNumber, IsInt, IsPositive, IsEnum, IsIn } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class UpdatePackageDto {
@@ -39,4 +39,9 @@ export class UpdatePackageDto {
   @IsOptional()
   @IsEnum(['active', 'archived'])
   status?: string;
+
+  @ApiProperty({ required: false, enum: ['online', 'pay_later'] })
+  @IsOptional()
+  @IsIn(['online', 'pay_later'])
+  paymentMode?: 'online' | 'pay_later';
 }

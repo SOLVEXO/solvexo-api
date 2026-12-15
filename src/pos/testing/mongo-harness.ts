@@ -62,6 +62,9 @@ export async function startMongoHarness(): Promise<MongoHarness> {
     posCustomerModel: m(schema.PosCustomer, schema.PosCustomerSchema),
     storeCreditEntryModel: m(schema.StoreCreditEntry, schema.StoreCreditEntrySchema),
     storeCreditLotModel: m(schema.StoreCreditLot, schema.StoreCreditLotSchema),
+    // POS is part of the store's PLATFORM plan (`posAllowed`): the guard and the app status read these.
+    platformPlanModel: m(schema.PlatformPlan, schema.PlatformPlanSchema),
+    sellerPlatformSubscriptionModel: m(schema.SellerPlatformSubscription, schema.SellerPlatformSubscriptionSchema),
   };
   // Build every index now (unique sale key, unique open session per register, …) so tests hit the real constraints.
   await Promise.all(Object.values(repos).map((model) => model.init()));
@@ -85,6 +88,19 @@ export const oid = () => new Types.ObjectId();
 export const oidStr = () => String(new Types.ObjectId());
 
 /** A store with one register, one product/variant and a manager + cashier — everything a sale needs. */
+/** Puts the store on a platform plan that does (Grow and up) or does not (Basic) include POS. Raw inserts, like the other fixtures. */
+export async function seedPlatformPlan(h: MongoHarness, storeId: string, opts: { posAllowed?: boolean; status?: string; name?: string } = {}) {
+  const planId = new Types.ObjectId();
+  const posAllowed = opts.posAllowed ?? true;
+  await h.repos.platformPlanModel.collection.insertOne({ _id: planId, name: opts.name ?? (posAllowed ? 'Grow' : 'Basic'), slug: `plan-${planId}`, status: 'active', isDelete: false, isFree: false, limits: { posAllowed } });
+  await h.repos.sellerPlatformSubscriptionModel.collection.updateOne(
+    { storeId: String(storeId) },
+    { $set: { storeId: String(storeId), platformPlanId: String(planId), status: opts.status ?? 'active', isDelete: false } },
+    { upsert: true },
+  );
+  return String(planId);
+}
+
 export async function seedStore(
   h: MongoHarness,
   opts: { stock?: number; unlimited?: boolean; price?: number; baseCurrency?: string; taxRate?: number } = {},

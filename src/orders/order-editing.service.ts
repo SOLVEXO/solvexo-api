@@ -24,7 +24,7 @@ import { EditOrderDto, OrderShippingAddressDto } from './dto/order-editing.dto';
 type Actor = { actorId: string; actorRole: 'seller' | 'staff' };
 
 const EDITABLE = ['pending', 'processing'];
-const DISCOUNT_FIELDS = ['subscriberDiscountUSD', 'couponDiscountUSD', 'giftCardDiscountUSD', 'storeCreditDiscountUSD', 'campaignDiscountUSD', 'autoDiscountUSD'] as const;
+const DISCOUNT_FIELDS = ['subscriberDiscountUSD', 'couponDiscountUSD', 'giftCardDiscountUSD', 'storeCreditDiscountUSD', 'campaignDiscountUSD', 'autoDiscountUSD', 'quantityOfferDiscountUSD'] as const;
 
 /**
  * Shopify's "Edit order" (+ the order TIMELINE, merchant NOTES and "Edit shipping address").

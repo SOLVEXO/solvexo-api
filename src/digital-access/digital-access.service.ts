@@ -5,12 +5,17 @@ import { DatabaseService } from '../database/databaseservice';
 import { DigitalAccess, DigitalAccessDocument, DeliveryLog, DeliveryDocument } from './digital-access.schema';
 import { DigitalMailerService } from './digital-mailer.service';
 import { LicensesService } from '../licenses/licenses.service';
+import { TicketsService } from '../tickets/tickets.service';
+import { isStreamableMime } from '../common/digital-stream-token.util';
 import { ORDER_CHANGED, ORDER_DISPUTED, orderEvents } from '../common/order-events';
+import { unionScopes, variantFileScope } from '../common/digital-file-scope.util';
 
 export interface CanResult {
   allowed: boolean;
   reason?: string;
   access?: DigitalAccessDocument;
+  /** Files the customer may open: the indexes of every ACTIVE purchase added up; null = all files. Only set for kind 'file'. */
+  fileIndexes?: number[] | null;
 }
 
 const DEAD_ITEM = ['cancelled', 'refunded'];
@@ -26,6 +31,7 @@ export class DigitalAccessService implements OnModuleInit {
     @InjectModel(DeliveryLog.name) readonly logModel: Model<DeliveryDocument>,
     @Optional() private readonly mailer?: DigitalMailerService,
     @Optional() private readonly licenses?: LicensesService,
+    @Optional() private readonly tickets?: TicketsService,
   ) {}
 
   onModuleInit() {
@@ -51,7 +57,7 @@ export class DigitalAccessService implements OnModuleInit {
    */
   async onOrderChanged(orderId: string): Promise<void> {
     const order: any = await this.db.repositories.orderModel.findOne({ _id: orderId, isDelete: false }).lean();
-    if (!order) return;
+    if (!order || order.importedFrom) return; // imported sales history grants nothing
     const hasDigital = (order.sellerOrders ?? []).some((so: any) => (so.items ?? []).some((i: any) => i.type === 'digital'));
     if (!hasDigital) return;
     for (const storeId of new Set<string>((order.sellerOrders ?? []).map((so: any) => String(so.storeId)))) {
@@ -60,6 +66,10 @@ export class DigitalAccessService implements OnModuleInit {
     // License keys are issued at payment time too (not only when the buyer first opens /licenses). A failure here must not stop the revoke pass below.
     if (order.isPaid && this.licenses) {
       await this.licenses.issueForOrder(orderId).catch((e) => this.logger.warn(`license issue for order ${orderId} failed: ${e?.message}`));
+    }
+    // Event tickets (one per unit) are made at payment time too; they are voided live when the order is cancelled / refunded.
+    if (order.isPaid && this.tickets) {
+      await this.tickets.issueForOrder(orderId).catch((e) => this.logger.warn(`ticket issue for order ${orderId} failed: ${e?.message}`));
     }
     await this.reconcileOrder(orderId);
   }
@@ -131,6 +141,7 @@ export class DigitalAccessService implements OnModuleInit {
             $setOnInsert: {
               grantedBy: 'purchase',
               sourceOrderId: String(order._id),
+              variantId: item.variantId ? String(item.variantId) : null,
               expiresAt: this.expiryFor(product),
               status: 'active',
               audit: [{ at: new Date(), action: 'granted', by: 'system', note: 'paid order' }],
@@ -145,9 +156,38 @@ export class DigitalAccessService implements OnModuleInit {
           throw e;
         }
         if (res.upsertedCount) granted++;
+        granted += await this.grantBundleMembers(order, storeId, item, product);
       }
     }
     await this.mailPurchase(String(order._id), storeId);
+    return granted;
+  }
+
+  /**
+   * Digital bundle: the bundle's order item also gives access to every member product (own record per member, same
+   * order item id, so a refund / cancel of the bundle revokes them all). Members get no mail of their own: the bundle's
+   * purchase mail is the only one (mailedAt is set on insert).
+   */
+  private async grantBundleMembers(order: any, storeId: string, item: any, bundle: any): Promise<number> {
+    const ids: string[] = (bundle?.digital?.bundleProductIds ?? []).map(String);
+    if (!ids.length) return 0;
+    const members: any[] = await this.db.repositories.productModel.find({ _id: { $in: ids }, storeId, type: 'digital', isDelete: false }).select('_id').lean();
+    let granted = 0;
+    for (const m of members) {
+      try {
+        const res = await this.accessModel.updateOne(
+          { storeId, customerId: order.userId, resourceKind: 'file', resourceRef: String(m._id), sourceOrderItemId: String(item._id) },
+          { $setOnInsert: {
+            grantedBy: 'purchase', sourceOrderId: String(order._id), variantId: null, expiresAt: this.expiryFor(bundle), status: 'active',
+            mailedAt: new Date(), audit: [{ at: new Date(), action: 'granted', by: 'system', note: 'part of a bundle' }],
+          } },
+          { upsert: true },
+        );
+        if (res.upsertedCount) granted++;
+      } catch (e: any) {
+        if (e?.code !== 11000) throw e;
+      }
+    }
     return granted;
   }
 
@@ -175,7 +215,11 @@ export class DigitalAccessService implements OnModuleInit {
   async ensureFromOrders(storeId: string, customerId: string, productId?: string): Promise<void> {
     const { orderModel } = this.db.repositories;
     const filter: any = { userId: customerId, isPaid: true, isDelete: false, 'sellerOrders.storeId': storeId };
-    if (productId) filter['sellerOrders.items.productId'] = productId;
+    if (productId) {
+      // The product may have been bought directly OR as a member of a bundle.
+      const bundles: any[] = await this.db.repositories.productModel.find({ storeId, type: 'digital', isDelete: false, 'digital.bundleProductIds': productId }).select('_id').lean();
+      filter['sellerOrders.items.productId'] = bundles.length ? { $in: [productId, ...bundles.map((b) => String(b._id))] } : productId;
+    }
     const orders = await orderModel.find(filter).limit(200).lean();
     for (const o of orders) await this.grantForOrder(o, storeId);
   }
@@ -206,11 +250,19 @@ export class DigitalAccessService implements OnModuleInit {
     if (resource.kind === 'file') await this.ensureFromOrders(storeId, customerId, resource.ref);
     const records = await this.accessModel.find({ storeId, customerId, resourceKind: resource.kind, resourceRef: resource.ref });
     let reason = 'no_access';
+    let first: DigitalAccessDocument | null = null;
+    const scopes: (number[] | null)[] = [];
     for (const r of records) {
       const fresh = await this.reconcile(r);
-      if (fresh.status === 'active') return { allowed: true, access: fresh };
+      if (fresh.status === 'active') {
+        first ??= fresh;
+        // Several purchases of different versions add up (Basic + Pro = both file sets).
+        if (resource.kind === 'file') scopes.push(await variantFileScope(this.db.repositories.productVariantModel as any, (fresh as any).variantId));
+        continue;
+      }
       reason = fresh.status;
     }
+    if (first) return { allowed: true, access: first, ...(resource.kind === 'file' ? { fileIndexes: unionScopes(scopes) } : {}) };
     return { allowed: false, reason };
   }
 
@@ -342,6 +394,8 @@ export class DigitalAccessService implements OnModuleInit {
       if (fresh.status !== 'active') continue;
       const p: any = await this.db.repositories.productModel.findOne({ _id: doc.resourceRef, storeId }).select('name images digital').lean();
       if (!p?.digital) continue;
+      // A bought "version" opens only its own files (null = every file).
+      const scope = await variantFileScope(this.db.repositories.productVariantModel as any, (doc as any).variantId);
       out.push({
         accessId: String(doc._id),
         productId: String(p._id),
@@ -350,9 +404,11 @@ export class DigitalAccessService implements OnModuleInit {
         expiresAt: doc.expiresAt,
         downloadLimit: p.digital.downloadLimit,
         downloadsUsed: doc.downloadCount,
+        accessLinks: (p.digital.accessLinks ?? []).map((l: any) => ({ label: l.label, url: l.url, position: l.position ?? 0 })).sort((a: any, b: any) => a.position - b.position),
         files: (p.digital.files ?? [])
+          .map((f: any, fileIndex: number) => ({ fileIndex, mimeType: f.mimeType ?? null, canStream: isStreamableMime(f.mimeType), streamOnly: !!f.streamOnly, name: f.name, label: f.label ?? null, version: f.version ?? null, updatedAt: f.updatedAt ?? null, changelog: f.changelog ?? null, size: f.size ?? null, archived: !!f.archived, position: f.position ?? 0 }))
           .map((f: any, fileIndex: number) => ({ fileIndex, name: f.name, label: f.label ?? null, version: f.version ?? null, updatedAt: f.updatedAt ?? null, changelog: f.changelog ?? null, size: f.size ?? null, archived: !!f.archived, position: f.position ?? 0 }))
-          .filter((f: any) => !f.archived)
+          .filter((f: any) => !f.archived && (scope === null || scope.includes(f.fileIndex)))
           .sort((a: any, b: any) => a.position - b.position),
       });
     }

@@ -108,6 +108,7 @@ export class PlatformPlan {
       calculatedShippingRatesAllowed: false,
       maxMarkets: 3,
       digitalCoursesAllowed: true,
+      posAllowed: true,
       maxB2BCatalogs: 3,
       monthlyEmailSends: 2000,
     }),
@@ -141,6 +142,7 @@ export class PlatformPlan {
     calculatedShippingRatesAllowed: boolean; // live carrier rates (Shippo) — Shopify: "third-party calculated shipping rates"
     maxMarkets: number;                    // -1 = unlimited — max checkout currencies (Store.enabledCurrencies), base included
     digitalCoursesAllowed: boolean;        // gates creating courses (Digital hub)
+    posAllowed: boolean;                   // point of sale (app + web back office); part of the plan, not a separate purchase
     maxB2BCatalogs: number;                // -1 = unlimited — wholesale catalogs per store (Shopify caps non-Plus plans at 3)
     monthlyEmailSends: number;             // marketing emails per calendar month: campaigns, automations (welcome, back in stock, price drop, win-back) and abandoned-cart reminders
   };

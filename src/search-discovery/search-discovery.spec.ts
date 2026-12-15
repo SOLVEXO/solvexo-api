@@ -36,7 +36,7 @@ describe('pinned products', () => {
 describe('filters and report', () => {
   it('unknown filter keys are dropped and missing ones come back enabled', () => {
     const f = cleanFilters([{ key: 'price', enabled: false }, { key: 'bogus' }, { key: 'vendor' }]);
-    expect(f.map((x) => x.key)).toEqual(['price', 'vendor', 'availability', 'tags', 'options']);
+    expect(f.map((x) => x.key)).toEqual(['price', 'vendor', 'availability', 'categories', 'tags', 'options']);
     expect(f.find((x) => x.key === 'price')!.enabled).toBe(false); expect(f.find((x) => x.key === 'tags')!.enabled).toBe(true);
   });
   it('only meaningful queries are reported', () => { expect(reportableQuery(' Red  Shoes ')).toBe('red shoes'); expect(reportableQuery('a')).toBeNull(); expect(reportableQuery('!!')).toBeNull(); });

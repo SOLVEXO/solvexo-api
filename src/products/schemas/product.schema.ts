@@ -69,6 +69,10 @@ export class DigitalFile {
   @Prop({ type: String, default: null })
   requiresPlan: string | null;
 
+  // Video / audio that buyers can only PLAY in their library (no download button, no download link).
+  @Prop({ default: false })
+  streamOnly: boolean;
+
   // display order only; the array index is NEVER reordered (orders reference it)
   @Prop({ type: Number, default: 0 })
   position: number;
@@ -135,6 +139,26 @@ export class DigitalConfig {
 
   @Prop({ type: DigitalPreviewSchema, default: () => ({}) })
   preview: DigitalPreview;
+
+  // Links the paid buyer sees in the library (private community / Discord / WhatsApp / Notion / video page). https only.
+  @Prop({ type: [{ _id: false, label: String, url: String, position: { type: Number, default: 0 } }], default: [] })
+  accessLinks: { label: string; url: string; position: number }[];
+
+  // Sell from a stock of pre-loaded keys (game keys, voucher codes, serials): one key per order, claimed atomically.
+  @Prop({ type: { enabled: { type: Boolean, default: false } }, _id: false, default: () => ({ enabled: false }) })
+  keyStock: { enabled: boolean };
+
+  // "Only N copies will be sold" (Payhip / Sellfy "limited releases"). null = unlimited. Copies sold are counted from the orders.
+  @Prop({ type: Number, default: null })
+  copiesLimit: number | null;
+
+  // Digital bundle: buying THIS product also gives the buyer access to each listed digital product of the same store.
+  @Prop({ type: [String], default: [] })
+  bundleProductIds: string[];
+
+  // "Sell as event ticket": every unit bought becomes a ticket with its own QR code (venue staff check it in once).
+  @Prop({ type: { enabled: { type: Boolean, default: false }, startsAt: { type: Date, default: null }, venue: { type: String, default: '' } }, _id: false, default: () => ({ enabled: false, startsAt: null, venue: '' }) })
+  ticket: { enabled: boolean; startsAt: Date | null; venue: string };
 
   // per-sale license keys (M7)
   @Prop({ type: { enabled: { type: Boolean, default: false }, activationLimit: { type: Number, default: 1 } }, _id: false, default: () => ({ enabled: false, activationLimit: 1 }) })
@@ -230,6 +254,10 @@ export class Product {
   @Prop({ type: String, default: '' })
   videoUrl: string;
 
+  // More videos after the first one (up to 5), shown in the gallery after the photos. The first video is still `videoUrl`.
+  @Prop({ type: [String], default: [] })
+  moreVideos: string[];
+
   // true = the video is the first item of the gallery (the cover stays the first image).
   @Prop({ type: Boolean, default: false })
   videoFirst: boolean;
@@ -248,6 +276,14 @@ export class Product {
   // A preset key (accent | dark | green | red | blue | amber) or a #RRGGBB colour. Empty = the theme's accent.
   @Prop({ type: String, default: '', trim: true, maxlength: 20 })
   cardBadgeColor: string;
+
+  // "Let buyers name their price" (digital products only). The listed price is the suggested price; minPrice may be 0.
+  @Prop({ type: { enabled: { type: Boolean, default: false }, minPrice: { type: Number, default: 0, min: 0 } }, _id: false, default: () => ({ enabled: false, minPrice: 0 }) })
+  payWhatYouWant: { enabled: boolean; minPrice: number };
+
+  // Quantity offers ("2 pcs = 5% off"): this product's own tiers. Empty = the store-wide rule (Store.quantityOffers) may apply.
+  @Prop({ type: [{ qty: Number, label: String, type: { type: String }, value: Number, _id: false }], default: [] })
+  quantityOffers: { qty: number; label: string; type: 'percent' | 'fixed'; value: number }[];
 
   @Prop({ type: Number, default: 1 })
   orderMinQuantity: number;

@@ -503,6 +503,9 @@ export class ThemePackageService {
         option1: variant.options?.[0]?.value ?? null,
         option2: variant.options?.[1]?.value ?? null,
         option3: variant.options?.[2]?.value ?? null,
+        option4: variant.options?.[3]?.value ?? null,
+        option5: variant.options?.[4]?.value ?? null,
+        option6: variant.options?.[5]?.value ?? null,
       }));
       const selectedVariant = storefrontVariants.find((variant: any) => variant.available) ?? storefrontVariants[0] ?? null;
       const prices = productVariants.map((variant: any) => Number(variant.price)).filter(Number.isFinite);
@@ -730,7 +733,8 @@ export class ThemePackageService {
         inventory_quantity: availableQuantity(variant),
         options: variant.options?.map((option: any) => option.value) ?? [],
         option1: variant.options?.[0]?.value ?? null, option2: variant.options?.[1]?.value ?? null,
-        option3: variant.options?.[2]?.value ?? null,
+        option3: variant.options?.[2]?.value ?? null, option4: variant.options?.[3]?.value ?? null,
+        option5: variant.options?.[4]?.value ?? null, option6: variant.options?.[5]?.value ?? null,
       }));
       const prices = productVariants.map((variant) => Number(variant.price)).filter(Number.isFinite);
       resourceMap[String(product._id)] = {

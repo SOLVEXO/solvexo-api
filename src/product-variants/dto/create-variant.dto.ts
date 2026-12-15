@@ -34,7 +34,7 @@ export class CreateVariantDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(3)
+  @ArrayMaxSize(6)
   @ValidateNested({ each: true })
   @Type(() => VariantOptionDto)
   options?: VariantOptionDto[];
@@ -111,3 +111,4 @@ export class CreateVariantDto {
   @IsBoolean()
   allowBackorder?: boolean;
 }
+

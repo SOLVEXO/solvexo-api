@@ -117,22 +117,28 @@ export class UploadService {
   // goes offline. Restricted to images only, matching `ImageUpload`'s scope.
   async uploadFromUrl(
     url: string,
-    options?: { folder?: string; maxDimension?: number },
+    options?: { folder?: string; maxDimension?: number; timeoutMs?: number },
   ): Promise<{ url: string; publicId: string; resourceType: string; width?: number; height?: number }> {
-    if (!/^https?:\/\//i.test(url)) throw new BadRequestException('Please enter a valid image URL');
-    const folder = options?.folder ?? 'uploads/images';
-    const transformation = options?.maxDimension
+    if (!/^https?:\/\//i.test(url)) throw new BadRequestException('Please enter a valid URL');
+    // A direct video file link (mp4/webm/mov...) must be uploaded as a Cloudinary
+    // "video" resource; forcing "image" made every video URL fail.
+    const isVideo = /\.(mp4|webm|mov|m4v|ogv)$/i.test(url.split(/[?#]/)[0]);
+    const resourceType = isVideo ? 'video' : 'image';
+    const folder = options?.folder ?? (isVideo ? 'uploads/videos' : 'uploads/images');
+    const transformation = !isVideo && options?.maxDimension
       ? [{ width: options.maxDimension, height: options.maxDimension, crop: 'limit' }, { quality: 'auto' }, { fetch_format: 'auto' }]
       : undefined;
     try {
       const result = await cloudinary.uploader.upload(url, {
         folder,
-        resource_type: 'image',
+        resource_type: resourceType,
         ...(transformation ? { transformation } : {}),
+        // A store move copies hundreds of images: one slow source site must not hold the run for a minute per image.
+        ...(options?.timeoutMs ? { timeout: options.timeoutMs } : {}),
       });
-      return { url: result.secure_url, publicId: result.public_id, resourceType: 'image', width: result.width, height: result.height };
+      return { url: result.secure_url, publicId: result.public_id, resourceType, width: result.width, height: result.height };
     } catch (err: any) {
-      throw new BadRequestException(err?.message || 'Could not load that image URL');
+      throw new BadRequestException(err?.message || `Could not load that ${resourceType} URL`);
     }
   }
 

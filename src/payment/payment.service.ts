@@ -1,4 +1,5 @@
 import { preorderCanFill } from '../common/preorder.util';
+import { copiesLeft } from '../common/digital-copies.util';
 import { solvexoEmail } from '../notifications/templates/notification-email.template';
 import { stockLinesForItem } from '../common/bundle.util';
 import { sellerAppUrl } from '@/common/app-urls.util';
@@ -19,6 +20,7 @@ import { buyerEmail } from '@/common/buyer-email.util';
 import { buildStoreEmailTotals } from '@/common/order-email-total.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { CheckoutRulesService } from '../checkout-rules/checkout-rules.service';
+import { cleanValues, snapshotValues } from '../checkout/checkout-custom-fields.util';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { PromotionsService } from '@/promotions/promotions.service';
@@ -1916,6 +1918,7 @@ export class PaymentService {
   async assertDiscountsStillValid(checkout: any, method?: string) {
     await this.assertCouponStillUsable(checkout);
     await this.assertStoreCreditStillCovers(checkout);
+    await this.assertCustomFieldsFilled(checkout);
     // Wholesale companies may be limited to certain payment methods (seller setting, snapshotted on the checkout). Store credit is never blocked.
     if (method && method !== 'store_credit' && method !== 'free' && !isPaymentMethodAllowed(checkout?.b2b?.allowedPaymentMethods, method)) {
       throw new BadRequestException('This payment method is not available for your company. Please choose another one.');
@@ -1923,6 +1926,14 @@ export class PaymentService {
     // The store's own checkout rules (validation blocks, hidden payment methods) are enforced here too, never only in the UI.
     const rules = this.moduleRef?.get(CheckoutRulesService, { strict: false });
     if (rules && checkout?.userId) await rules.enforceCheckout(checkout, String(checkout.userId), method && method !== 'store_credit' && method !== 'free' ? { paymentMethod: method } : {});
+  }
+
+  /** The seller's required extra checkout questions must be answered before any payment starts. */
+  private async assertCustomFieldsFilled(checkout: any) {
+    const storeId = checkout?.items?.[0]?.storeId;
+    if (!storeId) return;
+    const store: any = await this.databaseService.repositories.storeModel.findById(storeId).select('checkoutFields').lean();
+    if (store?.checkoutFields?.length) cleanValues(store.checkoutFields, checkout.customFields, true);
   }
 
   private async assertCouponStillUsable(checkout: any) {
@@ -2616,6 +2627,15 @@ export class PaymentService {
     // Guard is `stock - committedStock >= quantity` (i.e. real availability),
     // via `$expr` since Mongo can't compare two of a document's own fields
     // in a plain query filter.
+    // "Limit the number of copies" (digital): the buyer may already have paid, so a product whose copies ran out in the
+    // meantime is refused here and the caller refunds it (same path as a physical item that sold out).
+    for (const item of digitalItems) {
+      const product: any = await productModel.findOne({ _id: item.productId, isDelete: false }).select('type storeId name digital.copiesLimit').lean();
+      if (!product?.digital?.copiesLimit) continue;
+      const left = await copiesLeft(orderModel, product);
+      if (left !== null && item.quantity > left) throw new StockUnavailableException(`No copies left for item: ${item.name}`);
+    }
+
     const reserved: { variantId: string; quantity: number; preorder?: boolean }[] = [];
     // Pre-order (common/preorder.util.ts): variants reserved beyond stock under an active pre-order, with snapshots for the order line.
     const preorderVariantIds = new Set<string>();
@@ -2724,7 +2744,7 @@ export class PaymentService {
     const allStoreIds = [...new Set(checkout.items.map((i: any) => i.storeId))] as string[];
     const storesById = new Map(
       (
-        await storeModel.find({ _id: { $in: allStoreIds } }).select('baseCurrency').lean()
+        await storeModel.find({ _id: { $in: allStoreIds } }).select('baseCurrency checkoutFields').lean()
       ).map((s: any) => [s._id.toString(), s]),
     );
 
@@ -2796,6 +2816,8 @@ export class PaymentService {
             price: convFrom(i.price, storeCurrency),
             totalPrice: convFrom(i.totalPrice, storeCurrency),
             originalPrice: convFrom(i.originalPrice ?? null, storeCurrency),
+            quantityOfferLabel: i.quantityOfferLabel ?? null,
+            quantityOfferDiscountUSD: convFrom(i.quantityOfferDiscountUSD ?? 0, storeCurrency),
             subscriberDiscountUSD: convFrom(i.subscriberDiscountUSD ?? 0, storeCurrency),
             couponDiscountUSD: convFrom(i.couponDiscountUSD ?? 0, storeCurrency),
             giftCardDiscountUSD: convFrom(i.giftCardDiscountUSD ?? 0, storeCurrency),
@@ -2888,6 +2910,7 @@ export class PaymentService {
         localDelivery: checkout.fulfillmentMethod !== 'pickup' && checkout.localDelivery === true,
         localDeliveryEta: checkout.fulfillmentMethod !== 'pickup' && checkout.localDelivery === true ? (checkout.localDeliveryEta ?? null) : null,
         customerNote: typeof checkout.customerNote === 'string' ? checkout.customerNote.slice(0, 500) : '',
+        customFields: snapshotValues(storesById.get(String(allStoreIds[0]))?.checkoutFields ?? [], checkout.customFields),
         subtotal,
         shippingFee,
         taxAmount: taxTotal,
@@ -3038,11 +3061,10 @@ export class PaymentService {
     }
 
     // purchaseCount increment — har item ke product pe
-    for (const item of checkout.items) {
-      await productModel.findByIdAndUpdate(item.productId, {
-        $inc: { purchaseCount: item.quantity },
-      });
-    }
+    // A popularity counter only: it does not touch money or stock, so the buyer does not wait for it.
+    void Promise.all(
+      checkout.items.map((item: any) => productModel.findByIdAndUpdate(item.productId, { $inc: { purchaseCount: item.quantity } })),
+    ).catch(() => undefined);
 
     // Coupon/reward-voucher usage is only counted once the order is
     // actually placed (not at apply time) — an abandoned/expired checkout
@@ -3114,6 +3136,9 @@ export class PaymentService {
     // miscounted as a "recovery".
     this.abandonedCartService.markRecovered(String(checkout._id)).catch(() => {});
 
+    // Everything from here on only TELLS people about the order (seller alerts, the buyer's confirmation email, WhatsApp).
+    // The order is already saved, so the buyer's answer does not wait for these lookups and sends.
+    void (async () => {
     // The owner is told once per order; each STORE's extra recipients once per store (one seller can own two stores in a cart).
     const notifiedSellers = new Set<string>();
     const notifiedStores = new Set<string>();
@@ -3190,6 +3215,7 @@ export class PaymentService {
           .catch(() => {});
       }
     }
+    })().catch(() => undefined);
 
     return createdOrders;
   }
@@ -3229,7 +3255,7 @@ export class PaymentService {
     return {
       customerName: String(buyerName ?? '').trim().split(/\s+/)[0] ?? '',
       orderNumber: [...entry.orderNumbers].join(', '),
-      itemList: entry.items.map((i: any) => `${String(i.name ?? '')} × ${i.quantity} — ${money(i.totalPrice ?? 0)}${i.isPreorder ? ` (Pre-order${i.preorderExpectedDate ? ` — expected to ship around ${new Date(i.preorderExpectedDate).toISOString().slice(0, 10)}` : ''})` : ''}${(i.bundleComponents ?? []).length ? ` — includes: ${(i.bundleComponents as any[]).map((c) => `${c.name ?? 'item'} × ${c.quantity * i.quantity}`).join(', ')}` : ''}`).join('\n'),
+      itemList: entry.items.map((i: any) => `${String(i.name ?? '')} × ${i.quantity} — ${money(i.totalPrice ?? 0)}${i.quantityOfferLabel ? ` (${String(i.quantityOfferLabel)} offer)` : ''}${i.isPreorder ? ` (Pre-order${i.preorderExpectedDate ? ` — expected to ship around ${new Date(i.preorderExpectedDate).toISOString().slice(0, 10)}` : ''})` : ''}${(i.bundleComponents ?? []).length ? ` — includes: ${(i.bundleComponents as any[]).map((c) => `${c.name ?? 'item'} × ${c.quantity * i.quantity}`).join(', ')}` : ''}`).join('\n'),
       subtotal: money(entry.subtotal),
       shipping: entry.shipping > 0 ? money(entry.shipping) : null,
       tax: entry.tax > 0 ? money(entry.tax) : null,

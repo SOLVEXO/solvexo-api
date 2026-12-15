@@ -27,7 +27,7 @@ import { policyTemplate } from './policy-templates.util';
 // (`/category/:slugOrId`) and collection-detail (`/collections/:slugOrId`)
 // storefront routes (Store Builder plan, Phase 11) for the same reason.
 // 'search' reserved for the navbar search box's results route.
-const RESERVED_CUSTOM_PAGE_SLUGS = ['home', 'blog', 'category', 'collections', 'product', 'search', 'cart', 'checkout', 'login', 'register', 'verify-otp', 'forgot-password', 'new-password', 'account', 'wishlist', 'loyalty', 'messages', 'notifications', 'returns', 'gift-cards', 'subscriptions', 'blogs', 'store-credit', 'orders', 'order-status', 'addresses', 'reviews', 'en', 'ur', 'ar', 'fa', 'he', 'fr', 'de', 'es', 'hi'];
+const RESERVED_CUSTOM_PAGE_SLUGS = ['home', 'blog', 'category', 'collections', 'product', 'search', 'cart', 'checkout', 'login', 'register', 'verify-otp', 'forgot-password', 'new-password', 'account', 'wishlist', 'loyalty', 'messages', 'notifications', 'returns', 'gift-cards', 'subscriptions', 'blogs', 'store-credit', 'orders', 'order-status', 'addresses', 'reviews', 'offline-catalog', 'book', 'tickets', 'en', 'ur', 'ar', 'fa', 'he', 'fr', 'de', 'es', 'hi'];
 
 export function validateSections(sections: { type: SectionType; settings: Record<string, any>; blocks: { type: string; settings: Record<string, any> }[] }[], previousCount = 0) {
   assertSectionCount(sections.length, previousCount);
@@ -600,8 +600,11 @@ export class StorePagesService {
   // ── Public ───────────────────────────────────────────────────────────────
 
   async getPublicHome(storeId: string) {
-    const installedThemeId = await this.resolveInstalledThemeId(storeId);
-    const page = await this.storePageModel.findOne({ storeId, type: 'home', status: 'published', isDelete: false });
+    // Independent lookups: run together (one database round trip instead of two).
+    const [installedThemeId, page] = await Promise.all([
+      this.resolveInstalledThemeId(storeId),
+      this.storePageModel.findOne({ storeId, type: 'home', status: 'published', isDelete: false }),
+    ]);
     if (page) {
       const themed = await this.presentPageForTheme(page, installedThemeId);
       const { installedThemeId: _installedThemeId, ...publicPage } = themed as any;

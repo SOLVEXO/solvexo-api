@@ -34,6 +34,10 @@ export class CartItem {
   @Prop({ type: [String], default: [] })
   images: string[];
 
+  // "Name your price" products: the amount the buyer chose, in the store's currency. Re-validated against the seller's minimum at checkout.
+  @Prop({ type: Number, default: null })
+  customAmount: number | null;
+
   // Snapshot of the variant's attributes at add-to-cart time (e.g.
   // [{name:'Color', value:'Red'}]) — drives the cart line item's display.
   @Prop({ type: [{ name: String, value: String }], default: [] })

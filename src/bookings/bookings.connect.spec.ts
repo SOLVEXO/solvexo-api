@@ -16,7 +16,8 @@ function setup(opts: { connect?: string | null; providerDriven?: boolean; charge
       servicePackageModel: { findOne: jest.fn().mockResolvedValue(PKG) },
       bookableServiceModel: { findById: jest.fn().mockResolvedValue({ _id: 'svc-1', isDelete: false }) },
       packagePurchaseModel: purchaseModel,
-      userModel: { findById: jest.fn().mockResolvedValue({ stripeCustomerId: 'cus_1', email: 'b@x.com', save: jest.fn() }) },
+      // Awaited directly in one place, chained .select().lean() in another (the guest check): the mock serves both.
+      userModel: { findById: jest.fn(() => Object.assign(Promise.resolve({ stripeCustomerId: 'cus_1', email: 'b@x.com', save: jest.fn() }), { select: () => ({ lean: async () => ({ isGuest: false }) }) })) },
       storeModel: { findById: jest.fn() },
     },
   } as any;

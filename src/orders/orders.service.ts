@@ -1,4 +1,5 @@
 import { assertPreorderShippable } from '../common/preorder.util';
+import { fileInScope, scopeForOrderLines } from '../common/digital-file-scope.util';
 import { creditReceivable } from '../b2b/b2b-order.util';
 import { assertCodConfirmedForFulfilment } from '../cod-protection/cod-protection.service';
 import { expandForStock, stockLinesForItem } from '../common/bundle.util';
@@ -236,6 +237,8 @@ export class OrdersService {
             price: item.price,
             totalPrice: item.totalPrice,
             originalPrice: item.originalPrice ?? null,
+            quantityOfferLabel: item.quantityOfferLabel ?? null,
+            quantityOfferDiscountUSD: item.quantityOfferDiscountUSD ?? 0,
             subscriberDiscountUSD: item.subscriberDiscountUSD ?? 0,
             status: item.status,
             returnStatus: effectiveReturnStatus(item), returnApprovedAt: item.returnApprovedAt ?? null, returnReceivedAt: item.returnReceivedAt ?? null, returnResolvedAt: item.returnResolvedAt ?? null, returnResolution: item.returnResolution ?? null, returnRefundTo: item.returnRefundTo ?? null, returnRejectReason: item.returnRejectReason ?? null, exchangeOrderId: item.exchangeOrderId ?? null, exchangeOrderNumber: item.exchangeOrderNumber ?? null,
@@ -633,6 +636,7 @@ export class OrdersService {
         timeline: [...((order as any).timeline ?? [])].sort((a: any, b: any) => +new Date(b.createdAt) - +new Date(a.createdAt)),
         note: (order as any).note ?? '',
         customerNote: (order as any).customerNote ?? '',
+        customFields: (order as any).customFields ?? [],
         // Merchant-only: COD protection verdict (risk score, reasons, confirmation) and the wholesale company / PO / receivable.
         codProtection: (order as any).codProtection ?? null,
         b2b: (order as any).b2b ?? null,
@@ -785,6 +789,8 @@ export class OrdersService {
         order.currency ?? 'USD',
         order.paymentType,
         order.isPaid ? 'Yes' : 'No',
+        order.customerNote ?? '',
+        (order.customFields ?? []).map((f: any) => f.label + ': ' + f.value).join('; '),
       ]);
     }
 
@@ -800,9 +806,25 @@ export class OrdersService {
         'Currency',
         'Payment Type',
         'Paid',
+        'Customer Note',
+        'Checkout Details',
       ],
       rows,
     );
+  }
+
+  /** Files of a digital product this order's buyer may open (digital "versions"); null = all files. */
+  private async digitalFileScope(order: any, productId: string): Promise<number[] | null> {
+    const lines = (order.sellerOrders ?? [])
+      .flatMap((so: any) => so.items ?? [])
+      .filter((i: any) => String(i.productId) === String(productId) && i.type === 'digital' && !['cancelled', 'refunded'].includes(i.status));
+    return scopeForOrderLines(this.databaseService.repositories.productVariantModel as any, lines);
+  }
+
+  private async assertFileInBoughtVersion(order: any, productId: string, fileIndex: number): Promise<void> {
+    if (!fileInScope(await this.digitalFileScope(order, productId), Number(fileIndex))) {
+      throw new ForbiddenException('This file is not part of the version you bought');
+    }
   }
 
   async getDownloadUrls(userId: string, orderId: string, productId: string, storeId: string) {
@@ -874,11 +896,12 @@ export class OrdersService {
       }
     }
 
-    // 7. generate tokens for all files
+    // 7. generate tokens for the files of the bought version (all files when the product has no versions)
     const files = product.digital.files;
     const isPdfStamping = product.digital.pdfStampingEnabled;
+    const fileScope = await this.digitalFileScope(order, productId);
 
-    const result = files.map((file: any, index: number) => {
+    const result = files.map((file: any, index: number) => ({ file, index })).filter(({ file, index }) => fileInScope(fileScope, index) && !file.streamOnly).map(({ file, index }) => {
       const resolvedMimeType = this.uploadService.resolveMimeType(
         file.name,
         file.mimeType ?? 'application/octet-stream',
@@ -2678,6 +2701,8 @@ export class OrdersService {
 
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found');
+    await this.assertFileInBoughtVersion(order, productId, fileIndex);
+    if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
     const mimeType = this.uploadService.resolveMimeType(
       file.name,
@@ -2761,6 +2786,8 @@ export class OrdersService {
 
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found');
+    await this.assertFileInBoughtVersion(order, productId, fileIndex);
+    if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
     const user = await userModel
       .findOne({ _id: userId })
@@ -2805,6 +2832,8 @@ export class OrdersService {
 
     const file = product.digital.files[fileIndex];
     if (!file) throw new NotFoundException('File not found at this index');
+    await this.assertFileInBoughtVersion(order, productId, fileIndex);
+    if (file.streamOnly) throw new ForbiddenException('This file can only be played in your library, not downloaded');
 
     const token = this.jwtService.sign(
       { userId, orderId, productId, fileIndex, storeId },

@@ -82,6 +82,13 @@ export class OrderItem {
   @Prop({ required: true })
   totalPrice: number;
 
+  // Quantity offer that priced this line ("2 PCS"), kept for receipts.
+  @Prop({ type: String, default: null })
+  quantityOfferLabel: string | null;
+
+  @Prop({ type: Number, default: 0 })
+  quantityOfferDiscountUSD: number;
+
   // Set only when a subscriber discount was applied at checkout — kept for
   // order-history display ("member savings: $X") and seller analytics.
   @Prop({ type: Number, default: null })
@@ -706,6 +713,10 @@ export class Order {
   @Prop({ type: String, default: '', maxlength: 500 })
   customerNote: string;
 
+  // The buyer's answers to the seller's extra checkout questions; the label is frozen at order time.
+  @Prop({ type: [Object], default: [] })
+  customFields: Array<{ id: string; label: string; value: string }>;
+
   // Shopify Notes card — merchant-only internal note about this order.
   @Prop({ type: String, default: '' })
   note: string;
@@ -792,6 +803,12 @@ export class Order {
 
   @Prop({ default: false })
   isDelete: boolean;
+
+  /** Set only on orders brought over from another platform (the Shopify / WooCommerce move): sales history, shown in Orders, customer
+   *  history and sales reports, but never paid out, posted to the seller's books, sent to a fulfilment service or
+   *  announced to webhooks. `id` is the order's id there and `name` its number as the seller knew it (e.g. "#1001"). */
+  @Prop({ type: Object, default: null })
+  importedFrom: { source: 'shopify' | 'woocommerce'; id: string; name: string; financialStatus?: string | null; fulfillmentStatus?: string | null; gateways?: string[] } | null;
 
   createdAt?: Date;
   updatedAt?: Date;

@@ -10,7 +10,7 @@ import {
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { parseCustomsInput } from '../shipping-rates/customs.util';
-import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl } from './product-input.util';
+import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { assertValueMatchesType } from '../metafields/metafields.service';
 
 /**
@@ -45,6 +45,12 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Option2 Value', description: 'Second option value.', example: 'Red' },
   { key: 'Option3 Name', description: 'Third option name. Optional.', example: '' },
   { key: 'Option3 Value', description: 'Third option value.', example: '' },
+  { key: 'Option4 Name', description: 'Fourth option name. Optional.', example: '' },
+  { key: 'Option4 Value', description: 'Fourth option value.', example: '' },
+  { key: 'Option5 Name', description: 'Fifth option name. Optional.', example: '' },
+  { key: 'Option5 Value', description: 'Fifth option value.', example: '' },
+  { key: 'Option6 Name', description: 'Sixth option name. Optional.', example: '' },
+  { key: 'Option6 Value', description: 'Sixth option value.', example: '' },
   { key: 'Variant SKU', aliases: ['SKU'], description: 'Unique per store. If a variant with this SKU already exists it is UPDATED (non-blank cells only). Blank = generated.', example: 'TEE-S-RED' },
   { key: 'Variant Price', required: true, aliases: ['Price'], description: 'Selling price in the store currency (required for new variants).', example: '24.99' },
   { key: 'Variant Compare At Price', aliases: ['Compare-at Price'], description: 'Original price shown struck through.', example: '29.99' },
@@ -59,7 +65,13 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Variant Customs Description', aliases: ['Customs Description'], description: 'Short goods description for customs forms (max 200 characters).', example: 'Cotton t-shirt' },
   { key: 'Variant Taxable', aliases: ['Charge Tax'], description: 'yes / no — charge tax on this variant. Blank = yes for new variants.', example: 'yes' },
   { key: 'Image Src', aliases: ['Image URL'], description: 'https link(s) to product photos; separate several with a semicolon (;). The first one is also the photo of this row\'s variant unless Variant Image is set.', example: 'https://example.com/photo1.jpg' },
-  { key: 'Variant Image', description: 'https link to the photo shown when this variant is chosen.', example: '' },
+  { key: 'Variant Video', description: "Video shown when this variant is chosen (YouTube, Vimeo or an https link). Blank = the product's own video.", example: 'https://www.youtube.com/watch?v=abc123' },
+  { key: 'Variant Image', description: 'https link(s) to the photos shown when this variant is chosen; separate several with a semicolon (;). They are also added to the product gallery.', example: 'https://example.com/red-1.jpg; https://example.com/red-2.jpg' },
+  { key: 'Subcategory', description: "Name of a subcategory inside the chosen Product Category (optional).", example: 'T-Shirts' },
+  { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them. Put a minus in front (-Summer Sale) to take it out of that collection.', example: 'Summer Sale; New Arrivals' },
+  { key: 'Vendor', description: 'Brand / vendor name shown on the product (max 100 characters).', example: 'Ecostar' },
+  { key: 'Supplier', description: 'Name of one of your suppliers (Inventory > Suppliers).', example: 'Acme Wholesale' },
+  { key: 'Shipping Profile', description: 'Name of one of your shipping profiles.', example: 'Heavy items' },
   { key: 'Short Description', description: 'One or two lines shown under the price (max 500 characters).', example: 'Soft everyday tee in organic cotton' },
   { key: 'Tab 1 Title', description: 'Title of an extra tab next to Description (max 40 characters).', example: 'Size guide' },
   { key: 'Tab 1 Content', description: 'Text of that tab (plain text or simple HTML).', example: 'S fits 36, M fits 38' },
@@ -70,6 +82,32 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
     { key: `Spec ${n} Value`, description: n === 1 ? 'The value of that specification for this product (max 500 characters).' : `Value of specification ${n}.`, example: n === 1 ? 'Ecostar' : n === 2 ? '1.0 Ton' : '' },
   ]),
   { key: 'Video URL', description: 'https link to an uploaded video, or a YouTube / Vimeo link.', example: 'https://www.youtube.com/watch?v=...' },
+  { key: 'More Video URLs', description: 'Up to 5 more video links, separated by | (they follow the first video in the gallery).', example: 'https://youtu.be/aaa | https://vimeo.com/123456' },
+];
+
+/**
+ * The beginner template ("Simple"): only the columns a seller needs for a first
+ * bulk upload. The full 60-column template stays available as "Advanced".
+ * A product with variants = several rows with the same Handle and different
+ * Option values; a product without variants = one row with the option cells blank.
+ */
+export const SIMPLE_PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
+  { key: 'Handle', description: 'Groups rows into one product. Rows with the same Handle are variants of one product; leave blank for a single product with no variants.', example: 'classic-cotton-tee' },
+  { key: 'Title', required: true, aliases: ['Name'], description: 'Product name (required).', example: 'Classic Cotton T-Shirt' },
+  { key: 'Body (HTML)', aliases: ['Description'], description: 'Product description. Defaults to the name when blank.', example: '<p>Soft everyday tee</p>' },
+  { key: 'Product Category', aliases: ['Category'], description: "Name of one of your store's active categories. Blank uses the store's default category.", example: 'Clothing' },
+  { key: 'Subcategory', description: 'Name of a subcategory inside the chosen category (optional).', example: 'T-Shirts' },
+  { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;).', example: 'Summer Sale; New Arrivals' },
+  { key: 'Tags', description: 'Separate tags with a semicolon (;).', example: 'summer;cotton' },
+  { key: 'Status', description: 'active, draft or archived. Blank = draft.', example: 'active' },
+  { key: 'Option1 Name', description: 'First option name, e.g. Size (leave blank for a product with no options).', example: 'Size' },
+  { key: 'Option1 Value', description: 'First option value, e.g. S.', example: 'S' },
+  { key: 'Option2 Name', description: 'Second option name, e.g. Color (optional).', example: 'Color' },
+  { key: 'Option2 Value', description: 'Second option value (optional).', example: 'Red' },
+  { key: 'Variant SKU', aliases: ['SKU'], description: 'Unique per store. An existing SKU is updated (blank cells unchanged). Blank = generated.', example: 'TEE-S-RED' },
+  { key: 'Variant Price', required: true, aliases: ['Price'], description: 'Selling price (required for a new variant).', example: '24.99' },
+  { key: 'Variant Inventory Qty', aliases: ['Stock'], description: 'Opening stock for NEW variants (whole number). Change stock later from Inventory > Import.', example: '50' },
+  { key: 'Image Src', aliases: ['Image URL'], description: 'https product photo link(s); separate several with a semicolon (;).', example: 'https://example.com/photo1.jpg' },
 ];
 
 export interface ProductImportDeps {
@@ -80,6 +118,9 @@ export interface ProductImportDeps {
     productVariantModel: any;
     metafieldDefinitionModel?: any;
     metafieldValueModel?: any;
+    collectionModel?: any;
+    supplierModel?: any;
+    shippingProfileModel?: any;
   };
   addPhysicalProduct: (sellerId: string, body: any) => Promise<any>;
   /** Adds a variant to an existing product (the 2nd+ row of a handle). */
@@ -103,13 +144,67 @@ export async function importProductsCsv(
   sellerId: string,
   storeId: string,
   text: string,
+  opts: { dryRun?: boolean } = {},
 ) {
+  const dryRun = !!opts.dryRun;
+  // In a dry-run (preview) nothing is written: the mutating deps become no-ops that
+  // return synthetic ids, so the same handler logic produces accurate
+  // created/updated/skipped/failed counts without touching the database.
+  let synthetic = 0;
+  const nextId = () => `preview-${++synthetic}`;
+  const d: ProductImportDeps = dryRun
+    ? {
+        ...deps,
+        addPhysicalProduct: async () => ({ data: { product: { _id: nextId() } } }),
+        editProduct: async () => ({}),
+        updateVariant: async () => ({}),
+        addVariant: async () => ({ data: { variant: { _id: nextId() } } }),
+      }
+    : deps;
   const { storeModel, categoryModel, productModel, productVariantModel } = deps.repos;
   const store = await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
 
   const storeCategories: any[] = await categoryModel.find({ storeId, isDelete: false, status: 'active' }).lean();
   const categoryIdByName = new Map<string, string>();
-  for (const c of storeCategories) categoryIdByName.set(String(c.name).trim().toLowerCase(), String(c._id));
+  const subCategoryByParent = new Map<string, Map<string, string>>(); // parent id -> (child name -> child id)
+  const parentOfCategory = new Map<string, string>(); // child id -> parent id
+  for (const c of storeCategories) {
+    const name = String(c.name).trim().toLowerCase();
+    if (c.parentId) {
+      const m = subCategoryByParent.get(String(c.parentId)) ?? new Map<string, string>();
+      m.set(name, String(c._id));
+      subCategoryByParent.set(String(c.parentId), m);
+      parentOfCategory.set(String(c._id), String(c.parentId));
+    } else categoryIdByName.set(name, String(c._id));
+  }
+  // A name that only exists as a subcategory still works as a Product Category (it files the product under its parent).
+  for (const c of storeCategories) {
+    const name = String(c.name).trim().toLowerCase();
+    if (c.parentId && !categoryIdByName.has(name)) categoryIdByName.set(name, String(c._id));
+  }
+
+  // Collections (manual only), suppliers and shipping profiles of THIS store, matched by name like the form's dropdowns.
+  const { collectionModel, supplierModel, shippingProfileModel } = deps.repos;
+  const collectionIdByName = new Map<string, string>();
+  const autoCollectionNames = new Set<string>();
+  if (collectionModel) {
+    const cols: any[] = await collectionModel.find({ storeId, isDelete: false }).select('_id title name type').lean();
+    for (const c of cols) {
+      const n = String(c.title ?? c.name ?? '').trim().toLowerCase();
+      if (!n) continue;
+      if (c.type === 'manual') collectionIdByName.set(n, String(c._id)); else autoCollectionNames.add(n);
+    }
+  }
+  const supplierIdByName = new Map<string, string>();
+  if (supplierModel) {
+    const rows: any[] = await supplierModel.find({ storeId, isDelete: false }).select('_id name').lean();
+    for (const x of rows) supplierIdByName.set(String(x.name).trim().toLowerCase(), String(x._id));
+  }
+  const shippingProfileIdByName = new Map<string, string>();
+  if (shippingProfileModel) {
+    const rows: any[] = await shippingProfileModel.find({ storeId, isDelete: false }).select('_id name').lean();
+    for (const x of rows) shippingProfileIdByName.set(String(x.name).trim().toLowerCase(), String(x._id));
+  }
 
   // This store's products (by id and URL handle) and their variants (by SKU).
   const products: any[] = await productModel.find({ storeId, isDelete: false }).select('_id type slug').lean();
@@ -168,14 +263,27 @@ export async function importProductsCsv(
     }
     return out;
   };
+  /** Guesses a metafield type from a spec's value so a new shared field is typed
+   *  (number / boolean / date / url) instead of always plain text. */
+  const detectSpecType = (value: string): 'single_line_text_field' | 'number_integer' | 'number_decimal' | 'boolean' | 'date' | 'url' => {
+    const v = value.trim();
+    if (/^(true|false)$/i.test(v)) return 'boolean';
+    if (/^-?\d+$/.test(v)) return 'number_integer';
+    if (/^-?\d+\.\d+$/.test(v)) return 'number_decimal';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))) return 'date';
+    if (/^https?:\/\/\S+$/i.test(v)) return 'url';
+    return 'single_line_text_field';
+  };
   const applySpecs = async (productId: string, specs: { name: string; value: string }[]) => {
+    if (dryRun) return;
     if (!defModel || !valModel) return;
     for (const s of specs) {
       let def = specDefByName.get(s.name.toLowerCase());
       if (!def) {
         const key = specKeyFor(s.name);
-        await defModel.create({ storeId, ownerResource: 'product', namespace: 'custom', key, name: s.name, type: 'single_line_text_field', required: false, storefrontAccess: true });
-        def = { key, namespace: 'custom', type: 'single_line_text_field', name: s.name };
+        const type = detectSpecType(s.value);
+        await defModel.create({ storeId, ownerResource: 'product', namespace: 'custom', key, name: s.name, type, required: false, storefrontAccess: true });
+        def = { key, namespace: 'custom', type, name: s.name };
         specDefByName.set(s.name.toLowerCase(), def);
         usedSpecKeys.add(key);
       }
@@ -209,16 +317,60 @@ export async function importProductsCsv(
     const status = statusCell ? (statusCell === 'archived' ? 'inactive' : statusCell) : published === undefined ? undefined : published ? 'active' : 'draft';
 
     const categoryName = (r['Product Category'] ?? '').trim();
+    const subCategoryName = (r['Subcategory'] ?? '').trim();
     let categoryId: string | undefined;
+    let subCategoryId: string | undefined;
     if (categoryName) {
       categoryId = categoryIdByName.get(categoryName.toLowerCase());
-      if (!categoryId) throw new BulkRowError(`Category "${categoryName}" not found — create it first from the store's Categories page`);
+      if (!categoryId) throw new BulkRowError(`Category "${categoryName}" not found — pick one from your Categories list or create it first`);
+      // A subcategory typed in the Category column is filed the way the form does: category = parent, subcategory = child.
+      const parent = parentOfCategory.get(categoryId);
+      if (parent) { subCategoryId = categoryId; categoryId = parent; }
+    }
+    if (subCategoryName) {
+      if (!categoryId) throw new BulkRowError('Subcategory needs a Product Category');
+      const child = subCategoryByParent.get(categoryId)?.get(subCategoryName.toLowerCase());
+      if (!child) throw new BulkRowError(`Subcategory "${subCategoryName}" is not inside category "${categoryName}"`);
+      subCategoryId = child;
+    }
+
+    const collectionIds: string[] = [];
+    const removeCollectionIds: string[] = [];
+    for (const raw of parseListCell(r['Collections'] ?? '')) {
+      // "-Name" takes the product OUT of that manual collection.
+      const removing = raw.startsWith('-');
+      const cn = removing ? raw.slice(1).trim() : raw;
+      if (removing) {
+        const rid = collectionIdByName.get(cn.toLowerCase());
+        if (!rid) throw new BulkRowError(`Collection "${cn}" not found — pick one from your Collections list`);
+        if (!removeCollectionIds.includes(rid)) removeCollectionIds.push(rid);
+        continue;
+      }
+      const id = collectionIdByName.get(cn.toLowerCase());
+      if (!id) throw new BulkRowError(autoCollectionNames.has(cn.toLowerCase()) ? `Collection "${cn}" is automatic — products join it by its rules` : `Collection "${cn}" not found — pick one from your Collections list`);
+      if (!collectionIds.includes(id)) collectionIds.push(id);
+    }
+    const vendor = (r['Vendor'] ?? '').trim();
+    if (vendor.length > 100) throw new BulkRowError('Vendor must be 100 characters or less');
+    const supplierName = (r['Supplier'] ?? '').trim();
+    let supplierId: string | undefined;
+    if (supplierName) {
+      supplierId = supplierIdByName.get(supplierName.toLowerCase());
+      if (!supplierId) throw new BulkRowError(`Supplier "${supplierName}" not found — pick one from your Suppliers list`);
+    }
+    const profileName = (r['Shipping Profile'] ?? '').trim();
+    let shippingProfileId: string | undefined;
+    if (profileName) {
+      shippingProfileId = shippingProfileIdByName.get(profileName.toLowerCase());
+      if (!shippingProfileId) throw new BulkRowError(`Shipping profile "${profileName}" not found — pick one from your Shipping profiles`);
     }
 
     const images = parseListCell(r['Image Src'] ?? '');
     if (images.some((u) => !HTTPS.test(u))) throw new BulkRowError('Image Src must be https links (separate several with ;)');
-    const variantImage = (r['Variant Image'] ?? '').trim();
-    if (variantImage && !HTTPS.test(variantImage)) throw new BulkRowError('Variant Image must be an https link');
+    let variantVideo = '';
+    try { variantVideo = normalizeVideoUrl((r['Variant Video'] ?? '').trim()); } catch (e: any) { throw new BulkRowError(`Variant Video: ${e?.message ?? 'invalid link'}`); }
+    const variantImages = parseListCell(r['Variant Image'] ?? '');
+    if (variantImages.some((u) => !HTTPS.test(u))) throw new BulkRowError('Variant Image must be https links (separate several with ;)');
 
     let shortDescription = '';
     try { shortDescription = normalizeShortDescription(r['Short Description'] ?? ''); } catch (e: any) { throw new BulkRowError(`Short Description: ${e?.message ?? 'invalid'}`); }
@@ -226,6 +378,8 @@ export async function importProductsCsv(
     try { tabs = normalizeProductTabs([1, 2].map((n) => ({ title: r[`Tab ${n} Title`] ?? '', content: r[`Tab ${n} Content`] ?? '' }))); } catch (e: any) { throw new BulkRowError(`Tabs: ${e?.message ?? 'invalid'}`); }
     let videoUrl = '';
     try { videoUrl = normalizeVideoUrl((r['Video URL'] ?? '').trim()); } catch (e: any) { throw new BulkRowError(`Video URL: ${e?.message ?? 'invalid link'}`); }
+    let moreVideos: string[] = [];
+    try { moreVideos = normalizeMoreVideos(String(r['More Video URLs'] ?? '').split('|').map((x) => x.trim()).filter(Boolean)); } catch (e: any) { throw new BulkRowError(`More Video URLs: ${e?.message ?? 'invalid link'}`); }
 
     // Customs: only non-blank cells (blank = leave unchanged), checked by the parser the variant form uses.
     const customsBody: Record<string, string> = {};
@@ -236,7 +390,7 @@ export async function importProductsCsv(
     if (customs.error) throw new BulkRowError(customs.error);
 
     const options: { name: string; value: string }[] = [];
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5, 6]) {
       const name = (r[`Option${n} Name`] ?? '').trim();
       const value = (r[`Option${n} Value`] ?? '').trim();
       if (!name && !value) continue;
@@ -246,8 +400,9 @@ export async function importProductsCsv(
     if (new Set(options.map((o) => o.name.toLowerCase())).size !== options.length) throw new BulkRowError('Option names must be different');
 
     return {
-      handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId,
-      images, variantImage, shortDescription, tabs, videoUrl, customs: customs.value as Record<string, unknown>, options,
+      handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId, subCategoryId,
+      collectionIds, removeCollectionIds, vendor, supplierId, shippingProfileId,
+      images, variantImages, variantVideo, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
   };
@@ -266,7 +421,8 @@ export async function importProductsCsv(
     height: row.height ?? null,
     ...row.customs,
     taxable: row.taxable ?? true,
-    images: row.variantImage ? [row.variantImage] : row.images.slice(0, 1),
+    images: row.variantImages.length ? row.variantImages : row.images.slice(0, 1),
+    ...(row.variantVideo ? { videoUrl: row.variantVideo } : {}),
     unlimitedStock: false,
     ...(isDefault ? { isDefault: true } : {}),
   });
@@ -283,8 +439,9 @@ export async function importProductsCsv(
     if (row.policy && (row.policy === 'continue') !== !!v.allowBackorder) patch.allowBackorder = row.policy === 'continue';
     for (const [k, val] of Object.entries(row.customs)) if (val !== undefined && val !== (v[k] ?? null)) patch[k] = val;
     if (row.taxable !== undefined && row.taxable !== (v.taxable !== false)) patch.taxable = row.taxable;
-    const photo = row.variantImage || row.images[0];
-    if (photo && (v.images ?? [])[0] !== photo) patch.images = [photo];
+    const photos = row.variantImages.length ? row.variantImages : row.images.slice(0, 1);
+    if (photos.length && JSON.stringify(photos) !== JSON.stringify(v.images ?? [])) patch.images = photos;
+    if (row.variantVideo && row.variantVideo !== (v.videoUrl ?? '')) patch.videoUrl = row.variantVideo;
     return patch;
   };
 
@@ -295,25 +452,63 @@ export async function importProductsCsv(
     if (row.description && row.description !== p.description) patch.description = row.description;
     if (row.tags.length && !sameSet(row.tags, p.tags ?? [])) patch.tags = row.tags;
     if (row.status && row.status !== p.status) patch.status = row.status;
-    if (row.images.length) {
+    const galleryAdds = [...new Set([...row.images, ...row.variantImages])];
+    if (galleryAdds.length) {
       const current: string[] = p.images ?? [];
-      const next = [...row.images, ...current.filter((x) => !row.images.includes(x))];
+      const next = [...row.images, ...current.filter((x) => !row.images.includes(x)), ...row.variantImages.filter((x) => !row.images.includes(x) && !current.includes(x))];
       if (JSON.stringify(next) !== JSON.stringify(current)) patch.images = next;
     }
     if (row.categoryId && row.categoryId !== String(p.categoryId)) patch.categoryId = row.categoryId;
+    if (row.subCategoryId && row.subCategoryId !== String(p.subCategoryId ?? '')) patch.subCategoryId = row.subCategoryId;
+    if (row.vendor && row.vendor !== (p.vendor ?? '')) patch.vendor = row.vendor;
+    if (row.supplierId && row.supplierId !== String(p.supplierId ?? '')) patch.supplierId = row.supplierId;
+    if (row.shippingProfileId && row.shippingProfileId !== String(p.shippingProfileId ?? '')) patch.shippingProfileId = row.shippingProfileId;
     if (row.videoUrl && row.videoUrl !== (p.videoUrl ?? '')) patch.videoUrl = row.videoUrl;
+    if (row.moreVideos.length && JSON.stringify(row.moreVideos) !== JSON.stringify(p.moreVideos ?? [])) patch.moreVideos = row.moreVideos;
     if (row.shortDescription && row.shortDescription !== (p.shortDescription ?? '')) patch.shortDescription = row.shortDescription;
     if (row.tabs.length) patch.tabs = row.tabs;
     return patch;
   };
 
   const loadProduct = async (productId: string) => {
+    if (dryRun && String(productId).startsWith('preview-')) {
+      // A product "created" earlier in this same preview run — no DB row exists yet.
+      return { _id: productId, name: '', description: '', status: 'draft', images: [], tags: [] } as any;
+    }
     if (typeById.get(productId) && typeById.get(productId) !== 'physical') {
       throw new BulkRowError('That product is not a physical product — edit it from the dashboard');
     }
     const p: any = await productModel.findOne({ _id: productId, storeId, isDelete: false }).lean();
     if (!p) throw new BulkRowError('The product could not be loaded');
     return p;
+  };
+
+  /** Adds the product to the chosen manual collections (never removes it from others — same as picking them in the form). */
+  const applyCollections = async (productId: string, ids: string[], removeIds: string[] = []) => {
+    if (dryRun || !collectionModel) return;
+    if (removeIds.length) await collectionModel.updateMany({ _id: { $in: removeIds }, storeId, isDelete: false, type: 'manual' }, { $pull: { productIds: productId } });
+    if (!ids.length) return;
+    await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+  };
+  /** A variant's photos must live in the product gallery too (that is how the form links them). */
+  const ensureGallery = async (productId: string, urls: string[]) => {
+    if (dryRun || !urls.length) return;
+    const p: any = await productModel.findOne({ _id: productId, storeId, isDelete: false }).select('images').lean();
+    const current: string[] = p?.images ?? [];
+    const missing = urls.filter((u) => !current.includes(u));
+    if (missing.length) await d.editProduct(sellerId, { productId, images: [...current, ...missing] });
+  };
+
+  /** "Field: before → after" lines for the preview (scalar fields only; lists are shown as changed). */
+  const show = (x: unknown) => {
+    const t = Array.isArray(x) ? `${x.length} item(s)` : x && typeof x === 'object' ? 'changed' : String(x ?? '—');
+    return t.length > 40 ? t.slice(0, 37) + '…' : t === '' ? '—' : t;
+  };
+  const describeChanges = (pp: Record<string, any>, p: any, vp: Record<string, any>, v: any) => {
+    const out: string[] = [];
+    for (const [k, val] of Object.entries(pp)) if (k !== 'productId') out.push(`${k}: ${show(p?.[k])} → ${show(val)}`);
+    for (const [k, val] of Object.entries(vp)) out.push(`variant ${k}: ${show(v?.[k])} → ${show(val)}`);
+    return out.slice(0, 12);
   };
 
   const handler = async (r: Record<string, string>) => {
@@ -336,13 +531,16 @@ export async function importProductsCsv(
       if (row.options.length && optionKey(row.options) !== optionKey(v.options ?? [])) variantPatch.options = row.options;
       if (row.handle) { handlesSeen.add(row.handle); productIdByHandle.set(row.handle, existing.productId); }
       const specs = carriesProduct ? row.specs : [];
-      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length) {
+      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length && !(carriesProduct && (row.collectionIds.length || row.removeCollectionIds.length))) {
         return { outcome: 'skipped' as const, note: `No changes (SKU ${row.sku})` };
       }
-      if (Object.keys(productPatch).length) await deps.editProduct(sellerId, { productId: existing.productId, ...productPatch });
-      if (Object.keys(variantPatch).length) await deps.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
+      const changes = describeChanges(productPatch, p, variantPatch, v);
+      if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: existing.productId, ...productPatch });
+      if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
       await applySpecs(existing.productId, specs);
-      return { outcome: 'updated' as const };
+      await ensureGallery(existing.productId, row.variantImages);
+      if (carriesProduct) await applyCollections(existing.productId, row.collectionIds, row.removeCollectionIds);
+      return { outcome: 'updated' as const, changes };
     }
 
     // 2. The handle's product exists (earlier in this file, or already in the store): match or add a variant.
@@ -354,22 +552,25 @@ export async function importProductsCsv(
       handlesSeen.add(row.handle);
       productIdByHandle.set(row.handle, handleProductId);
       const match = variants.find((v) => optionKey(v.options ?? []) === optionKey(row.options));
-      if (Object.keys(productPatch).length) await deps.editProduct(sellerId, { productId: handleProductId, ...productPatch });
+      if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: handleProductId, ...productPatch });
       await applySpecs(handleProductId, specs);
+      if (carriesProduct) await applyCollections(handleProductId, row.collectionIds, row.removeCollectionIds);
       if (match) {
         const variantPatch = variantPatchFor(row, match);
         if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !specs.length) {
           return { outcome: 'skipped' as const, note: `No changes (${row.handle} ${row.options.map((o) => o.value).join(' / ') || 'default variant'})` };
         }
-        if (Object.keys(variantPatch).length) await deps.updateVariant(sellerId, handleProductId, String(match._id), variantPatch);
+        if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, handleProductId, String(match._id), variantPatch);
+        await ensureGallery(handleProductId, row.variantImages);
         return { outcome: 'updated' as const };
       }
       if (row.price === undefined) throw new BulkRowError('Variant Price is required for a new variant');
       if (!row.options.length) throw new BulkRowError(`Handle "${row.handle}" already has a variant without options — give this row Option values`);
       if (variants.length >= MAX_VARIANTS_PER_PRODUCT) throw new BulkRowError(`A product can have at most ${MAX_VARIANTS_PER_PRODUCT} variants`);
-      if (!deps.addVariant) throw new BulkRowError('Adding variants is not available here');
-      const res = await deps.addVariant(sellerId, handleProductId, newVariantInput(row, false));
+      if (!d.addVariant) throw new BulkRowError('Adding variants is not available here');
+      const res = await d.addVariant(sellerId, handleProductId, newVariantInput(row, false));
       const created = res?.data?.variant ?? res?.data ?? res;
+      await ensureGallery(handleProductId, row.variantImages);
       if (created?._id && (created.sku || row.sku)) variantBySku.set(String(created.sku || row.sku).toLowerCase(), { id: String(created._id), productId: handleProductId });
       return { outcome: 'created' as const };
     }
@@ -382,13 +583,18 @@ export async function importProductsCsv(
       categoryId = storeCategories[0] ? String(storeCategories[0]._id) : undefined;
       if (!categoryId) throw new BulkRowError("No category available — create one from the store's Categories page first");
     }
-    const res = await deps.addPhysicalProduct(sellerId, {
+    const res = await d.addPhysicalProduct(sellerId, {
       storeId,
       name: row.title,
       description: row.description || row.title, // the schema requires a description
       categoryId,
-      images: row.images,
+      subCategoryId: row.subCategoryId,
+      vendor: row.vendor || undefined,
+      supplierId: row.supplierId,
+      shippingProfileId: row.shippingProfileId,
+      images: [...new Set([...row.images, ...row.variantImages])],
       videoUrl: row.videoUrl,
+      moreVideos: row.moreVideos,
       shortDescription: row.shortDescription,
       tabs: row.tabs,
       tags: row.tags,
@@ -403,6 +609,7 @@ export async function importProductsCsv(
       if (row.handle) { productIdByHandle.set(row.handle, productId); handlesSeen.add(row.handle); }
       if (row.sku && variant) variantBySku.set(row.sku.toLowerCase(), { id: String(variant._id), productId });
       await applySpecs(productId, row.specs);
+      await applyCollections(productId, row.collectionIds, row.removeCollectionIds);
     }
     return { outcome: 'created' as const };
   };
@@ -420,7 +627,7 @@ export async function importProductsCsv(
       if (sku) return `SKU ${sku}`;
       const handle = (r['Handle'] ?? '').trim().toLowerCase();
       if (handle) {
-        const opts = [1, 2, 3].map((n) => `${(r[`Option${n} Name`] ?? '').trim().toLowerCase()}=${(r[`Option${n} Value`] ?? '').trim().toLowerCase()}`).filter((x) => x !== '=').sort().join(', ');
+        const opts = [1, 2, 3, 4, 5, 6].map((n) => `${(r[`Option${n} Name`] ?? '').trim().toLowerCase()}=${(r[`Option${n} Value`] ?? '').trim().toLowerCase()}`).filter((x) => x !== '=').sort().join(', ');
         return `handle ${handle}${opts ? ` with ${opts}` : ''} (no SKU)`;
       }
       const title = (r['Title'] ?? '').trim().toLowerCase();
@@ -429,3 +636,4 @@ export async function importProductsCsv(
     handler,
   });
 }
+

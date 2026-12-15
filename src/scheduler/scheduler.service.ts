@@ -32,6 +32,9 @@ import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { StorePagesService } from '@/store-pages/store-pages.service';
 import { AdminFinanceService } from '@/admin-finance/admin-finance.service';
 import { BookingsService } from '@/bookings/bookings.service';
+import { BookingFollowUpService } from '@/bookings/booking-followup.service';
+import { BookingPaymentsService } from '@/bookings/booking-payments.service';
+import { BookingRunsService } from '@/bookings/booking-runs.service';
 import { WhatsAppCloudProvider } from '@/integrations/providers/whatsapp-cloud.provider';
 import { StuckGatewayPaymentsService } from '@/integrations/stuck-gateway-payments.service';
 import { decryptCredential } from '@/common/credential-encryption.util';
@@ -76,6 +79,9 @@ export class SchedulerService {
     private readonly storePagesService: StorePagesService,
     private readonly adminFinanceService: AdminFinanceService,
     private readonly bookingsService: BookingsService,
+    private readonly bookingFollowUps: BookingFollowUpService,
+    private readonly bookingPayments: BookingPaymentsService,
+    private readonly bookingRuns: BookingRunsService,
     private readonly whatsAppProvider: WhatsAppCloudProvider,
     private readonly abandonedCartService: AbandonedCartService,
     private readonly emailCampaignsService: EmailCampaignsService,
@@ -765,9 +771,45 @@ export class SchedulerService {
     });
   }
 
-  // Runs every 6 hours — mirrors sendSubscriptionReminders: notifies buyers
-  // with a confirmed booking in the next ~24h (deduped via reminderSentAt).
-  @Cron('0 */6 * * *')
+  // Every 10 minutes: bookings still waiting for their advance after the hold ran out give their seats back
+  // (a booking whose receipt is waiting for the seller is never touched).
+  @Cron('*/10 * * * *')
+  async expireBookingHolds() {
+    await this.runLocked('bookings-expire-holds', 8 * 60_000, async () => {
+      const r = await this.bookingPayments.expireHolds();
+      if (r.expired > 0) this.logger.log(`Bookings: ${r.expired} unpaid hold(s) released`);
+    });
+  }
+
+  // Every 15 minutes: trips and classes with a minimum number of travellers are confirmed or cancelled when their decision time comes.
+  @Cron('*/15 * * * *')
+  async decideBookingRuns() {
+    await this.runLocked('bookings-decide-runs', 10 * 60_000, async () => {
+      const r = await this.bookingRuns.decideDue();
+      if (r.confirmed + r.cancelled > 0) this.logger.log(`Bookings: ${r.confirmed} trip(s) confirmed, ${r.cancelled} cancelled for too few travellers`);
+    });
+  }
+
+  // Hourly: balance reminders to customers (3 days before, and on the due day) and a nudge to sellers about receipts nobody reviewed for 12 hours.
+  @Cron('15 * * * *')
+  async sendBookingPaymentReminders() {
+    await this.runLocked('bookings-payment-reminders', 20 * 60_000, async () => {
+      const a = await this.bookingPayments.sendBalanceReminders();
+      const b = await this.bookingPayments.nudgeSellersAboutReceipts();
+      if (a.sent + b.nudged > 0) this.logger.log(`Bookings: ${a.sent} balance reminder(s), ${b.nudged} seller nudge(s)`);
+    });
+  }
+
+  // Hourly: the optional "thank you + book again" mail for appointments completed yesterday (the store must have switched it on).
+  @Cron('40 * * * *')
+  async sendBookingFollowUps() {
+    await this.runLocked('bookings-follow-ups', 20 * 60_000, async () => {
+      await this.bookingFollowUps.sendFollowUps();
+    });
+  }
+
+  // Runs every 15 minutes: each service has its own "remind N hours before" (deduped via reminderSentAt).
+  @Cron('*/15 * * * *')
   async sendBookingReminders() {
     await this.runLocked('bookings-send-reminders', 20 * 60_000, async () => {
       const result = await this.bookingsService.sendBookingReminders();

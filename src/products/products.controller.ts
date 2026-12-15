@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Delete,
   Body,
   Param,
@@ -26,7 +27,9 @@ import { memoryStorage } from 'multer';
 import { ProductsService } from './products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { buildTemplatePayload, readUploadedCsv } from '../common/bulk-import/bulk-import.util';
-import { PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
+import { buildXlsxTemplatePayload, readUploadedTable } from '../common/bulk-import/bulk-xlsx.util';
+import { DIGITAL_IMPORT_COLUMNS } from './digital-bulk-import';
+import { PRODUCT_IMPORT_COLUMNS, SIMPLE_PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
 import { VARIANT_IMPORT_COLUMNS } from '../product-variants/variant-bulk-import';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
@@ -166,6 +169,30 @@ export class productController {
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('products.edit')
+  @Get('store-quantity-offer/:storeId')
+  async getStoreQuantityOffer(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.ProductsService.getStoreQuantityOffer(actingSellerId(req.user), storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.edit')
+  @Put('store-quantity-offer/:storeId')
+  async setStoreQuantityOffer(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
+    return this.ProductsService.setStoreQuantityOffer(actingSellerId(req.user), storeId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.edit')
+  @Put('digital-versions/:productId')
+  async setDigitalVersions(@Req() req: any, @Param('productId') productId: string, @Body() body: any) {
+    return this.ProductsService.setDigitalVersions(actingSellerId(req.user), productId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.edit')
   @Post('digital-file-version/:productId/:fileIndex')
   async publishDigitalFileVersion(@Req() req: any, @Param('productId') productId: string, @Param('fileIndex') fileIndex: string, @Body() body: any) {
     const idx = Number(fileIndex);
@@ -270,14 +297,16 @@ export class productController {
     @Req() req: any,
     @Param('storeId') storeId: string,
     @UploadedFile() file: Express.Multer.File,
+    @Body('dryRun') dryRun?: string,
   ) {
     const sellerId = actingSellerId(req.user);
     return this.ProductsService.importProductsCsv(
       sellerId,
       storeId,
-      readUploadedCsv(file),
+      await readUploadedTable(file),
       (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto),
       (s, productId, dto) => this.productVariantsService.addVariant(s, productId, dto),
+      { dryRun: dryRun === 'true' || dryRun === '1' },
     );
   }
 
@@ -285,9 +314,50 @@ export class productController {
   @Roles('seller', 'staff')
   @RequirePermission('products.create')
   @RequireActiveBilling()
+  @Get('store-products/:storeId/digital-import-template-xlsx')
+  getDigitalImportTemplateXlsx() {
+    return buildXlsxTemplatePayload('digital-products-import-template.xlsx', DIGITAL_IMPORT_COLUMNS);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
+  @Get('store-products/:storeId/digital-import-template')
+  getDigitalImportTemplate() {
+    return buildTemplatePayload('digital-products-import-template.csv', DIGITAL_IMPORT_COLUMNS);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
+  @AuditStoreWrites('product', 'products')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('store-products/:storeId/digital-import')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  async importDigitalProductsCsv(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: Express.Multer.File, @Body('dryRun') dryRun?: string) {
+    return this.ProductsService.importDigitalProductsCsv(actingSellerId(req.user), storeId, await readUploadedTable(file), (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto), { dryRun: dryRun === 'true' || dryRun === '1' });
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
+  @Get('store-products/:storeId/import-template-xlsx')
+  getProductsImportTemplateXlsx(@Query('simple') simple?: string) {
+    const columns = simple === 'true' || simple === '1' ? SIMPLE_PRODUCT_IMPORT_COLUMNS : PRODUCT_IMPORT_COLUMNS;
+    return buildXlsxTemplatePayload('products-import-template.xlsx', columns);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.create')
+  @RequireActiveBilling()
   @Get('store-products/:storeId/import-template')
-  getProductsImportTemplate() {
-    return buildTemplatePayload('products-import-template.csv', PRODUCT_IMPORT_COLUMNS);
+  getProductsImportTemplate(@Query('simple') simple?: string) {
+    const columns = simple === 'true' || simple === '1' ? SIMPLE_PRODUCT_IMPORT_COLUMNS : PRODUCT_IMPORT_COLUMNS;
+    return buildTemplatePayload('products-import-template.csv', columns);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)

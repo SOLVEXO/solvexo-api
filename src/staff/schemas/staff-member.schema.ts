@@ -85,6 +85,8 @@ export const STAFF_PERMISSIONS = [
   'activity_log.view',
   // Digital commerce (downloads, memberships, courses, license keys)
   'digital.view', 'digital.manage', 'members.manage', 'courses.manage', 'licenses.manage',
+  // Appointments (services people can book)
+  'bookings.view', 'bookings.manage',
   // Wholesale / B2B (companies, catalogs, applications)
   'b2b.view', 'b2b.manage',
   // Khata (customer ledger)
@@ -101,6 +103,10 @@ export const STAFF_PERMISSIONS = [
   'experiments.view', 'experiments.manage',
   // Apps (admin-approved apps with API access)
   'apps.view', 'apps.manage',
+  // Store moves (Settings → Move from Shopify / Move from WordPress): connect the old shop and bring it in
+  'store_moves.manage',
+  // Point of sale — the WEB back office only (the till itself is the POS app, with its own PIN employees)
+  'pos.view', 'pos.sales.manage', 'pos.refund', 'pos.cash.manage', 'pos.team.manage', 'pos.devices.manage', 'pos.reports.view', 'pos.settings.manage',
   // Finance
   'finance.payouts.view', 'finance.payments.manage', 'finance.tax_documents.manage',
   // Messaging — no dedicated `:storeId` route param on this controller

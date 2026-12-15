@@ -81,6 +81,20 @@ describe('product bulk import', () => {
     expect(res.data.failed[0].error).toContain('Image Src');
   });
 
+  it('More Video URLs (separated by |) become the extra gallery videos; a bad link fails only that row; more than 5 is refused', async () => {
+    const { deps, calls } = setup();
+    const res = await importProductsCsv(deps, 'SEL', 'S1', [
+      'Name,Price,SKU,Category,Video URL,More Video URLs',
+      'Tee,10,TEE-1,clothing,https://youtu.be/aaaaaaaaaaa,https://youtu.be/bbbbbbbbbbb | https://cdn.example.com/c.mp4',
+      'Mug,5,MUG-1,clothing,,http://insecure.example.com/a.mp4',
+      'Cap,5,CAP-1,clothing,,https://c.example.com/1.mp4 | https://c.example.com/2.mp4 | https://c.example.com/3.mp4 | https://c.example.com/4.mp4 | https://c.example.com/5.mp4 | https://c.example.com/6.mp4',
+    ].join('\n'));
+    expect(res.data.created).toBe(1);
+    expect(res.data.failedCount).toBe(2);
+    expect(calls.add[0].moreVideos).toEqual(['https://youtu.be/bbbbbbbbbbb', 'https://cdn.example.com/c.mp4']);
+    expect(res.data.failed.map((f: any) => f.error).join(' | ')).toContain('More Video URLs');
+  });
+
   it('Image URL on an existing SKU puts it first in the product photos and sets the variant photo', async () => {
     const { deps, calls } = setup({
       products: [{ _id: 'P1', type: 'physical', name: 'Tee', description: 'x', status: 'draft', tags: [], categoryId: 'C1', images: ['https://a/1.jpg'] }],
@@ -225,5 +239,37 @@ describe('product bulk import, Shopify format (Handle + options)', () => {
     const { deps, calls } = setup();
     await runS(deps, ['a,A,,,,,,1,,,FALSE,', 'b,B,,,,,,1,,archived,,']);
     expect(calls.add.map((b: any) => b.status)).toEqual(['draft', 'inactive']);
+  });
+});
+
+describe('product bulk import, dry-run preview', () => {
+  const SHOPIFY = 'Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Variant Inventory Qty,Status,Image Src';
+  const runD = (deps: any, rows: string[]) => importProductsCsv(deps, 'SEL', 'S1', [SHOPIFY, ...rows].join('\n'), { dryRun: true });
+
+  it('counts created/updated/failed but writes nothing', async () => {
+    const { deps, calls } = setup();
+    const res = await runD(deps, [
+      'tee,Classic Tee,Size,S,TEE-S,24.99,10,active,https://cdn.x/tee.jpg',
+      'tee,,Size,M,TEE-M,24.99,5,,',
+      'mug,Mug,,,MUG-1,5,,,',
+      'bad,Bad,,,BAD-1,abc,,,',
+    ]);
+    expect(res.data).toMatchObject({ created: 3, failedCount: 1 });
+    expect(calls.add.length).toBe(0);
+    expect(calls.addVariant.length).toBe(0);
+    expect(calls.edit.length).toBe(0);
+    expect(calls.updVariant.length).toBe(0);
+  });
+
+  it('a handle with several variants is counted as one product with its variants, without a DB write', async () => {
+    const { deps, calls } = setup();
+    const res = await runD(deps, [
+      'tee,Tee,Size,S,,10,10,,',
+      'tee,,Size,M,,11,11,,',
+      'tee,,Size,L,,12,12,,',
+    ]);
+    // 1 product + 2 extra variants = 3 "created" rows, but no add/addVariant calls.
+    expect(res.data.created).toBe(3);
+    expect(calls.add.length + calls.addVariant.length).toBe(0);
   });
 });

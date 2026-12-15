@@ -13,7 +13,7 @@ import { UpdateBlogDto } from './dto/update-blog.dto';
 import { SubmitCommentDto } from './dto/submit-comment.dto';
 import { importBlogPostsCsv } from './blog-posts-bulk-import';
 
-const CONTENT_BLOCK_TYPES = ['paragraph', 'heading', 'image', 'quote', 'list', 'divider'];
+const CONTENT_BLOCK_TYPES = ['paragraph', 'heading', 'image', 'video', 'quote', 'list', 'divider'];
 const MAX_CONTENT_BLOCKS = 60;
 
 function validateContent(content: { type: string; settings: Record<string, any> }[]) {
