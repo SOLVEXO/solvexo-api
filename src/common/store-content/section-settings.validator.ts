@@ -181,7 +181,7 @@ function assertSafeRichText(value: unknown, field: string): void {
   }
 }
 
-const FOOTER_COLUMN_BLOCKS = new Set(['footer_brand', 'footer_column', 'footer_text', 'footer_contact', 'footer_newsletter', 'footer_image']);
+const FOOTER_COLUMN_BLOCKS = new Set(['footer_brand', 'footer_column', 'footer_text', 'footer_contact', 'footer_newsletter', 'footer_image', 'footer_app']);
 const FOOTER_COLUMN_WIDTHS = ['auto', 'sixth', 'fifth', 'quarter', 'third', 'half', 'twothirds', 'threequarters', 'full'] as const;
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], field: string): void {
@@ -1268,6 +1268,13 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       maxLen(settings.heading, 60, 'heading');
       maxLen(settings.text, 160, 'text');
       break;
+    case 'footer_app':
+      maxLen(settings.heading, 60, 'heading');
+      for (const k of ['iosUrl', 'androidUrl', 'qrUrl']) { if (settings[k]) assertHttpsUrl(settings[k], k); }
+      maxLen(settings.qrLabel, 60, 'qrLabel');
+      if (settings.showQr !== undefined && !['yes', 'no'].includes(settings.showQr)) throw new BadRequestException('showQr must be yes or no');
+      if (settings.badgeTone !== undefined && !['black', 'white'].includes(settings.badgeTone)) throw new BadRequestException('badgeTone must be black or white');
+      break;
     case 'footer_image':
       assertHttpsUrl(settings.imageUrl, 'imageUrl');
       maxLen(settings.heading, 60, 'heading');
@@ -1567,12 +1574,16 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.collectionId !== undefined && settings.collectionId !== null && typeof settings.collectionId !== 'string') {
         throw new BadRequestException('collectionId must be text');
       }
+      if (settings.categoryId !== undefined && settings.categoryId !== null && typeof settings.categoryId !== 'string') {
+        throw new BadRequestException('categoryId must be text');
+      }
       if (settings.imageUrl) assertHttpsUrl(settings.imageUrl, 'imageUrl');
       maxLen(settings.title, 120, 'title');
       maxLen(settings.description, 400, 'description');
       maxLen(settings.icon, 30, 'icon');
       maxLen(settings.ctaText, 40, 'ctaText');
       assertLinkTarget(settings.ctaLink, 'ctaLink');
+      assertLinkTarget(settings.tileLink, 'tileLink');
       break;
 
     // logo_list section blocks
@@ -1813,7 +1824,7 @@ function validateNavChildren(item: Record<string, any>, depth: number): void {
 
 export const HEADER_ALLOWED_BLOCK_TYPES = ['nav_link'];
 export const FOOTER_ALLOWED_BLOCK_TYPES = ['footer_column', 'social_link', 'copyright_text', 'footer_text', 'footer_contact', 'footer_payment_icons',
-  'footer_brand', 'footer_newsletter', 'footer_image'];
+  'footer_brand', 'footer_newsletter', 'footer_image', 'footer_app'];
 
 export function validateBlocks(blocks: { type: string; settings: Record<string, any> }[], allowed: readonly string[], max: number): void {
   if (blocks.length > max) throw new BadRequestException(`Cannot have more than ${max} items`);
