@@ -87,10 +87,34 @@ export class PosCatalogAdminService {
       return { price: fromMinor(priceMinor, exp), sku: str(v?.sku, 64) ?? undefined, barcode: cleanBarcode(v?.barcode), stock: Number.isInteger(v?.stock) && v.stock >= 0 ? v.stock : 0, unlimitedStock: v?.unlimitedStock === true, options: Array.isArray(v?.options) ? v.options : [], isDefault: v?.isDefault === true };
     });
     await this.assertBarcodesFree(storeId, variants.map((v: any) => v.barcode));
+    // "Generate barcodes automatically": variants typed WITHOUT a barcode get a fresh in-store EAN-13 inside the SAME create (one request, one
+    // database transaction — the unique index is the judge; a clash with a concurrent write re-rolls the generated codes, bounded).
+    const auto = body?.generateBarcodes === true;
+    const typed = variants.map((v: any) => v.barcode);
+    let generated: string[] = [];
     let created: any;
-    try {
-      created = await this.products.addPhysicalProduct(req.user.userId, { storeId, name, categoryId: body?.categoryId ?? undefined, description: str(body?.description, 2000) ?? '', status: body?.status === 'draft' ? 'draft' : 'active', isListedOnSolvexo: false, variants });
-    } catch (e: any) { throw err(400, 'PRODUCT_INVALID', e?.response?.message ?? e?.message ?? 'The product could not be created'); }
+    for (let attempt = 0; ; attempt++) {
+      if (auto) {
+        const taken = new Set<string>(typed.filter(Boolean) as string[]);
+        generated = [];
+        for (let i = 0; i < variants.length; i++) {
+          if (typed[i]) { variants[i].barcode = typed[i]; continue; }
+          variants[i].barcode = await this.freeEan13(storeId, taken);
+          generated.push(variants[i].barcode);
+        }
+      }
+      try {
+        created = await this.products.addPhysicalProduct(req.user.userId, { storeId, name, categoryId: body?.categoryId ?? undefined, description: str(body?.description, 2000) ?? '', status: body?.status === 'draft' ? 'draft' : 'active', isListedOnSolvexo: false, variants });
+        break;
+      } catch (e: any) {
+        const code = e?.response?.code;
+        if (code === 'BARCODE_TAKEN') {
+          if (generated.length && attempt < 4) continue; // a generated code lost a race: new numbers, same request
+          throw err(409, 'BARCODE_TAKEN', e.response.message, e.response.usedBy ? { usedBy: e.response.usedBy } : {});
+        }
+        throw err(400, 'PRODUCT_INVALID', e?.response?.message ?? e?.message ?? 'The product could not be created');
+      }
+    }
     const vs: any[] = created?.data?.variants ?? [];
     for (let i = 0; i < vs.length; i++) {
       const x = extras[i]; const set: any = {};
@@ -101,7 +125,11 @@ export class PosCatalogAdminService {
       if (Object.keys(set).length) await this.r.productVariantModel.updateOne({ _id: vs[i]._id }, { $set: set });
     }
     const pid = String(created.data.product._id);
-    await this.audit(storeId, a.employeeId, 'product_created', pid, { name, variants: vs.length });
+    await this.audit(storeId, a.employeeId, 'product_created', pid, { name, variants: vs.length, ...(generated.length ? { barcodesGenerated: generated.length } : {}) });
+    for (const g of generated) {
+      const v = vs.find((x: any) => x.barcode === g);
+      await this.audit(storeId, a.employeeId, 'barcode_generated', v ? String(v._id) : null, { sku: v?.sku ?? null, barcode: g, via: 'product_create' });
+    }
     return { success: true, data: { currency, currencyExponent: exp, product: await this.productView(storeId, pid, exp) } };
   }
   private async productView(storeId: string, productId: string, exp: number) {
@@ -144,7 +172,8 @@ export class PosCatalogAdminService {
     const v: any = await this.r.productVariantModel.findOne({ _id: variantId, productId, isDelete: false }).lean();
     if (!v) throw err(404, 'VARIANT_NOT_FOUND', 'Variant not found');
     if (active <= 1 && v.status !== 'archived') throw err(409, 'LAST_VARIANT', 'A product needs at least one active variant — archive the product instead');
-    await this.r.productVariantModel.updateOne({ _id: variantId }, { $set: { status: 'archived', isDefault: false } });
+    // An archived variant is not sold, so it releases its barcode for the store-unique index (kept as archivedBarcode for history).
+    await this.r.productVariantModel.updateOne({ _id: variantId }, { $set: { status: 'archived', isDefault: false, ...(v.barcode ? { archivedBarcode: v.barcode } : {}) }, ...(v.barcode ? { $unset: { barcode: '' } } : {}) });
     if (v.isDefault) { const next: any = await this.r.productVariantModel.findOne({ productId, isDelete: false, status: { $ne: 'archived' } }).lean(); if (next) await this.r.productVariantModel.updateOne({ _id: next._id }, { $set: { isDefault: true } }); }
     await this.audit(storeId, a.employeeId, 'variant_archived', variantId, { productId, sku: v.sku });
     return { success: true, data: { currency, currencyExponent: exp, product: await this.productView(storeId, productId, exp) } };
@@ -370,6 +399,17 @@ export class PosCatalogAdminService {
    * Gives ONE variant a new in-store EAN-13 (prefix 20–29, valid check digit, unique in the store). NEVER overwrites: the write only matches a
    * variant that has no barcode, so two tills racing, or a barcode typed a second ago, can't be replaced. A clash is retried with a new number.
    */
+  /** A fresh valid in-store EAN-13 nobody in the store has and not in [taken] (which it fills). Bounded; the unique index still has the last word. */
+  private async freeEan13(storeId: string, taken: Set<string>): Promise<string> {
+    for (let i = 0; i < 12; i++) {
+      const c = generateInStoreEan13();
+      if (taken.has(c) || (await this.r.productVariantModel.exists({ storeId, barcode: c, isDelete: false }))) continue;
+      taken.add(c);
+      return c;
+    }
+    throw err(409, 'BARCODE_GENERATION_FAILED', 'Could not find a free barcode number — try again.');
+  }
+
   private async assignBarcode(storeId: string, variantId: string): Promise<{ ok: true; barcode: string } | { ok: false; reason: 'HAS_BARCODE' | 'EXHAUSTED' }> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const barcode = generateInStoreEan13();

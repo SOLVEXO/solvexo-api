@@ -26,6 +26,10 @@ export class ProductVariant {
   @Prop({ type: String, default: null })
   barcode: string | null;
 
+  /** The barcode an ARCHIVED variant had (archiving releases it from the store-unique index; nothing reads it for selling). */
+  @Prop({ type: String, default: null })
+  archivedBarcode?: string | null;
+
   @Prop({ required: true })
   price: number;
 

@@ -8,6 +8,7 @@ import {
 import { InjectConnection } from '@nestjs/mongoose';
 import { ClientSession, Connection } from 'mongoose';
 import { assertMoney, assertStockQuantity, generateSkus, normalizeBarcode, normalizeImages, normalizeSku, normalizeVideoUrl } from '../products/product-input.util';
+import { assertBarcodesFreeInStore, barcodeConflictFromDuplicate } from '../products/barcode-unique.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { buildDiffMetadata } from '@/common/activity-diff.util';
@@ -94,7 +95,9 @@ export class ProductVariantsService {
     if (clash) throw new ConflictException(`SKU "${sku}" is already used by another variant in your store — SKUs must be unique.`);
   }
 
-  private rethrowDuplicate(err: any): never {
+  private async rethrowDuplicate(err: any): Promise<never> {
+    const bc = await barcodeConflictFromDuplicate(this.databaseService.repositories as any, err);
+    if (bc) throw bc;
     if (err?.code === 11000 && JSON.stringify(err?.keyPattern ?? err?.message ?? '').includes('sku')) {
       throw new ConflictException('That SKU is already used by another variant in your store — SKUs must be unique.');
     }
@@ -137,6 +140,7 @@ export class ProductVariantsService {
     if (customsParsed.error) throw new BadRequestException(customsParsed.error);
     const customsForCreate = { countryOfOrigin: null, hsCode: null, customsDescription: null, ...customsParsed.value };
     if (explicitSku) await this.assertSkuFree(String(product.storeId), explicitSku);
+    if (barcode) await assertBarcodesFreeInStore(this.databaseService.repositories as any, String(product.storeId), [barcode]);
 
     let variantId: string;
     try {
@@ -179,7 +183,7 @@ export class ProductVariantsService {
         return String(created._id);
       });
     } catch (err) {
-      this.rethrowDuplicate(err);
+      throw await this.rethrowDuplicate(err);
     }
 
     return {
@@ -246,7 +250,11 @@ export class ProductVariantsService {
         update.sku = sku;
       }
     }
-    if (dto.barcode !== undefined) update.barcode = normalizeBarcode(dto.barcode);
+    if (dto.barcode !== undefined) {
+      const barcode = normalizeBarcode(dto.barcode);
+      if (barcode && barcode !== (variant.barcode ?? null)) await assertBarcodesFreeInStore(this.databaseService.repositories as any, String(product.storeId), [barcode], { variantId });
+      update.barcode = barcode;
+    }
     if (dto.reorderPoint !== undefined) update.reorderPoint = assertStockQuantity(dto.reorderPoint);
     if (dto.costPrice !== undefined) {
       update.costPrice = dto.costPrice === null ? null : assertMoney(dto.costPrice, 'Cost price');
@@ -282,7 +290,7 @@ export class ProductVariantsService {
           return doc;
         });
       } catch (err) {
-        this.rethrowDuplicate(err);
+        throw await this.rethrowDuplicate(err);
       }
     }
 
