@@ -655,6 +655,19 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       }
       if (!Array.isArray(s.categoryIds)) s.categoryIds = [];
       if (s.categoryIds.length > 12) throw new BadRequestException('settings.categoryIds cannot exceed 12 categories');
+      // Optional per-card choices (own title / photo / link). Anything the seller leaves out falls back to the category itself.
+      const tiles = (s as { tiles?: unknown }).tiles;
+      if (tiles !== undefined && tiles !== null) {
+        if (!Array.isArray(tiles) || tiles.length > 12) throw new BadRequestException('settings.tiles must be a list of up to 12 cards');
+        tiles.forEach((raw: unknown, i: number) => {
+          if (!raw || typeof raw !== 'object') throw new BadRequestException(`settings.tiles[${i}] is invalid`);
+          const t = raw as Record<string, unknown>;
+          if (typeof t.categoryId !== 'string' || !t.categoryId) throw new BadRequestException(`settings.tiles[${i}].categoryId is required`);
+          if (t.title !== undefined && t.title !== null) maxLen(t.title, 80, `settings.tiles[${i}].title`);
+          if (t.imageUrl !== undefined && t.imageUrl !== null && t.imageUrl !== '') assertHttpsUrl(t.imageUrl, `settings.tiles[${i}].imageUrl`);
+          assertLinkTarget(t.link, `settings.tiles[${i}].link`);
+        });
+      }
       assertColumns(s.columns);
       oneOf(s.imageRatio, IMAGE_RATIOS, 'settings.imageRatio');
       break;

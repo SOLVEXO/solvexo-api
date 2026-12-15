@@ -259,6 +259,8 @@ export interface VideoSectionSettings extends BaseSectionSettings {
 export interface FeaturedCategoryGridSectionSettings extends BaseSectionSettings {
   /** Required, 1-12 items. */
   categoryIds: string[];
+  /** Optional per-card choices: the card's own title, photo and link (blank = the category's own). */
+  tiles?: Array<{ categoryId: string; title?: string; imageUrl?: string; link?: Record<string, unknown> }>;
   columns?: 2 | 3 | 4;
   /** Absent / `default` = square tiles. */
   imageRatio?: 'default' | 'adapt' | 'portrait' | 'square' | 'landscape';
@@ -636,8 +638,8 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   team_grid: TeamGridSectionSettings;
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
-  hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean };
   layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
+  hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean };
   multicolumn: MulticolumnSectionSettings;
   promo_cards: PromoCardsSectionSettings;
   collection_columns: CollectionColumnsSectionSettings;
