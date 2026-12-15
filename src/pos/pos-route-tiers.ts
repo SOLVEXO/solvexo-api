@@ -160,6 +160,8 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PATCH /api/pos/shifts/:storeId/:shiftId': 'owner',
   'GET /api/pos/store/settings/:storeId': 'manager-with-limit',
   'PATCH /api/pos/store/settings/:storeId': 'owner',
+  'GET /api/pos/store/label-templates/:storeId': 'cashier', // P3: the store's label designs (read-only)
+  'PUT /api/pos/store/label-templates/:storeId': 'manager-with-limit', // P3: replace the label designs (catalog.edit), audited
   'GET /api/pos/store/branding/:storeId': 'cashier', // store name + logo as the web storefront shows them (read-only)
   'GET /api/pos/store/time-zone/:storeId': 'cashier',
   'PATCH /api/pos/store/time-zone/:storeId': 'owner',

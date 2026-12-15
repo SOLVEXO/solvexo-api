@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Controller, Get, Param, Req, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Headers, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -22,4 +23,11 @@ export class PosStoreSettingsController {
   // Any signed-in till or registered device of the store (read-only; the PIN screen shows it before anyone signs in).
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('branding/:storeId')
   branding(@Req() req: any, @Param('storeId') s: string) { return this.settings.getBranding(req, s); }
+
+  // P3: the store's label designs. Any till reads them; managers / the owner replace them (the `catalog.edit` action; the server decides).
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('label-templates/:storeId')
+  labelTemplates(@Req() req: any, @Param('storeId') s: string) { return this.settings.getLabelTemplates(req, s); }
+
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put('label-templates/:storeId')
+  putLabelTemplates(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.settings.putLabelTemplates(req, s, b, { employee: e }); }
 }
