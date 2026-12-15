@@ -508,6 +508,22 @@ export interface LogoListSectionSettings extends BaseSectionSettings {
   /** Logo height in px, 24-120. */
   logoHeight?: number;
   grayscale?: boolean;
+  layout?: 'theme' | 'row' | 'grid' | 'marquee';
+  columns?: number;
+  logoWidth?: number;
+  gap?: number;
+  align?: 'theme' | 'left' | 'center' | 'right';
+  cellBg?: 'theme' | 'transparent' | 'white' | 'dark' | 'custom';
+  cellColor?: string;
+  cellBorder?: boolean;
+  cellRadius?: number;
+  cardShadow?: boolean;
+  gridStyle?: 'theme' | 'lines' | 'spaced';
+  opacity?: number;
+  hover?: 'colour' | 'zoom' | 'lift' | 'none';
+  speedSeconds?: number;
+  direction?: 'left' | 'right';
+  pauseOnHover?: boolean;
 }
 export interface MarqueeSectionSettings extends BaseSectionSettings {
   speed?: 'slow' | 'medium' | 'fast';
