@@ -151,6 +151,9 @@ export interface FeaturedProductsSectionSettings extends BaseSectionSettings {
   source: 'manual' | 'category' | 'collection' | 'bestsellers' | 'newArrivals' | 'trending' | 'pinned' | 'onSale' | 'rules';
   categoryId?: string;
   collectionId?: string;
+  /** Several categories / collections (up to 12). The single `categoryId` / `collectionId` above is the older form and still works. */
+  categoryIds?: string[];
+  collectionIds?: string[];
   /** Source "rules": products that match ALL of these (all optional). Tags / vendors: any-of within the list. Prices are in the store's currency. */
   ruleTags?: string[];
   ruleVendors?: string[];

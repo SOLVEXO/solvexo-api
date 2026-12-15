@@ -561,8 +561,17 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       required(s.source, 'settings.source');
       oneOf(s.source, ['manual', 'category', 'collection', 'bestsellers', 'newArrivals', 'trending', 'pinned', 'onSale', 'rules'] as const, 'settings.source');
       validateProductRules(settings);
-      if (s.source === 'category') required(s.categoryId, 'settings.categoryId');
-      if (s.source === 'collection') required(s.collectionId, 'settings.collectionId');
+      // A category / collection source may be saved while the seller is still choosing (the editor
+      // autosaves the moment the source changes): nothing picked yet = the section shows nothing on the store.
+      // The seller can pick several; the older single `categoryId` / `collectionId` keeps working.
+      for (const k of ['categoryIds', 'collectionIds'] as const) {
+        const list = (settings as Record<string, unknown>)[k];
+        if (list === undefined || list === null) continue;
+        if (!Array.isArray(list) || list.some((id: unknown) => typeof id !== 'string')) {
+          throw new BadRequestException(`settings.${k} must be a list of ids`);
+        }
+        if (list.length > 12) throw new BadRequestException(`settings.${k} cannot exceed 12 items`);
+      }
       // Hand-picked (or the older pin list): an empty pick is allowed while the
       // seller is still choosing: the section then shows nothing on the storefront (never "all products").
       if (s.productIds !== undefined && s.productIds !== null) {
@@ -784,8 +793,13 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
           throw new BadRequestException('settings.productIds must be a list of up to 24 product ids');
         }
       }
-      if (settings.source === 'category') required(settings.categoryId, 'settings.categoryId');
-      if (settings.source === 'collection') required(settings.collectionId, 'settings.collectionId');
+      // Nothing picked yet is allowed (the editor autosaves while the seller is choosing): the section then shows nothing.
+      for (const k of ['categoryIds', 'collectionIds'] as const) {
+        const list = settings[k];
+        if (list === undefined || list === null) continue;
+        if (!Array.isArray(list) || list.some((id: unknown) => typeof id !== 'string')) throw new BadRequestException(`settings.${k} must be a list of ids`);
+        if (list.length > 12) throw new BadRequestException(`settings.${k} cannot exceed 12 items`);
+      }
       assertColumns(settings.columns);
       const limit = settings.limit;
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 2 || limit > 12)) {

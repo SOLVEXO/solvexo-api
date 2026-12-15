@@ -2279,8 +2279,12 @@ export class StoreService {
     // string can be EITHER kind, so match both — a main category then includes
     // all its products (with or without a subcategory), a subcategory only its
     // own. (Collection rules already match both fields the same way.)
-    if (query.categoryId && query.categoryId !== 'all') {
-      filter.$or = [{ categoryId: query.categoryId }, { subCategoryId: query.categoryId }];
+    // `categoryId` may hold several ids separated by commas (a section where the seller picked more than one).
+    const categoryIdList = String(query.categoryId ?? '').split(',').map((x: string) => x.trim()).filter(Boolean).slice(0, 12);
+    if (categoryIdList.length === 1 && categoryIdList[0] !== 'all') {
+      filter.$or = [{ categoryId: categoryIdList[0] }, { subCategoryId: categoryIdList[0] }];
+    } else if (categoryIdList.length > 1) {
+      filter.$or = [{ categoryId: { $in: categoryIdList } }, { subCategoryId: { $in: categoryIdList } }];
     }
     if (query.tag && query.tag !== 'all') filter.tags = query.tag;
     if (query.search && String(query.search).trim()) {
@@ -2302,8 +2306,16 @@ export class StoreService {
       const pins = await this.searchDiscovery?.pinned(storeId, String(query.search));
       if (pins?.length) collectionOrder = pins;
     }
-    if (query.collectionId && query.collectionId !== 'all') {
-      const ids = await this.collectionsService.resolveProductIds(storeId, query.collectionId);
+    // `collectionId` may hold several ids separated by commas: the products of all of them, first collection first.
+    const collectionIdList = String(query.collectionId ?? '').split(',').map((x: string) => x.trim()).filter((x: string) => x && x !== 'all').slice(0, 12);
+    if (collectionIdList.length) {
+      const seen = new Set<string>();
+      const ids: any[] = [];
+      for (const cid of collectionIdList) {
+        for (const pid of await this.collectionsService.resolveProductIds(storeId, cid)) {
+          if (!seen.has(String(pid))) { seen.add(String(pid)); ids.push(pid); }
+        }
+      }
       filter._id = { $in: ids.length ? ids : ['000000000000000000000000'] };
       if ([undefined, null, '', 'newest', 'manual', 'default'].includes(query.sort)) collectionOrder = ids.map(String);
     }
