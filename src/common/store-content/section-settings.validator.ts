@@ -591,7 +591,8 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         if (!Array.isArray(settings.sideBannerImages) || settings.sideBannerImages.length > 5) throw new BadRequestException('settings.sideBannerImages must be a list of up to 5 pictures');
         settings.sideBannerImages.forEach((u: unknown) => assertHttpsUrl(u, 'settings.sideBannerImages'));
       }
-      oneOf(settings.sideBannerHeight, ['match', 'custom'] as const, 'settings.sideBannerHeight');
+      oneOf(settings.sideBannerHeight, ['match', 'picture', 'custom'] as const, 'settings.sideBannerHeight');
+      if (settings.sideBannerStickyText !== undefined && typeof settings.sideBannerStickyText !== 'boolean') throw new BadRequestException('settings.sideBannerStickyText must be true or false');
       assertWholeNumberInRange(settings.sideBannerHeightPx, 120, 1400, 'settings.sideBannerHeightPx');
       assertWholeNumberInRange(settings.sideBannerOverlay, 0, 90, 'settings.sideBannerOverlay');
       assertWholeNumberInRange(settings.sideBannerRadius, 0, 80, 'settings.sideBannerRadius');
@@ -922,6 +923,25 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       }
       if (settings.grayscale !== undefined && typeof settings.grayscale !== 'boolean') {
         throw new BadRequestException('settings.grayscale must be true or false');
+      }
+      // Brand List look (all optional; unset = the theme's own default)
+      oneOf(settings.layout, ['theme', 'row', 'grid', 'marquee'] as const, 'settings.layout');
+      oneOf(settings.align, ['theme', 'left', 'center', 'right'] as const, 'settings.align');
+      oneOf(settings.cellBg, ['theme', 'transparent', 'white', 'dark', 'custom'] as const, 'settings.cellBg');
+      oneOf(settings.hover, ['colour', 'zoom', 'lift', 'none'] as const, 'settings.hover');
+      oneOf(settings.gridStyle, ['theme', 'lines', 'spaced'] as const, 'settings.gridStyle');
+      oneOf(settings.direction, ['left', 'right'] as const, 'settings.direction');
+      assertWholeNumberInRange(settings.columns, 2, 8, 'settings.columns');
+      assertWholeNumberInRange(settings.logoWidth, 40, 400, 'settings.logoWidth');
+      assertWholeNumberInRange(settings.gap, 0, 120, 'settings.gap');
+      assertWholeNumberInRange(settings.cellRadius, 0, 80, 'settings.cellRadius');
+      assertWholeNumberInRange(settings.opacity, 20, 100, 'settings.opacity');
+      assertWholeNumberInRange(settings.speedSeconds, 5, 240, 'settings.speedSeconds');
+      if (settings.cellColor !== undefined && settings.cellColor !== null && settings.cellColor !== '' && !/^#[0-9a-fA-F]{6}$/.test(String(settings.cellColor))) {
+        throw new BadRequestException('settings.cellColor must be a #RRGGBB colour');
+      }
+      for (const k of ['cellBorder', 'cardShadow', 'pauseOnHover'] as const) {
+        if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
       }
       break;
     }
