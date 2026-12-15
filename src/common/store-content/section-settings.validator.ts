@@ -808,8 +808,15 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       assertWholeNumberInRange(settings.radius, 0, 60, 'settings.radius');
       assertWholeNumberInRange(settings.maxWidth, 320, 2400, 'settings.maxWidth');
       oneOf(settings.sideLayout, ['stack', 'row'] as const, 'settings.sideLayout');
-      oneOf(settings.pagination, ['dots', 'none'] as const, 'settings.pagination');
-      for (const key of ['autoplay', 'showArrows', 'sideSlider', 'stackOnMobile'] as const) {
+      oneOf(settings.pagination, ['dots', 'counter', 'none'] as const, 'settings.pagination');
+      oneOf(settings.bannerWidth, ['contained', 'full', 'screen'] as const, 'settings.bannerWidth');
+      oneOf(settings.imageFit, ['fill', 'whole'] as const, 'settings.imageFit');
+      oneOf(settings.transition, ['slide', 'fade'] as const, 'settings.transition');
+      oneOf(settings.arrowStyle, ['circle', 'square', 'plain'] as const, 'settings.arrowStyle');
+      oneOf(settings.paginationPosition, ['auto', 'left', 'center', 'right'] as const, 'settings.paginationPosition');
+      assertWholeNumberInRange(settings.gapTop, 0, 200, 'settings.gapTop');
+      assertWholeNumberInRange(settings.gapSide, 0, 200, 'settings.gapSide');
+      for (const key of ['autoplay', 'showArrows', 'sideSlider', 'stackOnMobile', 'pauseOnHover', 'showPauseButton', 'arrowsOnPhone'] as const) {
         if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw new BadRequestException(`settings.${key} must be true or false`);
       }
       if (settings.autoplaySeconds !== undefined && (typeof settings.autoplaySeconds !== 'number' || settings.autoplaySeconds < 1 || settings.autoplaySeconds > 600)) {
