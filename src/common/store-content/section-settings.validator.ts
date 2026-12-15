@@ -585,7 +585,12 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       maxLen(settings.sideBannerText, 240, 'settings.sideBannerText');
       maxLen(settings.sideBannerButton2, 40, 'settings.sideBannerButton2');
       assertLinkTarget(settings.sideBannerLink2, 'settings.sideBannerLink2');
-      assertWholeNumberInRange(settings.sideBannerSpan, 1, 4, 'settings.sideBannerSpan');
+      assertWholeNumberInRange(settings.sideBannerSpan, 1, 6, 'settings.sideBannerSpan');
+      oneOf(settings.sideBannerFit, ['full', 'fill'] as const, 'settings.sideBannerFit');
+      if (settings.sideBannerImages !== undefined) {
+        if (!Array.isArray(settings.sideBannerImages) || settings.sideBannerImages.length > 5) throw new BadRequestException('settings.sideBannerImages must be a list of up to 5 pictures');
+        settings.sideBannerImages.forEach((u: unknown) => assertHttpsUrl(u, 'settings.sideBannerImages'));
+      }
       oneOf(settings.sideBannerHeight, ['match', 'custom'] as const, 'settings.sideBannerHeight');
       assertWholeNumberInRange(settings.sideBannerHeightPx, 120, 1400, 'settings.sideBannerHeightPx');
       assertWholeNumberInRange(settings.sideBannerOverlay, 0, 90, 'settings.sideBannerOverlay');

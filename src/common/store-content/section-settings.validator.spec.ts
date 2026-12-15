@@ -187,7 +187,9 @@ describe('section-settings.validator', () => {
 
     it('refuses wrong values', () => {
       bad({ sideBannerPosition: 'middle' });
-      bad({ sideBannerSpan: 5 });
+      bad({ sideBannerSpan: 7 });
+      bad({ sideBannerFit: 'stretch' });
+      bad({ sideBannerImages: ['http://x.com/a.png'] });
       bad({ sideBannerHeightPx: 50 });
       bad({ sideBannerOverlay: 120 });
       bad({ sideBannerBg: 'red' });
