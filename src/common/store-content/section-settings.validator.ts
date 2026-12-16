@@ -1227,7 +1227,7 @@ const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 3
 const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow', 'straighten'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
 const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor', 'hardShadowColor'];
 /** No-code block Style (settings.style): numbers in range, enums from a list, colours as #rrggbb; anything else is refused. */
-function validateBlockStyle(style: unknown): void {
+export function validateBlockStyle(style: unknown): void {
   if (style === undefined || style === null) return;
   if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException('settings.style must be an object');
   for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
