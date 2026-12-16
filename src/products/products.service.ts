@@ -19,6 +19,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
+import { assertBarcodesFreeInStore, barcodeConflictFromDuplicate } from './barcode-unique.util';
 import { translatedHandleClause } from '../common/translated-handle.util';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types, isValidObjectId } from 'mongoose';
@@ -1103,7 +1104,9 @@ export class ProductsService {
   }
 
   /** A Mongo duplicate-key error (a concurrent request won the race) becomes a readable 409 instead of a raw 500. */
-  private rethrowDuplicate(err: any): never {
+  private async rethrowDuplicate(err: any): Promise<never> {
+    const bc = await barcodeConflictFromDuplicate(this.databaseService.repositories as any, err);
+    if (bc) throw bc;
     if (err?.code === 11000) {
       const pattern = JSON.stringify(err?.keyPattern ?? err?.message ?? '');
       if (pattern.includes('sku')) {
@@ -1249,6 +1252,7 @@ export class ProductsService {
     if (duplicatedSku) throw new BadRequestException(`SKU "${duplicatedSku}" is used by more than one variant`);
     const explicitSkus = prepared.map((v) => v.sku).filter((s): s is string => !!s);
     await this.assertSkusFree(String(storeId), explicitSkus);
+    await assertBarcodesFreeInStore(this.databaseService.repositories as any, String(storeId), prepared.map((v) => v.barcode));
 
     const categoryId = await this.resolveProductCategoryId(storeId, store.categoryId, requestedCategoryId);
     const shippingProfileId = await this.resolveShippingProfileId(storeId, requestedShippingProfileId);
@@ -1320,7 +1324,7 @@ export class ProductsService {
         return { product, variants: createdVariants };
       });
     } catch (err) {
-      this.rethrowDuplicate(err);
+      throw await this.rethrowDuplicate(err);
     }
 
     await this.enforceProductLimitAfterCreate(String(storeId), String(productId));
@@ -1423,7 +1427,7 @@ export class ProductsService {
         }
       });
     } catch (err) {
-      this.rethrowDuplicate(err);
+      throw await this.rethrowDuplicate(err);
     }
 
     await this.redisService.del(`seo:meta:product:${productId}`).catch(() => undefined);
@@ -1559,7 +1563,7 @@ export class ProductsService {
         return { product, defaultVariant };
       });
     } catch (err) {
-      this.rethrowDuplicate(err);
+      throw await this.rethrowDuplicate(err);
     }
 
     await this.enforceProductLimitAfterCreate(String(storeId), String(productId));
@@ -1849,7 +1853,7 @@ export class ProductsService {
         }
       });
     } catch (err) {
-      this.rethrowDuplicate(err);
+      throw await this.rethrowDuplicate(err);
     }
 
     if (renamedFrom) await this.recordSlugRedirect(String(product.storeId), renamedFrom, productUpdate.slug);
@@ -1976,7 +1980,7 @@ export class ProductsService {
         return product;
       });
     } catch (err) {
-      this.rethrowDuplicate(err);
+      throw await this.rethrowDuplicate(err);
     }
 
     await this.enforceProductLimitAfterCreate(String(copy.storeId), String(newId));

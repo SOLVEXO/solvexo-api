@@ -66,4 +66,14 @@ export class PosCatalogAdminController {
 
   @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard) @Roles('seller') @Post('price-books/:storeId/customers/:customerId')
   assignBook(@Req() req: any, @Param('storeId') s: string, @Param('customerId') c: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.assignBook(req, s, c, b, this.t(e)); }
+
+  // ── barcodes (P2): validate a typed code, generate for one variant, bulk generate (dry run first)
+  @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard) @Roles('seller') @Post('barcodes/:storeId/check')
+  barcodeCheck(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.checkBarcode(req, s, b, this.t(e)); }
+
+  @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard) @Roles('seller') @UseInterceptors(IdempotencyInterceptor) @Post('barcodes/:storeId/bulk-generate')
+  barcodeBulk(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.bulkGenerateBarcodes(req, s, b, this.t(e)); }
+
+  @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard) @Roles('seller') @UseInterceptors(IdempotencyInterceptor) @Post('barcodes/:storeId/variants/:variantId/generate')
+  barcodeGenerate(@Req() req: any, @Param('storeId') s: string, @Param('variantId') v: string, @Headers('x-pos-employee-token') e?: string) { return this.svc.generateBarcode(req, s, v, this.t(e)); }
 }

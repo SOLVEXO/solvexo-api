@@ -63,6 +63,9 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PATCH /api/pos/catalog-admin/price-books/:storeId/:id': 'manager-with-limit',
   'POST /api/pos/catalog-admin/price-books/:storeId/customers/:customerId': 'manager-with-limit',
   'POST /api/pos/catalog-admin/products/:storeId': 'manager-with-limit',
+  'POST /api/pos/catalog-admin/barcodes/:storeId/check': 'manager-with-limit', // P2: validate a typed barcode (shape, check digit, duplicate) — writes nothing
+  'POST /api/pos/catalog-admin/barcodes/:storeId/variants/:variantId/generate': 'manager-with-limit', // P2: in-store EAN-13 for one variant, never overwrites, audited
+  'POST /api/pos/catalog-admin/barcodes/:storeId/bulk-generate': 'manager-with-limit', // P2: dry run first (count), apply needs expectedCount; audited
   'POST /api/pos/catalog-admin/products/:storeId/:productId/variants': 'manager-with-limit',
   'POST /api/pos/catalog-admin/products/:storeId/:productId/variants/:variantId/archive': 'manager-with-limit',
   'PATCH /api/pos/catalog/:storeId/variants/:variantId': 'manager-with-limit',
@@ -157,6 +160,9 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PATCH /api/pos/shifts/:storeId/:shiftId': 'owner',
   'GET /api/pos/store/settings/:storeId': 'manager-with-limit',
   'PATCH /api/pos/store/settings/:storeId': 'owner',
+  'GET /api/pos/store/label-templates/:storeId': 'cashier', // P3: the store's label designs (read-only)
+  'PUT /api/pos/store/label-templates/:storeId': 'manager-with-limit', // P3: replace the label designs (catalog.edit), audited
+  'GET /api/pos/store/branding/:storeId': 'cashier', // store name + logo as the web storefront shows them (read-only)
   'GET /api/pos/store/time-zone/:storeId': 'cashier',
   'PATCH /api/pos/store/time-zone/:storeId': 'owner',
   'GET /api/pos/supply/orders/:storeId': 'cashier',

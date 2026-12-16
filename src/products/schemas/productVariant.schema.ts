@@ -26,6 +26,10 @@ export class ProductVariant {
   @Prop({ type: String, default: null })
   barcode: string | null;
 
+  /** The barcode an ARCHIVED variant had (archiving releases it from the store-unique index; nothing reads it for selling). */
+  @Prop({ type: String, default: null })
+  archivedBarcode?: string | null;
+
   @Prop({ required: true })
   price: number;
 
@@ -227,6 +231,13 @@ ProductVariantSchema.index(
   { unique: true, partialFilterExpression: { isDelete: false, storeId: { $type: 'string' }, sku: { $gt: '' } }, name: 'storeId_1_sku_1_unique_live' },
 );
 ProductVariantSchema.index({ barcode: 1 }, { sparse: true });
+// A barcode identifies ONE live variant inside a store (a scanner must resolve to one item). Partial like the SKU index: deleted variants release
+// the code, rows without storeId / barcode are not indexed. The existing duplicates (if any) must be cleaned BEFORE this index can build — run
+// `npx ts-node scripts/report-duplicate-barcodes.ts` first (it only reports; it never changes data).
+ProductVariantSchema.index(
+  { storeId: 1, barcode: 1 },
+  { unique: true, partialFilterExpression: { isDelete: false, storeId: { $type: 'string' }, barcode: { $gt: '' } }, name: 'storeId_1_barcode_1_unique_live' },
+);
 ProductVariantSchema.set('toJSON', { getters: true, virtuals: false }); // G3.0: costPriceMinor (a MinorMoney) serialises as a plain integer
 ProductVariantSchema.set('toObject', { getters: true, virtuals: false });
 
