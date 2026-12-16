@@ -700,6 +700,12 @@ export interface NavLinkBlockSettings extends LinkTarget {
   megaMaxHeight?: number;
   /** Mega only: panel width in px (0 / absent = the theme's own). */
   megaWidth?: number;
+  /** Mega only: heading above the links (empty = the item's own name), and an own bottom link (text + target). */
+  /** Mega only: which side the promo cards sit on (auto = the theme's own). */
+  megaPromoSide?: 'auto' | 'left' | 'right';
+  megaHeading?: string;
+  megaFooterLabel?: string;
+  megaFooterLink?: Record<string, any> | null;
   /** Mega only: a "View all" link at the end of the panel. */
   megaViewAll?: boolean;
   imageUrl?: string | null;
