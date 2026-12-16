@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { randomBytes } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { StorefrontCachePurgeService } from '../storefront/storefront-cache-purge.service';
 import { CAMPAIGN_STATUSES, MAX_CAMPAIGNS_PER_STORE, cleanCampaignInput } from './campaign-validate.util';
@@ -101,8 +102,11 @@ export class PopupsBannersService {
     if (!isValidObjectId(storeId)) return { success: true, data: [] };
     const rows = await this.model.find({ storeId, status: 'live' }).sort({ publishedAt: -1 }).limit(100).select('kind design rules updatedAt').lean();
     const here = country ? country.toUpperCase() : null;
+    // schedules ("from 9 am") are the STORE's clock, so the page needs the store's time zone, not the visitor's
+    const store: any = await this.databaseService.repositories.storeModel.findById(storeId).select('timezone country').lean();
     return {
       success: true,
+      timeZone: resolveStoreTimeZone(store),
       data: rows
         // country targeting is decided on the server (the visitor's country is not known to the page); an unknown country never matches a targeted popup
         .filter((r: any) => { const list: string[] = r.rules?.audience?.countries ?? []; return !list.length || (!!here && list.includes(here)); })
