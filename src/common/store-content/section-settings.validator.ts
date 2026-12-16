@@ -514,6 +514,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
   validateCommonSectionDesign(settings);
   validateTextStyle(settings.textStyle, 'settings.textStyle');
   validateTextStyle(settings.headingStyle, 'settings.headingStyle');
+  validateCardLook(settings.cardLook, 'settings.cardLook');
   validateBadgeStyle(settings.eyebrowBadge, 'settings.eyebrowBadge');
   // Free content layer: any number of positioned items, on EVERY section type.
   assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
@@ -1175,6 +1176,25 @@ function validateTextStyle(style: unknown, path: string): void {
   for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
     if (!isTextStyleKey(k)) throw new BadRequestException(`${path}.${k} is not a known text style option`);
     checkTextStyleValue(k, v, path);
+  }
+}
+
+// ── Cards look (section `cardLook`); keep equal to web `storefront-themes/cardLook.ts` ──
+const CARD_LOOK_NUMS: Record<string, [number, number]> = { borderWidth: [0, 20], radius: [0, 200], shadowX: [-100, 100], shadowY: [-100, 100], shadowBlur: [0, 200], rotate: [-45, 45], padding: [0, 80] };
+const CARD_LOOK_COLORS = ['bg', 'borderColor', 'shadowColor'];
+const CARD_LOOK_HOVERS = ['none', 'lift', 'straighten', 'zoom', 'glow'];
+export function validateCardLook(look: unknown, path: string): void {
+  if (look === undefined || look === null) return;
+  if (typeof look !== 'object' || Array.isArray(look)) throw new BadRequestException(`${path} must be an object`);
+  for (const [k, v] of Object.entries(look as Record<string, unknown>)) {
+    if (CARD_LOOK_NUMS[k]) {
+      const [lo, hi] = CARD_LOOK_NUMS[k];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`${path}.${k} must be a number from ${lo} to ${hi}`);
+    } else if (CARD_LOOK_COLORS.includes(k)) {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${path}.${k} must be a colour like #112233`);
+    } else if (k === 'hover') {
+      if (typeof v !== 'string' || !CARD_LOOK_HOVERS.includes(v)) throw new BadRequestException(`${path}.hover is not a known option`);
+    } else throw new BadRequestException(`${path}.${k} is not a known card option`);
   }
 }
 
