@@ -91,6 +91,10 @@ export class MenuItem {
   @Prop({ type: String, default: '' }) showLanguages: string;
   /** Top level only: how many columns the mega panel uses (0 = the theme's own setting). */
   @Prop({ type: Number, default: 0 }) megaColumns: number;
+  /** Top level only: 'columns' (balanced) or 'az' (letter groups). */
+  @Prop({ type: String, default: 'columns' }) megaLayout: string;
+  /** Top level only: 'none' = the seller's own children; otherwise the panel is filled from the catalog. */
+  @Prop({ type: String, default: 'none' }) megaSource: string;
   /** Top level only: up to 2 promo cards shown beside the columns (picture, title, text, button). */
   @Prop({ type: [Object], default: [] }) megaPromos: Record<string, any>[];
   @Prop({ type: [MenuItemChildSchema], default: [] }) children: MenuItemChild[];

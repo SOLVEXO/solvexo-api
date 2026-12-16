@@ -1810,6 +1810,10 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 }
 
 const NAV_MENU_STYLES = ['dropdown', 'mega'] as const;
+/** How a mega panel lays out its links: balanced columns, or grouped under A-Z letters. */
+const NAV_MEGA_LAYOUTS = ['columns', 'az'] as const;
+/** Where a mega panel's links come from: the seller's own list, or filled automatically from the catalog. */
+const NAV_MEGA_SOURCES = ['none', 'collections', 'vendors'] as const;
 const PAYMENT_ICONS = ['visa', 'mastercard', 'amex', 'paypal', 'applepay', 'googlepay', 'jazzcash', 'easypaisa', 'cod'] as const;
 
 /** email / phone links keep their value in `url`; every link may ask to open in a new tab. */
@@ -1851,12 +1855,18 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   }
   assertShowWhenRules(item, prefix);
   if (!topLevel) {
-    if (item.megaColumns !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
+    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
     return;
   }
   const cols = item.megaColumns;
   if (cols !== undefined && cols !== null && (typeof cols !== 'number' || !Number.isInteger(cols) || cols < 0 || cols > 6)) {
     throw new BadRequestException('megaColumns must be a whole number from 0 (automatic) to 6');
+  }
+  if (item.megaLayout !== undefined && item.megaLayout !== null && !(NAV_MEGA_LAYOUTS as readonly string[]).includes(item.megaLayout)) {
+    throw new BadRequestException(`megaLayout must be one of: ${NAV_MEGA_LAYOUTS.join(', ')}`);
+  }
+  if (item.megaSource !== undefined && item.megaSource !== null && !(NAV_MEGA_SOURCES as readonly string[]).includes(item.megaSource)) {
+    throw new BadRequestException(`megaSource must be one of: ${NAV_MEGA_SOURCES.join(', ')}`);
   }
   const promos = item.megaPromos;
   if (promos === undefined || promos === null) return;

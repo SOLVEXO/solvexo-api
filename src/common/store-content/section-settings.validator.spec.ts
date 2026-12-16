@@ -261,6 +261,9 @@ describe('section-settings.validator', () => {
       bad({ showLanguages: 'english' }, /showLanguages/);
     });
     it('mega columns 0-6 and at most two promo cards with only known fields', () => {
+      ok({ menuStyle: 'mega', megaLayout: 'az', megaSource: 'vendors' });
+      bad({ megaLayout: 'spiral' }, /megaLayout/);
+      bad({ megaSource: 'everything' }, /megaSource/);
       bad({ megaColumns: 7 }, /megaColumns/);
       bad({ megaColumns: 2.5 }, /megaColumns/);
       bad({ megaPromos: [promo, promo, promo] }, /at most 2/);
