@@ -14,6 +14,18 @@ export class UpdateHeaderDto {
   @IsOptional() @IsString()
   customLogoUrl?: string;
 
+  @ApiProperty({ required: false, nullable: true, description: 'Optional separate logo used while the header is see-through over the banner' })
+  @ValidateIf((_, v) => v !== null && v !== undefined) @IsString() @MaxLength(2000)
+  transparentLogoUrl?: string | null;
+
+  @ApiProperty({ required: false, enum: ['original', 'dark', 'light'], description: 'Recolour the logo on the normal (solid) header: as uploaded, black or white' })
+  @IsOptional() @IsIn(['original', 'dark', 'light'])
+  logoTone?: 'original' | 'dark' | 'light';
+
+  @ApiProperty({ required: false, enum: ['original', 'dark', 'light'], description: 'Recolour the logo while the header is see-through' })
+  @IsOptional() @IsIn(['original', 'dark', 'light'])
+  transparentLogoTone?: 'original' | 'dark' | 'light';
+
   @ApiProperty({ required: false, nullable: true, description: 'Where the logo links to ({ linkType, ... }); null = home page' })
   @ValidateIf((_, v) => v !== null && v !== undefined) @IsObject()
   logoLink?: Record<string, unknown> | null;

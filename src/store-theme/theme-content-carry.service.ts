@@ -13,7 +13,7 @@ import { filterSectionsToTheme } from '../common/store-content/theme-section-cap
 
 /** Header fields that hold seller content, not theme design. */
 export const HEADER_CONTENT_KEYS = [
-  'logoSource', 'customLogoUrl', 'logoLink', 'blocks', 'sections', 'menuId',
+  'logoSource', 'customLogoUrl', 'transparentLogoUrl', 'logoTone', 'transparentLogoTone', 'logoLink', 'blocks', 'sections', 'menuId',
   'shopMenuLabel', 'blogLinkLabel', 'includePagesInNav', 'showDefaultBlogLink', 'showShopMenu',
   'showSearch', 'showAccount', 'showWishlist', 'showCart',
   'ctaLabel', 'ctaLink', 'topBarEnabled', 'topBarText', 'topBarPhone', 'topBarEmail', 'topBarItems',
