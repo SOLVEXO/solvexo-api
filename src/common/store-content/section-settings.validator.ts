@@ -513,6 +513,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
   }
   validateCommonSectionDesign(settings);
   validateTextStyle(settings.textStyle, 'settings.textStyle');
+  validateTextStyle(settings.headingStyle, 'settings.headingStyle');
   validateBadgeStyle(settings.eyebrowBadge, 'settings.eyebrowBadge');
   // Free content layer: any number of positioned items, on EVERY section type.
   assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
