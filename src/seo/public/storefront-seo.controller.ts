@@ -1,11 +1,12 @@
 /* eslint-disable prettier/prettier */
-import { Controller, Get, Query, Req, Res, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, Res, NotFoundException, BadRequestException } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { DatabaseService } from '@/database/databaseservice';
 import { SeoResolutionService } from '../services/seo-resolution.service';
 import { SeoRedirectsService } from '../services/seo-redirects.service';
 import { SeoCanonicalService } from '../services/seo-canonical.service';
+import { availableStock } from '@/common/stock-availability.util';
 
 const PLATFORM_ROOT = 'solvexo.store';
 const MAX_URLS_PER_SITEMAP = 45_000;
@@ -210,8 +211,9 @@ export class StorefrontSeoController {
     res.send(body);
   }
 
-  /** Shopify-style public `/products.json` — the de-facto "is this a <platform> store" probe, and a useful
-   * machine-readable catalog. Public fields only (no cost/stock/seller data); locked stores expose nothing. */
+  /** Public machine-readable catalog, Shopify-shaped (`/products.json`, `/products/<handle>.json`, `/collections.json`, `/cart.js`):
+   * the de-facto "is this a <platform> store" probes that scrapers, price tools and technology detectors request. Public fields only
+   * (no cost, stock counts or seller data); a locked (password / coming-soon) store exposes nothing. */
   @SkipThrottle()
   @Get('products.json')
   async productsJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Query('page') pageParam: string | undefined, @Query('limit') limitParam: string | undefined, @Res() res: Response) {
@@ -221,23 +223,86 @@ export class StorefrontSeoController {
     const limit = Math.min(250, Math.max(1, Math.floor(Number(limitParam)) || 30));
     const products = await this.db.repositories.productModel
       .find({ storeId: String(store._id), status: 'active', isDelete: false })
-      .select('name slug description productType images createdAt updatedAt')
+      .select(PRODUCT_JSON_FIELDS)
       .sort({ _id: 1 }).skip((page - 1) * limit).limit(limit).lean() as any[];
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-    res.setHeader('X-Powered-By', 'Solvexo');
-    res.send({
-      products: products.map((p) => ({
-        id: String(p._id),
-        title: p.name,
-        handle: p.slug,
-        body_html: p.description ?? '',
-        product_type: p.productType,
-        created_at: p.createdAt,
-        updated_at: p.updatedAt,
-        images: (p.images ?? []).map((src: string) => ({ src })),
+    const variants = await this.variantsOf(products);
+    this.sendCatalogJson(res, store, { products: products.map((p) => toProductJson(p, variants.get(String(p._id)) ?? [])) });
+  }
+
+  @SkipThrottle()
+  @Get('products/:file')
+  async productJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Param('file') file: string, @Res() res: Response) {
+    const handle = /^(.{1,200})\.json$/.exec(String(file ?? ''))?.[1];
+    if (!handle) throw new NotFoundException('Not found');
+    const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
+    if (isLockedStore(store)) throw new NotFoundException('Catalog not available');
+    const product = await this.db.repositories.productModel
+      .findOne({ storeId: String(store._id), slug: handle, status: 'active', isDelete: false })
+      .select(PRODUCT_JSON_FIELDS).lean() as any;
+    if (!product) throw new NotFoundException('Product not found');
+    const variants = await this.variantsOf([product]);
+    this.sendCatalogJson(res, store, { product: toProductJson(product, variants.get(String(product._id)) ?? []) });
+  }
+
+  @SkipThrottle()
+  @Get('collections.json')
+  async collectionsJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Query('page') pageParam: string | undefined, @Query('limit') limitParam: string | undefined, @Res() res: Response) {
+    const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
+    if (isLockedStore(store)) throw new NotFoundException('Catalog not available');
+    const page = Math.max(1, Math.floor(Number(pageParam)) || 1);
+    const limit = Math.min(250, Math.max(1, Math.floor(Number(limitParam)) || 30));
+    const collections = await this.db.repositories.collectionModel
+      .find({ storeId: String(store._id), status: 'active', isDelete: false })
+      .select('name slug description image productIds createdAt updatedAt')
+      .sort({ _id: 1 }).skip((page - 1) * limit).limit(limit).lean() as any[];
+    this.sendCatalogJson(res, store, {
+      collections: collections.map((c) => ({
+        id: String(c._id),
+        title: c.name,
+        handle: c.slug,
+        body_html: c.description ?? '',
+        published_at: c.createdAt,
+        updated_at: c.updatedAt,
+        products_count: Array.isArray(c.productIds) ? c.productIds.length : 0,
+        image: c.image ? { src: c.image } : null,
       })),
     });
+  }
+
+  /** `/cart.js` probe. The shopper's real cart lives in their own browser/session (never on a shared, cacheable response), so this
+   * answers with the same shape as an empty cart; themes' own cart code does not use it. */
+  @SkipThrottle()
+  @Get('cart.js')
+  async cartJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Res() res: Response) {
+    const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
+    if (isLockedStore(store)) throw new NotFoundException('Cart not available');
+    const full = await this.db.repositories.storeModel.findById(String(store._id)).select('baseCurrency').lean() as any;
+    this.sendCatalogJson(res, store, { token: '', note: null, attributes: {}, original_total_price: 0, total_price: 0, total_discount: 0, total_weight: 0, item_count: 0, items: [], requires_shipping: false, currency: full?.baseCurrency || 'USD', items_subtotal_price: 0, cart_level_discount_applications: [] }, 'private, no-store');
+  }
+
+  private sendCatalogJson(res: Response, store: any, body: unknown, cacheControl = 'public, max-age=300, stale-while-revalidate=3600') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', cacheControl);
+    res.setHeader('X-Powered-By', 'Solvexo');
+    res.setHeader('X-Solvexo-Platform', '1');
+    res.setHeader('X-Solvexo-Store', String(store._id));
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.send(body);
+  }
+
+  /** Live (non-deleted, non-inactive) variants of the given products, grouped by product id, in the seller's order. */
+  private async variantsOf(products: any[]): Promise<Map<string, any[]>> {
+    const grouped = new Map<string, any[]>();
+    if (!products.length) return grouped;
+    const rows = await this.db.repositories.productVariantModel
+      .find({ productId: { $in: products.map((p) => String(p._id)) }, isDelete: false, status: { $ne: 'inactive' } })
+      .select('productId sku price compareAtPrice options stock committedStock damagedStock inTransitStock expiredStock expiryBuckets unlimitedStock allowBackorder taxable shippingWeight isDefault images createdAt updatedAt')
+      .sort({ isDefault: -1, _id: 1 }).lean() as any[];
+    for (const row of rows) {
+      const key = String(row.productId);
+      grouped.set(key, [...(grouped.get(key) ?? []), row]);
+    }
+    return grouped;
   }
 
   @SkipThrottle()
@@ -362,6 +427,55 @@ const BUILT_IN_STOREFRONT_PATHS = new Set([
   // Customer area / digital pages the storefront router also owns (never a seller page; not for search engines).
   'library', 'memberships', 'licenses', 'learn', 'wholesale', 'subscriptions', 'messaging-preferences',
 ]);
+
+const PRODUCT_JSON_FIELDS = 'name slug description productType images tags vendor createdAt updatedAt';
+
+const money = (value: unknown): string | null => (value === null || value === undefined || Number.isNaN(Number(value)) ? null : Number(value).toFixed(2));
+
+/** A product in Shopify's public JSON shape. Public fields only: no cost price, stock counts, supplier or seller data. */
+function toProductJson(p: any, variants: any[]) {
+  const options: { name: string; position: number; values: string[] }[] = [];
+  for (const v of variants) {
+    for (const o of Array.isArray(v.options) ? v.options : []) {
+      let entry = options.find((x) => x.name === o.name);
+      if (!entry) { entry = { name: o.name, position: options.length + 1, values: [] }; options.push(entry); }
+      if (!entry.values.includes(o.value)) entry.values.push(o.value);
+    }
+  }
+  const images = (p.images ?? []).map((src: string, index: number) => ({ id: `${p._id}-${index + 1}`, product_id: String(p._id), position: index + 1, src }));
+  return {
+    id: String(p._id),
+    title: p.name,
+    handle: p.slug,
+    body_html: p.description ?? '',
+    published_at: p.createdAt,
+    created_at: p.createdAt,
+    updated_at: p.updatedAt,
+    vendor: p.vendor ?? '',
+    product_type: p.productType,
+    tags: Array.isArray(p.tags) ? p.tags : [],
+    variants: variants.map((v, index) => ({
+      id: String(v._id),
+      product_id: String(p._id),
+      title: (v.options ?? []).map((o: any) => o.value).join(' / ') || 'Default Title',
+      option1: v.options?.[0]?.value ?? null,
+      option2: v.options?.[1]?.value ?? null,
+      option3: v.options?.[2]?.value ?? null,
+      sku: v.sku ?? '',
+      requires_shipping: p.productType === 'physical',
+      taxable: v.taxable !== false,
+      available: v.unlimitedStock === true || v.allowBackorder === true || availableStock(v) > 0,
+      price: money(v.price),
+      compare_at_price: money(v.compareAtPrice),
+      position: index + 1,
+      created_at: v.createdAt,
+      updated_at: v.updatedAt,
+    })),
+    options,
+    images,
+    image: images[0] ?? null,
+  };
+}
 
 function normalizeRoutePath(value: string | undefined): string {
   if (!value || value === '/') return '/';
