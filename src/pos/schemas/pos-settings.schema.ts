@@ -68,6 +68,8 @@ export class PosSettings {
   // P3: the store's label designs (synced to every till); validated by PosStoreSettingsService.putLabelTemplates
   @Prop({ type: [Object], default: [] }) labelTemplates: Record<string, any>[];
   @Prop({ type: Date, default: null }) labelTemplatesUpdatedAt: Date | null;
+  /** Saved custom label sizes of the store ({id, name, widthMm, heightMm, gapMm}); replaced together with the templates. */
+  @Prop({ type: [Object], default: [] }) labelSizes: Record<string, any>[];
   @Prop({ type: Object, default: {} }) securityPrefs: Record<string, any>;
   /** G5.3–G5.5: provider-dependent features, each OFF until the admin / owner turns it on (email / SMS receipts, external card terminal, card gateway, fiscal) */
   @Prop({ type: Object, default: {} }) connectorPrefs: Record<string, any>;

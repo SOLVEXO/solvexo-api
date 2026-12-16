@@ -13,6 +13,8 @@ export const providerUsable = (p: object | null): boolean => !!p && !(p instance
 
 type Req = any;
 interface Tokens { employee?: string }
+/** A finite number with at most one decimal (label sizes are in mm with 0.1 mm precision). */
+const isTenthMm = (v: any) => typeof v === 'number' && Number.isFinite(v) && Math.abs(Math.round(v * 10) - v * 10) < 1e-9;
 const bad = (code: string, message: string, extra: object = {}) => new BadRequestException({ statusCode: 400, code, message, ...extra });
 
 /** Receipt designer (what the printed / shared receipt shows) — defaults keep today's receipts unchanged. */
@@ -72,7 +74,7 @@ export class PosStoreSettingsService {
   // ── P3 label templates (per store, synced to every till) ─────────────────────────────────────────────────────────────────────────────────
   /** Cleans one template (the till's label design); throws a 400 naming the field. Pure. */
   static cleanLabelTemplate(t: any, i: number): Record<string, any> {
-    const int = (v: any, lo: number, hi: number, field: string) => { if (!Number.isInteger(v) || v < lo || v > hi) throw bad('LABEL_TEMPLATE_INVALID', `Template ${i + 1}: ${field} must be a whole number from ${lo} to ${hi}.`); return v; };
+    const int = (v: any, lo: number, hi: number, field: string) => { if (!isTenthMm(v) || v < lo || v > hi) throw bad('LABEL_TEMPLATE_INVALID', `Template ${i + 1}: ${field} must be from ${lo} to ${hi}, in steps of 0.1.`); return v; };
     const name = typeof t?.name === 'string' ? t.name.trim().slice(0, 40) : '';
     if (!name) throw bad('LABEL_TEMPLATE_INVALID', `Template ${i + 1}: give it a name.`);
     const barcodeType = t?.barcodeType === 'code128' ? 'code128' : t?.barcodeType === 'ean13' || t?.barcodeType === undefined ? 'ean13' : null;
@@ -80,16 +82,27 @@ export class PosStoreSettingsService {
     const flag = (k: string, d: boolean) => (typeof t?.[k] === 'boolean' ? t[k] : d);
     return {
       id: typeof t?.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) ? t.id : `t${Date.now().toString(36)}${i}`,
-      name, widthMm: int(t?.widthMm, 15, 110, 'width (mm)'), heightMm: int(t?.heightMm, 10, 200, 'height (mm)'), barcodeType,
+      name, widthMm: int(t?.widthMm, 10, 110, 'width (mm)'), heightMm: int(t?.heightMm, 10, 300, 'height (mm)'), barcodeType,
       showStoreName: flag('showStoreName', true), showVariant: flag('showVariant', true), showPrice: flag('showPrice', true), showSku: flag('showSku', false), showExpiry: flag('showExpiry', false), showLot: flag('showLot', false),
       isDefault: t?.isDefault === true,
     };
   }
 
+  /** Cleans one SAVED label size (a name for a width × height × gap the shop uses); throws a 400 naming the field. Pure. */
+  static cleanLabelSize(x: any, i: number): Record<string, any> {
+    const num = (v: any, lo: number, hi: number, field: string) => { if (!isTenthMm(v) || v < lo || v > hi) throw bad('LABEL_SIZE_INVALID', `Size ${i + 1}: ${field} must be from ${lo} to ${hi} mm, in steps of 0.1.`); return v; };
+    const name = typeof x?.name === 'string' ? x.name.trim().slice(0, 40) : '';
+    if (!name) throw bad('LABEL_SIZE_INVALID', `Size ${i + 1}: give it a name.`);
+    return {
+      id: typeof x?.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(x.id) ? x.id : `s${Date.now().toString(36)}${i}`,
+      name, widthMm: num(x?.widthMm, 10, 110, 'width'), heightMm: num(x?.heightMm, 10, 300, 'height'), gapMm: num(x?.gapMm ?? 2, 0, 10, 'gap'),
+    };
+  }
+
   async getLabelTemplates(req: Req, storeId: string) {
     await this.pos.verifyStoreOwnership(storeId, req.user.userId);
-    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates labelTemplatesUpdatedAt').lean();
-    return { success: true, data: { templates: s?.labelTemplates ?? [], updatedAt: s?.labelTemplatesUpdatedAt ? new Date(s.labelTemplatesUpdatedAt).toISOString() : null } };
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates labelTemplatesUpdatedAt labelSizes').lean();
+    return { success: true, data: { templates: s?.labelTemplates ?? [], sizes: s?.labelSizes ?? [], updatedAt: s?.labelTemplatesUpdatedAt ? new Date(s.labelTemplatesUpdatedAt).toISOString() : null } };
   }
 
   /** Replaces the store's label designs (managers and the owner — the `catalog.edit` action). Audited with the before / after names. */
@@ -101,11 +114,20 @@ export class PosStoreSettingsService {
     for (const c of cleaned) { if (ids.has(c.id)) c.id = `${c.id}-${ids.size}`; ids.add(c.id); }
     const firstDefault = cleaned.findIndex((c: any) => c.isDefault);
     cleaned.forEach((c: any, i: number) => { c.isDefault = cleaned.length > 0 && i === (firstDefault === -1 ? 0 : firstDefault); });
-    const before: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates').lean();
+    // saved sizes are optional in the body: absent = leave the store's list alone (an older till that only knows templates), a list = replace it
+    let sizes: Record<string, any>[] | undefined;
+    if (body?.sizes !== undefined) {
+      if (!Array.isArray(body.sizes) || body.sizes.length > 30) throw bad('LABEL_SIZE_INVALID', 'Send a list of at most 30 saved label sizes.');
+      const list: Record<string, any>[] = body.sizes.map((x: any, i: number) => PosStoreSettingsService.cleanLabelSize(x, i));
+      const sizeIds = new Set<string>();
+      for (const c of list) { if (sizeIds.has(c.id)) c.id = `${c.id}-${sizeIds.size}`; sizeIds.add(c.id); }
+      sizes = list;
+    }
+    const before: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates labelSizes').lean();
     const now = new Date();
-    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { labelTemplates: cleaned, labelTemplatesUpdatedAt: now }, $setOnInsert: { storeId } }, { upsert: true });
-    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'label_templates_updated', targetId: null, targetType: 'settings', metadata: { before: (before?.labelTemplates ?? []).map((x: any) => x.name), after: cleaned.map((x: any) => x.name) } }]);
-    return { success: true, data: { templates: cleaned, updatedAt: now.toISOString() } };
+    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { labelTemplates: cleaned, labelTemplatesUpdatedAt: now, ...(sizes ? { labelSizes: sizes } : {}) }, $setOnInsert: { storeId } }, { upsert: true });
+    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'label_templates_updated', targetId: null, targetType: 'settings', metadata: { before: (before?.labelTemplates ?? []).map((x: any) => x.name), after: cleaned.map((x: any) => x.name), ...(sizes ? { sizesBefore: (before?.labelSizes ?? []).map((x: any) => x.name), sizesAfter: sizes.map((x: any) => x.name) } : {}) } }]);
+    return { success: true, data: { templates: cleaned, sizes: sizes ?? before?.labelSizes ?? [], updatedAt: now.toISOString() } };
   }
 
   async get(req: Req, storeId: string, t: Tokens) {
