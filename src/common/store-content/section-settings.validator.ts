@@ -513,6 +513,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
   }
   validateCommonSectionDesign(settings);
   validateTextStyle(settings.textStyle, 'settings.textStyle');
+  validateBadgeStyle(settings.eyebrowBadge, 'settings.eyebrowBadge');
   // Free content layer: any number of positioned items, on EVERY section type.
   assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
 
@@ -1152,6 +1153,29 @@ function validateTextStyle(style: unknown, path: string): void {
   }
 }
 
+// ── Badge look (section `eyebrowBadge` and the Free Layout `badge` item); keep equal to web `storefront-themes/badgeStyle.ts` ──
+const BADGE_NUMS: Record<string, [number, number]> = { radius: [0, 999], tilt: [-180, 180], padX: [0, 200], padY: [0, 100], borderWidth: [0, 20], bgAngle: [0, 360], shadowX: [-100, 100], shadowY: [-100, 100], shadowBlur: [0, 200], gap: [0, 60], badgeOpacity: [0, 100] };
+const BADGE_ENUMS: Record<string, string[]> = { borderStyle: ['solid', 'dashed', 'dotted', 'double'], align: ['left', 'center', 'right'], iconPosition: ['before', 'after'] };
+const BADGE_COLORS = ['bg', 'bgTo', 'color', 'borderColor', 'shadowColor'];
+export function validateBadgeStyle(badge: unknown, path: string): void {
+  if (badge === undefined || badge === null) return;
+  if (typeof badge !== 'object' || Array.isArray(badge)) throw new BadRequestException(`${path} must be an object`);
+  for (const [k, v] of Object.entries(badge as Record<string, unknown>)) {
+    if (BADGE_NUMS[k]) {
+      const [lo, hi] = BADGE_NUMS[k];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`${path}.${k} must be a number between ${lo} and ${hi}`);
+    } else if (BADGE_ENUMS[k]) {
+      if (typeof v !== 'string' || !BADGE_ENUMS[k].includes(v)) throw new BadRequestException(`${path}.${k} is not a valid choice`);
+    } else if (BADGE_COLORS.includes(k)) {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${path}.${k} must be a colour like #112233`);
+    } else if (k === 'icon') {
+      if (typeof v !== 'string' || v.length > 12) throw new BadRequestException(`${path}.icon must be at most 12 characters`);
+    } else if (isTextStyleKey(k)) {
+      checkTextStyleValue(k, v, path);
+    } else throw new BadRequestException(`${path}.${k} is not a known badge option`);
+  }
+}
+
 // ── Block-level settings (context = the block's `type` string) ─────────────
 
 const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 60000], animationDuration: [20, 60000], loopSeconds: [0.1, 600] };
@@ -1497,7 +1521,8 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // layout_grid section blocks (free layout: an item sits in a column)
     case 'layout_item':
-      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'spacer', 'divider'] as const, 'kind');
+      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'badge', 'spacer', 'divider'] as const, 'kind');
+      validateBadgeStyle(settings.badge, 'settings.badge');
       assertVideoSource(settings, 'layout_item');
       if (settings.column !== undefined && (!Number.isInteger(settings.column) || settings.column < 1 || settings.column > 8)) throw new BadRequestException('column must be 1 to 8');
       maxLen(settings.text, 5000, 'text');

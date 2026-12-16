@@ -751,4 +751,14 @@ describe('section-settings.validator', () => {
       expect(() => validateBlockSettings('layout_item', { kind: 'clip' })).toThrow(BadRequestException);
     });
   });
+describe('badge look', () => {
+    it('Free Layout accepts a badge item with a full look and refuses bad values', () => {
+      const good = { kind: 'badge', column: 1, text: "STACK'D WHOLESALE", badge: { bg: '#16A34A', color: '#ffffff', tilt: -3, radius: 12, padX: 14, borderWidth: 2, borderColor: '#000000', shadowBlur: 20, icon: '★', textSize: 14, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase' } };
+      expect(() => validateBlockSettings('layout_item', good)).not.toThrow();
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { bg: 'green' } })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { tilt: 400 } })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { nope: 1 } })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { icon: 'x'.repeat(13) } })).toThrow(BadRequestException);
+    });
+  });
 });

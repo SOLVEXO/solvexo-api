@@ -1000,7 +1000,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   team_member: TeamMemberBlockSettings;
   stat_item: StatItemBlockSettings;
   gallery_image: GalleryImageBlockSettings;
-  layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number };
+  layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number; badge?: Record<string, unknown> };
   multirow_row: { imageUrl?: string; heading?: string; body?: string; ctaText?: string; ctaLink?: LinkTarget; focalPoint?: unknown };
   collage_item: { imageUrl: string; heading?: string; link?: LinkTarget };
   multicolumn_column: MulticolumnColumnBlockSettings;
