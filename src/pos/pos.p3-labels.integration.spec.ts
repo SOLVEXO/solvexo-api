@@ -48,7 +48,9 @@ describe('label templates', () => {
     const bad = async (templates: any, who: 'manager' | 'cashier' = 'manager') => code(svc.putLabelTemplates(device(s), s.storeId, { templates }, { employee: tok(s, who) }));
     expect(await bad([T()], 'cashier')).not.toBeNull();
     expect(await bad([T({ widthMm: 5 })])).toBe('LABEL_TEMPLATE_INVALID');
-    expect(await bad([T({ heightMm: 20.5 })])).toBe('LABEL_TEMPLATE_INVALID');
+    expect(await bad([T({ heightMm: 20.55 })])).toBe('LABEL_TEMPLATE_INVALID');
+    expect(await bad([T({ widthMm: 120 })])).toBe('LABEL_TEMPLATE_INVALID');
+    expect(await bad([T({ heightMm: 301 })])).toBe('LABEL_TEMPLATE_INVALID');
     expect(await bad([T({ name: '  ' })])).toBe('LABEL_TEMPLATE_INVALID');
     expect(await bad([T({ barcodeType: 'qr' })])).toBe('LABEL_TEMPLATE_INVALID');
     expect(await bad(Array.from({ length: 21 }, () => T()))).toBe('LABEL_TEMPLATE_INVALID');
@@ -62,8 +64,53 @@ describe('label templates', () => {
     expect((await svc.getLabelTemplates(device(o), o.storeId)).data.templates).toEqual([]);
     const a = await r.posAuditLogModel.find({ storeId: s.storeId, action: 'label_templates_updated' }).lean();
     expect(a).toHaveLength(1);
-    expect(a[0].metadata).toEqual({ before: [], after: ['Shelf 50x30'] });
+    expect(a[0].metadata).toEqual({ before: [], after: ['Shelf 50x30'] }); // no sizes were sent: nothing about sizes in the audit
   });
+  it('template sizes take 0.1 mm precision (2 in x 1 in = 50.8 x 25.4) and a tall 4 x 6 in label', async () => {
+    const s = await seedStore(h); const m = { employee: tok(s, 'manager') };
+    const res = await svc.putLabelTemplates(device(s), s.storeId, { templates: [T({ name: '2x1', widthMm: 50.8, heightMm: 25.4 }), T({ name: '4x6', widthMm: 101.6, heightMm: 152.4 })] }, m);
+    expect(res.data.templates.map((x: any) => [x.widthMm, x.heightMm])).toEqual([[50.8, 25.4], [101.6, 152.4]]);
+  });
+});
+
+describe('saved custom label sizes', () => {
+  const Z = (o: any = {}) => ({ name: 'Shop sticker 2x1', widthMm: 50.8, heightMm: 25.4, gapMm: 2, ...o });
+  it('are saved with the templates, read back by every till, and left alone when an older till sends only templates', async () => {
+    const s = await seedStore(h); const m = { employee: tok(s, 'manager') };
+    expect((await svc.getLabelTemplates(device(s), s.storeId)).data.sizes).toEqual([]);
+    const put = await svc.putLabelTemplates(device(s), s.storeId, { templates: [T()], sizes: [Z(), Z({ id: 'big', name: 'Parcel 4x6', widthMm: 101.6, heightMm: 152.4, gapMm: 3 })] }, m);
+    expect(put.data.sizes).toHaveLength(2);
+    expect((await svc.getLabelTemplates(device(s), s.storeId)).data.sizes.map((x: any) => [x.name, x.widthMm, x.heightMm, x.gapMm])).toEqual([['Shop sticker 2x1', 50.8, 25.4, 2], ['Parcel 4x6', 101.6, 152.4, 3]]);
+    await svc.putLabelTemplates(device(s), s.storeId, { templates: [T({ name: 'only templates' })] }, m); // no `sizes` key
+    expect((await svc.getLabelTemplates(device(s), s.storeId)).data.sizes).toHaveLength(2);
+    await svc.putLabelTemplates(device(s), s.storeId, { templates: [T()], sizes: [] }, m); // an empty list deletes them all
+    expect((await svc.getLabelTemplates(device(s), s.storeId)).data.sizes).toEqual([]);
+  });
+  it('refuse a bad width / height / gap, a missing name and a long list, with the code LABEL_SIZE_INVALID; nothing is written', async () => {
+    const s = await seedStore(h); const m = { employee: tok(s, 'manager') };
+    const bad = async (sizes: any) => code(svc.putLabelTemplates(device(s), s.storeId, { templates: [T()], sizes }, m));
+    expect(await bad([Z({ widthMm: 9.9 })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad([Z({ widthMm: 110.1 })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad([Z({ heightMm: 300.1 })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad([Z({ gapMm: 10.5 })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad([Z({ gapMm: -1 })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad([Z({ widthMm: 50.55 })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad([Z({ name: ' ' })])).toBe('LABEL_SIZE_INVALID');
+    expect(await bad(Array.from({ length: 31 }, () => Z()))).toBe('LABEL_SIZE_INVALID');
+    expect(await bad('nope')).toBe('LABEL_SIZE_INVALID');
+    expect((await svc.getLabelTemplates(device(s), s.storeId)).data).toMatchObject({ templates: [], sizes: [] });
+  });
+  it('a cashier cannot change them, and another store cannot read them', async () => {
+    const s = await seedStore(h); const o = await seedStore(h);
+    expect(await code(svc.putLabelTemplates(device(s), s.storeId, { templates: [T()], sizes: [Z()] }, { employee: tok(s, 'cashier') }))).not.toBeNull();
+    await svc.putLabelTemplates(device(s), s.storeId, { templates: [T()], sizes: [Z()] }, { employee: tok(s, 'manager') });
+    expect((await svc.getLabelTemplates(device(o), o.storeId)).data.sizes).toEqual([]);
+    const a = await r.posAuditLogModel.find({ storeId: s.storeId, action: 'label_templates_updated' }).lean();
+    expect(a[0].metadata).toMatchObject({ sizesBefore: [], sizesAfter: ['Shop sticker 2x1'] });
+  });
+});
+
+describe('label templates (continued)', () => {
   it('an empty list clears them', async () => {
     const s = await seedStore(h); const m = { employee: tok(s, 'manager') };
     await svc.putLabelTemplates(device(s), s.storeId, { templates: [T()] }, m);
