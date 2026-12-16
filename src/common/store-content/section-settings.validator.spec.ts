@@ -761,4 +761,27 @@ describe('badge look', () => {
       expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { icon: 'x'.repeat(13) } })).toThrow(BadRequestException);
     });
   });
+describe('poster product (spotlight_product)', () => {
+    it('accepts a full poster and its fact tiles', () => {
+      const good = { heading: 'Bestseller', productIds: ['p1'], cardTilt: -1.5, straightenOnHover: true, cardShadowColor: '#000000', cardShadowX: 10, cardShadowY: 10, stickerText: 'No.1', stickerRingText: 'BEST SELLING LOT', stickerSize: 120, stickerPosition: 'top-right', tileColumns: 2, photoSide: 'left', buttonLabel: 'Add to cart' };
+      expect(() => validateSectionSettings('spotlight_product' as never, good)).not.toThrow();
+      expect(() => validateBlockSettings('spotlight_tile', { value: 'Grade A', label: 'ready to resell', bg: '#22C55E', color: '#111111' })).not.toThrow();
+      expect(SECTION_ALLOWED_BLOCK_TYPES.spotlight_product).toContain('spotlight_tile');
+    });
+    it('refuses bad values', () => {
+      const bad = (o: Record<string, unknown>) => expect(() => validateSectionSettings('spotlight_product' as never, o)).toThrow(BadRequestException);
+      bad({ cardTilt: 90 });
+      bad({ stickerSize: 5 });
+      bad({ cardBg: 'white' });
+      bad({ stickerPosition: 'middle' });
+      bad({ productIds: ['a', 'b'] });
+      bad({ imageUrl: 'http://x.com/a.png' });
+      expect(() => validateBlockSettings('spotlight_tile', { label: 'x' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('spotlight_tile', { value: 'x', bg: 'green' })).toThrow(BadRequestException);
+    });
+    it('block Style accepts rotate, flat shadow and the straighten hover', () => {
+      expect(() => validateBlockSettings('layout_item', { kind: 'image', style: { rotate: -2, hardShadowColor: '#000000', hardShadowX: 8, hardShadowY: 8, hover: 'straighten' } })).not.toThrow();
+      expect(() => validateBlockSettings('layout_item', { kind: 'image', style: { rotate: 400 } })).toThrow(BadRequestException);
+    });
+  });
 });

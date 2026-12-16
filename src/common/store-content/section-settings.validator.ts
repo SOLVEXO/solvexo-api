@@ -903,6 +903,30 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       }
       maxLen(settings.buttonLabel, 30, 'settings.buttonLabel');
       break;
+    case 'spotlight_product': {
+      if (settings.productIds !== undefined && settings.productIds !== null
+        && (!Array.isArray(settings.productIds) || settings.productIds.length > 1 || settings.productIds.some((id: unknown) => typeof id !== 'string'))) {
+        throw new BadRequestException('settings.productIds must hold at most one product id');
+      }
+      for (const [k, lim] of [['heading', 120], ['description', 600], ['buttonLabel', 30], ['secondButtonLabel', 30], ['priceNote', 40], ['footnote', 160], ['stickerText', 12], ['stickerRingText', 60]] as const) maxLen(settings[k], lim, `settings.${k}`);
+      if (settings.secondButtonLink) assertLinkTarget(settings.secondButtonLink, 'settings.secondButtonLink');
+      assertOptionalImageUrl(settings.imageUrl, 'settings.imageUrl');
+      const nums: Record<string, [number, number]> = { cardTilt: [-30, 30], cardShadowX: [-60, 60], cardShadowY: [-60, 60], cardRadius: [0, 80], cardBorderWidth: [0, 12], stickerSize: [40, 300], stickerRotate: [-180, 180], tileColumns: [1, 4] };
+      for (const [k, [lo, hi]] of Object.entries(nums)) {
+        const v = settings[k];
+        if (v !== undefined && v !== null && (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi)) throw new BadRequestException(`settings.${k} must be a number between ${lo} and ${hi}`);
+      }
+      for (const k of ['cardBg', 'cardShadowColor', 'cardBorderColor', 'stickerBg', 'stickerColor']) {
+        const v = settings[k];
+        if (v !== undefined && v !== null && (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v))) throw new BadRequestException(`settings.${k} must be a colour like #112233`);
+      }
+      for (const k of ['straightenOnHover', 'stickerSpin', 'showCaption', 'showDescription', 'showPrice']) {
+        if (settings[k] !== undefined && settings[k] !== null && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
+      if (settings.stickerPosition !== undefined && settings.stickerPosition !== null) oneOf(settings.stickerPosition, ['top-right', 'top-left', 'bottom-right', 'bottom-left'] as const, 'settings.stickerPosition');
+      if (settings.photoSide !== undefined && settings.photoSide !== null) oneOf(settings.photoSide, ['left', 'right'] as const, 'settings.photoSide');
+      break;
+    }
     case 'collection_banner':
       if (settings.collectionId !== undefined && settings.collectionId !== null && typeof settings.collectionId !== 'string') {
         throw new BadRequestException('settings.collectionId must be text');
@@ -1178,9 +1202,9 @@ export function validateBadgeStyle(badge: unknown, path: string): void {
 
 // ── Block-level settings (context = the block's `type` string) ─────────────
 
-const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 60000], animationDuration: [20, 60000], loopSeconds: [0.1, 600] };
-const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
-const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor'];
+const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], rotate: [-180, 180], hardShadowX: [-100, 100], hardShadowY: [-100, 100], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 60000], animationDuration: [20, 60000], loopSeconds: [0.1, 600] };
+const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow', 'straighten'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
+const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor', 'hardShadowColor'];
 /** No-code block Style (settings.style): numbers in range, enums from a list, colours as #rrggbb; anything else is refused. */
 function validateBlockStyle(style: unknown): void {
   if (style === undefined || style === null) return;
@@ -1509,6 +1533,17 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       maxLen(settings.value, 20, 'value');
       required(settings.label, 'label');
       maxLen(settings.label, 60, 'label');
+      break;
+
+    // spotlight_product section blocks
+    case 'spotlight_tile':
+      required(settings.value, 'value');
+      maxLen(settings.value, 30, 'value');
+      maxLen(settings.label, 60, 'label');
+      for (const k of ['bg', 'color']) {
+        const v = settings[k];
+        if (v !== undefined && v !== null && (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v))) throw new BadRequestException(`${k} must be a colour like #112233`);
+      }
       break;
 
     // gallery_grid section blocks
@@ -1913,6 +1948,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   feature_list: ['feature_item'],
   team_grid: ['team_member'],
   stats_counter: ['stat_item'],
+  spotlight_product: ['spotlight_tile'],
   gallery_grid: ['gallery_image'],
   layout_grid: ['layout_item'],
   hero_split: ['hero_slide', 'promo_card'],

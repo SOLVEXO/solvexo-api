@@ -638,6 +638,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   team_grid: TeamGridSectionSettings;
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
+  spotlight_product: BaseSectionSettings & Record<string, unknown>;
   layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
   hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean; bannerWidth?: string; gapTop?: number; gapSide?: number; imageFit?: string; transition?: string; arrowStyle?: string; arrowsOnPhone?: boolean; paginationPosition?: string; pauseOnHover?: boolean; showPauseButton?: boolean; heightPreset?: string; customHeight?: number; mobileHeightPreset?: string; mobileCustomHeight?: number; mobileTextLayout?: string };
   multicolumn: MulticolumnSectionSettings;
@@ -938,6 +939,7 @@ export const BLOCK_TYPES = [
   'stat_item',
   'gallery_image',
   'layout_item',
+  'spotlight_tile',
   'multirow_row',
   'collage_item',
   'multicolumn_column',
@@ -1000,6 +1002,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   team_member: TeamMemberBlockSettings;
   stat_item: StatItemBlockSettings;
   gallery_image: GalleryImageBlockSettings;
+  spotlight_tile: { value?: string; label?: string; bg?: string; color?: string };
   layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number; badge?: Record<string, unknown> };
   multirow_row: { imageUrl?: string; heading?: string; body?: string; ctaText?: string; ctaLink?: LinkTarget; focalPoint?: unknown };
   collage_item: { imageUrl: string; heading?: string; link?: LinkTarget };
