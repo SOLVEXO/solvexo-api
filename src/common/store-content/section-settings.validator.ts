@@ -1811,9 +1811,10 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
 const NAV_MENU_STYLES = ['dropdown', 'mega'] as const;
 /** How a mega panel lays out its links: balanced columns, or grouped under A-Z letters. */
-const NAV_MEGA_LAYOUTS = ['columns', 'az'] as const;
+const NAV_MEGA_LAYOUTS = ['columns', 'az', 'grid', 'sidebar'] as const;
 /** Where a mega panel's links come from: the seller's own list, or filled automatically from the catalog. */
-const NAV_MEGA_SOURCES = ['none', 'collections', 'vendors'] as const;
+const NAV_MEGA_SOURCES = ['none', 'collections', 'vendors', 'categories'] as const;
+const MAX_MEGA_PROMOS = 4;
 const PAYMENT_ICONS = ['visa', 'mastercard', 'amex', 'paypal', 'applepay', 'googlepay', 'jazzcash', 'easypaisa', 'cod'] as const;
 
 /** email / phone links keep their value in `url`; every link may ask to open in a new tab. */
@@ -1855,7 +1856,7 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   }
   assertShowWhenRules(item, prefix);
   if (!topLevel) {
-    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
+    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || item.megaMaxHeight !== undefined || item.megaViewAll !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
     return;
   }
   const cols = item.megaColumns;
@@ -1868,9 +1869,14 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   if (item.megaSource !== undefined && item.megaSource !== null && !(NAV_MEGA_SOURCES as readonly string[]).includes(item.megaSource)) {
     throw new BadRequestException(`megaSource must be one of: ${NAV_MEGA_SOURCES.join(', ')}`);
   }
+  const mh = item.megaMaxHeight;
+  if (mh !== undefined && mh !== null && (typeof mh !== 'number' || !Number.isInteger(mh) || (mh !== 0 && (mh < 200 || mh > 900)))) {
+    throw new BadRequestException('megaMaxHeight must be 0 (automatic) or a whole number of pixels from 200 to 900');
+  }
+  if (item.megaViewAll !== undefined && item.megaViewAll !== null && typeof item.megaViewAll !== 'boolean') throw new BadRequestException('megaViewAll must be a boolean');
   const promos = item.megaPromos;
   if (promos === undefined || promos === null) return;
-  if (!Array.isArray(promos) || promos.length > 2) throw new BadRequestException('A mega menu can have at most 2 promo cards');
+  if (!Array.isArray(promos) || promos.length > MAX_MEGA_PROMOS) throw new BadRequestException(`A mega menu can have at most ${MAX_MEGA_PROMOS} promo cards`);
   promos.forEach((p: any, i: number) => {
     const at = `megaPromos[${i}]`;
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new BadRequestException(`${at} is invalid`);

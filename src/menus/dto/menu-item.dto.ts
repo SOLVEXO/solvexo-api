@@ -55,9 +55,11 @@ export class MenuItemDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(200) hideCountries?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(100) showLanguages?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(6) megaColumns?: number;
-  @ApiProperty({ required: false, enum: ['columns', 'az'] }) @IsOptional() @IsIn(['columns', 'az']) megaLayout?: string;
-  @ApiProperty({ required: false, enum: ['none', 'collections', 'vendors'] }) @IsOptional() @IsIn(['none', 'collections', 'vendors']) megaSource?: string;
-  @ApiProperty({ required: false, type: 'array', items: { type: 'object' } }) @IsOptional() @IsArray() @ArrayMaxSize(2) @IsObject({ each: true }) megaPromos?: Record<string, any>[];
+  @ApiProperty({ required: false, enum: ['columns', 'az', 'grid', 'sidebar'] }) @IsOptional() @IsIn(['columns', 'az', 'grid', 'sidebar']) megaLayout?: string;
+  @ApiProperty({ required: false, enum: ['none', 'collections', 'vendors', 'categories'] }) @IsOptional() @IsIn(['none', 'collections', 'vendors', 'categories']) megaSource?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(900) megaMaxHeight?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() megaViewAll?: boolean;
+  @ApiProperty({ required: false, type: 'array', items: { type: 'object' } }) @IsOptional() @IsArray() @ArrayMaxSize(4) @IsObject({ each: true }) megaPromos?: Record<string, any>[];
   @ApiProperty({ type: [MenuItemChildDto], required: false })
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => MenuItemChildDto)
   children?: MenuItemChildDto[];

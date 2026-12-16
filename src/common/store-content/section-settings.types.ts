@@ -693,9 +693,13 @@ export interface NavLinkBlockSettings extends LinkTarget {
   /** Top-level items only: how the children are presented. Defaults to `dropdown`. */
   menuStyle?: 'dropdown' | 'mega';
   /** Mega only: balanced columns (default) or A-Z letter groups. */
-  megaLayout?: 'columns' | 'az';
+  megaLayout?: 'columns' | 'az' | 'grid' | 'sidebar';
   /** Mega only: fill the panel automatically from the catalog (the seller's own children are then ignored). */
-  megaSource?: 'none' | 'collections' | 'vendors';
+  megaSource?: 'none' | 'collections' | 'vendors' | 'categories';
+  /** Mega only: panel max height in px (0 / absent = the theme's own). */
+  megaMaxHeight?: number;
+  /** Mega only: a "View all" link at the end of the panel. */
+  megaViewAll?: boolean;
   imageUrl?: string | null;
   /** Nested dropdown support, capped at three levels by the runtime validator. */
   children?: NavLinkChildSettings[];

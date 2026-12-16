@@ -266,7 +266,11 @@ describe('section-settings.validator', () => {
       bad({ megaSource: 'everything' }, /megaSource/);
       bad({ megaColumns: 7 }, /megaColumns/);
       bad({ megaColumns: 2.5 }, /megaColumns/);
-      bad({ megaPromos: [promo, promo, promo] }, /at most 2/);
+      ok({ megaPromos: [promo, promo, promo, promo] });
+      bad({ megaPromos: [promo, promo, promo, promo, promo] }, /at most 4/);
+      ok({ menuStyle: 'mega', megaLayout: 'grid', megaSource: 'categories', megaMaxHeight: 420, megaViewAll: true });
+      bad({ megaMaxHeight: 50 }, /megaMaxHeight/);
+      bad({ megaViewAll: 'yes' }, /megaViewAll/);
       bad({ megaPromos: [{ title: 'x', onclick: 'a()' }] }, /not a promo card field/);
       bad({ megaPromos: [{ imageUrl: 'http://x.com/a.jpg', title: 't' }] }, /https/);
       bad({ megaPromos: [{ text: 'no picture or title' }] }, /picture or a title/);
