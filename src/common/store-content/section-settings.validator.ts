@@ -1814,7 +1814,7 @@ const NAV_MENU_STYLES = ['dropdown', 'mega'] as const;
 const NAV_MEGA_LAYOUTS = ['columns', 'az', 'grid', 'sidebar'] as const;
 /** Where a mega panel's links come from: the seller's own list, or filled automatically from the catalog. */
 const NAV_MEGA_SOURCES = ['none', 'collections', 'vendors', 'categories'] as const;
-const MAX_MEGA_PROMOS = 4;
+const MAX_MEGA_PROMOS = 12;
 const PAYMENT_ICONS = ['visa', 'mastercard', 'amex', 'paypal', 'applepay', 'googlepay', 'jazzcash', 'easypaisa', 'cod'] as const;
 
 /** email / phone links keep their value in `url`; every link may ask to open in a new tab. */
@@ -1844,7 +1844,8 @@ function assertOptionalImageUrl(value: unknown, field: string): void {
 }
 
 /** Navigation item extras: a badge ("New", "Sale"), show-when rules, and (top level only) mega-panel columns and promo cards. */
-const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'link']);
+const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'badge', 'link']);
+const NAV_PROMO_SIDES = ['auto', 'left', 'right'] as const;
 function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: boolean): void {
   const badge = item.badge;
   if (badge !== undefined && badge !== null && badge !== '') {
@@ -1856,12 +1857,12 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   }
   assertShowWhenRules(item, prefix);
   if (!topLevel) {
-    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || item.megaMaxHeight !== undefined || item.megaWidth !== undefined || item.megaViewAll !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
+    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || item.megaMaxHeight !== undefined || item.megaWidth !== undefined || item.megaPromoSide !== undefined || item.megaHeading !== undefined || item.megaFooterLabel !== undefined || item.megaFooterLink !== undefined || item.megaViewAll !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
     return;
   }
   const cols = item.megaColumns;
-  if (cols !== undefined && cols !== null && (typeof cols !== 'number' || !Number.isInteger(cols) || cols < 0 || cols > 6)) {
-    throw new BadRequestException('megaColumns must be a whole number from 0 (automatic) to 6');
+  if (cols !== undefined && cols !== null && (typeof cols !== 'number' || !Number.isInteger(cols) || cols < 0 || cols > 8)) {
+    throw new BadRequestException('megaColumns must be a whole number from 0 (automatic) to 8');
   }
   if (item.megaLayout !== undefined && item.megaLayout !== null && !(NAV_MEGA_LAYOUTS as readonly string[]).includes(item.megaLayout)) {
     throw new BadRequestException(`megaLayout must be one of: ${NAV_MEGA_LAYOUTS.join(', ')}`);
@@ -1869,15 +1870,25 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   if (item.megaSource !== undefined && item.megaSource !== null && !(NAV_MEGA_SOURCES as readonly string[]).includes(item.megaSource)) {
     throw new BadRequestException(`megaSource must be one of: ${NAV_MEGA_SOURCES.join(', ')}`);
   }
+  if (item.megaPromoSide !== undefined && item.megaPromoSide !== null && !(NAV_PROMO_SIDES as readonly string[]).includes(item.megaPromoSide)) {
+    throw new BadRequestException(`megaPromoSide must be one of: ${NAV_PROMO_SIDES.join(', ')}`);
+  }
   const mh = item.megaMaxHeight;
-  if (mh !== undefined && mh !== null && (typeof mh !== 'number' || !Number.isInteger(mh) || (mh !== 0 && (mh < 200 || mh > 900)))) {
-    throw new BadRequestException('megaMaxHeight must be 0 (automatic) or a whole number of pixels from 200 to 900');
+  if (mh !== undefined && mh !== null && (typeof mh !== 'number' || !Number.isInteger(mh) || (mh !== 0 && (mh < 100 || mh > 2000)))) {
+    throw new BadRequestException('megaMaxHeight must be 0 (automatic) or a whole number of pixels from 100 to 2000');
   }
   const mw = item.megaWidth;
-  if (mw !== undefined && mw !== null && (typeof mw !== 'number' || !Number.isInteger(mw) || (mw !== 0 && (mw < 480 || mw > 1600)))) {
-    throw new BadRequestException('megaWidth must be 0 (the theme\'s own) or a whole number of pixels from 480 to 1600');
+  if (mw !== undefined && mw !== null && (typeof mw !== 'number' || !Number.isInteger(mw) || (mw !== 0 && (mw < 300 || mw > 2400)))) {
+    throw new BadRequestException('megaWidth must be 0 (the theme\'s own) or a whole number of pixels from 300 to 2400');
   }
   if (item.megaViewAll !== undefined && item.megaViewAll !== null && typeof item.megaViewAll !== 'boolean') throw new BadRequestException('megaViewAll must be a boolean');
+  for (const [k, max] of [['megaHeading', 120], ['megaFooterLabel', 120]] as const) {
+    const v = item[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${k} can be at most ${max} characters, without < or >`);
+  }
+  assertLinkTarget(item.megaFooterLink, 'megaFooterLink');
+  if (item.megaFooterLink) assertLinkContact(item.megaFooterLink, 'megaFooterLink.');
   const promos = item.megaPromos;
   if (promos === undefined || promos === null) return;
   if (!Array.isArray(promos) || promos.length > MAX_MEGA_PROMOS) throw new BadRequestException(`A mega menu can have at most ${MAX_MEGA_PROMOS} promo cards`);
@@ -1886,7 +1897,7 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new BadRequestException(`${at} is invalid`);
     for (const k of Object.keys(p)) if (!PROMO_KEYS.has(k)) throw new BadRequestException(`${at}.${k} is not a promo card field`);
     assertOptionalImageUrl(p.imageUrl, `${at}.imageUrl`);
-    for (const [k, max] of [['title', 300], ['text', 500], ['buttonLabel', 200]] as const) {
+    for (const [k, max] of [['title', 300], ['text', 500], ['buttonLabel', 200], ['badge', 30]] as const) {
       const v = p[k];
       if (v === undefined || v === null || v === '') continue;
       if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${at}.${k} can be at most ${max} characters, without < or >`);

@@ -99,6 +99,10 @@ export class MenuItem {
   @Prop({ type: Number, default: 0 }) megaMaxHeight: number;
   /** Top level only: panel width in px (0 = the theme's own). */
   @Prop({ type: Number, default: 0 }) megaWidth: number;
+  @Prop({ type: String, default: 'auto' }) megaPromoSide: string;
+  @Prop({ type: String, default: '' }) megaHeading: string;
+  @Prop({ type: String, default: '' }) megaFooterLabel: string;
+  @Prop({ type: Object, default: null }) megaFooterLink: Record<string, any> | null;
   /** Top level only: a "View all" link at the end of the panel. */
   @Prop({ type: Boolean, default: false }) megaViewAll: boolean;
   /** Top level only: up to 4 promo cards shown beside the columns (picture, title, text, button). */
