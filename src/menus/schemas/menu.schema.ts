@@ -92,7 +92,7 @@ export class MenuItem {
   /** Top level only: how many columns the mega panel uses (0 = the theme's own setting). */
   @Prop({ type: Number, default: 0 }) megaColumns: number;
   /** Top level only: 'columns' (balanced) or 'az' (letter groups). */
-  @Prop({ type: String, default: 'columns' }) megaLayout: string;
+  @Prop({ type: String, default: 'default' }) megaLayout: string;
   /** Top level only: 'none' = the seller's own children; otherwise the panel is filled from the catalog. */
   @Prop({ type: String, default: 'none' }) megaSource: string;
   /** Top level only: panel max height in px (0 = the theme's own). */

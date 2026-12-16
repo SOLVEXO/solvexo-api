@@ -55,7 +55,7 @@ export class MenuItemDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(200) hideCountries?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(100) showLanguages?: string | null;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(8) megaColumns?: number;
-  @ApiProperty({ required: false, enum: ['columns', 'az', 'grid', 'sidebar'] }) @IsOptional() @IsIn(['columns', 'az', 'grid', 'sidebar']) megaLayout?: string;
+  @ApiProperty({ required: false, enum: ['default', 'columns', 'az', 'grid', 'sidebar'] }) @IsOptional() @IsIn(['default', 'columns', 'az', 'grid', 'sidebar']) megaLayout?: string;
   @ApiProperty({ required: false, enum: ['none', 'collections', 'vendors', 'categories'] }) @IsOptional() @IsIn(['none', 'collections', 'vendors', 'categories']) megaSource?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(2000) megaMaxHeight?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(2400) megaWidth?: number;
