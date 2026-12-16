@@ -1811,7 +1811,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
 const NAV_MENU_STYLES = ['dropdown', 'mega'] as const;
 /** How a mega panel lays out its links: balanced columns, or grouped under A-Z letters. */
-const NAV_MEGA_LAYOUTS = ['columns', 'az', 'grid', 'sidebar'] as const;
+const NAV_MEGA_LAYOUTS = ['default', 'columns', 'az', 'grid', 'sidebar'] as const;
 /** Where a mega panel's links come from: the seller's own list, or filled automatically from the catalog. */
 const NAV_MEGA_SOURCES = ['none', 'collections', 'vendors', 'categories'] as const;
 const MAX_MEGA_PROMOS = 12;
