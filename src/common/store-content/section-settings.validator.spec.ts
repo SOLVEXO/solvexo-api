@@ -270,6 +270,8 @@ describe('section-settings.validator', () => {
       bad({ megaPromos: [promo, promo, promo, promo, promo] }, /at most 4/);
       ok({ menuStyle: 'mega', megaLayout: 'grid', megaSource: 'categories', megaMaxHeight: 420, megaViewAll: true });
       bad({ megaMaxHeight: 50 }, /megaMaxHeight/);
+      ok({ megaWidth: 900 });
+      bad({ megaWidth: 100 }, /megaWidth/);
       bad({ megaViewAll: 'yes' }, /megaViewAll/);
       bad({ megaPromos: [{ title: 'x', onclick: 'a()' }] }, /not a promo card field/);
       bad({ megaPromos: [{ imageUrl: 'http://x.com/a.jpg', title: 't' }] }, /https/);

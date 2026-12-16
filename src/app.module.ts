@@ -138,6 +138,7 @@ import { CollectionTemplateModule } from './collection-template/collection-templ
 import { MetafieldsModule } from './metafields/metafields.module';
 import { MetaobjectsModule } from './metaobjects/metaobjects.module';
 import { MenusModule } from './menus/menus.module';
+import { BrandsModule } from './brands/brands.module';
 import { DraftOrdersModule } from './draft-orders/draft-orders.module';
 import { StoreBlogModule } from './store-blog/store-blog.module';
 import { DemoStoresModule } from './demo-stores/demo-stores.module';
@@ -307,6 +308,7 @@ import { AppI18nModule } from './i18n/i18n.module';
     MetafieldsModule,
     MetaobjectsModule,
     MenusModule,
+    BrandsModule,
     DraftOrdersModule,
     StoreBlogModule,
     DemoStoresModule,

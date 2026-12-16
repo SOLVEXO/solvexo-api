@@ -58,6 +58,7 @@ export class MenuItemDto {
   @ApiProperty({ required: false, enum: ['columns', 'az', 'grid', 'sidebar'] }) @IsOptional() @IsIn(['columns', 'az', 'grid', 'sidebar']) megaLayout?: string;
   @ApiProperty({ required: false, enum: ['none', 'collections', 'vendors', 'categories'] }) @IsOptional() @IsIn(['none', 'collections', 'vendors', 'categories']) megaSource?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(900) megaMaxHeight?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(1600) megaWidth?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() megaViewAll?: boolean;
   @ApiProperty({ required: false, type: 'array', items: { type: 'object' } }) @IsOptional() @IsArray() @ArrayMaxSize(4) @IsObject({ each: true }) megaPromos?: Record<string, any>[];
   @ApiProperty({ type: [MenuItemChildDto], required: false })

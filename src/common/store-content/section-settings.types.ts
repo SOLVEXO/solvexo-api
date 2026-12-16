@@ -698,6 +698,8 @@ export interface NavLinkBlockSettings extends LinkTarget {
   megaSource?: 'none' | 'collections' | 'vendors' | 'categories';
   /** Mega only: panel max height in px (0 / absent = the theme's own). */
   megaMaxHeight?: number;
+  /** Mega only: panel width in px (0 / absent = the theme's own). */
+  megaWidth?: number;
   /** Mega only: a "View all" link at the end of the panel. */
   megaViewAll?: boolean;
   imageUrl?: string | null;

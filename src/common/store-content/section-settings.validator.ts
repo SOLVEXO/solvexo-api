@@ -1856,7 +1856,7 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   }
   assertShowWhenRules(item, prefix);
   if (!topLevel) {
-    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || item.megaMaxHeight !== undefined || item.megaViewAll !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
+    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || item.megaMaxHeight !== undefined || item.megaWidth !== undefined || item.megaViewAll !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
     return;
   }
   const cols = item.megaColumns;
@@ -1872,6 +1872,10 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
   const mh = item.megaMaxHeight;
   if (mh !== undefined && mh !== null && (typeof mh !== 'number' || !Number.isInteger(mh) || (mh !== 0 && (mh < 200 || mh > 900)))) {
     throw new BadRequestException('megaMaxHeight must be 0 (automatic) or a whole number of pixels from 200 to 900');
+  }
+  const mw = item.megaWidth;
+  if (mw !== undefined && mw !== null && (typeof mw !== 'number' || !Number.isInteger(mw) || (mw !== 0 && (mw < 480 || mw > 1600)))) {
+    throw new BadRequestException('megaWidth must be 0 (the theme\'s own) or a whole number of pixels from 480 to 1600');
   }
   if (item.megaViewAll !== undefined && item.megaViewAll !== null && typeof item.megaViewAll !== 'boolean') throw new BadRequestException('megaViewAll must be a boolean');
   const promos = item.megaPromos;
