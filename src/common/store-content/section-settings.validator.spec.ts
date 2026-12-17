@@ -250,7 +250,7 @@ describe('section-settings.validator', () => {
       ok({ children: [{ label: 'Kids', linkType: 'home', badge: 'Hot', showTo: 'guests', children: [{ label: 'Boys', linkType: 'home', badge: 'Sale' }] }] });
     });
     it('badge: short, plain text, a real colour', () => {
-      bad({ badge: 'x'.repeat(13) }, /badge/);
+      bad({ badge: 'x'.repeat(41) }, /badge/);
       bad({ badge: '<b>' }, /badge/);
       bad({ badgeColor: 'red' }, /badgeColor/);
     });
@@ -273,7 +273,13 @@ describe('section-settings.validator', () => {
       ok({ megaWidth: 900 });
       ok({ megaHeading: 'SHOP BY BRAND', megaFooterLabel: 'Mixed brand bundles', megaFooterLink: { linkType: 'home' } });
       ok({ megaPromoSide: 'left' });
+      ok({ megaPromoSide: 'top' });
+      ok({ megaPromoSide: 'bottom' });
       bad({ megaPromoSide: 'middle' }, /megaPromoSide/);
+      // a column (first-level child) may fill itself from the store; other mega options still belong to the top level
+      ok({ children: [{ label: 'Brands', linkType: 'home', megaSource: 'vendors' }] });
+      bad({ children: [{ label: 'Brands', linkType: 'home', megaSource: 'everything' }] }, /megaSource/);
+      bad({ children: [{ label: 'Brands', linkType: 'home', megaPanelBg: '#ffffff' }] }, /top-level/);
       bad({ megaHeading: 'x'.repeat(121) }, /megaHeading/);
       bad({ megaFooterLink: { linkType: 'external', url: 'javascript:alert(1)' } });
       ok({ megaPromos: [{ title: 't', badge: 'WHOLESALE' }] });
@@ -282,6 +288,16 @@ describe('section-settings.validator', () => {
       bad({ megaViewAll: 'yes' }, /megaViewAll/);
       bad({ megaPromos: [{ title: 'x', onclick: 'a()' }] }, /not a promo card field/);
       bad({ megaPromos: [{ imageUrl: 'http://x.com/a.jpg', title: 't' }] }, /https/);
+      ok({ megaPanelBg: '#1a1033', megaPanelBorder: '#b8a4ff', megaPanelText: '#ffffff', megaPanelRadius: 24 });
+      ok({ megaPanelBg: '', megaPanelRadius: 0 });
+      bad({ megaPanelBg: 'purple' }, /megaPanelBg/);
+      bad({ megaPanelText: 'url(x)' }, /megaPanelText/);
+      bad({ megaPanelRadius: 60 }, /megaPanelRadius/);
+      bad({ megaPanelRadius: 2.5 }, /megaPanelRadius/);
+      ok({ megaPromos: [{ title: 't', bgColor: '#b8a4ff', textColor: '#000000', buttonBg: '#000000', buttonText: '#ffffff', badgeBg: '#000000', badgeText: '#22c55e', align: 'center', fill: true }] });
+      bad({ megaPromos: [{ title: 't', bgColor: 'red' }] }, /bgColor/);
+      bad({ megaPromos: [{ title: 't', align: 'right' }] }, /align/);
+      bad({ megaPromos: [{ title: 't', fill: 'yes' }] }, /fill/);
       bad({ megaPromos: [{ text: 'no picture or title' }] }, /picture or a title/);
       bad({ megaPromos: [{ title: '<script>' }] }, /title/);
       bad({ megaPromos: [{ title: 't', link: { linkType: 'external', url: 'javascript:alert(1)' } }] }, /https/);
@@ -290,7 +306,7 @@ describe('section-settings.validator', () => {
     it('mega options belong to the top-level item, and a child badge is checked too', () => {
       bad({ children: [{ label: 'Kids', linkType: 'home', megaColumns: 3 }] }, /top-level/);
       bad({ children: [{ label: 'Kids', linkType: 'home', megaPromos: [promo] }] }, /top-level/);
-      bad({ children: [{ label: 'Kids', linkType: 'home', badge: 'y'.repeat(20) }] }, /children.*badge/);
+      bad({ children: [{ label: 'Kids', linkType: 'home', badge: 'y'.repeat(41) }] }, /children.*badge/);
     });
   });
   describe('Shopify-parity library sections', () => {

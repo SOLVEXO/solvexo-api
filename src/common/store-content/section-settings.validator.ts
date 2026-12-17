@@ -1844,8 +1844,11 @@ function assertOptionalImageUrl(value: unknown, field: string): void {
 }
 
 /** Navigation item extras: a badge ("New", "Sale"), show-when rules, and (top level only) mega-panel columns and promo cards. */
-const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'badge', 'link']);
-const NAV_PROMO_SIDES = ['auto', 'left', 'right'] as const;
+const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'badge', 'link', 'bgColor', 'textColor', 'buttonBg', 'buttonText', 'badgeBg', 'badgeText', 'align', 'fill']);
+const PROMO_COLOR_KEYS = ['bgColor', 'textColor', 'buttonBg', 'buttonText', 'badgeBg', 'badgeText'] as const;
+const MEGA_PANEL_COLOR_KEYS = ['megaPanelBg', 'megaPanelBorder', 'megaPanelText'] as const;
+const HEX6_NAV = /^#[0-9a-fA-F]{6}$/;
+const NAV_PROMO_SIDES = ['auto', 'left', 'right', 'top', 'bottom'] as const;
 function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: boolean): void {
   const badge = item.badge;
   if (badge !== undefined && badge !== null && badge !== '') {
@@ -1856,8 +1859,11 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
     throw new BadRequestException(`${prefix}badgeColor must be a colour like #AABBCC`);
   }
   assertShowWhenRules(item, prefix);
+  if (!topLevel && item.megaSource !== undefined && item.megaSource !== null && !(NAV_MEGA_SOURCES as readonly string[]).includes(item.megaSource)) {
+    throw new BadRequestException(`${prefix}megaSource must be one of: ${NAV_MEGA_SOURCES.join(', ')}`);
+  }
   if (!topLevel) {
-    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaSource !== undefined || item.megaMaxHeight !== undefined || item.megaWidth !== undefined || item.megaPromoSide !== undefined || item.megaHeading !== undefined || item.megaFooterLabel !== undefined || item.megaFooterLink !== undefined || item.megaViewAll !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
+    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaMaxHeight !== undefined || item.megaWidth !== undefined || item.megaPromoSide !== undefined || item.megaHeading !== undefined || item.megaFooterLabel !== undefined || item.megaFooterLink !== undefined || item.megaViewAll !== undefined || item.megaPanelBg || item.megaPanelBorder || item.megaPanelText || item.megaPanelRadius || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
     return;
   }
   const cols = item.megaColumns;
@@ -1882,6 +1888,14 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
     throw new BadRequestException('megaWidth must be 0 (the theme\'s own) or a whole number of pixels from 300 to 2400');
   }
   if (item.megaViewAll !== undefined && item.megaViewAll !== null && typeof item.megaViewAll !== 'boolean') throw new BadRequestException('megaViewAll must be a boolean');
+  for (const k of MEGA_PANEL_COLOR_KEYS) {
+    const v = item[k];
+    if (v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || !HEX6_NAV.test(v))) throw new BadRequestException(`${k} must be a colour like #AABBCC`);
+  }
+  const mr = item.megaPanelRadius;
+  if (mr !== undefined && mr !== null && (typeof mr !== 'number' || !Number.isInteger(mr) || mr < 0 || mr > 48)) {
+    throw new BadRequestException('megaPanelRadius must be a whole number of pixels from 0 to 48');
+  }
   for (const [k, max] of [['megaHeading', 120], ['megaFooterLabel', 120]] as const) {
     const v = item[k];
     if (v === undefined || v === null || v === '') continue;
@@ -1902,6 +1916,12 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
       if (v === undefined || v === null || v === '') continue;
       if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${at}.${k} can be at most ${max} characters, without < or >`);
     }
+    for (const k of PROMO_COLOR_KEYS) {
+      const v = p[k];
+      if (v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || !HEX6_NAV.test(v))) throw new BadRequestException(`${at}.${k} must be a colour like #AABBCC`);
+    }
+    if (p.align !== undefined && p.align !== null && p.align !== '' && p.align !== 'left' && p.align !== 'center') throw new BadRequestException(`${at}.align must be left or center`);
+    if (p.fill !== undefined && p.fill !== null && typeof p.fill !== 'boolean') throw new BadRequestException(`${at}.fill must be a boolean`);
     if (!p.imageUrl && !p.title) throw new BadRequestException(`${at} needs a picture or a title`);
     assertLinkTarget(p.link, `${at}.link`);
     if (p.link) assertLinkContact(p.link, `${at}.link.`);

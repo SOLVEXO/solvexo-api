@@ -685,6 +685,8 @@ export interface NavLinkChildSettings extends LinkTarget {
   label: string;
   /** Optional mega-panel tile image (https). */
   imageUrl?: string | null;
+  /** This column fills itself from the catalog instead of its own links. */
+  megaSource?: 'none' | 'collections' | 'vendors' | 'categories';
   children?: NavLinkChildSettings[];
 }
 export interface NavLinkBlockSettings extends LinkTarget {
@@ -702,10 +704,15 @@ export interface NavLinkBlockSettings extends LinkTarget {
   megaWidth?: number;
   /** Mega only: heading above the links (empty = the item's own name), and an own bottom link (text + target). */
   /** Mega only: which side the promo cards sit on (auto = the theme's own). */
-  megaPromoSide?: 'auto' | 'left' | 'right';
+  megaPromoSide?: 'auto' | 'left' | 'right' | 'top' | 'bottom';
   megaHeading?: string;
   megaFooterLabel?: string;
   megaFooterLink?: Record<string, any> | null;
+  /** Mega only: the panel's own look (#RRGGBB; empty = the theme's own) and corner radius in px. */
+  megaPanelBg?: string;
+  megaPanelBorder?: string;
+  megaPanelText?: string;
+  megaPanelRadius?: number;
   /** Mega only: a "View all" link at the end of the panel. */
   megaViewAll?: boolean;
   imageUrl?: string | null;
