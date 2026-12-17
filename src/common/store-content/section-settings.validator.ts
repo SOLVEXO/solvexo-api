@@ -224,8 +224,15 @@ function assertVideoSource(settings: Record<string, any>, where: string): void {
   }
   if (settings.coverImageUrl) assertHttpsUrl(settings.coverImageUrl, `${where}.coverImageUrl`);
   oneOf(settings.aspectRatio, ['16:9', '4:3', '1:1', '21:9', '9:16'] as const, `${where}.aspectRatio`);
-  for (const k of ['autoplay', 'loop'] as const) {
+  for (const k of ['autoplay', 'loop', 'muted', 'showControls'] as const) {
     if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
+  }
+  // The same player look options on every place a video can sit (Video section, text/blog video, Free Layout item).
+  oneOf(settings.width, ['narrow', 'standard', 'wide', 'full'] as const, `${where}.width`);
+  if (settings.corners) oneOf(settings.corners, ['none', 'small', 'medium', 'large'] as const, `${where}.corners`);
+  oneOf(settings.fit, ['cover', 'contain'] as const, `${where}.fit`);
+  if (settings.cornersPx !== undefined && settings.cornersPx !== null && (typeof settings.cornersPx !== 'number' || !Number.isFinite(settings.cornersPx) || settings.cornersPx < 0 || settings.cornersPx > 500)) {
+    throw new BadRequestException(`${where}: cornersPx must be a number from 0 to 500`);
   }
   assertVideoTrim(settings, where);
 }
