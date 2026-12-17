@@ -197,6 +197,19 @@ function assertHttpsUrl(value: unknown, field: string): void {
   }
 }
 
+/** Optional play range + progress bar of a video: `<startKey>`/`<endKey>` in seconds (end after start), `<progressKey>` true/false. */
+function assertVideoTrim(settings: Record<string, any>, where: string, startKey = 'videoStart', endKey = 'videoEnd', progressKey = 'showProgress'): void {
+  for (const k of [startKey, endKey]) {
+    const n = settings[k];
+    if (n !== undefined && n !== null && n !== '' && (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 86400)) {
+      throw new BadRequestException(`${where}: ${k} must be a number of seconds from 0 to 86400`);
+    }
+  }
+  const s = settings[startKey], e = settings[endKey];
+  if (typeof s === 'number' && typeof e === 'number' && e > 0 && e <= s) throw new BadRequestException(`${where}: ${endKey} must be later than ${startKey}`);
+  if (settings[progressKey] !== undefined && typeof settings[progressKey] !== 'boolean') throw new BadRequestException(`${where}: ${progressKey} must be true or false`);
+}
+
 /** Shared by every block that can carry a video: an uploaded (Cloudinary) file OR a plain https link, a https cover image, and boolean play switches. */
 function assertVideoSource(settings: Record<string, any>, where: string): void {
   if (settings.videoFileUrl) {
@@ -214,6 +227,7 @@ function assertVideoSource(settings: Record<string, any>, where: string): void {
   for (const k of ['autoplay', 'loop'] as const) {
     if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
   }
+  assertVideoTrim(settings, where);
 }
 
 // 'category'/'collection' let a nav link, footer link, or hero/image-with-text
@@ -332,6 +346,7 @@ function validateSectionDesignV2(settings: Record<string, any>): void {
   numberIn('animationDelay', 60000);
   numberIn('animationDuration', 60000, 20);
   numberIn('stickyOffset', 300);
+  assertVideoTrim(settings, 'settings', 'backgroundVideoStart', 'backgroundVideoEnd', 'backgroundVideoProgress');
 
   const video = settings.backgroundVideoUrl;
   if (video !== undefined && video !== null && video !== '') {
@@ -719,6 +734,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
       }
       maxLen(s.caption, 200, 'settings.caption');
+      assertVideoTrim(settings, 'settings');
       break;
     }
     case 'map': {
@@ -1386,6 +1402,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
           if (!/^https:\/\/[^\s"'<>()\\]+$/i.test(settings[k])) throw new BadRequestException(`${k} contains characters that are not allowed in a link`);
         }
       }
+      assertVideoTrim(settings, 'hero_slide', 'videoStart', 'videoEnd', 'videoProgress');
       maxLen(settings.heading, 100, 'heading');
       maxLen(settings.subheading, 200, 'subheading');
       maxLen(settings.ctaText, 40, 'ctaText');

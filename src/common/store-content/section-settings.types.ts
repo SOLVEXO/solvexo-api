@@ -58,6 +58,10 @@ export interface BaseSectionSettings {
   gradientTo?: string | null;
   gradientAngle?: number | null;
   backgroundVideoUrl?: string | null;
+  /** Seconds the background video starts / stops at (0 or absent = whole video) and whether a thin progress bar is drawn. */
+  backgroundVideoStart?: number | null;
+  backgroundVideoEnd?: number | null;
+  backgroundVideoProgress?: boolean;
   textAlign?: 'default' | 'left' | 'center' | 'right';
   textAlignMobile?: 'default' | 'left' | 'center' | 'right';
   textColor?: string | null;

@@ -21,7 +21,7 @@ export const MAX_BLOCK_FIELDS = 20;
 export const RESERVED_FIELD_KEYS: ReadonlySet<string> = new Set([
   'sectionKey', 'blockKey', 'heading', 'subheading', 'enabled',
   'spacingTop', 'spacingBottom', 'paddingTop', 'paddingBottom', 'spacingTopMobile', 'spacingBottomMobile', 'paddingTopMobile', 'paddingBottomMobile',
-  'visibility', 'fullWidth', 'backgroundImageUrl', 'backgroundOverlay', 'backgroundVideoUrl', 'sectionBgColor', 'gradientFrom', 'gradientTo', 'gradientAngle',
+  'visibility', 'fullWidth', 'backgroundImageUrl', 'backgroundOverlay', 'backgroundVideoUrl', 'backgroundVideoStart', 'backgroundVideoEnd', 'backgroundVideoProgress', 'sectionBgColor', 'gradientFrom', 'gradientTo', 'gradientAngle',
   'borderWidth', 'borderColor', 'borderRadius', 'shadow', 'anchorId', 'customCss',
   'textAlign', 'textAlignMobile', 'textColor', 'headingColor', 'headingWeight', 'headingCase',
   'animation', 'animationSpeed', 'animationDelay', 'sticky', 'stickyOffset',
