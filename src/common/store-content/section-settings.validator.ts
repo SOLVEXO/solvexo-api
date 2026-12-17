@@ -210,6 +210,16 @@ function assertVideoTrim(settings: Record<string, any>, where: string, startKey 
   if (settings[progressKey] !== undefined && typeof settings[progressKey] !== 'boolean') throw new BadRequestException(`${where}: ${progressKey} must be true or false`);
 }
 
+/** Look options of a BACKGROUND video (hero slide: prefix `video`, section background: prefix `backgroundVideo`). Empty = the default. */
+function assertBackdropVideo(settings: Record<string, any>, prefix: string, where: string): void {
+  for (const k of [`${prefix}Loop`, `${prefix}Autoplay`, `${prefix}Controls`]) {
+    const v = settings[k];
+    if (v !== undefined && v !== null && typeof v !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
+  }
+  const fit = settings[`${prefix}Fit`];
+  if (fit !== undefined && fit !== null && fit !== '') oneOf(fit, ['cover', 'contain'] as const, `${where}.${prefix}Fit`);
+}
+
 /** Shared by every block that can carry a video: an uploaded (Cloudinary) file OR a plain https link, a https cover image, and boolean play switches. */
 function assertVideoSource(settings: Record<string, any>, where: string): void {
   if (settings.videoFileUrl) {
@@ -354,6 +364,7 @@ function validateSectionDesignV2(settings: Record<string, any>): void {
   numberIn('animationDuration', 60000, 20);
   numberIn('stickyOffset', 300);
   assertVideoTrim(settings, 'settings', 'backgroundVideoStart', 'backgroundVideoEnd', 'backgroundVideoProgress');
+  assertBackdropVideo(settings, 'backgroundVideo', 'settings');
 
   const video = settings.backgroundVideoUrl;
   if (video !== undefined && video !== null && video !== '') {
@@ -1410,6 +1421,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
         }
       }
       assertVideoTrim(settings, 'hero_slide', 'videoStart', 'videoEnd', 'videoProgress');
+      assertBackdropVideo(settings, 'video', 'hero_slide');
       maxLen(settings.heading, 100, 'heading');
       maxLen(settings.subheading, 200, 'subheading');
       maxLen(settings.ctaText, 40, 'ctaText');
