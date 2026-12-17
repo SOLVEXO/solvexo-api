@@ -1200,7 +1200,7 @@ export function validateCardLook(look: unknown, path: string): void {
 
 // ── Badge look (section `eyebrowBadge` and the Free Layout `badge` item); keep equal to web `storefront-themes/badgeStyle.ts` ──
 const BADGE_NUMS: Record<string, [number, number]> = { radius: [0, 999], tilt: [-180, 180], padX: [0, 200], padY: [0, 100], borderWidth: [0, 20], bgAngle: [0, 360], shadowX: [-100, 100], shadowY: [-100, 100], shadowBlur: [0, 200], gap: [0, 60], badgeOpacity: [0, 100] };
-const BADGE_ENUMS: Record<string, string[]> = { borderStyle: ['solid', 'dashed', 'dotted', 'double'], align: ['left', 'center', 'right'], iconPosition: ['before', 'after'] };
+const BADGE_ENUMS: Record<string, string[]> = { borderStyle: ['solid', 'dashed', 'dotted', 'double'], align: ['left', 'center', 'right'], iconPosition: ['before', 'after'], position: ['above', 'below', 'left', 'right'] };
 const BADGE_COLORS = ['bg', 'bgTo', 'color', 'borderColor', 'shadowColor'];
 export function validateBadgeStyle(badge: unknown, path: string): void {
   if (badge === undefined || badge === null) return;
