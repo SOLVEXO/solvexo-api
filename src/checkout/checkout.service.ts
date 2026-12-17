@@ -1,4 +1,4 @@
-import { preorderCanFill } from '../common/preorder.util';
+import { preorderCanFill } from '../common/preorder.util';
 import { cleanValues } from './checkout-custom-fields.util';
 import { assertBundleInStock, componentDisplayName } from '../common/bundle.util';
 import { B2BContextService } from '../b2b/b2b-context.service';
@@ -507,6 +507,12 @@ export class CheckoutService {
 
       // "Name your price" products are one unit per order; the amount itself is validated where the price is set (pass 2).
       if (isPayWhatYouWant(product) && cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+
+      // Generated license keys are one key per order item (the unit that carries the device limit): one unit per order,
+      // so a buyer is never charged for several copies while receiving a single key.
+      if ((product as any).digital?.licenseKeys?.enabled && cartItem.quantity !== 1) {
+        throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+      }
 
       // Product sold from a stock of pre-loaded keys: one key per order, and never sell what could not be delivered.
       if (this.licenses && (product as any).digital?.keyStock?.enabled) {
