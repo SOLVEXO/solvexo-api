@@ -4,6 +4,8 @@ import { Model } from 'mongoose';
 import { randomInt } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
 import { Ticket, TicketDocument } from './ticket.schema';
+import { buildTicketsPdf, type TicketPdfEntry } from './ticket-pdf.util';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 
 const DEAD_ITEM = ['cancelled', 'refunded'];
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I: staff type codes by hand
@@ -24,6 +26,12 @@ export type CheckInResult =
   | { result: 'ok'; ticket: TicketInfo }
   | { result: 'already_used'; ticket: TicketInfo }
   | { result: 'void' | 'not_found'; ticket?: TicketInfo };
+
+/** Tickets of one product for one buyer that still have to be e-mailed, with their PDF. */
+export interface TicketMailBatch { storeId: string; customerId: string; productName: string; count: number; when: string; venue: string | null; ticketIds: string[]; pdf: Buffer }
+
+/** A ticket e-mail only goes out for tickets made in the last day: a buyer who opens an old order must not get a surprise mail. */
+const MAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface TicketInfo { id: string; code: string; seq: number; productId: string; productName: string; holder: string | null; startsAt: Date | null; venue: string | null; usedAt: Date | null }
 
@@ -107,6 +115,68 @@ export class TicketsService {
   private async backfillFor(storeId: string, customerId: string): Promise<void> {
     const orders: any[] = await this.db.repositories.orderModel.find({ userId: customerId, isPaid: true, isDelete: false, 'sellerOrders.storeId': storeId }).select('_id').limit(100).lean();
     for (const o of orders) await this.issueForOrder(String(o._id));
+  }
+
+  // ---------------- e-mail + PDF ----------------
+
+  private async pdfEntries(rows: any[], storeId: string): Promise<TicketPdfEntry[]> {
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId }).select('name timezone country').lean();
+    const zone = resolveStoreTimeZone(store);
+    const info = await this.infoFor(rows, storeId);
+    // "Ticket 2 of 3": how many tickets the same order item has in total
+    const totalOf = new Map<string, number>();
+    for (const itemId of new Set(rows.map((r) => String(r.orderItemId)))) totalOf.set(itemId, await this.ticketModel.countDocuments({ storeId, orderItemId: itemId }));
+    return rows.map((r) => {
+      const i = info.get(String(r._id))!;
+      return {
+        code: r.code, seq: r.seq, total: totalOf.get(String(r.orderItemId)) ?? r.seq,
+        storeName: store?.name ?? '', eventName: i.productName, holder: i.holder,
+        when: i.startsAt ? new Date(i.startsAt).toLocaleString('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
+        venue: i.venue,
+      };
+    });
+  }
+
+  /** The buyer's own tickets as one PDF (optionally just one ticket). Cancelled / refunded ones are left out. Null = nothing to print. */
+  async pdfForBuyer(storeId: string, customerId: string, ticketId?: string): Promise<Buffer | null> {
+    const filter: any = { storeId, customerId, ...(ticketId ? { _id: ticketId } : {}) };
+    const rows: any[] = await this.ticketModel.find(filter).sort({ createdAt: 1, seq: 1 }).limit(200).lean().catch(() => []);
+    const dead = await this.deadItems([...new Set(rows.map((r) => String(r.orderId)))]);
+    const live = rows.filter((r) => !dead.has(String(r.orderItemId)));
+    if (!live.length) return null;
+    return buildTicketsPdf(await this.pdfEntries(live, storeId));
+  }
+
+  /** Claims the not-yet-mailed tickets of a freshly paid order (one batch per product and buyer) and builds each batch's PDF.
+   *  Claimed before sending, so two parallel events never send the mail twice; `releaseMailClaim` hands a batch back when the send failed. */
+  async claimForMail(orderId: string): Promise<TicketMailBatch[]> {
+    const since = new Date(Date.now() - MAIL_WINDOW_MS);
+    const rows: any[] = await this.ticketModel.find({ orderId, mailedAt: null, createdAt: { $gte: since } }).sort({ seq: 1 }).lean();
+    const claimed: any[] = [];
+    for (const r of rows) {
+      const res = await this.ticketModel.updateOne({ _id: r._id, mailedAt: null }, { $set: { mailedAt: new Date() } });
+      if (res.modifiedCount) claimed.push(r);
+    }
+    const groups = new Map<string, any[]>();
+    for (const r of claimed) {
+      const k = `${r.storeId}|${r.customerId}|${r.productId}`;
+      groups.set(k, [...(groups.get(k) ?? []), r]);
+    }
+    const out: TicketMailBatch[] = [];
+    for (const list of groups.values()) {
+      const storeId = String(list[0].storeId);
+      const info = (await this.infoFor(list, storeId)).get(String(list[0]._id))!;
+      const entries = await this.pdfEntries(list, storeId);
+      out.push({
+        storeId, customerId: String(list[0].customerId), productName: info.productName, count: list.length,
+        when: entries[0]?.when ?? '', venue: info.venue, ticketIds: list.map((r) => String(r._id)), pdf: await buildTicketsPdf(entries),
+      });
+    }
+    return out;
+  }
+
+  async releaseMailClaim(ticketIds: string[]): Promise<void> {
+    await this.ticketModel.updateMany({ _id: { $in: ticketIds } }, { $set: { mailedAt: null } });
   }
 
   // ---------------- seller / door staff ----------------

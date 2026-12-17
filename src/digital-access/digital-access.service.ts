@@ -70,8 +70,23 @@ export class DigitalAccessService implements OnModuleInit {
     // Event tickets (one per unit) are made at payment time too; they are voided live when the order is cancelled / refunded.
     if (order.isPaid && this.tickets) {
       await this.tickets.issueForOrder(orderId).catch((e) => this.logger.warn(`ticket issue for order ${orderId} failed: ${e?.message}`));
+      await this.mailTickets(orderId);
     }
     await this.reconcileOrder(orderId);
+  }
+
+  /** E-mails the tickets of a freshly paid order with their PDF, once. A failed send hands the claim back so the next event retries;
+   *  a switched-off e-mail or a buyer with no real address is final. Never throws into the payment path. */
+  private async mailTickets(orderId: string): Promise<void> {
+    if (!this.tickets || !this.mailer) return;
+    try {
+      for (const batch of await this.tickets.claimForMail(orderId)) {
+        const result = await this.mailer.ticketsIssued(batch.storeId, batch.customerId, batch);
+        if (result === 'failed') await this.tickets.releaseMailClaim(batch.ticketIds);
+      }
+    } catch (e: any) {
+      this.logger.warn(`ticket mail for order ${orderId} failed: ${e?.message}`);
+    }
   }
 
   /** Chargeback: withdraw every access created by these orders (the seller can grant it again if the dispute is won). */

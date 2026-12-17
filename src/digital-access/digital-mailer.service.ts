@@ -55,6 +55,28 @@ export class DigitalMailerService {
     return this.send('license_key_issued', storeId, customerId, { productName, licenseKey, activationLimit: String(Math.max(1, activationLimit)) }, '/licenses');
   }
 
+  /** Tickets bought: the PDF is attached and the page /tickets shows them too. Returns what happened so the caller can retry only a real failure
+   *  ('skipped' = the buyer has no real e-mail address, a retry would never help). */
+  async ticketsIssued(storeId: string, customerId: string, v: { productName: string; count: number; when: string; venue: string | null; pdf: Buffer }): Promise<'sent' | 'disabled' | 'failed' | 'skipped'> {
+    try {
+      const r = await this.resolve(storeId, customerId);
+      if (!r) return 'skipped';
+      const url = `${r.base}/tickets`;
+      return await this.notifications.sendCustomerEmail({
+        to: r.to, storeId, event: 'ticket_issued',
+        vars: {
+          customerName: r.name, productName: v.productName, ticketCount: v.count === 1 ? '1 ticket' : `${v.count} tickets`,
+          eventDate: v.when ? `Date: ${v.when}` : '', venue: v.venue ? `Venue: ${v.venue}` : '', ticketsUrl: url,
+        },
+        cta: r.base ? { label: 'View my tickets', url } : null,
+        attachments: [{ filename: 'tickets.pdf', content: v.pdf, contentType: 'application/pdf' }],
+      });
+    } catch (e: any) {
+      this.logger.warn(`ticket_issued email failed: ${e?.message}`);
+      return 'failed';
+    }
+  }
+
   fileUpdated(storeId: string, customerId: string, v: { productName: string; fileName: string; version: string; changelog: string | null }) {
     return this.send('digital_file_updated', storeId, customerId, { productName: v.productName, fileName: v.fileName, versionLabel: v.version, changelog: v.changelog ? `What is new: ${v.changelog}` : '' }, '/library');
   }

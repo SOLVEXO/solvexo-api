@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, Post, Query, Req, Res, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
@@ -28,6 +29,15 @@ export class BuyerTicketsController {
   @Get()
   list(@Req() req: any, @Query('storeId') storeId: string) {
     return this.svc.listMine(resolveBuyerStoreScope(req.user.storeId, storeId), req.user.userId);
+  }
+
+  /** The buyer's own tickets as a printable PDF (all of them, or one with ?ticketId=). Cancelled / refunded tickets are left out. */
+  @Get('pdf') @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async pdf(@Req() req: any, @Res() res: Response, @Query('storeId') storeId: string, @Query('ticketId') ticketId?: string) {
+    const buffer = await this.svc.pdfForBuyer(resolveBuyerStoreScope(req.user.storeId, storeId), req.user.userId, typeof ticketId === 'string' && ticketId ? ticketId : undefined);
+    if (!buffer) throw new NotFoundException('No valid tickets to print');
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="tickets.pdf"', 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store' });
+    res.end(buffer);
   }
 }
 

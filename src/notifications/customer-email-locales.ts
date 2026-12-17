@@ -398,6 +398,10 @@ const BASE_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent,
       subject: "{{productName}} کے لیے آپ کی لائسنس کی",
       body: "سلام {{customerName}}،\n\nآپ کی خریداری کا شکریہ! {{productName}} کے لیے آپ کی لائسنس کی یہ ہے:\n\n{{licenseKey}}\n\nیہ کی زیادہ سے زیادہ {{activationLimit}} ڈیوائسز پر کام کرتی ہے۔\n\nاس ای میل کو سنبھال کر رکھیں۔ آپ یہ کی اپنے اکاؤنٹ میں بھی کسی بھی وقت دیکھ سکتے ہیں:\n{{licensesUrl}}",
     },
+    ticket_issued: {
+      subject: "{{productName}} کے لیے آپ کے ٹکٹ",
+      body: "سلام {{customerName}}،\n\nآپ کی خریداری کا شکریہ! {{productName}} کے لیے آپ کے ٹکٹ PDF کی صورت میں ساتھ لگے ہیں ({{ticketCount}})۔\n{{eventDate}}\n{{venue}}\n\nدروازے پر کوڈ یا بار کوڈ دکھائیں۔ آپ اپنے ٹکٹ اپنے اکاؤنٹ میں بھی کسی بھی وقت دیکھ سکتے ہیں:\n{{ticketsUrl}}",
+    },
     digital_access_link: {
       subject: "{{storeName}} سے آپ کی ڈاؤن لوڈز",
       body: "سلام {{customerName}}،\n\nاپنی ڈاؤن لوڈز کھولنے کے لیے یہ لنک استعمال کریں۔ یہ 30 منٹ تک کام کرتا ہے:\n{{libraryUrl}}\n\nاگر آپ نے یہ درخواست نہیں کی تو اس ای میل کو نظر انداز کر دیں۔",

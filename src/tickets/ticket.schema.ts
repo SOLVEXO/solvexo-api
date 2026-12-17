@@ -18,6 +18,8 @@ export class Ticket {
   @Prop({ type: String, enum: ['issued', 'used'], default: 'issued' }) status: string;
   @Prop({ type: Date, default: null }) usedAt: Date | null;
   @Prop({ type: String, default: null }) usedBy: string | null;
+  /** Set when the ticket e-mail (with the PDF) was handed to the mail system; claimed before sending so it goes out once. */
+  @Prop({ type: Date, default: null }) mailedAt: Date | null;
 }
 export const TicketSchema = SchemaFactory.createForClass(Ticket);
 TicketSchema.index({ storeId: 1, code: 1 }, { unique: true });
