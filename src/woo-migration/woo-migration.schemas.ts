@@ -2,7 +2,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-export const WOO_STEPS = ['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts'] as const;
+export const WOO_STEPS = ['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts', 'shipping'] as const;
 export type WooStep = (typeof WOO_STEPS)[number];
 
 export const UPLOAD_KINDS = ['products_csv', 'wordpress_xml'] as const;

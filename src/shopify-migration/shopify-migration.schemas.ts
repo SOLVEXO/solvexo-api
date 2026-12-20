@@ -2,7 +2,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-export const MIGRATION_STEPS = ['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts', 'giftCards'] as const;
+export const MIGRATION_STEPS = ['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts', 'giftCards', 'shipping'] as const;
 export type MigrationStep = (typeof MIGRATION_STEPS)[number];
 
 export class StepState {

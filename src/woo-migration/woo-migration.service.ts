@@ -10,13 +10,13 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, WOO_INVITES_JOB, WOO_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { redirectKey } from '../seo/services/seo-redirects.service';
-import { MAX_PROBLEMS, MoveActor, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, MoveActor, moveHealth, movedSiteIsLive, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, saveMoveConnection, problemWriter, startMoveHeartbeat, stopWhenReplaced, startedByOf, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { WooAccessError, WooAuthMode, WooClient, WooConnectError, WooRouteMode, decodeEntities, normalizeSiteUrl, wooDate } from './woo-client';
 import { UPLOAD_MAX_BYTES, WooCategory, WooFileError, parseWooProductsCsv, parseWxr } from './woo-files';
 import { WooUnits, wooPath, wpEntryFromRest } from './woo-mappers';
-import { WooImporterDeps, WooLinkKind, importWooCategories, importWooCoupons, importWooCustomers, importWooOrders, importWooPages, importWooPosts, importWooProducts, importWooRedirects } from './woo-importer';
+import { WooImporterDeps, WooLinkKind, importWooCategories, importWooCoupons, importWooShipping, importWooCustomers, importWooOrders, importWooPages, importWooPosts, importWooProducts, importWooRedirects } from './woo-importer';
 import { wooRedirectPairs } from './woo-switchover';
 import { UPLOAD_KINDS, UploadKind, WOO_STEPS, WooIdLink, WooIdLinkDocument, WooMigration, WooMigrationDocument, WooStep, WooUploadRecord, WooUploadRecordDocument } from './woo-migration.schemas';
 
@@ -28,6 +28,7 @@ export const UPLOAD_CANNOT_BRING: { step: WooStep; message: string }[] = [
   { step: 'customers', message: 'Customers come over only with the REST API keys: WooCommerce has no export file for them.' },
   { step: 'orders', message: 'Orders come over only with the REST API keys: WooCommerce has no export file for them.' },
   { step: 'discounts', message: 'Coupons come over only with the REST API keys: WooCommerce has no export file for them.' },
+  { step: 'shipping', message: 'Shipping zones come over only with the REST API keys: WooCommerce has no export file for them. Only flat rates and free shipping are brought over.' },
   { step: 'redirects', message: 'Old product and category links are redirected only with the REST API keys (the product export has no links). Old page and post links from the WordPress export are redirected.' },
 ];
 const NO_SOURCE_NOTE: Record<WooStep, string> = {
@@ -39,9 +40,15 @@ const NO_SOURCE_NOTE: Record<WooStep, string> = {
   blogs: 'Connect with REST API keys or upload the WordPress export file to bring blog posts.',
   redirects: '',
   discounts: 'Only with the REST API keys (WooCommerce has no export file for coupons).',
+  shipping: 'Only with the REST API keys (WooCommerce has no export file for shipping zones).',
 };
 /** What a catch-up runs again (the rest rarely changes and is cheap to run in full). */
 const CATCH_UP_STEPS: WooStep[] = ['products', 'collections', 'customers', 'orders', 'discounts', 'redirects'];
+/** What the automatic sync runs: only new customers and orders. Products stay as the seller edited them here (price/stock). */
+const AUTO_SYNC_STEPS: WooStep[] = ['customers', 'orders'];
+/** Automatic sync: how long after the last run the next one is due, and how long a failed one waits before another try. */
+const AUTO_SYNC_GAP_MS = 25 * 60_000;
+const AUTO_SYNC_RETRY_MS = 6 * 60 * 60_000;
 /** Upload record kind per step. */
 const UPLOAD_KIND_OF: Partial<Record<WooStep, string>> = { products: 'product', collections: 'category', pages: 'page', blogs: 'post' };
 const INVITE_GAP_MS = 1500;
@@ -60,6 +67,7 @@ export function sourcesFor(m: any): Record<WooStep, Source | 'links'> {
     blogs: xml ? 'upload' : api ? 'api' : null,
     redirects: 'links',
     discounts: api ? 'api' : null,
+    shipping: api ? 'api' : null,
   };
 }
 
@@ -81,7 +89,7 @@ export class WooMigrationService {
   /** The store, checked against who is asking: its own seller, or an admin acting for it (sales / onboarding). */
   private async storeFor(storeId: string, actor: MoveActor) {
     if (!Types.ObjectId.isValid(storeId)) throw new NotFoundException('Store not found');
-    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency').lean();
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency customDomain customDomainStatus customDomains').lean();
     if (!store) throw new NotFoundException('Store not found');
     if (actor.kind === 'seller' && String(store.sellerId) !== actor.sellerId) throw new ForbiddenException('Not your store');
     return store;
@@ -121,7 +129,9 @@ export class WooMigrationService {
 
   async get(storeId: string, actor: MoveActor) {
     const store = await this.storeFor(storeId, actor);
-    return this.view(await this.moveDoc(storeId), store);
+    const m = await this.moveDoc(storeId);
+    const health = m ? await moveHealth(this.db.repositories, storeId, store, m, m.siteUrl ?? null, !!(m.keyEnc && m.syncedFrom)) : {};
+    return { ...this.view(m, store), ...health };
   }
 
   /** Checks the WooCommerce keys work, then saves them (encrypted). Replaces any earlier keys; uploaded files stay. */
@@ -209,7 +219,7 @@ export class WooMigrationService {
   }
 
   /** Starts the move (all of it, or with `catchUp` only what changed in WooCommerce since the last full run). */
-  async start(storeId: string, actor: MoveActor, opts: { catchUp?: boolean } = {}) {
+  async start(storeId: string, actor: MoveActor, opts: { catchUp?: boolean; ordersOnly?: boolean } = {}) {
     const store = await this.storeFor(storeId, actor);
     if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
     const m: any = await this.moveDoc(storeId);
@@ -218,22 +228,56 @@ export class WooMigrationService {
     if (opts.catchUp && !m.keyEnc) throw new BadRequestException('A catch-up needs the REST API keys. Upload fresh export files and run the move again instead.');
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
+    // A catch-up brings only new orders and customers (what its button says). It must never rewrite products: a
+    // product WooCommerce touched (every sale changes its stock) would overwrite what the seller edited here.
+    if (opts.catchUp) opts = { ...opts, ordersOnly: true };
     // The move remembers which job is its current run: an older job still in the queue (or still running) stops
     // instead of working on the store alongside it.
     const jobId = `woo-${storeId}-${Date.now()}`;
-    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps: freshSteps(WOO_STEPS), problems: [], error: null, startedBy: startedByOf(actor), startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp, jobId } });
-    const job = await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId });
+    // An automatic orders-only sync keeps the problems the seller has not read yet from the full run.
+    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps: freshSteps(WOO_STEPS), ...(opts.ordersOnly ? {} : { problems: [] }), error: null, startedBy: startedByOf(actor), startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp, jobId } });
+    const job = await this.queue.add(WOO_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp, ...(opts.ordersOnly ? { ordersOnly: true } : {}) }, { jobId });
     this.log.warn(`WordPress move job ${job?.id ?? "?"} queued for store ${storeId}`);
     return this.get(storeId, actor);
   }
 
   // ── The run (called by the worker) ──────────────────────────────────────────
 
-  async run(storeId: string, catchUp: boolean, jobId?: string) {
+  /**
+   * Automatic sync (the scheduler calls this every 30 minutes): for each connected store whose last run is old enough,
+   * brings in the customers and orders WooCommerce got since. A store that was only moved once (no new orders ever
+   * arriving here) would otherwise silently fall behind its WooCommerce shop. Disconnecting turns it off.
+   */
+  async autoSyncDue(): Promise<{ queued: number; failed: number }> {
+    const now = Date.now();
+    const due: any[] = await this.migrations.find({
+      keyEnc: { $ne: null }, syncedFrom: { $ne: null },
+      $or: [
+        { status: 'done', finishedAt: { $lte: new Date(now - AUTO_SYNC_GAP_MS) } },
+        { status: 'failed', finishedAt: { $lte: new Date(now - AUTO_SYNC_RETRY_MS) } },
+      ],
+    }).select('storeId siteUrl').limit(50).lean();
+    let queued = 0, failed = 0;
+    for (const m of due) {
+      try {
+        // The shop's address now serves Solvexo (switchover done): nothing to bring over, and its API is gone.
+        const store: any = await this.db.repositories.storeModel.findOne({ _id: m.storeId, isDelete: false }).select('customDomain customDomainStatus customDomains').lean();
+        if (movedSiteIsLive(store, m.siteUrl)) continue;
+        await this.start(String(m.storeId), { kind: 'admin', adminId: 'auto-sync', name: 'Automatic sync' }, { catchUp: true, ordersOnly: true });
+        queued++;
+      } catch (e: unknown) {
+        failed++;
+        this.log.warn(`WordPress auto sync ${m.storeId}: not started: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return { queued, failed };
+  }
+
+  async run(storeId: string, catchUp: boolean, jobId?: string, ordersOnly = false) {
     // Whatever fails before or between the steps (the store, the keys, the writers) is recorded on the move: before,
     // the job failed only in the worker and the screen kept showing every step as waiting.
     try {
-      await this.runNow(storeId, catchUp, jobId);
+      await this.runNow(storeId, catchUp, jobId, ordersOnly);
     } catch (e: unknown) {
       if (e instanceof MoveInterruptedError) {
         // A deploy: the move stays 'running' with its step marked, and the job goes back to the queue (see the processor).
@@ -275,7 +319,7 @@ export class WooMigrationService {
     return replaced;
   }
 
-  private async runNow(storeId: string, catchUp: boolean, jobId?: string) {
+  private async runNow(storeId: string, catchUp: boolean, jobId?: string, ordersOnly = false) {
     if (await this.superseded(storeId, jobId)) return;
     const m: any = await this.moveDoc(storeId);
     if (!m) return;
@@ -304,13 +348,14 @@ export class WooMigrationService {
       ['blogs', () => importWooPosts(deps)],
       ['redirects', () => importWooRedirects(deps)],
       ['discounts', () => importWooCoupons(deps, since)],
+      ['shipping', () => importWooShipping(deps)],
     ];
     try {
       for (const [step, fn] of steps) {
         if (await this.superseded(storeId, jobId)) return;
         if (resuming && m.steps?.[step]?.status === 'done') continue;
         if (resuming && m.steps?.[step]?.status === 'running') await deps.progress(step, { note: 'Picked up again after a restart.' });
-        if (catchUp && !CATCH_UP_STEPS.includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
+        if (catchUp && !(ordersOnly ? AUTO_SYNC_STEPS : CATCH_UP_STEPS).includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
         if (!src[step]) { await deps.progress(step, { status: 'skipped', note: NO_SOURCE_NOTE[step] }); continue; }
         await deps.progress(step, { status: 'running', ...(src[step] === 'upload' ? { note: 'From the uploaded file.' } : {}) });
         try {
@@ -389,6 +434,28 @@ export class WooMigrationService {
       case 'customers': yield* client.list('wc/v3/customers', { role: 'all', ...sorted, ...changed }); return;
       case 'orders': yield* client.list('wc/v3/orders', { status: 'any', ...sorted, ...changed }); return;
       case 'discounts': yield* client.list('wc/v3/coupons', { ...sorted, ...changed }); return;
+      case 'shipping': {
+        const stateNames = new Map<string, Record<string, string>>();
+        const statesOf = async (cc: string) => {
+          if (!stateNames.has(cc)) {
+            const names: Record<string, string> = {};
+            try { for (const s of (await client.get<any>(`wc/v3/data/countries/${encodeURIComponent(cc)}`)).data?.states ?? []) names[`${cc}:${s.code}`] = decodeEntities(String(s.name ?? s.code)); } catch { /* the state code is used */ }
+            stateNames.set(cc, names);
+          }
+          return stateNames.get(cc)!;
+        };
+        for await (const zone of client.list('wc/v3/shipping/zones', {})) {
+          if (!Number(zone?.id)) continue; // zone 0 is "everywhere else": it names no country
+          const [locations, methods] = await Promise.all([
+            client.get<any[]>(`wc/v3/shipping/zones/${Number(zone.id)}/locations`).then((r) => (Array.isArray(r.data) ? r.data : [])),
+            client.get<any[]>(`wc/v3/shipping/zones/${Number(zone.id)}/methods`).then((r) => (Array.isArray(r.data) ? r.data : [])),
+          ]);
+          const states: Record<string, string> = {};
+          for (const l of locations) if (l?.type === 'state') Object.assign(states, await statesOf(String(l.code).split(':')[0]));
+          yield { zone, locations, methods, states };
+        }
+        return;
+      }
       case 'pages': yield* wp('wp/v2/pages', { status: 'publish', ...sorted }, 'page'); return;
       case 'blogs': yield* wp('wp/v2/posts', { status: 'publish', _embed: 1, ...sorted }, 'post'); return;
       default: return;

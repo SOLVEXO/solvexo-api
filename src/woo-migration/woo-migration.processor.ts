@@ -14,9 +14,9 @@ export class WooMigrationProcessor extends WorkerHost implements BeforeApplicati
   private readonly active = new ActiveMoveJobs(this.logger, 'WordPress');
   constructor(private readonly svc: WooMigrationService) { super(); }
 
-  async process(job: Job<{ storeId: string; catchUp?: boolean }>): Promise<void> {
+  async process(job: Job<{ storeId: string; catchUp?: boolean; ordersOnly?: boolean }>): Promise<void> {
     if (job.name === WOO_INVITES_JOB) return this.svc.runInvites(job.data.storeId);
-    await this.active.run(job, () => this.svc.run(job.data.storeId, !!job.data.catchUp, job.id));
+    await this.active.run(job, () => this.svc.run(job.data.storeId, !!job.data.catchUp, job.id, !!job.data.ordersOnly));
   }
 
   /** A deploy: hand the moves being worked on back to the queue before the worker closes, so the next server resumes them. */

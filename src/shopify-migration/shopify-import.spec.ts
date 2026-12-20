@@ -68,6 +68,7 @@ function fakeDeps(data: Partial<Record<string, any[]>>) {
     pages: { create: async () => id(), update: async () => undefined },
     blog: { create: async () => id() },
     coupons: { exists: async (c) => coupons.some((x) => x.code === c), create: async (c) => { coupons.push(c); return id(); } },
+    shipping: { existingKeys: async () => new Set<string>(), create: async () => undefined },
     progress: async () => undefined,
     problem: async (step, ref, message) => { problems.push({ step, ref, message }); },
     giftCard: async () => undefined,

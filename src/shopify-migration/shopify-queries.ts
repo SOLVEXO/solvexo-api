@@ -116,3 +116,23 @@ export const giftCardsBulkQuery = () => `{
     customer { defaultEmailAddress { emailAddress } }
   } } }
 }`;
+
+/** Shipping zones and flat rates (not a bulk export: a handful of records). Paginated by profile; zones/methods are capped per profile so one request stays under Shopify's cost limit. */
+export const deliveryProfilesQuery = `query($after: String) {
+  deliveryProfiles(first: 3, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id name default
+      profileLocationGroups {
+        locationGroupZones(first: 30) { nodes {
+          zone { id name countries { name code { countryCode restOfWorld } provinces { name code } } }
+          methodDefinitions(first: 5) { nodes {
+            name active
+            rateProvider { __typename ... on DeliveryRateDefinition { price { amount currencyCode } } }
+            methodConditions { field operator conditionCriteria { __typename ... on MoneyV2 { amount currencyCode } ... on Weight { value unit } } }
+          } }
+        } }
+      }
+    }
+  }
+}`;

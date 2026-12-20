@@ -8,6 +8,7 @@
  */
 import { isoExponent, roundMoney } from '../common/money-minor.util';
 import { MovedAddress, MovedCoupon } from '../common/store-move/store-move-writers';
+import { MovedShipping, MovedShippingZone, parsePlainPrice } from '../common/store-move/store-move-shipping';
 import { htmlToTextBlocks, mapAddress } from '../shopify-migration/shopify-mappers';
 import { decodeEntities } from './woo-client';
 
@@ -493,3 +494,53 @@ export function isWooSystemPage(e: WpEntry): boolean {
 }
 
 export const wpBlocks = (html: string) => htmlToTextBlocks(stripWp(html));
+
+// ── Shipping zones ──────────────────────────────────────────────────────────
+
+/** A WooCommerce shipping zone with its locations and methods (and state names, by "PK:PB" code), as the API gave them. */
+export interface WooShippingRaw { zone: any; locations: any[]; methods: any[]; states: Record<string, string> }
+
+/**
+ * One WooCommerce zone → flat-rate Solvexo zones, one per country or state it covers. Only what maps honestly comes
+ * over: a flat rate with a plain number, free shipping (with its minimum order when it has one). Formulas, shipping
+ * classes, pickup, postcode and continent locations are reported, never guessed.
+ */
+export function mapWooShipping(raw: WooShippingRaw): MovedShipping {
+  const title = String(raw.zone?.name ?? `Zone ${raw.zone?.id ?? ''}`).trim() || 'Shipping zone';
+  const problems: string[] = [];
+  const setting = (m: any, key: string) => m?.settings?.[key]?.value ?? m?.settings?.[key];
+  let flat: number | null = null, free = false, freeMin: number | null = null, freeRequires = '';
+  for (const m of raw.methods ?? []) {
+    if (m?.enabled === false) continue;
+    const id = String(m?.method_id ?? m?.id ?? '');
+    if (id === 'flat_rate') {
+      const price = parsePlainPrice(setting(m, 'cost'));
+      if (price == null) problems.push(`Flat rate "${m.title ?? 'Flat rate'}" costs "${String(setting(m, 'cost') ?? '')}": a formula or empty, so it was not brought over. Set the price in Settings → Shipping.`);
+      else if (flat == null || price < flat) flat = price;
+    } else if (id === 'free_shipping') {
+      free = true;
+      freeRequires = String(setting(m, 'requires') ?? '');
+      freeMin = parsePlainPrice(setting(m, 'min_amount'));
+    } else if (id === 'local_pickup') problems.push('Local pickup was not brought over: add a pickup location in Settings → Shipping.');
+    else problems.push(`The shipping method "${m?.title ?? id}" (${id}) was not brought over.`);
+  }
+  let price: number | null = null, freeAbove: number | null = null;
+  if (free && (freeRequires === '' || freeRequires === 'either' && freeMin == null)) price = 0;
+  else if (flat != null) {
+    price = flat;
+    if (free && (freeRequires === 'min_amount' || freeRequires === 'either') && freeMin) freeAbove = freeMin;
+  } else if (free && freeRequires === 'coupon') problems.push('Free shipping with a coupon was not brought over.');
+  else if (free) { price = 0; problems.push(`Free shipping needs a minimum order${freeMin ? ` of ${freeMin}` : ''} in WooCommerce and nothing else is offered below it: it came over as free at any amount. Check the price in Settings → Shipping.`); }
+  if (price == null) { if (!problems.length) problems.push('No usable shipping method on this zone.'); return { ref: `Zone "${title}"`, zones: [], problems }; }
+  const zones: MovedShippingZone[] = [];
+  for (const l of raw.locations ?? []) {
+    const type = String(l?.type ?? ''), code = String(l?.code ?? '');
+    if (type === 'country') zones.push({ country: code, province: null, name: title, price, freeAbove });
+    else if (type === 'state') {
+      const [cc] = code.split(':');
+      zones.push({ country: cc, province: raw.states?.[code] ?? code.split(':')[1] ?? null, name: title, price, freeAbove });
+    } else problems.push(`Location "${code}" (${type || 'unknown'}) is not a country or state, so it was not brought over.`);
+  }
+  if (!zones.length && !problems.length) problems.push('This zone covers no country or state.');
+  return { ref: `Zone "${title}"`, zones, problems };
+}

@@ -10,12 +10,12 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { MAX_PROBLEMS, moveHealth, movedSiteIsLive, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
 import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
-import { blogsBulkQuery, collectionsBulkQuery, customersBulkQuery, discountsBulkQuery, giftCardsBulkQuery, ordersBulkQuery, pagesBulkQuery, productsBulkQuery } from './shopify-queries';
-import { ImporterDeps, LinkKind, importBlogs, importCollections, importCustomers, importDiscounts, importOrders, importPages, importProducts, importRedirects, listGiftCards } from './shopify-importer';
+import { blogsBulkQuery, collectionsBulkQuery, customersBulkQuery, deliveryProfilesQuery, discountsBulkQuery, giftCardsBulkQuery, ordersBulkQuery, pagesBulkQuery, productsBulkQuery } from './shopify-queries';
+import { ImporterDeps, LinkKind, importBlogs, importCollections, importCustomers, importDiscounts, importOrders, importPages, importProducts, importRedirects, importShopifyShipping, listGiftCards } from './shopify-importer';
 import { MIGRATION_STEPS, MigrationStep, ShopifyIdLink, ShopifyIdLinkDocument, ShopifyMigration, ShopifyMigrationDocument } from './shopify-migration.schemas';
 
 export type MigrationActor = { kind: 'seller'; sellerId: string; name?: string } | { kind: 'admin'; adminId: string; name?: string };
@@ -23,7 +23,7 @@ export type MigrationActor = { kind: 'seller'; sellerId: string; name?: string }
 /** Which access each step needs (any one of the listed scopes; a write scope includes its read). */
 const STEP_SCOPES: Record<MigrationStep, string[]> = {
   products: ['read_products'], collections: ['read_products'], customers: ['read_customers'], orders: ['read_orders'],
-  pages: ['read_online_store_pages', 'read_content'], blogs: ['read_content'], redirects: ['read_products'], discounts: ['read_discounts'], giftCards: ['read_gift_cards'],
+  pages: ['read_online_store_pages', 'read_content'], blogs: ['read_content'], redirects: ['read_products'], discounts: ['read_discounts'], giftCards: ['read_gift_cards'], shipping: ['read_shipping'],
 };
 /** Invites go out one at a time, this far apart (about 2,400 an hour), so a big list never floods the mail server. */
 const INVITE_GAP_MS = 1500;
@@ -45,7 +45,7 @@ export class ShopifyMigrationService {
   /** The store, checked against who is asking: its own seller, or an admin acting for it (sales / onboarding). */
   private async storeFor(storeId: string, actor: MigrationActor) {
     if (!Types.ObjectId.isValid(storeId)) throw new NotFoundException('Store not found');
-    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency').lean();
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency customDomain customDomainStatus customDomains').lean();
     if (!store) throw new NotFoundException('Store not found');
     if (actor.kind === 'seller' && String(store.sellerId) !== actor.sellerId) throw new ForbiddenException('Not your store');
     return store;
@@ -77,7 +77,9 @@ export class ShopifyMigrationService {
 
   async get(storeId: string, actor: MigrationActor) {
     const store = await this.storeFor(storeId, actor);
-    return this.view(await this.moveDoc(storeId), store);
+    const m = await this.moveDoc(storeId);
+    const health = m ? await moveHealth(this.db.repositories, storeId, store, m, m.shopInfo?.primaryDomain ?? null, !!m.syncedFrom) : {};
+    return { ...this.view(m, store), ...health };
   }
 
   /** Checks the Shopify connection works, then saves it (secret encrypted). Replaces any earlier connection. */
@@ -126,7 +128,7 @@ export class ShopifyMigrationService {
   }
 
   /** Starts the move (all of it, or with `catchUp` only what changed in Shopify since the last full run). */
-  async start(storeId: string, actor: MigrationActor, opts: { catchUp?: boolean } = {}) {
+  async start(storeId: string, actor: MigrationActor, opts: { catchUp?: boolean; ordersOnly?: boolean } = {}) {
     const store = await this.storeFor(storeId, actor);
     if (store.status !== 'active') throw new BadRequestException('The store must be active to bring products in.');
     const m: any = await this.moveDoc(storeId);
@@ -134,24 +136,57 @@ export class ShopifyMigrationService {
     if (moveIsActive(m)) throw new BadRequestException('A move is already running.');
     if (opts.catchUp && !m.syncedFrom) throw new BadRequestException('Run the full move once before a catch-up.');
     if (!this.queue) throw new BadRequestException('Background jobs are not available right now. Try again shortly.');
+    // A catch-up brings only new orders and customers (what its button says). It must never rewrite products: a
+    // product Shopify touched (every sale changes its stock) would overwrite what the seller edited here.
+    if (opts.catchUp) opts = { ...opts, ordersOnly: true };
     const startedBy = actor.kind === 'seller' ? { kind: 'seller' as const, id: actor.sellerId, name: actor.name } : { kind: 'admin' as const, id: actor.adminId, name: actor.name };
     const steps = freshSteps(MIGRATION_STEPS);
     // The move remembers which job is its current run: an older job still in the queue (or still running) stops
     // instead of working on the store alongside it.
     const jobId = `shopify-${storeId}-${Date.now()}`;
-    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps, problems: [], giftCardsToReissue: [], error: null, startedBy, startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp, jobId } });
-    const job = await this.queue.add(SHOPIFY_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp }, { jobId });
+    await this.migrations.updateOne({ _id: m._id }, { $set: { status: 'queued', steps, ...(opts.ordersOnly ? {} : { problems: [], giftCardsToReissue: [] }), error: null, startedBy, startedAt: new Date(), finishedAt: null, catchUp: !!opts.catchUp, jobId } });
+    const job = await this.queue.add(SHOPIFY_MIGRATION_JOB, { storeId, catchUp: !!opts.catchUp, ...(opts.ordersOnly ? { ordersOnly: true } : {}) }, { jobId });
     this.log.warn(`Shopify move job ${job?.id ?? "?"} queued for store ${storeId}`);
     return this.get(storeId, actor);
   }
 
   // ── The run (called by the worker) ──────────────────────────────────────────
 
-  async run(storeId: string, catchUp: boolean, jobId?: string) {
+  /**
+   * Automatic sync (the scheduler calls this every 30 minutes): for each connected store whose last run is old enough,
+   * brings in the customers and orders Shopify got since. A store that was only moved once would otherwise silently
+   * fall behind its Shopify shop. Disconnecting turns it off. Products are left alone (price/stock edited here stay).
+   */
+  async autoSyncDue(): Promise<{ queued: number; failed: number }> {
+    const now = Date.now();
+    const due: any[] = await this.migrations.find({
+      syncedFrom: { $ne: null },
+      $or: [
+        { status: 'done', finishedAt: { $lte: new Date(now - 25 * 60_000) } },
+        { status: 'failed', finishedAt: { $lte: new Date(now - 6 * 60 * 60_000) } },
+      ],
+    }).select('storeId shopInfo').limit(50).lean();
+    let queued = 0, failed = 0;
+    for (const m of due) {
+      try {
+        // The shop's own address now serves Solvexo (switchover done): new orders arrive here directly.
+        const store: any = await this.db.repositories.storeModel.findOne({ _id: m.storeId, isDelete: false }).select('customDomain customDomainStatus customDomains').lean();
+        if (movedSiteIsLive(store, m.shopInfo?.primaryDomain)) continue;
+        await this.start(String(m.storeId), { kind: 'admin', adminId: 'auto-sync', name: 'Automatic sync' }, { catchUp: true, ordersOnly: true });
+        queued++;
+      } catch (e: unknown) {
+        failed++;
+        this.log.warn(`Shopify auto sync ${m.storeId}: not started: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return { queued, failed };
+  }
+
+  async run(storeId: string, catchUp: boolean, jobId?: string, ordersOnly = false) {
     // Whatever fails before or between the steps (the store, the keys, the writers) is recorded on the move: before,
     // the job failed only in the worker and the screen kept showing every step as waiting.
     try {
-      await this.runNow(storeId, catchUp, jobId);
+      await this.runNow(storeId, catchUp, jobId, ordersOnly);
     } catch (e: unknown) {
       if (e instanceof MoveInterruptedError) {
         // A deploy: the move stays 'running' with its step marked, and the job goes back to the queue (see the processor).
@@ -198,7 +233,7 @@ export class ShopifyMigrationService {
     return replaced;
   }
 
-  private async runNow(storeId: string, catchUp: boolean, jobId?: string) {
+  private async runNow(storeId: string, catchUp: boolean, jobId?: string, ordersOnly = false) {
     if (await this.superseded(storeId, jobId)) return;
     const m: any = await this.moveDoc(storeId);
     if (!m) return;
@@ -228,13 +263,14 @@ export class ShopifyMigrationService {
       ['redirects', () => importRedirects(deps)],
       ['discounts', () => importDiscounts(deps)],
       ['giftCards', () => listGiftCards(deps)],
+      ['shipping', () => importShopifyShipping(deps)],
     ];
     try {
       for (const [step, fn] of steps) {
         if (await this.superseded(storeId, jobId)) return;
         if (resuming && m.steps?.[step]?.status === 'done') continue;
         if (resuming && m.steps?.[step]?.status === 'running') await deps.progress(step, { note: 'Picked up again after a restart.' });
-        if (catchUp && !['products', 'customers', 'orders', 'redirects'].includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
+        if (catchUp && !(ordersOnly ? ['customers', 'orders'] : ['products', 'customers', 'orders', 'redirects']).includes(step)) { await deps.progress(step, { status: 'skipped', note: 'Not part of a catch-up.' }); continue; }
         if (!STEP_SCOPES[step].some((s) => report.has(s))) { await deps.progress(step, { status: 'skipped', note: `The Shopify app has no ${STEP_SCOPES[step].join(' or ')} access.` }); continue; }
         await deps.progress(step, { status: 'running' });
         try {
@@ -274,7 +310,7 @@ export class ShopifyMigrationService {
     const r: any = this.db.repositories;
     const migrations = this.migrations;
     const links = this.links;
-    const queryFor: Record<Exclude<MigrationStep, 'redirects'>, (since: Date | null) => string> = {
+    const queryFor: Record<Exclude<MigrationStep, 'redirects' | 'shipping'>, (since: Date | null) => string> = {
       products: productsBulkQuery, collections: collectionsBulkQuery, customers: customersBulkQuery, orders: ordersBulkQuery,
       pages: pagesBulkQuery, blogs: blogsBulkQuery, discounts: discountsBulkQuery, giftCards: giftCardsBulkQuery,
     };
@@ -282,6 +318,7 @@ export class ShopifyMigrationService {
     const progress = stepProgressWriter(migrations, key);
     async function* fetch(step: MigrationStep, since: Date | null) {
       if (step === 'redirects') return; // built from what is already here, nothing to fetch
+      if (step === 'shipping') { yield* client.paginate(deliveryProfilesQuery, 'deliveryProfiles'); return; } // a few records: no bulk export
       for (let attempt = 0; ; attempt++) {
         try {
           yield* runBulkQuery(client, queryFor[step](since), {

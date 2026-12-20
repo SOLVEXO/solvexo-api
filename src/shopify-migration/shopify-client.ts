@@ -21,6 +21,7 @@ export const OPTIONAL_SCOPES = {
   read_discounts: 'discount codes',
   read_gift_cards: 'gift card balances',
   read_inventory: 'stock levels',
+  read_shipping: 'shipping zones and rates',
 } as const;
 
 export class ShopifyConnectError extends Error {}

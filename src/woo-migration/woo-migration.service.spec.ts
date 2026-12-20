@@ -68,7 +68,7 @@ describe('WooCommerce move: connecting with REST API keys', () => {
       uploads: { productsCsv: null, wordpressXml: null },
       sources: { products: 'api', customers: 'api', orders: 'api', pages: 'api', discounts: 'api', redirects: 'links' },
     });
-    expect(view.uploadCannotBring.map((x: any) => x.step)).toEqual(['customers', 'orders', 'discounts', 'redirects']);
+    expect(view.uploadCannotBring.map((x: any) => x.step)).toEqual(['customers', 'orders', 'discounts', 'shipping', 'redirects']);
     const json = JSON.stringify(view);
     expect(json).not.toContain(SECRET);
     expect(json).not.toContain(KEY);
@@ -117,7 +117,7 @@ describe('WooCommerce move: uploading export files', () => {
     const { svc, records } = setup();
     const v1: any = await svc.upload(storeId, seller, file('wc-product-export.csv', WOO_CSV), 'products_csv');
     expect(v1).toMatchObject({ connected: true, api: null, uploads: { productsCsv: { fileName: 'wc-product-export.csv', counts: { products: 3, variations: 2, categories: 4 } } } });
-    expect(v1.sources).toEqual({ products: 'upload', collections: 'upload', customers: null, orders: null, pages: null, blogs: null, redirects: 'links', discounts: null });
+    expect(v1.sources).toEqual({ products: 'upload', collections: 'upload', customers: null, orders: null, pages: null, blogs: null, redirects: 'links', discounts: null, shipping: null });
     expect(records.filter((r) => r.kind === 'product')).toHaveLength(3);
     const v2: any = await svc.upload(storeId, seller, file('site.WordPress.2026-01-01.xml', WXR), 'wordpress_xml');
     expect(v2.uploads.wordpressXml).toMatchObject({ counts: { pages: 1, posts: 1, categories: 1 } });
@@ -149,7 +149,7 @@ describe('WooCommerce move: starting and running', () => {
     await svc.start(storeId, admin);
     expect(queue.add).toHaveBeenCalledWith('move-woo-store', { storeId, catchUp: false }, expect.anything());
     expect(saved()).toMatchObject({ status: 'queued', startedBy: { kind: 'admin', id: 'adm', name: 'Sara' } });
-    expect(Object.keys(saved().steps)).toEqual(['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts']);
+    expect(Object.keys(saved().steps)).toEqual(['products', 'collections', 'customers', 'orders', 'pages', 'blogs', 'redirects', 'discounts', 'shipping']);
   });
 
   it('a move the worker never took can be started again; a fresh one cannot', async () => {
@@ -291,6 +291,13 @@ describe('WooCommerce move: starting and running', () => {
     const jobId = queue.add.mock.calls[0][2].jobId;
     expect(jobId).toMatch(/^woo-/);
     expect(saved().jobId).toBe(jobId);
+  });
+
+  it('a catch-up brings only orders and customers, and keeps the problems the seller has not read', async () => {
+    const { svc, saved, queue } = setup(undefined, { storeId, siteUrl: 'https://shop.example.com', keyEnc: 'x', secretEnc: 'y', uploads: {}, steps: {}, syncedFrom: new Date('2026-12-12'), problems: [{ step: 'products', ref: 'A', message: 'm' }] });
+    await svc.start(storeId, seller, { catchUp: true });
+    expect(queue.add.mock.calls[0][1]).toEqual({ storeId, catchUp: true, ordersOnly: true });
+    expect(saved().problems).toHaveLength(1);
   });
 
   it('will not start with nothing to bring, on an inactive store, or a catch-up without keys or a full run', async () => {

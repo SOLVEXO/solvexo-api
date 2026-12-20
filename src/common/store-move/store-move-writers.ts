@@ -17,6 +17,9 @@ import { StoreBlogService } from '../../store-blog/store-blog.service';
 import { MarketingService } from '../../marketing/marketing.service';
 import { SeoContentService } from '../../seo/services/seo-content.service';
 import { UploadService } from '../../upload/upload.service';
+import { ShippingZonesService } from '../../shipping-zones/shipping-zones.service';
+import { zoneKey } from '../../shipping-zones/shipping-zones-bulk-import';
+import type { ShippingWriter } from './store-move-shipping';
 
 export const MAX_BLOG_BLOCKS = 60;
 
@@ -76,6 +79,7 @@ export interface StoreMoveWriters {
     exists(code: string): Promise<boolean>;
     create(c: MovedCoupon): Promise<string>;
   };
+  shipping: ShippingWriter;
 }
 
 export interface StoreMoveWriterContext {
@@ -296,6 +300,23 @@ export function buildStoreMoveWriters(ctx: StoreMoveWriterContext): StoreMoveWri
       create: async (c) => {
         const res: any = await svc(MarketingService).createCoupon(sellerId, storeId, c as any);
         return String((res?.data ?? res)._id);
+      },
+    },
+    shipping: {
+      existingKeys: async () => {
+        const res: any = await svc(ShippingZonesService).listForSeller(storeId, sellerId);
+        const keys = new Set<string>();
+        for (const z of res?.data ?? []) {
+          if (z.isDelete || (z.zoneType ?? 'shipping') !== 'shipping' || z.profileId) continue;
+          keys.add(zoneKey(z.country, z.province, z.city));
+        }
+        return keys;
+      },
+      create: async (z) => {
+        await svc(ShippingZonesService).createForSeller(storeId, sellerId, {
+          country: z.country, province: z.province ?? undefined, name: z.name.slice(0, 80),
+          shippingPrice: z.price, freeShippingThreshold: z.freeAbove, status: 'active',
+        } as any);
       },
     },
   };

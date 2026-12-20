@@ -243,3 +243,46 @@ export function newCategoryNameFor(names: string[]): string {
   const first = names.map((x) => x.trim()).find((n) => n && n.toLowerCase() !== 'uncategorized');
   return (first ?? 'Products').slice(0, 120);
 }
+
+/** A web address reduced to its host without "www.", so "https://www.Shop.pk/x" and "shop.pk" compare equal. */
+export const hostKey = (u?: string | null) => String(u ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/^www\./, '');
+
+/**
+ * True once the store's own verified custom domain is the very address the shop was moved FROM. From then on that
+ * address serves Solvexo, so the old shop's API can no longer be reached and new orders arrive here directly:
+ * the automatic sync has nothing left to do (and must stop trying).
+ */
+export function movedSiteIsLive(store: any, sourceUrl?: string | null): boolean {
+  const k = hostKey(sourceUrl);
+  if (!k) return false;
+  if (store?.customDomainStatus === 'verified' && hostKey(store.customDomain) === k) return true;
+  return (store?.customDomains ?? []).some((d: any) => d?.status === 'verified' && hostKey(d.domain) === k);
+}
+
+/**
+ * What the move screen shows next to the import: is the sync still running by itself, and can a buyer actually check
+ * out. A moved store arrives with products but no shipping zones (they are not imported), and a store with physical
+ * products and no active zone has no shipping option at checkout, so nobody can order: found in production
+ * (Zam Zam Publishers: 0 orders after its domain moved, 26 carts, 0 checkouts).
+ */
+export async function moveHealth(repos: any, storeId: string, store: any, m: any, sourceUrl: string | null, canAutoSync: boolean) {
+  const switchedOver = movedSiteIsLive(store, sourceUrl);
+  // Only information for the screen: a failed count must never stop the move screen from loading.
+  let counts: { physicalProducts: number; shippingZones: number } | null = null;
+  try {
+    const [physicalProducts, shippingZones] = await Promise.all([
+      repos.productModel.countDocuments({ storeId, isDelete: false, status: 'active', productType: 'physical' }),
+      repos.shippingZoneModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
+    ]);
+    counts = { physicalProducts, shippingZones };
+  } catch { /* leave the checkout part out */ }
+  return {
+    sync: {
+      syncedUpTo: m?.syncedFrom ?? null,
+      auto: !!m && canAutoSync && !switchedOver,
+      switchedOver,
+      sourceHost: hostKey(sourceUrl) || null,
+    },
+    ...(counts ? { checkout: { ...counts, ready: counts.physicalProducts === 0 || counts.shippingZones > 0 } } : {}),
+  };
+}
