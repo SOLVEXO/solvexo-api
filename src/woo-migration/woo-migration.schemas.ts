@@ -43,6 +43,17 @@ export class WooMigration {
   @Prop({ type: String, enum: ['pretty', 'plain', null], default: null }) routeMode: 'pretty' | 'plain' | null;
   @Prop({ type: Object, default: null }) siteInfo: { name?: string | null; currency?: string | null; wcVersion?: string | null; wpVersion?: string | null; weightUnit?: string; dimensionUnit?: string; counts?: Record<string, number | null> } | null;
   @Prop({ type: Date, default: null }) connectedAt: Date | null;
+  /**
+   * The old shop's own server address(es), saved while its domain still pointed there. Once the domain is moved to
+   * Solvexo the shop's name no longer reaches the old server, so the sync connects to this address instead (keeping
+   * the shop's name for the certificate). Refreshed on every run until the switch-over; never overwritten after it.
+   */
+  @Prop({ type: [String], default: [] }) sourceIps: string[];
+  @Prop({ type: Date, default: null }) sourceIpAt: Date | null;
+  /** How the address was saved: found by name at connect time, or typed in by the seller / an admin. */
+  @Prop({ type: String, enum: ['dns', 'manual', null], default: null }) sourceIpFrom: 'dns' | 'manual' | null;
+  /** The shipping zone made for the store when nothing came over (checked by the seller: see the go-live list). */
+  @Prop({ type: Object, default: null }) defaultZone: { zoneId: string; price: number; freeAbove: number | null; basis: string; createdAt: Date } | null;
   /** Uploaded export files (when the host blocks the API, or instead of it for products / pages). */
   @Prop({ type: Object, default: {} }) uploads: Partial<Record<UploadKind, WooUploadInfo>>;
 

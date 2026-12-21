@@ -52,6 +52,12 @@ export class WooMigrationController {
   @Post('invites')
   invites(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.startInvites(storeId, this.actor(req)); }
 
+  @Post('source-address')
+  sourceAddress(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { ip?: string }) { return this.svc.setSourceAddress(storeId, this.actor(req), { ip: typeof body?.ip === 'string' ? body.ip : '' }); }
+
+  @Post('default-zone')
+  defaultZone(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.createDefaultZone(storeId, this.actor(req)); }
+
   @Delete()
   disconnect(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.disconnect(storeId, this.actor(req)); }
 }
@@ -95,6 +101,12 @@ export class AdminWooMigrationController {
 
   @Post(':storeId/invites')
   invites(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.startInvites(storeId, this.actor(req)); }
+
+  @Post(':storeId/source-address')
+  sourceAddress(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { ip?: string }) { return this.svc.setSourceAddress(storeId, this.actor(req), { ip: typeof body?.ip === 'string' ? body.ip : '' }); }
+
+  @Post(':storeId/default-zone')
+  defaultZone(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.createDefaultZone(storeId, this.actor(req)); }
 
   @Delete(':storeId')
   disconnect(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.disconnect(storeId, this.actor(req)); }

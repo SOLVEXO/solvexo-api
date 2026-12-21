@@ -39,6 +39,8 @@ export class ShopifyMigration {
   @Prop({ type: Date, default: null }) finishedAt: Date | null;
   /** Start of the last finished full run: a catch-up sync asks Shopify only for what changed after it. */
   @Prop({ type: Date, default: null }) syncedFrom: Date | null;
+  /** The shipping zone made for the store when nothing came over (checked by the seller: see the go-live list). */
+  @Prop({ type: Object, default: null }) defaultZone: { zoneId: string; price: number; freeAbove: number | null; basis: string; createdAt: Date } | null;
   @Prop({ type: String, default: null }) error: string | null;
   @Prop({ type: Boolean, default: false }) catchUp: boolean;
   /** The queue job that is this move's current run; an older job that finds another id here stops. */

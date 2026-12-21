@@ -41,6 +41,9 @@ export class ShopifyMigrationController {
   @Post('invites')
   invites(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.startInvites(storeId, this.actor(req)); }
 
+  @Post('default-zone')
+  defaultZone(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.createDefaultZone(storeId, this.actor(req)); }
+
   @Delete()
   disconnect(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.disconnect(storeId, this.actor(req)); }
 }
@@ -77,6 +80,9 @@ export class AdminShopifyMigrationController {
 
   @Post(':storeId/invites')
   invites(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.startInvites(storeId, this.actor(req)); }
+
+  @Post(':storeId/default-zone')
+  defaultZone(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.createDefaultZone(storeId, this.actor(req)); }
 
   @Delete(':storeId')
   disconnect(@Req() req: any, @Param('storeId') storeId: string) { return this.svc.disconnect(storeId, this.actor(req)); }

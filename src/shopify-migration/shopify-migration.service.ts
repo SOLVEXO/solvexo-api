@@ -10,8 +10,9 @@ import { decryptCredential, encryptCredential } from '../common/credential-encry
 import { QUEUE_NAMES, SHOPIFY_INVITES_JOB, SHOPIFY_MIGRATION_JOB } from '../queues/queue.constants';
 import { EmailService } from '../otp/services/email.service';
 import { LinkedKind, redirectPairs } from './shopify-switchover';
-import { MAX_PROBLEMS, moveHealth, movedSiteIsLive, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
-import { buildStoreMoveWriters } from '../common/store-move/store-move-writers';
+import { MAX_PROBLEMS, autoSyncAllowed, moveHealth, movedSiteIsLive, findMoveDoc, freshSteps, moveIsActive, moveKey, moveIsStuck, MoveInterruptedError, MoveReplacedError, moveListCommon, problemWriter, startMoveHeartbeat, stopWhenReplaced, saveMoveConnection, stepProgressWriter, upsertMoveDoc } from '../common/store-move/store-move.util';
+import { buildDefaultZoneDeps, buildStoreMoveWriters } from '../common/store-move/store-move-writers';
+import { ensureDefaultShippingZone } from '../common/store-move/store-move-default-zone';
 import { moveInvitePreview, moveInviteTargets, runMoveInvites, writeMoveRedirects } from '../common/store-move/store-move-switchover';
 import { ShopifyAuth, ShopifyBusyError, ShopifyClient, ShopifyConnectError, ShopifyToken, normalizeShopDomain, runBulkQuery, scopeReport } from './shopify-client';
 import { blogsBulkQuery, collectionsBulkQuery, customersBulkQuery, deliveryProfilesQuery, discountsBulkQuery, giftCardsBulkQuery, ordersBulkQuery, pagesBulkQuery, productsBulkQuery } from './shopify-queries';
@@ -45,7 +46,7 @@ export class ShopifyMigrationService {
   /** The store, checked against who is asking: its own seller, or an admin acting for it (sales / onboarding). */
   private async storeFor(storeId: string, actor: MigrationActor) {
     if (!Types.ObjectId.isValid(storeId)) throw new NotFoundException('Store not found');
-    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency customDomain customDomainStatus customDomains').lean();
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId status name baseCurrency customDomain customDomainStatus customDomains contactPhone codEnabled country').lean();
     if (!store) throw new NotFoundException('Store not found');
     if (actor.kind === 'seller' && String(store.sellerId) !== actor.sellerId) throw new ForbiddenException('Not your store');
     return store;
@@ -78,7 +79,11 @@ export class ShopifyMigrationService {
   async get(storeId: string, actor: MigrationActor) {
     const store = await this.storeFor(storeId, actor);
     const m = await this.moveDoc(storeId);
-    const health = m ? await moveHealth(this.db.repositories, storeId, store, m, m.shopInfo?.primaryDomain ?? null, !!m.syncedFrom) : {};
+    // Shopify's own address (…myshopify.com) keeps answering after the domain moves, so the sync can go on after the switch-over.
+    const health = m ? await moveHealth(this.db.repositories, storeId, store, m, m.shopInfo?.primaryDomain ?? null, !!m.syncedFrom, {
+      canSyncAfterSwitch: true, canCatchUp: !!m.syncedFrom,
+      defaultZone: m.defaultZone ? { zoneId: String(m.defaultZone.zoneId), price: m.defaultZone.price, basis: m.defaultZone.basis } : null,
+    }) : {};
     return { ...this.view(m, store), ...health };
   }
 
@@ -169,9 +174,10 @@ export class ShopifyMigrationService {
     let queued = 0, failed = 0;
     for (const m of due) {
       try {
-        // The shop's own address now serves Solvexo (switchover done): new orders arrive here directly.
+        // The shop's own address now serves Solvexo (switch-over done): new orders arrive here directly. Shopify itself still
+        // answers at its myshopify.com address, so the sync goes on for the first week to catch what still reached it.
         const store: any = await this.db.repositories.storeModel.findOne({ _id: m.storeId, isDelete: false }).select('customDomain customDomainStatus customDomains').lean();
-        if (movedSiteIsLive(store, m.shopInfo?.primaryDomain)) continue;
+        if (!autoSyncAllowed(store, m.shopInfo?.primaryDomain, true)) continue;
         await this.start(String(m.storeId), { kind: 'admin', adminId: 'auto-sync', name: 'Automatic sync' }, { catchUp: true, ordersOnly: true });
         queued++;
       } catch (e: unknown) {
@@ -285,6 +291,8 @@ export class ShopifyMigrationService {
           if (e instanceof ShopifyConnectError) throw e; // the connection itself stopped working: nothing else will run
         }
       }
+      // A full run on a store with physical products and no shipping zone makes the default one: without it nobody can order.
+      if (!catchUp) await this.makeDefaultZone(storeId, String(store.sellerId), m);
       await this.migrations.updateOne(this.currentRun(m, storeId, jobId), { $set: { status: 'done', finishedAt: new Date(), syncedFrom: runStarted } });
     } catch (e: any) {
       if (e instanceof MoveReplacedError) { this.log.warn(`Shopify move job ${jobId} stopped for store ${storeId}: a newer start replaced it`); return; }
@@ -293,6 +301,31 @@ export class ShopifyMigrationService {
     } finally {
       beat.stop();
     }
+  }
+
+  /** Makes the default shipping zone for a store that sells physical products and has none (see store-move-default-zone.ts). */
+  private async makeDefaultZone(storeId: string, sellerId: string, m: any) {
+    try {
+      const made = await ensureDefaultShippingZone(buildDefaultZoneDeps({ repos: this.db.repositories, svc: (t) => this.svc(t), storeId, sellerId, source: 'shopify' }));
+      if (made) {
+        await this.migrations.updateOne(moveKey(m, storeId), { $set: { defaultZone: { zoneId: made.zoneId, price: made.price, freeAbove: made.freeAbove, basis: made.basis, createdAt: new Date() } } });
+        this.log.warn(`Shopify move ${storeId}: no shipping zone came over, made a default one (price ${made.price}: ${made.basis})`);
+      }
+      return made;
+    } catch (e: unknown) {
+      this.log.warn(`Shopify move ${storeId}: default shipping zone not made: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  }
+
+  /** The go-live list's "make a shipping zone for me" button. Only for a store with physical products and no zone. */
+  async createDefaultZone(storeId: string, actor: MigrationActor) {
+    const store = await this.storeFor(storeId, actor);
+    const m: any = await this.moveDoc(storeId);
+    if (!m) throw new BadRequestException('This store has no move to work from.');
+    const made = await this.makeDefaultZone(storeId, String(store.sellerId), m);
+    if (!made) throw new BadRequestException('A shipping zone is not needed: the store already has one, or has nothing that ships.');
+    return this.get(storeId, actor);
   }
 
   private clientFor(m: any) {
