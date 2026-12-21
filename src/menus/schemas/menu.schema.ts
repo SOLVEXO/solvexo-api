@@ -41,6 +41,8 @@ export class MenuItemChild {
   /** Small tag next to the label ("New", "Sale"), and its colour (empty = the theme's accent). */
   @Prop({ type: String, default: '' }) badge: string;
   @Prop({ type: String, default: '' }) badgeColor: string;
+  /** A column of the mega panel can fill itself from the catalog (collections, brands, categories) instead of its own links. */
+  @Prop({ type: String, default: 'none' }) megaSource: string;
   /** No-code Style of this link (colour, size, spacing...). */
   @Prop({ type: Object, default: null }) style: Record<string, any> | null;
   /** Show-when rules (see `assertShowWhenRules`): who sees this item, and when. */
@@ -91,7 +93,26 @@ export class MenuItem {
   @Prop({ type: String, default: '' }) showLanguages: string;
   /** Top level only: how many columns the mega panel uses (0 = the theme's own setting). */
   @Prop({ type: Number, default: 0 }) megaColumns: number;
-  /** Top level only: up to 2 promo cards shown beside the columns (picture, title, text, button). */
+  /** Top level only: 'columns' (balanced) or 'az' (letter groups). */
+  @Prop({ type: String, default: 'default' }) megaLayout: string;
+  /** Top level only: 'none' = the seller's own children; otherwise the panel is filled from the catalog. */
+  @Prop({ type: String, default: 'none' }) megaSource: string;
+  /** Top level only: panel max height in px (0 = the theme's own). */
+  @Prop({ type: Number, default: 0 }) megaMaxHeight: number;
+  /** Top level only: panel width in px (0 = the theme's own). */
+  @Prop({ type: Number, default: 0 }) megaWidth: number;
+  @Prop({ type: String, default: 'auto' }) megaPromoSide: string;
+  @Prop({ type: String, default: '' }) megaHeading: string;
+  @Prop({ type: String, default: '' }) megaFooterLabel: string;
+  @Prop({ type: Object, default: null }) megaFooterLink: Record<string, any> | null;
+  /** Top level only: a "View all" link at the end of the panel. */
+  @Prop({ type: Boolean, default: false }) megaViewAll: boolean;
+  /** Top level only: the panel's own look (#RRGGBB, empty = the theme's own) and corner radius in px. */
+  @Prop({ type: String, default: '' }) megaPanelBg: string;
+  @Prop({ type: String, default: '' }) megaPanelBorder: string;
+  @Prop({ type: String, default: '' }) megaPanelText: string;
+  @Prop({ type: Number, default: 0 }) megaPanelRadius: number;
+  /** Top level only: up to 4 promo cards shown beside the columns (picture, title, text, button). */
   @Prop({ type: [Object], default: [] }) megaPromos: Record<string, any>[];
   @Prop({ type: [MenuItemChildSchema], default: [] }) children: MenuItemChild[];
 }

@@ -53,6 +53,7 @@ import { optionNameSet, optionsKey, validateOptions } from './variant-options.ut
 import { toDimensionCm } from '@/shipping-rates/shipping-math.util';
 import { parseCustomsInput } from '@/shipping-rates/customs.util';
 import { parseSellingOptions } from './selling-options.util';
+import { MembersGateService } from '../memberships/members-gate.service';
 import { normalizePayWhatYouWant } from '../common/pay-what-you-want.util';
 import { normalizeQuantityTiers, normalizeStoreQuantityOffer, effectiveTiers, offerAllowedFor } from '../common/quantity-offers.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
@@ -73,7 +74,17 @@ export class ProductsService {
     private redisService: RedisService,
     @InjectConnection() private readonly connection: Connection,
     @Optional() @InjectModel(DigitalKeyStock.name) private readonly keyStockModel?: Model<DigitalKeyStockDocument>,
+    // Last + optional so positional-constructor specs keep working. "Members only" products.
+    @Optional() private readonly membersGate?: MembersGateService,
   ) {}
+
+  /** `requiresPlan` of a product body: undefined = not sent (unchanged), null / "" = public, otherwise an active plan of the store. */
+  private async resolveRequiresPlan(storeId: string, requested: unknown, productId?: string): Promise<string | null> {
+    if (requested === null || requested === '') return null;
+    if (typeof requested !== 'string') throw new BadRequestException('requiresPlan must be a plan id or null');
+    if (!this.membersGate) throw new BadRequestException('Members-only products are not available');
+    return (await this.membersGate.assertCanLockWith(storeId, requested, { productId })).id;
+  }
 
   /**
    * The onboarding "What you sell" answer is a starting point, never a restriction. Creating a product of a type the
@@ -1007,6 +1018,10 @@ export class ProductsService {
     const productWithSeller = this.sanitizeDigitalForPublicView({
       ...product,
       ...((await this.keysSoldOut(product)) ? { keysSoldOut: true } : {}),
+      // "Members only": tells the product page which plan unlocks buying (the storefront shows a join notice instead of a dead button).
+      ...((product as any).requiresPlan && this.membersGate
+        ? { membersOnly: (await this.membersGate.plan(String(product.storeId), String((product as any).requiresPlan))) ?? { id: String((product as any).requiresPlan), name: 'this membership' } }
+        : {}),
       sellerName: seller ? seller.name : null,
     });
 
@@ -1281,6 +1296,7 @@ export class ProductsService {
             supplierId: await this.resolveSupplierId(storeId, body.supplierId),
             shippingProfileId,
             ...parseSellingOptions(body),
+            requiresPlan: body.requiresPlan === undefined ? null : await this.resolveRequiresPlan(String(storeId), body.requiresPlan),
             quantityOffers: normalizeQuantityTiers(body.quantityOffers),
             productType: 'physical',
             type: 'physical',
@@ -1533,6 +1549,7 @@ export class ProductsService {
             tags,
             digital: digitalPayload,
             ...parseSellingOptions({ vendor: body.vendor }),
+            requiresPlan: body.requiresPlan === undefined ? null : await this.resolveRequiresPlan(String(storeId), body.requiresPlan),
             quantityOffers: normalizeQuantityTiers(body.quantityOffers),
             payWhatYouWant: normalizePayWhatYouWant(body.payWhatYouWant),
             isListedOnSolvexo: isListedOnSolvexo ?? false,
@@ -1763,6 +1780,9 @@ export class ProductsService {
     }
     Object.assign(productUpdate, parseSellingOptions(body, product as any));
     if (body.quantityOffers !== undefined) productUpdate.quantityOffers = normalizeQuantityTiers(body.quantityOffers);
+    if (body.requiresPlan !== undefined) {
+      productUpdate.requiresPlan = await this.resolveRequiresPlan(String(product.storeId), body.requiresPlan, String(productId));
+    }
     if (body.payWhatYouWant !== undefined && product.type === 'digital') {
       productUpdate.payWhatYouWant = normalizePayWhatYouWant(body.payWhatYouWant, (product as any).payWhatYouWant);
     }

@@ -5,7 +5,8 @@
   "compilerOptions": {
     "deleteOutDir": false,
     "assets": [
-      { "include": "i18n/locales/**/*.json", "watchAssets": true }
+      { "include": "i18n/locales/**/*.json", "watchAssets": true },
+      { "include": "assets/fonts/*", "watchAssets": true }
     ]
   }
 }

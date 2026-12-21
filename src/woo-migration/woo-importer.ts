@@ -10,8 +10,9 @@
 import { StoreMoveWriters } from '../common/store-move/store-move-writers';
 import { StepPatch, errText, stepCounter } from '../common/store-move/store-move.util';
 import { categoryNameKey, WooCategory } from './woo-files';
-import { SKIPPED_ORDER_STATUSES, WooUnits, WpEntry, isWooSystemPage, mapWooCoupon, mapWooCustomer, mapWooOrder, mapWooProduct, tallyWooOrder, wpBlocks } from './woo-mappers';
+import { SKIPPED_ORDER_STATUSES, WooUnits, WpEntry, isWooSystemPage, mapWooCoupon, mapWooCustomer, mapWooOrder, mapWooProduct, mapWooShipping, tallyWooOrder, wpBlocks } from './woo-mappers';
 import { WooStep } from './woo-migration.schemas';
+import { importShippingZones } from '../common/store-move/store-move-shipping';
 
 export type WooLinkKind = 'product' | 'variant' | 'collection' | 'customer' | 'order' | 'page' | 'blogPost' | 'coupon';
 
@@ -172,6 +173,14 @@ export async function importWooCustomers(deps: WooImporterDeps, since: Date | nu
     }
   }
   await n.flush();
+}
+
+/** Shipping zones: one WooCommerce zone (with its locations, methods and state names) per record from the API. */
+export async function importWooShipping(deps: WooImporterDeps) {
+  async function* items() {
+    for await (const raw of deps.fetch('shipping', null)) yield mapWooShipping(raw);
+  }
+  await importShippingZones({ step: 'shipping' as WooStep, shipping: deps.shipping, progress: deps.progress, problem: deps.problem, items: items() });
 }
 
 export async function importWooOrders(deps: WooImporterDeps, since: Date | null) {

@@ -11,6 +11,7 @@ import { PlatformPlansModule } from '../platform-plans/platform-plans.module';
 import { DigitalMailerModule } from '../digital-access/digital-mailer.module';
 import { StripeConnectModule } from '../stripe-connect/stripe-connect.module';
 import { MembershipsService } from './memberships.service';
+import { MembersGateService } from './members-gate.service';
 import { StripeMembershipProvider } from './stripe-membership.provider';
 import { SafepayMembershipProvider } from './safepay-membership.provider';
 import { MembershipStripeWebhookService } from './membership-stripe-webhook.service';
@@ -32,7 +33,7 @@ import { BuyerMembershipsController, MembershipStripeWebhookController, PublicMe
     ]),
   ],
   controllers: [PublicMembershipsController, BuyerMembershipsController, SellerMembershipsController, MembershipStripeWebhookController, BuyerRenewalInvoicesController, SellerRenewalInvoicesController],
-  providers: [MembershipsService, RenewalInvoicesService, StripeMembershipProvider, SafepayMembershipProvider, MembershipStripeWebhookService, MembershipBillingProcessor],
-  exports: [MembershipsService, RenewalInvoicesService],
+  providers: [MembershipsService, MembersGateService, RenewalInvoicesService, StripeMembershipProvider, SafepayMembershipProvider, MembershipStripeWebhookService, MembershipBillingProcessor],
+  exports: [MembershipsService, MembersGateService, RenewalInvoicesService],
 })
 export class MembershipsModule {}

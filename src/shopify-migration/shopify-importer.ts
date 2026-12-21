@@ -9,9 +9,11 @@
  */
 import { gidTail } from './shopify-client';
 import { MigrationStep } from './shopify-migration.schemas';
-import { CouponInput, MappedAddress, htmlToTextBlocks, mapCustomer, mapDiscount, mapOrder, mapProduct } from './shopify-mappers';
+import { CouponInput, MappedAddress, htmlToTextBlocks, mapCustomer, mapDiscount, mapOrder, mapProduct, mapShopifyShipping } from './shopify-mappers';
 import { tallyOrder } from './shopify-switchover';
 import { errText, stepCounter } from '../common/store-move/store-move.util';
+import type { ShippingWriter } from '../common/store-move/store-move-shipping';
+import { importShippingZones } from '../common/store-move/store-move-shipping';
 
 export type LinkKind = 'product' | 'variant' | 'collection' | 'customer' | 'order' | 'page' | 'blogPost' | 'coupon';
 
@@ -64,6 +66,7 @@ export interface ImporterDeps {
     exists(code: string): Promise<boolean>;
     create(c: CouponInput): Promise<string>;
   };
+  shipping: ShippingWriter;
   storeCurrency: string;
   storeId: string;
   sellerId: string;
@@ -269,6 +272,14 @@ export async function importBlogs(deps: ImporterDeps) {
     }
   }
   await n.flush();
+}
+
+/** Shipping zones: the delivery profiles (read directly, a handful of records) mapped to flat-rate zones. */
+export async function importShopifyShipping(deps: ImporterDeps) {
+  async function* items() {
+    for await (const profile of deps.fetch('shipping', null)) for (const z of mapShopifyShipping(profile, deps.storeCurrency)) yield z;
+  }
+  await importShippingZones({ step: 'shipping' as MigrationStep, shipping: deps.shipping, progress: deps.progress, problem: deps.problem, items: items() });
 }
 
 export async function importDiscounts(deps: ImporterDeps) {

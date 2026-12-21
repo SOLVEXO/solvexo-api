@@ -1,4 +1,4 @@
-import { preorderCanFill } from '../common/preorder.util';
+import { preorderCanFill } from '../common/preorder.util';
 import { cleanValues } from './checkout-custom-fields.util';
 import { assertBundleInStock, componentDisplayName } from '../common/bundle.util';
 import { B2BContextService } from '../b2b/b2b-context.service';
@@ -8,7 +8,9 @@ import { filterPaymentMethodsForB2B } from '../b2b/b2b-order.util';
 import { CodProtectionService } from '../cod-protection/cod-protection.service';
 import { CustomerSegmentsService } from '../customer-segments/customer-segments.service';
 import { assertOrderQuantity } from '@/products/selling-options.util';
-import { LicensesService } from '@/licenses/licenses.service';
+import { LicensesService, MAX_KEY_UNITS_PER_ITEM } from '@/licenses/licenses.service';
+import { MembersGateService } from '@/memberships/members-gate.service';
+import { TicketsService } from '@/tickets/tickets.service';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
 import { loadOfferContext, tiersForProduct } from '@/common/quantity-offers.loader';
 import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
@@ -93,6 +95,9 @@ export class CheckoutService {
     @Optional() private readonly codProtection?: CodProtectionService,
     // The store's own declarative checkout rules (discounts, payment / shipping filters, validation blocks).
     @Optional() private readonly checkoutRules?: CheckoutRulesService,
+    // "Members only" products: the buyer must hold a live membership of the product's plan. The server-side gate, whatever the storefront shows.
+    @Optional() private readonly membersGate?: MembersGateService,
+    @Optional() private readonly tickets?: TicketsService,
   ) {}
 
   private round(n: number) {
@@ -475,6 +480,8 @@ export class CheckoutService {
 
     // Wholesale: resolved from the logged-in buyer on the server (never from the request). Null = retail rules.
     const b2bPricedVariants = new Set<string>();
+    // Event with a seat map where the chosen block has its own seat price (productId -> price of one seat).
+    const seatPrices = new Map<string, number>();
     // Wholesale-only store: nobody but an approved company buyer may check out.
     if ((targetStore as any)?.wholesaleOnly && !b2bCtx) {
       throw new BadRequestException({ message: 'This store sells to approved wholesale customers only.', code: 'B2B_ONLY' });
@@ -505,8 +512,24 @@ export class CheckoutService {
       // A wholesale buyer's quantity rule (catalog entry, falling back to the product's) is enforced in pass 2 by the B2B resolver.
       if (!b2bCtx) assertOrderQuantity(product as any, cartItem.quantity);
 
+      if ((product as any).requiresPlan && this.membersGate) {
+        await this.membersGate.assertCanBuy(String(product.storeId), String((product as any).requiresPlan), String(userId), String(product.name));
+      }
+
       // "Name your price" products are one unit per order; the amount itself is validated where the price is set (pass 2).
       if (isPayWhatYouWant(product) && cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+
+      // Generated license keys: every copy bought gets its own key (and its own device limit), up to MAX_KEY_UNITS_PER_ITEM copies per order.
+      if ((product as any).digital?.licenseKeys?.enabled && !(product as any).digital?.keyStock?.enabled && cartItem.quantity > MAX_KEY_UNITS_PER_ITEM) {
+        throw new BadRequestException(`"${product.name}" can be bought up to ${MAX_KEY_UNITS_PER_ITEM} copies at a time.`);
+      }
+
+      // Event with a seat map: the buyer must hold one seat per ticket (held while choosing, kept while paying).
+      if (this.tickets && (product as any).digital?.ticket?.enabled) {
+        await this.tickets.assertSeatsHeld(String(product.storeId), String(product._id), String(userId), cartItem.quantity, product.name);
+        const seatPrice = await this.tickets.seatUnitPrice(String(product.storeId), String(product._id), String(userId), cartItem.quantity);
+        if (seatPrice !== null) seatPrices.set(String(product._id), seatPrice);
+      }
 
       // Product sold from a stock of pre-loaded keys: one key per order, and never sell what could not be delivered.
       if (this.licenses && (product as any).digital?.keyStock?.enabled) {
@@ -602,7 +625,11 @@ export class CheckoutService {
       let unitPrice = variant.price;
       let quantityOfferLabel: string | null = null;
       let quantityOfferRatio: number | null = null;
-      if (isPayWhatYouWant(product)) {
+      if (seatPrices.has(String(product._id))) {
+        // A seat block with its own price: server-side from the held seats, never from the browser. The market price rule must not move it.
+        unitPrice = seatPrices.get(String(product._id))!;
+        b2bPricedVariants.add(String(variant._id));
+      } else if (isPayWhatYouWant(product)) {
         // The buyer's own amount, checked again against the seller's minimum. The market price rule must not move it.
         unitPrice = resolvePayWhatYouWantPrice(product, cartItem.customAmount, variant.price);
         b2bPricedVariants.add(String(variant._id));

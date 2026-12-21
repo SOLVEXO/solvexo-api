@@ -17,6 +17,10 @@ import { StoreBlogService } from '../../store-blog/store-blog.service';
 import { MarketingService } from '../../marketing/marketing.service';
 import { SeoContentService } from '../../seo/services/seo-content.service';
 import { UploadService } from '../../upload/upload.service';
+import { ShippingZonesService } from '../../shipping-zones/shipping-zones.service';
+import { zoneKey } from '../../shipping-zones/shipping-zones-bulk-import';
+import type { ShippingWriter } from './store-move-shipping';
+import type { DefaultZoneDeps } from './store-move-default-zone';
 
 export const MAX_BLOG_BLOCKS = 60;
 
@@ -76,6 +80,7 @@ export interface StoreMoveWriters {
     exists(code: string): Promise<boolean>;
     create(c: MovedCoupon): Promise<string>;
   };
+  shipping: ShippingWriter;
 }
 
 export interface StoreMoveWriterContext {
@@ -117,6 +122,34 @@ export function blogContentBlocks(blocks: { type: string; text: string }[]) {
     paras = next;
   }
   return paras.map((text) => ({ type: 'paragraph', settings: { text } }));
+}
+
+/**
+ * The hands of the default shipping zone (see store-move-default-zone.ts): counts and past orders read from the store,
+ * and the zone itself made through the dashboard's own shipping-zone service (so it is stored exactly like one the
+ * seller made by hand). `source` is the move's order source ('woocommerce' | 'shopify').
+ */
+export function buildDefaultZoneDeps(ctx: { repos: any; svc: StoreMoveWriterContext['svc']; storeId: string; sellerId: string; source: string }): DefaultZoneDeps {
+  const { repos: r, svc, storeId, sellerId, source } = ctx;
+  return {
+    physicalProducts: () => r.productModel.countDocuments({ storeId, isDelete: false, status: 'active', productType: 'physical' }),
+    zoneCount: () => r.shippingZoneModel.countDocuments({ storeId, isDelete: false }),
+    recentOrders: async () => {
+      const rows: any[] = await r.orderModel.find({ 'sellerOrders.storeId': storeId, 'importedFrom.source': source, isDelete: { $ne: true } })
+        .sort({ createdAt: -1 }).limit(400).select('shippingFee subtotal').lean();
+      return rows.map((o) => ({ shippingFee: typeof o.shippingFee === 'number' ? o.shippingFee : null, subtotal: typeof o.subtotal === 'number' ? o.subtotal : null }));
+    },
+    country: async () => {
+      const st: any = await r.storeModel.findById(storeId).select('country').lean();
+      return st?.country ?? null;
+    },
+    create: async (z) => {
+      const res: any = await svc(ShippingZonesService).createForSeller(storeId, sellerId, {
+        country: z.country, name: z.name.slice(0, 80), shippingPrice: z.price, freeShippingThreshold: z.freeAbove, status: 'active',
+      } as any);
+      return String((res?.data ?? res)._id);
+    },
+  };
 }
 
 export function buildStoreMoveWriters(ctx: StoreMoveWriterContext): StoreMoveWriters {
@@ -296,6 +329,23 @@ export function buildStoreMoveWriters(ctx: StoreMoveWriterContext): StoreMoveWri
       create: async (c) => {
         const res: any = await svc(MarketingService).createCoupon(sellerId, storeId, c as any);
         return String((res?.data ?? res)._id);
+      },
+    },
+    shipping: {
+      existingKeys: async () => {
+        const res: any = await svc(ShippingZonesService).listForSeller(storeId, sellerId);
+        const keys = new Set<string>();
+        for (const z of res?.data ?? []) {
+          if (z.isDelete || (z.zoneType ?? 'shipping') !== 'shipping' || z.profileId) continue;
+          keys.add(zoneKey(z.country, z.province, z.city));
+        }
+        return keys;
+      },
+      create: async (z) => {
+        await svc(ShippingZonesService).createForSeller(storeId, sellerId, {
+          country: z.country, province: z.province ?? undefined, name: z.name.slice(0, 80),
+          shippingPrice: z.price, freeShippingThreshold: z.freeAbove, status: 'active',
+        } as any);
       },
     },
   };

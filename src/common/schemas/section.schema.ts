@@ -52,6 +52,7 @@ export const SECTION_TYPES = [
   'stats_counter',
   'gallery_grid',
   'layout_grid',
+  'spotlight_product',
   'hero_split',
   // Shopify-parity section library (see `section-settings.types.ts`).
   'multicolumn',

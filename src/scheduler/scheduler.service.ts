@@ -1,4 +1,6 @@
 /* eslint-disable prettier/prettier */
+import { WooMigrationService } from '../woo-migration/woo-migration.service';
+import { ShopifyMigrationService } from '../shopify-migration/shopify-migration.service';
 import { MerchandisingService } from '@/merchandising/merchandising.service';
 import { SellerTrustService } from '@/seller-trust/seller-trust.service';
 import { SellerTrustReminderService } from '@/seller-trust/seller-trust-reminder.service';
@@ -100,6 +102,8 @@ export class SchedulerService {
     private readonly sellerTrustService: SellerTrustService,
     private readonly sellerTrustReminders: SellerTrustReminderService,
     private readonly kycRetention: KycRetentionService,
+    private readonly wooMigrationService: WooMigrationService,
+    private readonly shopifyMigrationService: ShopifyMigrationService,
   ) {}
 
   // Seller trust — daily: recompute every store's verification deadline,
@@ -278,6 +282,17 @@ export class SchedulerService {
 
   /** Every 10 minutes — pulls courier tracking for live bookings (per-booking 15 min spacing + failure back-off inside),
    *  applies delivered / RTO through the existing order code. See CourierTrackingSyncService. No-op with no live bookings. */
+  /** Every 30 min: a store moved from WooCommerce/Shopify keeps receiving that shop's new customers and orders until
+   *  the seller disconnects (a one-time import otherwise leaves the dashboard stuck at the day of the move). */
+  @Cron('*/30 * * * *')
+  async syncMovedStoreOrders() {
+    await this.runLocked('moved-store-order-sync', 25 * 60_000, async () => {
+      const woo = await this.wooMigrationService.autoSyncDue();
+      const shopify = await this.shopifyMigrationService.autoSyncDue();
+      if (woo.queued || shopify.queued || woo.failed || shopify.failed) this.logger.log(`Moved-store order sync: WooCommerce ${woo.queued} queued/${woo.failed} skipped, Shopify ${shopify.queued} queued/${shopify.failed} skipped`);
+    });
+  }
+
   @Cron('*/10 * * * *')
   async syncCourierTracking() {
     await this.runLocked('courier-tracking-sync', 9 * 60_000, async () => {

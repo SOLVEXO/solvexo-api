@@ -250,7 +250,7 @@ describe('section-settings.validator', () => {
       ok({ children: [{ label: 'Kids', linkType: 'home', badge: 'Hot', showTo: 'guests', children: [{ label: 'Boys', linkType: 'home', badge: 'Sale' }] }] });
     });
     it('badge: short, plain text, a real colour', () => {
-      bad({ badge: 'x'.repeat(13) }, /badge/);
+      bad({ badge: 'x'.repeat(41) }, /badge/);
       bad({ badge: '<b>' }, /badge/);
       bad({ badgeColor: 'red' }, /badgeColor/);
     });
@@ -261,11 +261,43 @@ describe('section-settings.validator', () => {
       bad({ showLanguages: 'english' }, /showLanguages/);
     });
     it('mega columns 0-6 and at most two promo cards with only known fields', () => {
-      bad({ megaColumns: 7 }, /megaColumns/);
+      ok({ menuStyle: 'mega', megaLayout: 'az', megaSource: 'vendors' });
+      bad({ megaLayout: 'spiral' }, /megaLayout/);
+      bad({ megaSource: 'everything' }, /megaSource/);
+      bad({ megaColumns: 9 }, /megaColumns/);
       bad({ megaColumns: 2.5 }, /megaColumns/);
-      bad({ megaPromos: [promo, promo, promo] }, /at most 2/);
+      ok({ megaPromos: [promo, promo, promo, promo] });
+      bad({ megaPromos: [...Array(13).fill(promo)] }, /at most 12/);
+      ok({ menuStyle: 'mega', megaLayout: 'grid', megaSource: 'categories', megaMaxHeight: 420, megaViewAll: true });
+      bad({ megaMaxHeight: 50 }, /megaMaxHeight/);
+      ok({ megaWidth: 900 });
+      ok({ megaHeading: 'SHOP BY BRAND', megaFooterLabel: 'Mixed brand bundles', megaFooterLink: { linkType: 'home' } });
+      ok({ megaPromoSide: 'left' });
+      ok({ megaPromoSide: 'top' });
+      ok({ megaPromoSide: 'bottom' });
+      bad({ megaPromoSide: 'middle' }, /megaPromoSide/);
+      // a column (first-level child) may fill itself from the store; other mega options still belong to the top level
+      ok({ children: [{ label: 'Brands', linkType: 'home', megaSource: 'vendors' }] });
+      bad({ children: [{ label: 'Brands', linkType: 'home', megaSource: 'everything' }] }, /megaSource/);
+      bad({ children: [{ label: 'Brands', linkType: 'home', megaPanelBg: '#ffffff' }] }, /top-level/);
+      bad({ megaHeading: 'x'.repeat(121) }, /megaHeading/);
+      bad({ megaFooterLink: { linkType: 'external', url: 'javascript:alert(1)' } });
+      ok({ megaPromos: [{ title: 't', badge: 'WHOLESALE' }] });
+      bad({ megaPromos: [{ title: 't', badge: 'x'.repeat(31) }] }, /badge/);
+      bad({ megaWidth: 100 }, /megaWidth/);
+      bad({ megaViewAll: 'yes' }, /megaViewAll/);
       bad({ megaPromos: [{ title: 'x', onclick: 'a()' }] }, /not a promo card field/);
       bad({ megaPromos: [{ imageUrl: 'http://x.com/a.jpg', title: 't' }] }, /https/);
+      ok({ megaPanelBg: '#1a1033', megaPanelBorder: '#b8a4ff', megaPanelText: '#ffffff', megaPanelRadius: 24 });
+      ok({ megaPanelBg: '', megaPanelRadius: 0 });
+      bad({ megaPanelBg: 'purple' }, /megaPanelBg/);
+      bad({ megaPanelText: 'url(x)' }, /megaPanelText/);
+      bad({ megaPanelRadius: 60 }, /megaPanelRadius/);
+      bad({ megaPanelRadius: 2.5 }, /megaPanelRadius/);
+      ok({ megaPromos: [{ title: 't', bgColor: '#b8a4ff', textColor: '#000000', buttonBg: '#000000', buttonText: '#ffffff', badgeBg: '#000000', badgeText: '#22c55e', align: 'center', fill: true }] });
+      bad({ megaPromos: [{ title: 't', bgColor: 'red' }] }, /bgColor/);
+      bad({ megaPromos: [{ title: 't', align: 'right' }] }, /align/);
+      bad({ megaPromos: [{ title: 't', fill: 'yes' }] }, /fill/);
       bad({ megaPromos: [{ text: 'no picture or title' }] }, /picture or a title/);
       bad({ megaPromos: [{ title: '<script>' }] }, /title/);
       bad({ megaPromos: [{ title: 't', link: { linkType: 'external', url: 'javascript:alert(1)' } }] }, /https/);
@@ -274,7 +306,7 @@ describe('section-settings.validator', () => {
     it('mega options belong to the top-level item, and a child badge is checked too', () => {
       bad({ children: [{ label: 'Kids', linkType: 'home', megaColumns: 3 }] }, /top-level/);
       bad({ children: [{ label: 'Kids', linkType: 'home', megaPromos: [promo] }] }, /top-level/);
-      bad({ children: [{ label: 'Kids', linkType: 'home', badge: 'y'.repeat(20) }] }, /children.*badge/);
+      bad({ children: [{ label: 'Kids', linkType: 'home', badge: 'y'.repeat(41) }] }, /children.*badge/);
     });
   });
   describe('Shopify-parity library sections', () => {
@@ -749,6 +781,39 @@ describe('section-settings.validator', () => {
       expect(() => validateBlockSettings('layout_item', { kind: 'video', column: 2, videoUrl: 'https://youtu.be/abc', aspectRatio: '16:9' })).not.toThrow();
       expect(() => validateBlockSettings('layout_item', { kind: 'video', videoFileUrl: 'https://evil.com/a.mp4' })).toThrow(BadRequestException);
       expect(() => validateBlockSettings('layout_item', { kind: 'clip' })).toThrow(BadRequestException);
+    });
+  });
+describe('badge look', () => {
+    it('Free Layout accepts a badge item with a full look and refuses bad values', () => {
+      const good = { kind: 'badge', column: 1, text: "STACK'D WHOLESALE", badge: { bg: '#16A34A', color: '#ffffff', tilt: -3, radius: 12, padX: 14, borderWidth: 2, borderColor: '#000000', shadowBlur: 20, icon: '★', textSize: 14, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase' } };
+      expect(() => validateBlockSettings('layout_item', good)).not.toThrow();
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { bg: 'green' } })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { tilt: 400 } })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { nope: 1 } })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('layout_item', { kind: 'badge', badge: { icon: 'x'.repeat(13) } })).toThrow(BadRequestException);
+    });
+  });
+describe('poster product (spotlight_product)', () => {
+    it('accepts a full poster and its fact tiles', () => {
+      const good = { heading: 'Bestseller', productIds: ['p1'], cardTilt: -1.5, straightenOnHover: true, cardShadowColor: '#000000', cardShadowX: 10, cardShadowY: 10, stickerText: 'No.1', stickerRingText: 'BEST SELLING LOT', stickerSize: 120, stickerPosition: 'top-right', tileColumns: 2, photoSide: 'left', buttonLabel: 'Add to cart' };
+      expect(() => validateSectionSettings('spotlight_product' as never, good)).not.toThrow();
+      expect(() => validateBlockSettings('spotlight_tile', { value: 'Grade A', label: 'ready to resell', bg: '#22C55E', color: '#111111' })).not.toThrow();
+      expect(SECTION_ALLOWED_BLOCK_TYPES.spotlight_product).toContain('spotlight_tile');
+    });
+    it('refuses bad values', () => {
+      const bad = (o: Record<string, unknown>) => expect(() => validateSectionSettings('spotlight_product' as never, o)).toThrow(BadRequestException);
+      bad({ cardTilt: 90 });
+      bad({ stickerSize: 5 });
+      bad({ cardBg: 'white' });
+      bad({ stickerPosition: 'middle' });
+      bad({ productIds: ['a', 'b'] });
+      bad({ imageUrl: 'http://x.com/a.png' });
+      expect(() => validateBlockSettings('spotlight_tile', { label: 'x' })).toThrow(BadRequestException);
+      expect(() => validateBlockSettings('spotlight_tile', { value: 'x', bg: 'green' })).toThrow(BadRequestException);
+    });
+    it('block Style accepts rotate, flat shadow and the straighten hover', () => {
+      expect(() => validateBlockSettings('layout_item', { kind: 'image', style: { rotate: -2, hardShadowColor: '#000000', hardShadowX: 8, hardShadowY: 8, hover: 'straighten' } })).not.toThrow();
+      expect(() => validateBlockSettings('layout_item', { kind: 'image', style: { rotate: 400 } })).toThrow(BadRequestException);
     });
   });
 });

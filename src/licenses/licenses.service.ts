@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleInit, Optional, UnauthorizedException } from '@nestjs/common';
 import { DigitalMailerService } from '../digital-access/digital-mailer.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -11,6 +11,8 @@ import { DigitalKeyStock, DigitalKeyStockDocument } from './key-stock.schema';
 import { generateLicenseKey, hashDevice, hashKey, hashToken, isWellFormedKey, normalizeKey, safeEqualHex } from './license-key.util';
 
 export const MAX_KEYS_PER_UPLOAD = 5000;
+/** Most copies of a generated-key product one order item may carry (each copy gets its own key). */
+export const MAX_KEY_UNITS_PER_ITEM = 50;
 const MAX_KEY_LENGTH = 200;
 
 const DEAD_ITEM = ['cancelled', 'refunded'];
@@ -19,7 +21,9 @@ const MAX_ATTEMPTS_PER_HOUR = 30; // per store token + per IP
 export interface Ctx { ip: string }
 
 @Injectable()
-export class LicensesService {
+export class LicensesService implements OnModuleInit {
+  private readonly logger = new Logger(LicensesService.name);
+
   constructor(
     private readonly db: DatabaseService,
     private readonly redis: RedisService,
@@ -29,9 +33,27 @@ export class LicensesService {
     @Optional() @InjectModel(DigitalKeyStock.name) readonly stockModel?: Model<DigitalKeyStockDocument>,
   ) {}
 
+  /**
+   * One-off, idempotent index change for per-copy keys: keys made before have no `unit` (= copy 1), and the old unique index
+   * {storeId, orderItemId} would refuse a second key for the same order item, so it is replaced by {storeId, orderItemId, unit}
+   * (which Mongoose creates). Safe to run on every boot; a failure is logged and never stops the app.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const filled = await this.keyModel.updateMany({ unit: { $exists: false } }, { $set: { unit: 1 } });
+      const indexes: any[] = await this.keyModel.collection.indexes().catch(() => []);
+      const old = indexes.find((i) => i.unique && Object.keys(i.key ?? {}).join(',') === 'storeId,orderItemId');
+      if (old?.name) await this.keyModel.collection.dropIndex(old.name);
+      if (filled.modifiedCount || old) this.logger.warn(`License keys: ${filled.modifiedCount} key(s) marked as copy 1${old ? `, dropped the old unique index ${old.name}` : ''}`);
+      await this.keyModel.createIndexes().catch(() => undefined);
+    } catch (e: any) {
+      this.logger.warn(`License key index migration skipped: ${e?.message ?? e}`);
+    }
+  }
+
   // ---------------- issuing ----------------
 
-  /** One key per paid digital order item of a product that has license keys switched on. Idempotent (unique orderItemId). */
+  /** One key per copy (quantity) of every paid digital order item of a product that has license keys switched on. Idempotent (unique orderItemId + unit). */
   async ensureFromOrders(storeId: string, customerId: string): Promise<void> {
     const { orderModel } = this.db.repositories;
     const orders = await orderModel.find({ userId: customerId, isPaid: true, isDelete: false, 'sellerOrders.storeId': storeId }).limit(200).lean();
@@ -64,28 +86,34 @@ export class LicensesService {
         const cfg = p?.digital?.licenseKeys;
         const fromStock = !!p?.digital?.keyStock?.enabled;
         if (!cfg?.enabled && !fromStock) continue;
-        const exists = await this.keyModel.exists({ storeId, orderItemId: String(item._id) });
-        if (exists) continue;
-        let key: string;
-        if (fromStock) {
-          // Pre-loaded keys: claim one atomically. Out of keys => nothing is issued now; restocking (addStock) fulfils waiting orders.
-          const claimed = await this.claimStockKey(storeId, String(item.productId), String(item._id), String(o._id), String(o.userId));
-          if (!claimed) continue;
-          key = claimed;
-        } else key = generateLicenseKey();
-        try {
-          await this.keyModel.create({
-            storeId, productId: String(item.productId), customerId: String(o.userId), orderId: String(o._id), orderItemId: String(item._id),
-            keyHash: hashKey(key), keyEnc: encryptCredential(key, 'INTEGRATIONS'), keyHint: key.slice(-4),
-            activationLimit: fromStock ? 1 : Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1,
-          });
-          created++;
-          if (notify && this.mailer) {
-            const limit = fromStock ? 1 : Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1;
-            void Promise.resolve(this.mailer.licenseKeyIssued(storeId, String(o.userId), p?.name ?? item.name ?? 'your purchase', key, limit)).catch(() => undefined);
+        // Stock keys stay one per order item (checkout enforces it); generated keys are one per copy bought.
+        const units = fromStock ? 1 : Math.min(MAX_KEY_UNITS_PER_ITEM, Math.max(1, Math.floor(Number(item.quantity) || 1)));
+        const limit = fromStock ? 1 : Number(cfg.activationLimit) > 0 ? Number(cfg.activationLimit) : 1;
+        const madeNow: string[] = [];
+        for (let unit = 1; unit <= units; unit++) {
+          const exists = await this.keyModel.exists({ storeId, orderItemId: String(item._id), unit });
+          if (exists) continue;
+          let key: string;
+          if (fromStock) {
+            // Pre-loaded keys: claim one atomically. Out of keys => nothing is issued now; restocking (addStock) fulfils waiting orders.
+            const claimed = await this.claimStockKey(storeId, String(item.productId), String(item._id), String(o._id), String(o.userId));
+            if (!claimed) continue;
+            key = claimed;
+          } else key = generateLicenseKey();
+          try {
+            await this.keyModel.create({
+              storeId, productId: String(item.productId), customerId: String(o.userId), orderId: String(o._id), orderItemId: String(item._id), unit,
+              keyHash: hashKey(key), keyEnc: encryptCredential(key, 'INTEGRATIONS'), keyHint: key.slice(-4), activationLimit: limit,
+            });
+            created++;
+            madeNow.push(key);
+          } catch (e: any) {
+            if (e?.code !== 11000) throw e; // a parallel call created it first
           }
-        } catch (e: any) {
-          if (e?.code !== 11000) throw e; // a parallel call created it first
+        }
+        // One mail per purchase, all its keys in it (a mail value is one line, so the keys are separated by " | ").
+        if (notify && this.mailer && madeNow.length) {
+          void Promise.resolve(this.mailer.licenseKeyIssued(storeId, String(o.userId), p?.name ?? item.name ?? 'your purchase', madeNow.join('  |  '), limit)).catch(() => undefined);
         }
       }
     }
@@ -233,7 +261,7 @@ export class LicensesService {
     const out: any[] = [];
     for (const r of rows) {
       if (!(await this.itemAlive(r as any))) continue;
-      out.push({ id: String(r._id), productId: r.productId, key: decryptCredential(r.keyEnc, 'INTEGRATIONS'), activationLimit: r.activationLimit, activations: r.activations.length });
+      out.push({ id: String(r._id), productId: r.productId, unit: (r as any).unit ?? 1, key: decryptCredential(r.keyEnc, 'INTEGRATIONS'), activationLimit: r.activationLimit, activations: r.activations.length });
     }
     return out;
   }
@@ -254,7 +282,7 @@ export class LicensesService {
     ]);
     const products: any[] = await this.db.repositories.productModel.find({ _id: { $in: rows.map((r) => r.productId) }, storeId }).select('name').lean();
     const name = new Map(products.map((p) => [String(p._id), p.name]));
-    const items = rows.map((r) => ({ id: String(r._id), productId: r.productId, productName: name.get(String(r.productId)) ?? 'Deleted product', customerId: r.customerId, orderId: r.orderId, keyHint: r.keyHint, status: r.status, activationLimit: r.activationLimit, activations: r.activations.length, createdAt: (r as any).createdAt }));
+    const items = rows.map((r) => ({ id: String(r._id), productId: r.productId, productName: name.get(String(r.productId)) ?? 'Deleted product', customerId: r.customerId, orderId: r.orderId, keyHint: r.keyHint, unit: (r as any).unit ?? 1, status: r.status, activationLimit: r.activationLimit, activations: r.activations.length, createdAt: (r as any).createdAt }));
     return { items, total, page: pg.page, limit: pg.limit };
   }
 

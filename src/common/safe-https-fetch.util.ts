@@ -57,17 +57,36 @@ export function assertSafeHttpsUrl(raw: string): URL {
 
 const TLS_CODES = /CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS/i;
 
+/** A DNS lookup that always answers with one fixed address (the connection goes there; the typed host name stays for SNI). */
+export function makePinnedLookup(ip: string) {
+  return (_host: string, options: any, cb: (...a: any[]) => void) => {
+    const family = isIP(ip);
+    if (options?.all) cb(null, [{ address: ip, family }]);
+    else cb(null, ip, family);
+  };
+}
+
 /** One GET. 3xx responses are returned as they are (with their Location header), never followed. */
 export async function safeHttpsGet(
   rawUrl: string,
-  opts: { headers?: Record<string, string>; timeoutMs?: number; maxBytes?: number } = {},
+  opts: { headers?: Record<string, string>; timeoutMs?: number; maxBytes?: number; connectIp?: string | null } = {},
 ): Promise<SafeResponse> {
   const url = assertSafeHttpsUrl(rawUrl);
-  await assertPublicHostname(url.hostname);
+  // A pinned server address: connect to that machine, but keep the typed host name for the Host header and the
+  // certificate (SNI), so a site whose domain now points somewhere else is still reachable at its old server. The
+  // address must be public like any other.
+  const pinned = opts.connectIp ? String(opts.connectIp).trim() : null;
+  if (pinned) {
+    if (!isIP(pinned)) throw new SafeFetchError('bad_url', 'The server address is not a valid IP address.');
+    await assertPublicHostname(pinned);
+  } else {
+    await assertPublicHostname(url.hostname);
+  }
   const maxBytes = opts.maxBytes ?? 25 * 1024 * 1024;
   const timeoutMs = opts.timeoutMs ?? 30_000;
+  const pinnedLookup = pinned ? makePinnedLookup(pinned) : null;
   return new Promise<SafeResponse>((resolve, reject) => {
-    const req = httpsRequest(url, { method: 'GET', lookup: safeLookup as any, headers: { 'User-Agent': 'SolvexoStoreMove/1.0', Accept: 'application/json', ...(opts.headers ?? {}) }, timeout: timeoutMs }, (res) => {
+    const req = httpsRequest(url, { method: 'GET', lookup: (pinnedLookup ?? safeLookup) as any, headers: { 'User-Agent': 'SolvexoStoreMove/1.0', Accept: 'application/json', ...(opts.headers ?? {}) }, timeout: timeoutMs }, (res) => {
       const chunks: Buffer[] = [];
       let total = 0;
       res.on('data', (c: Buffer) => {

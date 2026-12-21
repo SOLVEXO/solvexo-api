@@ -112,3 +112,85 @@ describe('license API', () => {
     expect(await s.svc.validate(TOKEN, { key }, ctx)).toEqual({ valid: false });
   });
 });
+
+describe('license keys per copy', () => {
+  const withQuantity = (n: number, mailer?: any) => {
+    const s = setup();
+    s.orderModel.rows[0].sellerOrders[0].items[0].quantity = n;
+    const svc = mailer ? new LicensesService(s.db, s.redis as any, s.keys as any, mailer) : s.svc;
+    return { ...s, svc };
+  };
+
+  it('buying 3 copies gives 3 different keys, each with the product device limit, and a re-run adds nothing', async () => {
+    const s = withQuantity(3);
+    const mine = await s.svc.listMine('s1', 'c1');
+    expect(mine.length).toBe(3);
+    expect(new Set(mine.map((m: any) => m.key)).size).toBe(3);
+    expect(mine.map((m: any) => m.unit).sort()).toEqual([1, 2, 3]);
+    expect(mine.every((m: any) => m.activationLimit === 2)).toBe(true);
+    await s.svc.listMine('s1', 'c1');
+    expect(s.keys.rows.length).toBe(3);
+  });
+
+  it('a refunded order kills every copy', async () => {
+    const s = withQuantity(2);
+    await s.svc.listMine('s1', 'c1');
+    s.orderModel.rows[0].sellerOrders[0].items[0].status = 'refunded';
+    expect((await s.svc.listMine('s1', 'c1')).length).toBe(0);
+  });
+
+  it('mails ONE e-mail per purchase with all keys in it, at payment time only', async () => {
+    const calls: any[] = [];
+    const mailer = { licenseKeyIssued: (...a: any[]) => { calls.push(a); return Promise.resolve('sent'); } };
+    const s = withQuantity(3, mailer);
+    await s.svc.issueForOrder('o1');
+    await s.svc.issueForOrder('o1'); // replay: nothing new, no second mail
+    expect(calls.length).toBe(1);
+    const keys = String(calls[0][3]).split('  |  ');
+    expect(keys.length).toBe(3);
+    expect(new Set(keys).size).toBe(3);
+    expect(calls[0][4]).toBe(2);
+  });
+
+  it('keys made before copies existed (no unit) count as copy 1, so nothing is issued twice', async () => {
+    const s = withQuantity(1);
+    const first = await s.svc.listMine('s1', 'c1');
+    delete s.keys.rows[0].unit;
+    s.keys.rows[0].unit = 1; // what the boot backfill does
+    await s.svc.listMine('s1', 'c1');
+    expect(s.keys.rows.length).toBe(1);
+    expect(first.length).toBe(1);
+  });
+});
+
+describe('license key index migration', () => {
+  it('backfills unit and drops only the old unique {storeId, orderItemId} index', async () => {
+    const dropped: string[] = [];
+    let backfill = 0;
+    const model: any = {
+      updateMany: async () => { backfill = 4; return { modifiedCount: 4 }; },
+      createIndexes: async () => undefined,
+      collection: {
+        indexes: async () => [
+          { name: '_id_', key: { _id: 1 } },
+          { name: 'storeId_1_keyHash_1', unique: true, key: { storeId: 1, keyHash: 1 } },
+          { name: 'storeId_1_orderItemId_1', unique: true, key: { storeId: 1, orderItemId: 1 } },
+          { name: 'storeId_1_orderItemId_1_unit_1', unique: true, key: { storeId: 1, orderItemId: 1, unit: 1 } },
+        ],
+        dropIndex: async (n: string) => { dropped.push(n); },
+      },
+    };
+    const k = makeDb();
+    await new LicensesService(k.db, new FakeRedis() as any, model).onModuleInit();
+    expect(backfill).toBe(4);
+    expect(dropped).toEqual(['storeId_1_orderItemId_1']);
+  });
+
+  it('never stops the app when the database refuses', async () => {
+    const model: any = { updateMany: async () => { throw new Error('not allowed'); } };
+    const k = makeDb();
+    let failure: unknown;
+    try { await new LicensesService(k.db, new FakeRedis() as any, model).onModuleInit(); } catch (e) { failure = e; }
+    expect(failure).toBe(undefined);
+  });
+});

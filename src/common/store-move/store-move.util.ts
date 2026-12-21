@@ -243,3 +243,228 @@ export function newCategoryNameFor(names: string[]): string {
   const first = names.map((x) => x.trim()).find((n) => n && n.toLowerCase() !== 'uncategorized');
   return (first ?? 'Products').slice(0, 120);
 }
+
+/** A web address reduced to its host without "www.", so "https://www.Shop.pk/x" and "shop.pk" compare equal. */
+export const hostKey = (u?: string | null) => String(u ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/^www\./, '');
+
+/**
+ * True once the store's own verified custom domain is the very address the shop was moved FROM. From then on that
+ * address serves Solvexo, so the old shop's API can no longer be reached and new orders arrive here directly:
+ * the automatic sync has nothing left to do (and must stop trying).
+ */
+export function movedSiteIsLive(store: any, sourceUrl?: string | null): boolean {
+  const k = hostKey(sourceUrl);
+  if (!k) return false;
+  if (store?.customDomainStatus === 'verified' && hostKey(store.customDomain) === k) return true;
+  return (store?.customDomains ?? []).some((d: any) => d?.status === 'verified' && hostKey(d.domain) === k);
+}
+
+/**
+ * After a shop's own address has moved to Solvexo, new orders are still looked for at the old shop for this long: a few
+ * buyers keep landing there while the new DNS spreads, and the first days are when a missed order shows up.
+ */
+export const AFTER_SWITCH_SYNC_MS = 7 * 24 * 3_600_000;
+
+/** An orders sync older than this is "not final" for the go-live list: run one right before pointing the domain. */
+export const FINAL_SYNC_FRESH_MS = 60 * 60_000;
+
+/**
+ * When the shop's own address became a verified domain here (the switch-over); null while it has not. A legacy single
+ * domain has no date and counts as long ago.
+ */
+export function movedSiteSwitchedAt(store: any, sourceUrl?: string | null): Date | null {
+  const k = hostKey(sourceUrl);
+  if (!k) return null;
+  const times: number[] = [];
+  if (store?.customDomainStatus === 'verified' && hostKey(store.customDomain) === k) times.push(0);
+  for (const d of store?.customDomains ?? []) {
+    if (d?.status === 'verified' && hostKey(d.domain) === k) times.push(d.verifiedAt ? new Date(d.verifiedAt).getTime() : 0);
+  }
+  return times.length ? new Date(Math.min(...times)) : null;
+}
+
+/**
+ * Whether the automatic sync should still look for new orders at the old shop. Before the switch-over: always. After
+ * it: only for a shop that can still be reached (WooCommerce: its saved server address; Shopify: its own
+ * myshopify.com address), and only for the first days.
+ */
+export function autoSyncAllowed(store: any, sourceUrl: string | null | undefined, canReachAfterSwitch: boolean, now = Date.now()): boolean {
+  const at = movedSiteSwitchedAt(store, sourceUrl);
+  if (!at) return true;
+  if (!canReachAfterSwitch) return false;
+  return now - at.getTime() <= AFTER_SWITCH_SYNC_MS;
+}
+
+export type ChecklistFix = 'default_zone' | 'open_shipping' | 'open_payments' | 'open_settings' | 'final_sync' | 'source_address';
+export interface ChecklistItem {
+  id: string;
+  ok: boolean;
+  /** 'warning' keeps the list "not ready"; 'info' is a note that never does. */
+  severity: 'warning' | 'info';
+  label: string;
+  detail: string;
+  fix?: ChecklistFix;
+}
+
+export interface GoLiveInput {
+  physicalProducts: number | null;
+  shippingZones: number | null;
+  /** The zone made for the store because nothing came over, and whether the seller has looked at it since. */
+  defaultZone: { price: number; basis: string; confirmed: boolean } | null;
+  payments: { cod: boolean; online: number | null; manual: number | null } | null;
+  source: { pages: number | null; posts: number | null } | null;
+  imported: { pages: number; posts: number } | null;
+  contactPhone: string | null;
+  sync: { switchedOver: boolean; canSyncAfterSwitch: boolean; syncedUpTo: Date | null; canCatchUp: boolean };
+  now: number;
+}
+
+/**
+ * The go-live list of a moved store: what a buyer needs before the first order can be placed (a way to ship, a way to
+ * pay), what should have come across (pages, posts), and whether the old shop's last orders are in. Only warnings, never
+ * a block: the seller decides. Each unknown (a count that failed) is left out instead of being reported as a problem.
+ */
+export function buildGoLiveChecklist(i: GoLiveInput): ChecklistItem[] {
+  const items: ChecklistItem[] = [];
+
+  if (i.physicalProducts != null && i.shippingZones != null) {
+    const needsZone = i.physicalProducts > 0 && i.shippingZones === 0;
+    items.push({
+      id: 'shipping', ok: !needsZone, severity: 'warning', label: 'Shipping option',
+      detail: needsZone
+        ? 'Buyers cannot place an order: your products need shipping and there is no shipping zone yet.'
+        : i.physicalProducts === 0 ? 'Nothing here needs shipping.' : 'Buyers have a shipping option at checkout.',
+      ...(needsZone ? { fix: 'default_zone' as const } : {}),
+    });
+  }
+  if (i.defaultZone && !i.defaultZone.confirmed) {
+    items.push({
+      id: 'shipping_rate', ok: false, severity: 'info', label: 'Check your shipping rate',
+      detail: `A shipping zone was made for you at Rs ${i.defaultZone.price} (${i.defaultZone.basis}). Open it and set your real rate.`,
+      fix: 'open_shipping',
+    });
+  }
+
+  if (i.payments) {
+    const any = i.payments.cod || (i.payments.online ?? 0) > 0 || (i.payments.manual ?? 0) > 0;
+    items.push({
+      id: 'payment', ok: any, severity: 'warning', label: 'Way to pay',
+      detail: any ? 'Buyers can pay at checkout.' : 'No way to pay is switched on: turn on cash on delivery or add a payment method.',
+      ...(any ? {} : { fix: 'open_payments' as const }),
+    });
+  }
+
+  if (i.source && i.imported) {
+    for (const [key, label] of [['pages', 'Pages'], ['posts', 'Blog posts']] as const) {
+      const src = i.source[key];
+      const got = key === 'pages' ? i.imported.pages : i.imported.posts;
+      if (src == null || src <= 0) continue;
+      const none = got === 0;
+      items.push({
+        id: key, ok: !none, severity: 'warning', label,
+        detail: none ? `Your old shop has ${src}, none came over. Run the move again for this part.` : `${got} came over (your old shop has ${src}; the shop’s own cart, checkout and account pages are not copied).`,
+      });
+    }
+  }
+
+  if (i.contactPhone != null) {
+    const has = !!String(i.contactPhone).trim();
+    items.push({ id: 'phone', ok: has, severity: 'info', label: 'Contact phone', detail: has ? 'A contact phone is set.' : 'Add your phone number in Settings so buyers can reach you.', ...(has ? {} : { fix: 'open_settings' as const }) });
+  }
+
+  if (!i.sync.switchedOver) {
+    const fresh = !!i.sync.syncedUpTo && i.now - new Date(i.sync.syncedUpTo).getTime() <= FINAL_SYNC_FRESH_MS;
+    items.push({
+      id: 'final_sync', ok: fresh, severity: 'info', label: 'Orders up to date',
+      detail: fresh ? 'Your old shop’s latest orders are in.' : 'Right before you point your domain here, bring in the latest orders from your old shop.',
+      ...(fresh || !i.sync.canCatchUp ? {} : { fix: 'final_sync' as const }),
+    });
+  } else {
+    items.push({
+      id: 'sync_after_switch', ok: i.sync.canSyncAfterSwitch, severity: i.sync.canSyncAfterSwitch ? 'info' : 'warning', label: 'Orders from the old shop',
+      detail: i.sync.canSyncAfterSwitch
+        ? 'Your domain is here. Orders that still reach the old shop keep coming in for the first week.'
+        : 'Your domain is here and the old shop can no longer be reached by its name, so orders it still receives will not come in. Enter its server address.',
+      ...(i.sync.canSyncAfterSwitch ? {} : { fix: 'source_address' as const }),
+    });
+  }
+  return items;
+}
+
+export interface MoveHealthExtras {
+  /** The old shop can still be reached after the switch-over (WooCommerce: a saved server address). */
+  canSyncAfterSwitch?: boolean;
+  source?: { pages: number | null; posts: number | null } | null;
+  imported?: { pages: number; posts: number } | null;
+  defaultZone?: { zoneId: string; price: number; basis: string } | null;
+  canCatchUp?: boolean;
+  now?: number;
+}
+
+/**
+ * What the move screen shows next to the import: is the sync still running by itself, and can a buyer actually check
+ * out. A moved store arrives with products but no shipping zones (they are not imported), and a store with physical
+ * products and no active zone has no shipping option at checkout, so nobody can order: found in production
+ * (Zam Zam Publishers: 0 orders after its domain moved, 26 carts, 0 checkouts). The go-live list adds the rest a buyer
+ * needs (a way to pay) and what should have come across.
+ */
+export async function moveHealth(repos: any, storeId: string, store: any, m: any, sourceUrl: string | null, canAutoSync: boolean, extras: MoveHealthExtras = {}) {
+  const now = extras.now ?? Date.now();
+  const switchedOver = movedSiteIsLive(store, sourceUrl);
+  const canSyncAfterSwitch = extras.canSyncAfterSwitch ?? canAutoSync;
+  // Only information for the screen: a failed count must never stop the move screen from loading.
+  let counts: { physicalProducts: number; shippingZones: number } | null = null;
+  try {
+    const [physicalProducts, shippingZones] = await Promise.all([
+      repos.productModel.countDocuments({ storeId, isDelete: false, status: 'active', productType: 'physical' }),
+      repos.shippingZoneModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
+    ]);
+    counts = { physicalProducts, shippingZones };
+  } catch { /* leave the checkout part out */ }
+
+  let payments: GoLiveInput['payments'] = null;
+  try {
+    const [online, manual] = await Promise.all([
+      repos.storeIntegrationModel.countDocuments({ storeId, type: 'payment', status: 'connected', isEnabledForCheckout: true }),
+      repos.manualPaymentMethodModel.countDocuments({ storeId, isDelete: false, isActive: true }),
+    ]);
+    payments = { cod: store?.codEnabled !== false, online, manual };
+  } catch { /* leave the payment part out */ }
+
+  let defaultZone: GoLiveInput['defaultZone'] = null;
+  if (extras.defaultZone) {
+    let confirmed = false;
+    try {
+      const z: any = await repos.shippingZoneModel.findById(extras.defaultZone.zoneId).select('createdAt updatedAt isDelete shippingPrice').lean();
+      // Confirmed once the seller has changed or removed it: a zone nobody touched still has its creation time.
+      confirmed = !z || !!z.isDelete || (new Date(z.updatedAt).getTime() - new Date(z.createdAt).getTime() > 2000);
+      defaultZone = { price: z?.shippingPrice ?? extras.defaultZone.price, basis: extras.defaultZone.basis, confirmed };
+    } catch { defaultZone = null; }
+  }
+
+  const syncedUpTo = m?.syncedFrom ?? null;
+  const checklist = buildGoLiveChecklist({
+    physicalProducts: counts?.physicalProducts ?? null,
+    shippingZones: counts?.shippingZones ?? null,
+    defaultZone,
+    payments,
+    source: extras.source ?? null,
+    imported: extras.imported ?? null,
+    contactPhone: store && 'contactPhone' in store ? String(store.contactPhone ?? '') : null,
+    sync: { switchedOver, canSyncAfterSwitch, syncedUpTo, canCatchUp: !!extras.canCatchUp },
+    now,
+  });
+  return {
+    sync: {
+      syncedUpTo,
+      auto: !!m && canAutoSync && autoSyncAllowed(store, sourceUrl, canSyncAfterSwitch, now),
+      switchedOver,
+      canSyncAfterSwitch,
+      sourceHost: hostKey(sourceUrl) || null,
+    },
+    ...(counts ? { checkout: { ...counts, ready: counts.physicalProducts === 0 || counts.shippingZones > 0 } } : {}),
+    checklist,
+    /** True when no warning is open; the screen shows the list either way. */
+    readyToSell: checklist.every((c) => c.ok || c.severity === 'info'),
+  };
+}

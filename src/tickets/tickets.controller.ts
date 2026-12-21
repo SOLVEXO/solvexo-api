@@ -1,8 +1,10 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, Post, Put, Query, Req, Res, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -15,6 +17,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { pageOf } from '../common/paging';
 import { TicketsService } from './tickets.service';
 
+class HoldSeatsDto { @IsArray() @ArrayMaxSize(20) seats: string[] }
 class CheckInDto { @IsString() @IsNotEmpty() @MaxLength(60) code: string }
 
 @ApiTags('Tickets (buyer)')
@@ -28,6 +31,21 @@ export class BuyerTicketsController {
   @Get()
   list(@Req() req: any, @Query('storeId') storeId: string) {
     return this.svc.listMine(resolveBuyerStoreScope(req.user.storeId, storeId), req.user.userId);
+  }
+
+  /** The buyer's own tickets as a printable PDF (all of them, or one with ?ticketId=). Cancelled / refunded tickets are left out. */
+  /** Replaces the buyer's held seats for an event with exactly these (15 minutes). */
+  @Put('seats/:productId') @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  holdSeats(@Req() req: any, @Param('productId') productId: string, @Query('storeId') storeId: string, @Body() body: HoldSeatsDto) {
+    return this.svc.holdSeats(resolveBuyerStoreScope(req.user.storeId, storeId), String(productId), String(req.user.userId), body?.seats);
+  }
+
+  @Get('pdf') @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async pdf(@Req() req: any, @Res() res: Response, @Query('storeId') storeId: string, @Query('ticketId') ticketId?: string) {
+    const buffer = await this.svc.pdfForBuyer(resolveBuyerStoreScope(req.user.storeId, storeId), req.user.userId, typeof ticketId === 'string' && ticketId ? ticketId : undefined);
+    if (!buffer) throw new NotFoundException('No valid tickets to print');
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="tickets.pdf"', 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store' });
+    res.end(buffer);
   }
 }
 
@@ -64,5 +82,19 @@ export class SellerTicketsController {
   async undo(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.own(req, storeId);
     return { success: await this.svc.undoCheckIn(storeId, id) };
+  }
+}
+
+/** The seat map of an event (anyone may look; a signed-in buyer also sees the seats they are holding). */
+@ApiTags('Tickets (public)')
+@Controller('api/public/tickets')
+export class PublicTicketSeatsController {
+  constructor(private readonly svc: TicketsService) {}
+
+  @Get(':storeId/:productId/seats') @UseGuards(OptionalJwtAuthGuard) @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  async seats(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string) {
+    const map = await this.svc.seatMap(String(storeId), String(productId), req.user?.userId ? String(req.user.userId) : null);
+    if (!map) throw new NotFoundException('This event has no seat map');
+    return map;
   }
 }

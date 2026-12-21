@@ -157,8 +157,8 @@ export class DigitalConfig {
   bundleProductIds: string[];
 
   // "Sell as event ticket": every unit bought becomes a ticket with its own QR code (venue staff check it in once).
-  @Prop({ type: { enabled: { type: Boolean, default: false }, startsAt: { type: Date, default: null }, venue: { type: String, default: '' } }, _id: false, default: () => ({ enabled: false, startsAt: null, venue: '' }) })
-  ticket: { enabled: boolean; startsAt: Date | null; venue: string };
+  @Prop({ type: { enabled: { type: Boolean, default: false }, startsAt: { type: Date, default: null }, venue: { type: String, default: '' }, seatSections: { type: [{ id: String, name: String, rows: Number, seatsPerRow: Number, price: { type: Number, default: null }, _id: false }], default: [] } }, _id: false, default: () => ({ enabled: false, startsAt: null, venue: '', seatSections: [] }) })
+  ticket: { enabled: boolean; startsAt: Date | null; venue: string; seatSections: { id: string; name: string; rows: number; seatsPerRow: number; price?: number | null }[] };
 
   // per-sale license keys (M7)
   @Prop({ type: { enabled: { type: Boolean, default: false }, activationLimit: { type: Number, default: 1 } }, _id: false, default: () => ({ enabled: false, activationLimit: 1 }) })
@@ -276,6 +276,11 @@ export class Product {
   // A preset key (accent | dark | green | red | blue | amber) or a #RRGGBB colour. Empty = the theme's accent.
   @Prop({ type: String, default: '', trim: true, maxlength: 20 })
   cardBadgeColor: string;
+
+  // "Members only": the id of an AccessPlan of this store. Only buyers with a live membership of that plan (or a higher tier) can add it to the
+  // cart or check out; everyone can still see it. null = sold to everyone.
+  @Prop({ type: String, default: null })
+  requiresPlan: string | null;
 
   // "Let buyers name their price" (digital products only). The listed price is the suggested price; minPrice may be 0.
   @Prop({ type: { enabled: { type: Boolean, default: false }, minPrice: { type: Number, default: 0, min: 0 } }, _id: false, default: () => ({ enabled: false, minPrice: 0 }) })

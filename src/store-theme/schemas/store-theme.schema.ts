@@ -202,6 +202,9 @@ export const StorefrontColorsSchema = SchemaFactory.createForClass(StorefrontCol
 export class StorefrontHeader {
   @Prop({ type: String, enum: ['store', 'custom'], default: 'store' }) logoSource: 'store' | 'custom';
   @Prop({ type: String, default: null }) customLogoUrl: string | null;
+  @Prop({ type: String, default: null }) transparentLogoUrl: string | null;
+  @Prop({ type: String, enum: ['original', 'dark', 'light'], default: 'original' }) logoTone: 'original' | 'dark' | 'light';
+  @Prop({ type: String, enum: ['original', 'dark', 'light'], default: 'original' }) transparentLogoTone: 'original' | 'dark' | 'light';
   @Prop({ type: Object, default: null }) logoLink: Record<string, unknown> | null; // where the logo goes; null = home page
   @Prop({ type: [BlockSchema], default: [] }) blocks: Block[]; // nav_link blocks only
   // Extra full-width sections shown under the header bar (promo strip, trust row...); the seller adds/reorders them like page sections.

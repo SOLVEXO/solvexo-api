@@ -52,6 +52,7 @@ function fakeDeps(data: Partial<Record<string, any[]>>) {
     pages: { create: async (p) => { const pid = id(); pages.push({ _id: pid, ...p }); return pid; }, update: async (pid, p) => { Object.assign(pages.find((x) => x._id === pid), p); } },
     blog: { create: async () => id() },
     coupons: { exists: async (c) => coupons.some((x) => x.code === c), create: async (c) => { coupons.push(c); return id(); } },
+    shipping: { existingKeys: async () => new Set<string>(box.zoneKeys ?? []), create: async (z) => { (box.zones ??= []).push(z); } },
     progress: async (step, patch) => { if (patch.note) box.notes = [...(box.notes ?? []), patch.note]; },
     problem: async (step, ref, message) => { problems.push({ step, ref, message }); },
     saveTotals: async (t) => { box.totals = t; },

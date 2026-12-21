@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -63,6 +63,8 @@ export class DigitalAccessService implements OnModuleInit {
     for (const storeId of new Set<string>((order.sellerOrders ?? []).map((so: any) => String(so.storeId)))) {
       await this.grantForOrder(order, storeId);
     }
+    // Event seats follow the order from the moment it exists (an unpaid COD order keeps its seats too).
+    if (this.tickets) await this.tickets.claimSeatsForOrder(order).catch((e) => this.logger.warn(`seat claim for order ${orderId} failed: ${e?.message}`));
     // License keys are issued at payment time too (not only when the buyer first opens /licenses). A failure here must not stop the revoke pass below.
     if (order.isPaid && this.licenses) {
       await this.licenses.issueForOrder(orderId).catch((e) => this.logger.warn(`license issue for order ${orderId} failed: ${e?.message}`));
@@ -70,8 +72,39 @@ export class DigitalAccessService implements OnModuleInit {
     // Event tickets (one per unit) are made at payment time too; they are voided live when the order is cancelled / refunded.
     if (order.isPaid && this.tickets) {
       await this.tickets.issueForOrder(orderId).catch((e) => this.logger.warn(`ticket issue for order ${orderId} failed: ${e?.message}`));
+      await this.mailTickets(orderId);
     }
     await this.reconcileOrder(orderId);
+  }
+
+  private readonly ticketResendAt = new Map<string, number>();
+
+  /** Seller "Resend e-mail" for a ticket: mails the buyer's valid tickets of that order + product again (with the PDF). At most once per 30 s per ticket. */
+  async resendTickets(storeId: string, ticketId: string): Promise<{ result: 'sent' | 'disabled' | 'failed' | 'skipped' }> {
+    if (!this.tickets || !this.mailer) throw new BadRequestException('Ticket e-mails are not available');
+    const now = Date.now();
+    for (const [k, at] of this.ticketResendAt) if (now - at > 30_000) this.ticketResendAt.delete(k);
+    if (this.ticketResendAt.has(ticketId)) throw new HttpException('This ticket was e-mailed a moment ago. Wait 30 seconds.', HttpStatus.TOO_MANY_REQUESTS);
+    const batch = await this.tickets.batchForResend(storeId, ticketId);
+    if (!batch) throw new NotFoundException('No valid ticket to send (it may be refunded or cancelled)');
+    this.ticketResendAt.set(ticketId, now);
+    const result = await this.mailer.ticketsIssued(batch.storeId, batch.customerId, batch);
+    if (result === 'failed') this.ticketResendAt.delete(ticketId); // a failed send may be retried at once
+    return { result };
+  }
+
+  /** E-mails the tickets of a freshly paid order with their PDF, once. A failed send hands the claim back so the next event retries;
+   *  a switched-off e-mail or a buyer with no real address is final. Never throws into the payment path. */
+  private async mailTickets(orderId: string): Promise<void> {
+    if (!this.tickets || !this.mailer) return;
+    try {
+      for (const batch of await this.tickets.claimForMail(orderId)) {
+        const result = await this.mailer.ticketsIssued(batch.storeId, batch.customerId, batch);
+        if (result === 'failed') await this.tickets.releaseMailClaim(batch.ticketIds);
+      }
+    } catch (e: any) {
+      this.logger.warn(`ticket mail for order ${orderId} failed: ${e?.message}`);
+    }
   }
 
   /** Chargeback: withdraw every access created by these orders (the seller can grant it again if the dispute is won). */

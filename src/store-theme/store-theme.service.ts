@@ -880,6 +880,9 @@ export class StoreThemeService {
     if (dto.logoLink !== undefined) set['draft.header.logoLink'] = dto.logoLink;
     if (dto.logoSource !== undefined) set['draft.header.logoSource'] = dto.logoSource;
     if (dto.customLogoUrl !== undefined) set['draft.header.customLogoUrl'] = dto.customLogoUrl;
+    if (dto.transparentLogoUrl !== undefined) set['draft.header.transparentLogoUrl'] = dto.transparentLogoUrl?.trim() || null;
+    if (dto.logoTone !== undefined) set['draft.header.logoTone'] = dto.logoTone;
+    if (dto.transparentLogoTone !== undefined) set['draft.header.transparentLogoTone'] = dto.transparentLogoTone;
     if (dto.blocks !== undefined) set['draft.header.blocks'] = dto.blocks;
     if (dto.sections !== undefined) set['draft.header.sections'] = dto.sections;
     if (dto.navAlignment !== undefined) set['draft.header.navAlignment'] = dto.navAlignment;

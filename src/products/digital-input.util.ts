@@ -1,3 +1,4 @@
+import { normalizeSeatSections, type SeatSection } from '../tickets/seat-map.util';
 import { isStreamableMime } from '../common/digital-stream-token.util';
 import { BadRequestException } from '@nestjs/common';
 const DOWNLOAD_LIMITS = ['unlimited', '1', '3', '5'];
@@ -105,7 +106,7 @@ export function normalizeCopiesLimit(input: any, existing?: number | null): numb
 }
 
 /** "Sell as event ticket": on/off, optional start (a real date) and venue text. Not sent = unchanged. */
-export function normalizeTicket(input: any, existing?: any): { enabled: boolean; startsAt: Date | null; venue: string } {
+export function normalizeTicket(input: any, existing?: any): { enabled: boolean; startsAt: Date | null; venue: string; seatSections: SeatSection[] } {
   const src = input === undefined ? existing : input;
   const enabled = !!src?.enabled;
   let startsAt: Date | null = null;
@@ -115,7 +116,8 @@ export function normalizeTicket(input: any, existing?: any): { enabled: boolean;
     startsAt = d;
   }
   const venue = String(src?.venue ?? '').trim().slice(0, 200);
-  return { enabled, startsAt, venue };
+  const seatSections = enabled ? normalizeSeatSections(src?.seatSections, existing?.seatSections) : [];
+  return { enabled, startsAt, venue, seatSections };
 }
 
 function normalizeLicenseKeys(input: any, existing?: any) {

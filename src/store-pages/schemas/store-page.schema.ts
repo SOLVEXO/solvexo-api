@@ -165,6 +165,11 @@ export class StorePage {
   @Prop({ type: String, enum: STORE_PAGE_POLICY_TYPES, default: null })
   policyType: StorePagePolicyType | null;
 
+  // "Members only": the id of an AccessPlan of this store. Only people with a live membership of that plan (or a higher tier) get the
+  // page content; everyone else gets a short "join to read" notice. null = public. Custom pages only (never the home page or a policy page).
+  @Prop({ type: String, default: null })
+  requiresPlan: string | null;
+
   // Translations for multi-language support. Map of locale -> Translation.
   @Prop({ type: Map, of: TranslationSchema, default: {} })
   translations: Map<string, Translation>;

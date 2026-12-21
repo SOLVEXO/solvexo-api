@@ -109,6 +109,7 @@ import { StorePagesModule } from './store-pages/store-pages.module';
 import { AppsModule } from './apps/apps.module';
 import { StoreFaqModule } from './store-faq/store-faq.module';
 import { StoreChatSettingsModule } from './store-chat-settings/store-chat-settings.module';
+import { PopupsBannersModule } from './popups-banners/popups-banners.module';
 import { StoreFontsModule } from './store-fonts/store-fonts.module';
 import { FbrDiModule } from './fbr-di/fbr-di.module';
 import { DigitalAccessModule } from './digital-access/digital-access.module';
@@ -137,6 +138,7 @@ import { CollectionTemplateModule } from './collection-template/collection-templ
 import { MetafieldsModule } from './metafields/metafields.module';
 import { MetaobjectsModule } from './metaobjects/metaobjects.module';
 import { MenusModule } from './menus/menus.module';
+import { BrandsModule } from './brands/brands.module';
 import { DraftOrdersModule } from './draft-orders/draft-orders.module';
 import { StoreBlogModule } from './store-blog/store-blog.module';
 import { DemoStoresModule } from './demo-stores/demo-stores.module';
@@ -277,6 +279,7 @@ import { AppI18nModule } from './i18n/i18n.module';
     AppsModule,
     StoreFaqModule,
     StoreChatSettingsModule,
+    PopupsBannersModule,
     StoreFontsModule,
     FbrDiModule,
     DigitalAccessModule,
@@ -305,6 +308,7 @@ import { AppI18nModule } from './i18n/i18n.module';
     MetafieldsModule,
     MetaobjectsModule,
     MenusModule,
+    BrandsModule,
     DraftOrdersModule,
     StoreBlogModule,
     DemoStoresModule,

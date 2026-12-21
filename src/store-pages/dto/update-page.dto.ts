@@ -35,6 +35,8 @@ export class UpdatePageDto {
 
   @ApiProperty({ required: false, enum: [...STORE_PAGE_POLICY_TYPES, null], description: 'Tags this page as a standard legal/policy page (Privacy Policy, Terms of Service, Refund Policy, Shipping Policy) — at most one page per store per type. Pass null to un-tag.' })
   @IsOptional() @IsIn([...STORE_PAGE_POLICY_TYPES, null]) policyType?: StorePagePolicyType | null;
+  @ApiProperty({ required: false, nullable: true, description: 'Id of a membership plan of this store: only its members can read the page. null = public.' })
+  @IsOptional() @ValidateIf((o) => o.requiresPlan !== null) @Matches(/^[a-f0-9]{24}$/i, { message: 'requiresPlan must be a plan id' }) requiresPlan?: string | null;
 
   @ApiProperty({ required: false, nullable: true, description: 'Publish this page automatically at this time (ISO date). null clears the schedule.' })
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsISO8601() publishAt?: string | null;

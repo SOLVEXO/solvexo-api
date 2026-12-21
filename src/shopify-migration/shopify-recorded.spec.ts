@@ -79,6 +79,7 @@ function memoryStore(fetchStep: ImporterDeps['fetch']) {
     pages: { create: async () => id(), update: async () => undefined },
     blog: { create: async () => id() },
     coupons: { exists: async () => false, create: async () => id() },
+    shipping: { existingKeys: async () => new Set<string>(), create: async () => undefined },
     progress: async () => undefined,
     problem: async (step, ref, message) => { db.problems.push({ step, ref, message }); },
     giftCard: async () => undefined,

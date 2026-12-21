@@ -64,7 +64,7 @@ export class WooClient {
   constructor(
     readonly siteUrl: string,
     private readonly auth: WooAuth,
-    private readonly opts: { fetch?: WooFetch; sleep?: (ms: number) => Promise<void>; authMode?: WooAuthMode; routeMode?: WooRouteMode; onModes?: (m: { authMode: WooAuthMode; routeMode: WooRouteMode }) => void } = {},
+    private readonly opts: { fetch?: WooFetch; sleep?: (ms: number) => Promise<void>; connectIp?: string | null; authMode?: WooAuthMode; routeMode?: WooRouteMode; onModes?: (m: { authMode: WooAuthMode; routeMode: WooRouteMode }) => void } = {},
   ) {
     const n = normalizeSiteUrl(siteUrl);
     if ('error' in n || n.url !== siteUrl) throw new WooConnectError('error' in n ? n.error : 'The site address is not in its normal form.');
@@ -72,7 +72,7 @@ export class WooClient {
     this.routeMode = opts.routeMode ?? 'pretty';
   }
 
-  private get fetch(): WooFetch { return this.opts.fetch ?? ((url, init) => safeHttpsGet(url, { headers: init.headers })); }
+  private get fetch(): WooFetch { return this.opts.fetch ?? ((url, init) => safeHttpsGet(url, { headers: init.headers, connectIp: this.opts.connectIp ?? null })); }
   private wait(ms: number) { return (this.opts.sleep ?? sleep)(ms); }
 
   /** The URL of a REST route ('' = the API index), in the current route mode. */

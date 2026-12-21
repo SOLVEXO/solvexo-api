@@ -197,6 +197,29 @@ function assertHttpsUrl(value: unknown, field: string): void {
   }
 }
 
+/** Optional play range + progress bar of a video: `<startKey>`/`<endKey>` in seconds (end after start), `<progressKey>` true/false. */
+function assertVideoTrim(settings: Record<string, any>, where: string, startKey = 'videoStart', endKey = 'videoEnd', progressKey = 'showProgress'): void {
+  for (const k of [startKey, endKey]) {
+    const n = settings[k];
+    if (n !== undefined && n !== null && n !== '' && (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 86400)) {
+      throw new BadRequestException(`${where}: ${k} must be a number of seconds from 0 to 86400`);
+    }
+  }
+  const s = settings[startKey], e = settings[endKey];
+  if (typeof s === 'number' && typeof e === 'number' && e > 0 && e <= s) throw new BadRequestException(`${where}: ${endKey} must be later than ${startKey}`);
+  if (settings[progressKey] !== undefined && typeof settings[progressKey] !== 'boolean') throw new BadRequestException(`${where}: ${progressKey} must be true or false`);
+}
+
+/** Look options of a BACKGROUND video (hero slide: prefix `video`, section background: prefix `backgroundVideo`). Empty = the default. */
+function assertBackdropVideo(settings: Record<string, any>, prefix: string, where: string): void {
+  for (const k of [`${prefix}Loop`, `${prefix}Autoplay`, `${prefix}Controls`]) {
+    const v = settings[k];
+    if (v !== undefined && v !== null && typeof v !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
+  }
+  const fit = settings[`${prefix}Fit`];
+  if (fit !== undefined && fit !== null && fit !== '') oneOf(fit, ['cover', 'contain'] as const, `${where}.${prefix}Fit`);
+}
+
 /** Shared by every block that can carry a video: an uploaded (Cloudinary) file OR a plain https link, a https cover image, and boolean play switches. */
 function assertVideoSource(settings: Record<string, any>, where: string): void {
   if (settings.videoFileUrl) {
@@ -211,9 +234,17 @@ function assertVideoSource(settings: Record<string, any>, where: string): void {
   }
   if (settings.coverImageUrl) assertHttpsUrl(settings.coverImageUrl, `${where}.coverImageUrl`);
   oneOf(settings.aspectRatio, ['16:9', '4:3', '1:1', '21:9', '9:16'] as const, `${where}.aspectRatio`);
-  for (const k of ['autoplay', 'loop'] as const) {
+  for (const k of ['autoplay', 'loop', 'muted', 'showControls'] as const) {
     if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`${where}: ${k} must be true or false`);
   }
+  // The same player look options on every place a video can sit (Video section, text/blog video, Free Layout item).
+  oneOf(settings.width, ['narrow', 'standard', 'wide', 'full'] as const, `${where}.width`);
+  if (settings.corners) oneOf(settings.corners, ['none', 'small', 'medium', 'large'] as const, `${where}.corners`);
+  oneOf(settings.fit, ['cover', 'contain'] as const, `${where}.fit`);
+  if (settings.cornersPx !== undefined && settings.cornersPx !== null && (typeof settings.cornersPx !== 'number' || !Number.isFinite(settings.cornersPx) || settings.cornersPx < 0 || settings.cornersPx > 500)) {
+    throw new BadRequestException(`${where}: cornersPx must be a number from 0 to 500`);
+  }
+  assertVideoTrim(settings, where);
 }
 
 // 'category'/'collection' let a nav link, footer link, or hero/image-with-text
@@ -332,6 +363,8 @@ function validateSectionDesignV2(settings: Record<string, any>): void {
   numberIn('animationDelay', 60000);
   numberIn('animationDuration', 60000, 20);
   numberIn('stickyOffset', 300);
+  assertVideoTrim(settings, 'settings', 'backgroundVideoStart', 'backgroundVideoEnd', 'backgroundVideoProgress');
+  assertBackdropVideo(settings, 'backgroundVideo', 'settings');
 
   const video = settings.backgroundVideoUrl;
   if (video !== undefined && video !== null && video !== '') {
@@ -513,6 +546,9 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
   }
   validateCommonSectionDesign(settings);
   validateTextStyle(settings.textStyle, 'settings.textStyle');
+  validateTextStyle(settings.headingStyle, 'settings.headingStyle');
+  validateCardLook(settings.cardLook, 'settings.cardLook');
+  validateBadgeStyle(settings.eyebrowBadge, 'settings.eyebrowBadge');
   // Free content layer: any number of positioned items, on EVERY section type.
   assertContentItems(settings.contentItems, { assertLink: assertLinkTarget });
 
@@ -716,6 +752,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
         if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
       }
       maxLen(s.caption, 200, 'settings.caption');
+      assertVideoTrim(settings, 'settings');
       break;
     }
     case 'map': {
@@ -902,6 +939,30 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       }
       maxLen(settings.buttonLabel, 30, 'settings.buttonLabel');
       break;
+    case 'spotlight_product': {
+      if (settings.productIds !== undefined && settings.productIds !== null
+        && (!Array.isArray(settings.productIds) || settings.productIds.length > 1 || settings.productIds.some((id: unknown) => typeof id !== 'string'))) {
+        throw new BadRequestException('settings.productIds must hold at most one product id');
+      }
+      for (const [k, lim] of [['heading', 120], ['description', 600], ['buttonLabel', 30], ['secondButtonLabel', 30], ['priceNote', 40], ['footnote', 160], ['stickerText', 12], ['stickerRingText', 60]] as const) maxLen(settings[k], lim, `settings.${k}`);
+      if (settings.secondButtonLink) assertLinkTarget(settings.secondButtonLink, 'settings.secondButtonLink');
+      assertOptionalImageUrl(settings.imageUrl, 'settings.imageUrl');
+      const nums: Record<string, [number, number]> = { cardTilt: [-30, 30], cardShadowX: [-60, 60], cardShadowY: [-60, 60], cardRadius: [0, 80], cardBorderWidth: [0, 12], stickerSize: [40, 300], stickerRotate: [-180, 180], tileColumns: [1, 4] };
+      for (const [k, [lo, hi]] of Object.entries(nums)) {
+        const v = settings[k];
+        if (v !== undefined && v !== null && (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi)) throw new BadRequestException(`settings.${k} must be a number between ${lo} and ${hi}`);
+      }
+      for (const k of ['cardBg', 'cardShadowColor', 'cardBorderColor', 'stickerBg', 'stickerColor']) {
+        const v = settings[k];
+        if (v !== undefined && v !== null && (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v))) throw new BadRequestException(`settings.${k} must be a colour like #112233`);
+      }
+      for (const k of ['straightenOnHover', 'stickerSpin', 'showCaption', 'showDescription', 'showPrice']) {
+        if (settings[k] !== undefined && settings[k] !== null && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
+      if (settings.stickerPosition !== undefined && settings.stickerPosition !== null) oneOf(settings.stickerPosition, ['top-right', 'top-left', 'bottom-right', 'bottom-left'] as const, 'settings.stickerPosition');
+      if (settings.photoSide !== undefined && settings.photoSide !== null) oneOf(settings.photoSide, ['left', 'right'] as const, 'settings.photoSide');
+      break;
+    }
     case 'collection_banner':
       if (settings.collectionId !== undefined && settings.collectionId !== null && typeof settings.collectionId !== 'string') {
         throw new BadRequestException('settings.collectionId must be text');
@@ -1152,13 +1213,55 @@ function validateTextStyle(style: unknown, path: string): void {
   }
 }
 
+// ── Cards look (section `cardLook`); keep equal to web `storefront-themes/cardLook.ts` ──
+const CARD_LOOK_NUMS: Record<string, [number, number]> = { borderWidth: [0, 20], radius: [0, 200], shadowX: [-100, 100], shadowY: [-100, 100], shadowBlur: [0, 200], rotate: [-45, 45], padding: [0, 80] };
+const CARD_LOOK_COLORS = ['bg', 'borderColor', 'shadowColor'];
+const CARD_LOOK_HOVERS = ['none', 'lift', 'straighten', 'zoom', 'glow'];
+export function validateCardLook(look: unknown, path: string): void {
+  if (look === undefined || look === null) return;
+  if (typeof look !== 'object' || Array.isArray(look)) throw new BadRequestException(`${path} must be an object`);
+  for (const [k, v] of Object.entries(look as Record<string, unknown>)) {
+    if (CARD_LOOK_NUMS[k]) {
+      const [lo, hi] = CARD_LOOK_NUMS[k];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`${path}.${k} must be a number from ${lo} to ${hi}`);
+    } else if (CARD_LOOK_COLORS.includes(k)) {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${path}.${k} must be a colour like #112233`);
+    } else if (k === 'hover') {
+      if (typeof v !== 'string' || !CARD_LOOK_HOVERS.includes(v)) throw new BadRequestException(`${path}.hover is not a known option`);
+    } else throw new BadRequestException(`${path}.${k} is not a known card option`);
+  }
+}
+
+// ── Badge look (section `eyebrowBadge` and the Free Layout `badge` item); keep equal to web `storefront-themes/badgeStyle.ts` ──
+const BADGE_NUMS: Record<string, [number, number]> = { radius: [0, 999], tilt: [-180, 180], padX: [0, 200], padY: [0, 100], borderWidth: [0, 20], bgAngle: [0, 360], shadowX: [-100, 100], shadowY: [-100, 100], shadowBlur: [0, 200], gap: [0, 60], badgeOpacity: [0, 100] };
+const BADGE_ENUMS: Record<string, string[]> = { borderStyle: ['solid', 'dashed', 'dotted', 'double'], align: ['left', 'center', 'right'], iconPosition: ['before', 'after'], position: ['above', 'below', 'left', 'right'] };
+const BADGE_COLORS = ['bg', 'bgTo', 'color', 'borderColor', 'shadowColor'];
+export function validateBadgeStyle(badge: unknown, path: string): void {
+  if (badge === undefined || badge === null) return;
+  if (typeof badge !== 'object' || Array.isArray(badge)) throw new BadRequestException(`${path} must be an object`);
+  for (const [k, v] of Object.entries(badge as Record<string, unknown>)) {
+    if (BADGE_NUMS[k]) {
+      const [lo, hi] = BADGE_NUMS[k];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new BadRequestException(`${path}.${k} must be a number between ${lo} and ${hi}`);
+    } else if (BADGE_ENUMS[k]) {
+      if (typeof v !== 'string' || !BADGE_ENUMS[k].includes(v)) throw new BadRequestException(`${path}.${k} is not a valid choice`);
+    } else if (BADGE_COLORS.includes(k)) {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new BadRequestException(`${path}.${k} must be a colour like #112233`);
+    } else if (k === 'icon') {
+      if (typeof v !== 'string' || v.length > 12) throw new BadRequestException(`${path}.icon must be at most 12 characters`);
+    } else if (isTextStyleKey(k)) {
+      checkTextStyleValue(k, v, path);
+    } else throw new BadRequestException(`${path}.${k} is not a known badge option`);
+  }
+}
+
 // ── Block-level settings (context = the block's `type` string) ─────────────
 
-const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 60000], animationDuration: [20, 60000], loopSeconds: [0.1, 600] };
-const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
-const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor'];
+const BLOCK_STYLE_NUMS: Record<string, [number, number]> = { marginTop: [-200, 300], marginBottom: [-200, 300], marginLeft: [-200, 300], marginRight: [-200, 300], paddingTop: [0, 300], paddingBottom: [0, 300], paddingLeft: [0, 300], paddingRight: [0, 300], borderWidth: [0, 12], borderRadius: [0, 200], rotate: [-180, 180], hardShadowX: [-100, 100], hardShadowY: [-100, 100], opacity: [0, 100], maxWidth: [40, 2000], fontSize: [1, 2000], fontSizeMobile: [1, 2000], animationDelay: [0, 60000], animationDuration: [20, 60000], loopSeconds: [0.1, 600] };
+const BLOCK_STYLE_ENUMS: Record<string, string[]> = { textAlign: ['left', 'center', 'right', 'justify'], shadow: ['soft', 'medium', 'strong'], align: ['center', 'right'], hover: ['lift', 'zoom', 'fade', 'shadow', 'tilt', 'glow', 'straighten'], animation: ['fade', 'slide-up', 'slide-left', 'slide-right', 'zoom', 'slide-down', 'zoom-out', 'blur', 'rotate', 'flip', 'bounce', 'wipe'], animationSpeed: ['fast', 'normal', 'slow', 'very-slow'], animationEase: ['smooth', 'ease-out', 'bouncy', 'linear'], loop: ['float', 'pulse', 'spin', 'shake'], visibility: ['desktop', 'mobile'] };
+const BLOCK_STYLE_COLORS = ['textColor', 'backgroundColor', 'borderColor', 'hardShadowColor'];
 /** No-code block Style (settings.style): numbers in range, enums from a list, colours as #rrggbb; anything else is refused. */
-function validateBlockStyle(style: unknown): void {
+export function validateBlockStyle(style: unknown): void {
   if (style === undefined || style === null) return;
   if (typeof style !== 'object' || Array.isArray(style)) throw new BadRequestException('settings.style must be an object');
   for (const [k, v] of Object.entries(style as Record<string, unknown>)) {
@@ -1317,6 +1420,8 @@ export function validateBlockSettings(blockType: string, settings: Record<string
           if (!/^https:\/\/[^\s"'<>()\\]+$/i.test(settings[k])) throw new BadRequestException(`${k} contains characters that are not allowed in a link`);
         }
       }
+      assertVideoTrim(settings, 'hero_slide', 'videoStart', 'videoEnd', 'videoProgress');
+      assertBackdropVideo(settings, 'video', 'hero_slide');
       maxLen(settings.heading, 100, 'heading');
       maxLen(settings.subheading, 200, 'subheading');
       maxLen(settings.ctaText, 40, 'ctaText');
@@ -1487,6 +1592,17 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       maxLen(settings.label, 60, 'label');
       break;
 
+    // spotlight_product section blocks
+    case 'spotlight_tile':
+      required(settings.value, 'value');
+      maxLen(settings.value, 30, 'value');
+      maxLen(settings.label, 60, 'label');
+      for (const k of ['bg', 'color']) {
+        const v = settings[k];
+        if (v !== undefined && v !== null && (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v))) throw new BadRequestException(`${k} must be a colour like #112233`);
+      }
+      break;
+
     // gallery_grid section blocks
     case 'gallery_image':
       assertHttpsUrl(settings.imageUrl, 'imageUrl');
@@ -1497,7 +1613,8 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 
     // layout_grid section blocks (free layout: an item sits in a column)
     case 'layout_item':
-      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'spacer', 'divider'] as const, 'kind');
+      oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'badge', 'spacer', 'divider'] as const, 'kind');
+      validateBadgeStyle(settings.badge, 'settings.badge');
       assertVideoSource(settings, 'layout_item');
       if (settings.column !== undefined && (!Number.isInteger(settings.column) || settings.column < 1 || settings.column > 8)) throw new BadRequestException('column must be 1 to 8');
       maxLen(settings.text, 5000, 'text');
@@ -1729,6 +1846,11 @@ export function validateBlockSettings(blockType: string, settings: Record<string
 }
 
 const NAV_MENU_STYLES = ['dropdown', 'mega'] as const;
+/** How a mega panel lays out its links: balanced columns, or grouped under A-Z letters. */
+const NAV_MEGA_LAYOUTS = ['default', 'columns', 'az', 'grid', 'sidebar'] as const;
+/** Where a mega panel's links come from: the seller's own list, or filled automatically from the catalog. */
+const NAV_MEGA_SOURCES = ['none', 'collections', 'vendors', 'categories'] as const;
+const MAX_MEGA_PROMOS = 12;
 const PAYMENT_ICONS = ['visa', 'mastercard', 'amex', 'paypal', 'applepay', 'googlepay', 'jazzcash', 'easypaisa', 'cod'] as const;
 
 /** email / phone links keep their value in `url`; every link may ask to open in a new tab. */
@@ -1758,7 +1880,11 @@ function assertOptionalImageUrl(value: unknown, field: string): void {
 }
 
 /** Navigation item extras: a badge ("New", "Sale"), show-when rules, and (top level only) mega-panel columns and promo cards. */
-const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'link']);
+const PROMO_KEYS = new Set(['imageUrl', 'title', 'text', 'buttonLabel', 'badge', 'link', 'bgColor', 'textColor', 'buttonBg', 'buttonText', 'badgeBg', 'badgeText', 'align', 'fill']);
+const PROMO_COLOR_KEYS = ['bgColor', 'textColor', 'buttonBg', 'buttonText', 'badgeBg', 'badgeText'] as const;
+const MEGA_PANEL_COLOR_KEYS = ['megaPanelBg', 'megaPanelBorder', 'megaPanelText'] as const;
+const HEX6_NAV = /^#[0-9a-fA-F]{6}$/;
+const NAV_PROMO_SIDES = ['auto', 'left', 'right', 'top', 'bottom'] as const;
 function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: boolean): void {
   const badge = item.badge;
   if (badge !== undefined && badge !== null && badge !== '') {
@@ -1769,27 +1895,69 @@ function assertNavExtras(item: Record<string, any>, prefix: string, topLevel: bo
     throw new BadRequestException(`${prefix}badgeColor must be a colour like #AABBCC`);
   }
   assertShowWhenRules(item, prefix);
+  if (!topLevel && item.megaSource !== undefined && item.megaSource !== null && !(NAV_MEGA_SOURCES as readonly string[]).includes(item.megaSource)) {
+    throw new BadRequestException(`${prefix}megaSource must be one of: ${NAV_MEGA_SOURCES.join(', ')}`);
+  }
   if (!topLevel) {
-    if (item.megaColumns !== undefined || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
+    if (item.megaColumns !== undefined || item.megaLayout !== undefined || item.megaMaxHeight !== undefined || item.megaWidth !== undefined || item.megaPromoSide !== undefined || item.megaHeading !== undefined || item.megaFooterLabel !== undefined || item.megaFooterLink !== undefined || item.megaViewAll !== undefined || item.megaPanelBg || item.megaPanelBorder || item.megaPanelText || item.megaPanelRadius || (Array.isArray(item.megaPromos) && item.megaPromos.length)) throw new BadRequestException(`${prefix}mega menu options belong to the top-level item`);
     return;
   }
   const cols = item.megaColumns;
-  if (cols !== undefined && cols !== null && (typeof cols !== 'number' || !Number.isInteger(cols) || cols < 0 || cols > 6)) {
-    throw new BadRequestException('megaColumns must be a whole number from 0 (automatic) to 6');
+  if (cols !== undefined && cols !== null && (typeof cols !== 'number' || !Number.isInteger(cols) || cols < 0 || cols > 8)) {
+    throw new BadRequestException('megaColumns must be a whole number from 0 (automatic) to 8');
   }
+  if (item.megaLayout !== undefined && item.megaLayout !== null && !(NAV_MEGA_LAYOUTS as readonly string[]).includes(item.megaLayout)) {
+    throw new BadRequestException(`megaLayout must be one of: ${NAV_MEGA_LAYOUTS.join(', ')}`);
+  }
+  if (item.megaSource !== undefined && item.megaSource !== null && !(NAV_MEGA_SOURCES as readonly string[]).includes(item.megaSource)) {
+    throw new BadRequestException(`megaSource must be one of: ${NAV_MEGA_SOURCES.join(', ')}`);
+  }
+  if (item.megaPromoSide !== undefined && item.megaPromoSide !== null && !(NAV_PROMO_SIDES as readonly string[]).includes(item.megaPromoSide)) {
+    throw new BadRequestException(`megaPromoSide must be one of: ${NAV_PROMO_SIDES.join(', ')}`);
+  }
+  const mh = item.megaMaxHeight;
+  if (mh !== undefined && mh !== null && (typeof mh !== 'number' || !Number.isInteger(mh) || (mh !== 0 && (mh < 100 || mh > 2000)))) {
+    throw new BadRequestException('megaMaxHeight must be 0 (automatic) or a whole number of pixels from 100 to 2000');
+  }
+  const mw = item.megaWidth;
+  if (mw !== undefined && mw !== null && (typeof mw !== 'number' || !Number.isInteger(mw) || (mw !== 0 && (mw < 300 || mw > 2400)))) {
+    throw new BadRequestException('megaWidth must be 0 (the theme\'s own) or a whole number of pixels from 300 to 2400');
+  }
+  if (item.megaViewAll !== undefined && item.megaViewAll !== null && typeof item.megaViewAll !== 'boolean') throw new BadRequestException('megaViewAll must be a boolean');
+  for (const k of MEGA_PANEL_COLOR_KEYS) {
+    const v = item[k];
+    if (v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || !HEX6_NAV.test(v))) throw new BadRequestException(`${k} must be a colour like #AABBCC`);
+  }
+  const mr = item.megaPanelRadius;
+  if (mr !== undefined && mr !== null && (typeof mr !== 'number' || !Number.isInteger(mr) || mr < 0 || mr > 48)) {
+    throw new BadRequestException('megaPanelRadius must be a whole number of pixels from 0 to 48');
+  }
+  for (const [k, max] of [['megaHeading', 120], ['megaFooterLabel', 120]] as const) {
+    const v = item[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${k} can be at most ${max} characters, without < or >`);
+  }
+  assertLinkTarget(item.megaFooterLink, 'megaFooterLink');
+  if (item.megaFooterLink) assertLinkContact(item.megaFooterLink, 'megaFooterLink.');
   const promos = item.megaPromos;
   if (promos === undefined || promos === null) return;
-  if (!Array.isArray(promos) || promos.length > 2) throw new BadRequestException('A mega menu can have at most 2 promo cards');
+  if (!Array.isArray(promos) || promos.length > MAX_MEGA_PROMOS) throw new BadRequestException(`A mega menu can have at most ${MAX_MEGA_PROMOS} promo cards`);
   promos.forEach((p: any, i: number) => {
     const at = `megaPromos[${i}]`;
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new BadRequestException(`${at} is invalid`);
     for (const k of Object.keys(p)) if (!PROMO_KEYS.has(k)) throw new BadRequestException(`${at}.${k} is not a promo card field`);
     assertOptionalImageUrl(p.imageUrl, `${at}.imageUrl`);
-    for (const [k, max] of [['title', 300], ['text', 500], ['buttonLabel', 200]] as const) {
+    for (const [k, max] of [['title', 300], ['text', 500], ['buttonLabel', 200], ['badge', 30]] as const) {
       const v = p[k];
       if (v === undefined || v === null || v === '') continue;
       if (typeof v !== 'string' || v.length > max || /[<>]/.test(v)) throw new BadRequestException(`${at}.${k} can be at most ${max} characters, without < or >`);
     }
+    for (const k of PROMO_COLOR_KEYS) {
+      const v = p[k];
+      if (v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || !HEX6_NAV.test(v))) throw new BadRequestException(`${at}.${k} must be a colour like #AABBCC`);
+    }
+    if (p.align !== undefined && p.align !== null && p.align !== '' && p.align !== 'left' && p.align !== 'center') throw new BadRequestException(`${at}.align must be left or center`);
+    if (p.fill !== undefined && p.fill !== null && typeof p.fill !== 'boolean') throw new BadRequestException(`${at}.fill must be a boolean`);
     if (!p.imageUrl && !p.title) throw new BadRequestException(`${at} needs a picture or a title`);
     assertLinkTarget(p.link, `${at}.link`);
     if (p.link) assertLinkContact(p.link, `${at}.link.`);
@@ -1888,6 +2056,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   feature_list: ['feature_item'],
   team_grid: ['team_member'],
   stats_counter: ['stat_item'],
+  spotlight_product: ['spotlight_tile'],
   gallery_grid: ['gallery_image'],
   layout_grid: ['layout_item'],
   hero_split: ['hero_slide', 'promo_card'],

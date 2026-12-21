@@ -4,6 +4,7 @@
  * already brought over (products, variants, customers) and writes what these return.
  */
 import { gidTail } from './shopify-client';
+import type { MovedShipping, MovedShippingZone } from '../common/store-move/store-move-shipping';
 
 export const MAX_VARIANTS = 100;
 const money = (x: any) => { const n = Number(x?.shopMoney?.amount ?? x?.amount ?? x); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
@@ -309,4 +310,52 @@ export function mapDiscount(node: any): { coupons: CouponInput[]; skip: string |
   };
   const codes: string[] = (d.codes?.nodes ?? []).map((c: any) => str(c.code)).filter(Boolean);
   return { coupons: codes.map((code) => ({ code, ...base })), skip: codes.length ? null : 'has no codes', title };
+}
+
+// ── Shipping zones ──────────────────────────────────────────────────────────
+
+/**
+ * Shopify delivery profiles → flat-rate Solvexo zones. Only the default profile's plain rates come over: a rate with
+ * a price (no conditions), or a free rate with a minimum order (becomes the free-shipping threshold). Product-specific
+ * profiles, weight rates, carrier-calculated rates, rest-of-world zones and other currencies are reported, not guessed.
+ */
+export function mapShopifyShipping(profile: any, storeCurrency: string): MovedShipping[] {
+  const out: MovedShipping[] = [];
+  if (profile?.default === false) {
+    return [{ ref: `Shipping profile "${profile?.name ?? ''}"`, zones: [], problems: ['A product-specific shipping profile was not brought over: set its zones in Settings → Shipping.'] }];
+  }
+  for (const group of profile?.profileLocationGroups ?? []) {
+    for (const zn of group?.locationGroupZones?.nodes ?? []) {
+      const title = String(zn?.zone?.name ?? 'Shipping zone').trim() || 'Shipping zone';
+      const problems: string[] = [];
+      let flat: number | null = null, freeAbove: number | null = null, freeEverywhere = false;
+      for (const md of zn?.methodDefinitions?.nodes ?? []) {
+        if (md?.active === false) continue;
+        const rp = md?.rateProvider;
+        if (rp?.__typename !== 'DeliveryRateDefinition' || !rp.price) { problems.push(`The rate "${md?.name ?? ''}" is calculated by a carrier, so it was not brought over.`); continue; }
+        if (String(rp.price.currencyCode) !== storeCurrency) { problems.push(`The rate "${md?.name ?? ''}" is in ${rp.price.currencyCode}, not ${storeCurrency}: set it in Settings → Shipping.`); continue; }
+        const price = Number(rp.price.amount);
+        const conds: any[] = md?.methodConditions ?? [];
+        if (!conds.length) { if (price === 0) freeEverywhere = true; else if (flat == null || price < flat) flat = price; continue; }
+        const minOrder = conds.length === 1 && conds[0]?.field === 'TOTAL_PRICE' && conds[0]?.operator === 'GREATER_THAN_OR_EQUAL_TO' ? Number(conds[0]?.conditionCriteria?.amount) : null;
+        if (price === 0 && minOrder && minOrder > 0) freeAbove = minOrder;
+        else problems.push(`The rate "${md?.name ?? ''}" depends on weight or order value, so it was not brought over.`);
+      }
+      let price: number | null = null;
+      if (freeEverywhere) price = 0;
+      else if (flat != null) price = flat;
+      else if (freeAbove != null) { price = 0; problems.push(`Free shipping starts at ${freeAbove} in Shopify and nothing else is offered below it: it came over as free at any amount. Check the price in Settings → Shipping.`); freeAbove = null; }
+      const zones: MovedShippingZone[] = [];
+      if (price != null) {
+        for (const c of zn?.zone?.countries ?? []) {
+          if (c?.code?.restOfWorld || !c?.code?.countryCode) { problems.push('"Rest of world" was not brought over: add the countries you ship to.'); continue; }
+          const provinces: any[] = c.provinces ?? [];
+          if (provinces.length) for (const p of provinces) zones.push({ country: c.code.countryCode, province: String(p.name ?? p.code), name: title, price, freeAbove });
+          else zones.push({ country: c.code.countryCode, province: null, name: title, price, freeAbove });
+        }
+      } else if (!problems.length) problems.push('No usable rate on this zone.');
+      out.push({ ref: `Zone "${title}"`, zones, problems });
+    }
+  }
+  return out;
 }

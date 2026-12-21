@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { MembersGateService, type Viewer } from '../memberships/members-gate.service';
 import { translatedHandleClause } from '../common/translated-handle.util';
 import { Types } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -61,6 +62,8 @@ export class StorePagesService {
     private readonly contentVersioningService: ContentVersioningService,
     private readonly appsService: AppsService,
     private readonly metafieldsService: MetafieldsService,
+    // Last + optional so positional-constructor specs keep working.
+    @Optional() private readonly membersGate?: MembersGateService,
   ) {}
 
   private get storePageModel() {
@@ -317,6 +320,17 @@ export class StorePagesService {
       if (conflict) throw new ConflictException(`A page with slug "${dto.slug}" already exists`);
     }
 
+    if (dto.requiresPlan !== undefined) {
+      if (dto.requiresPlan !== null) {
+        if (page.type !== 'custom') throw new BadRequestException('Only your own pages can be members-only, not the home page');
+        if (dto.policyType || page.policyType) throw new BadRequestException('A policy page (privacy, terms, refund, shipping) must stay public');
+        if (!this.membersGate) throw new BadRequestException('Members-only pages are not available');
+        await this.membersGate.assertCanLockWith(storeId, dto.requiresPlan);
+      }
+    } else if (dto.policyType && page.requiresPlan) {
+      throw new BadRequestException('A members-only page cannot be a policy page: make it public first');
+    }
+
     if (dto.policyType !== undefined && dto.policyType !== null && dto.policyType !== page.policyType) {
       // Same "at most one" rule the schema's partial unique index also
       // enforces (belt-and-suspenders) — checked here first so a conflict
@@ -335,6 +349,7 @@ export class StorePagesService {
     if (dto.showInNav !== undefined) set.showInNav = dto.showInNav;
     if (dto.showInFooter !== undefined) set.showInFooter = dto.showInFooter;
     if (dto.policyType !== undefined) set.policyType = dto.policyType;
+    if (dto.requiresPlan !== undefined) set.requiresPlan = dto.requiresPlan;
     if (dto.publishAt !== undefined) {
       if (dto.publishAt !== null && new Date(dto.publishAt).getTime() <= Date.now()) {
         throw new BadRequestException('Pick a publish time in the future');
@@ -632,13 +647,21 @@ export class StorePagesService {
     throw new NotFoundException('This store has no home page yet');
   }
 
-  async getPublicPage(storeId: string, slug: string, locale?: string) {
+  async getPublicPage(storeId: string, slug: string, locale?: string, viewer?: Viewer | null) {
     const translated = translatedHandleClause(locale, slug);
     const [page, installedThemeId] = await Promise.all([
       this.storePageModel.findOne({ storeId, type: 'custom', status: 'published', isDelete: false, ...(translated ? { $or: [{ slug }, translated] } : { slug }) }),
       this.resolveInstalledThemeId(storeId),
     ]);
     if (!page) throw new NotFoundException('Page not found');
+    if ((page as any).requiresPlan && this.membersGate) {
+      const planId = String((page as any).requiresPlan);
+      if (!(await this.membersGate.canView(storeId, planId, viewer))) {
+        // The real content never leaves the server: a visitor gets a one-section notice made from a plain text block, which every theme can draw.
+        const plan = await this.membersGate.plan(storeId, planId);
+        return { success: true, data: lockedPage(page, plan) };
+      }
+    }
     const themed = await this.presentPageForTheme(page, installedThemeId);
     const { installedThemeId: _installedThemeId, ...publicPage } = themed as any;
     return { success: true, data: stripUnpublished(publicPage) };
@@ -647,8 +670,28 @@ export class StorePagesService {
   async listPublicPages(storeId: string) {
     const pages = await this.storePageModel
       .find({ storeId, type: 'custom', status: 'published', isDelete: false })
-      .select('slug title showInNav showInFooter policyType translations')
+      .select('slug title showInNav showInFooter policyType translations requiresPlan')
       .lean();
-    return { success: true, data: pages };
+    // The plan id stays on the server: the storefront only needs to know that a page is for members (to show a lock).
+    return { success: true, data: pages.map(({ requiresPlan, ...p }: any) => ({ ...p, membersOnly: !!requiresPlan })) };
   }
+}
+
+/** What a visitor who may not read a members-only page receives: the page's title and one plain notice, never its content. */
+export function lockedPage(page: any, plan: { id: string; name: string } | null) {
+  const planName = String(plan?.name ?? 'this membership').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return {
+    _id: page._id, storeId: page.storeId, type: page.type, slug: page.slug, title: page.title, status: 'published',
+    seo: { noindex: true, metaTitle: page.title, metaDescription: null },
+    locked: true,
+    lockedPlan: plan,
+    sections: [{
+      type: 'rich_text',
+      settings: { heading: page.title, alignment: 'center' },
+      blocks: [
+        // "paragraph" is a block type every rich-text section accepts; its text is sanitised HTML, so the notice can carry the two links.
+        { type: 'paragraph', settings: { text: `<p>This page is for members of <strong>${planName}</strong>.</p><p><a href="/memberships">Join to read it</a> &nbsp;·&nbsp; <a href="/login">Sign in</a> if you are already a member.</p>` } },
+      ],
+    }],
+  };
 }

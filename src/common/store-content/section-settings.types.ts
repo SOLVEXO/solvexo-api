@@ -58,6 +58,10 @@ export interface BaseSectionSettings {
   gradientTo?: string | null;
   gradientAngle?: number | null;
   backgroundVideoUrl?: string | null;
+  /** Seconds the background video starts / stops at (0 or absent = whole video) and whether a thin progress bar is drawn. */
+  backgroundVideoStart?: number | null;
+  backgroundVideoEnd?: number | null;
+  backgroundVideoProgress?: boolean;
   textAlign?: 'default' | 'left' | 'center' | 'right';
   textAlignMobile?: 'default' | 'left' | 'center' | 'right';
   textColor?: string | null;
@@ -638,6 +642,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   team_grid: TeamGridSectionSettings;
   stats_counter: StatsCounterSectionSettings;
   gallery_grid: GalleryGridSectionSettings;
+  spotlight_product: BaseSectionSettings & Record<string, unknown>;
   layout_grid: BaseSectionSettings & { columns?: number; template?: string; gap?: number; verticalAlign?: string; stackOnMobile?: boolean; maxWidth?: number };
   hero_split: BaseSectionSettings & { sideWidth?: number; sideCount?: number; sideLayout?: string; gap?: number; height?: number; mobileHeight?: number; radius?: number; maxWidth?: number; autoplay?: boolean; autoplaySeconds?: number; showArrows?: boolean; pagination?: string; sideSlider?: boolean; stackOnMobile?: boolean; bannerWidth?: string; gapTop?: number; gapSide?: number; imageFit?: string; transition?: string; arrowStyle?: string; arrowsOnPhone?: boolean; paginationPosition?: string; pauseOnHover?: boolean; showPauseButton?: boolean; heightPreset?: string; customHeight?: number; mobileHeightPreset?: string; mobileCustomHeight?: number; mobileTextLayout?: string };
   multicolumn: MulticolumnSectionSettings;
@@ -684,6 +689,8 @@ export interface NavLinkChildSettings extends LinkTarget {
   label: string;
   /** Optional mega-panel tile image (https). */
   imageUrl?: string | null;
+  /** This column fills itself from the catalog instead of its own links. */
+  megaSource?: 'none' | 'collections' | 'vendors' | 'categories';
   children?: NavLinkChildSettings[];
 }
 export interface NavLinkBlockSettings extends LinkTarget {
@@ -691,6 +698,27 @@ export interface NavLinkBlockSettings extends LinkTarget {
   highlight?: boolean;
   /** Top-level items only: how the children are presented. Defaults to `dropdown`. */
   menuStyle?: 'dropdown' | 'mega';
+  /** Mega only: balanced columns (default) or A-Z letter groups. */
+  megaLayout?: 'columns' | 'az' | 'grid' | 'sidebar';
+  /** Mega only: fill the panel automatically from the catalog (the seller's own children are then ignored). */
+  megaSource?: 'none' | 'collections' | 'vendors' | 'categories';
+  /** Mega only: panel max height in px (0 / absent = the theme's own). */
+  megaMaxHeight?: number;
+  /** Mega only: panel width in px (0 / absent = the theme's own). */
+  megaWidth?: number;
+  /** Mega only: heading above the links (empty = the item's own name), and an own bottom link (text + target). */
+  /** Mega only: which side the promo cards sit on (auto = the theme's own). */
+  megaPromoSide?: 'auto' | 'left' | 'right' | 'top' | 'bottom';
+  megaHeading?: string;
+  megaFooterLabel?: string;
+  megaFooterLink?: Record<string, any> | null;
+  /** Mega only: the panel's own look (#RRGGBB; empty = the theme's own) and corner radius in px. */
+  megaPanelBg?: string;
+  megaPanelBorder?: string;
+  megaPanelText?: string;
+  megaPanelRadius?: number;
+  /** Mega only: a "View all" link at the end of the panel. */
+  megaViewAll?: boolean;
   imageUrl?: string | null;
   /** Nested dropdown support, capped at three levels by the runtime validator. */
   children?: NavLinkChildSettings[];
@@ -938,6 +966,7 @@ export const BLOCK_TYPES = [
   'stat_item',
   'gallery_image',
   'layout_item',
+  'spotlight_tile',
   'multirow_row',
   'collage_item',
   'multicolumn_column',
@@ -1000,7 +1029,8 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   team_member: TeamMemberBlockSettings;
   stat_item: StatItemBlockSettings;
   gallery_image: GalleryImageBlockSettings;
-  layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number };
+  spotlight_tile: { value?: string; label?: string; bg?: string; color?: string };
+  layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number; badge?: Record<string, unknown> };
   multirow_row: { imageUrl?: string; heading?: string; body?: string; ctaText?: string; ctaLink?: LinkTarget; focalPoint?: unknown };
   collage_item: { imageUrl: string; heading?: string; link?: LinkTarget };
   multicolumn_column: MulticolumnColumnBlockSettings;

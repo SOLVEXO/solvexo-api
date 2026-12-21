@@ -1,12 +1,13 @@
 /* eslint-disable prettier/prettier */
 import { Controller, Get, Param, Query, Req, Res, NotFoundException, BadRequestException } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { DatabaseService } from '@/database/databaseservice';
 import { SeoResolutionService } from '../services/seo-resolution.service';
 import { SeoRedirectsService } from '../services/seo-redirects.service';
 import { SeoCanonicalService } from '../services/seo-canonical.service';
 import { availableStock } from '@/common/stock-availability.util';
+import { CATALOG_JSON_LIMIT } from '@/storefront/public-throttle';
 
 const PLATFORM_ROOT = 'solvexo.store';
 const MAX_URLS_PER_SITEMAP = 45_000;
@@ -172,7 +173,7 @@ export class StorefrontSeoController {
 
     const pageSlug = routePath.slice(1);
     if (!pageSlug.includes('/') && !BUILT_IN_STOREFRONT_PATHS.has(pageSlug)) {
-      const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations').lean() as any;
+      const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations requiresPlan').lean() as any;
       if (!page && pageSlug === 'faqs') {
         const faqUrl = `${getCanonicalOrigin(store)}/faqs`;
         const faqTitle = `FAQs - ${(store as any).name}`;
@@ -183,7 +184,7 @@ export class StorefrontSeoController {
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/${encodeURIComponent(page.slug)}`;
       const title = seo.metaTitle || page.title || (store as any).name;
       const description = seo.metaDescription || seo.metaDesc || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? null, noindex: !!seo.noindex, jsonLd: [], _translations: page.translations };
+      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? null, noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [], _translations: page.translations };
     }
 
     if (isBuiltInStorefrontPath(routePath)) {
@@ -214,7 +215,7 @@ export class StorefrontSeoController {
   /** Public machine-readable catalog, Shopify-shaped (`/products.json`, `/products/<handle>.json`, `/collections.json`, `/cart.js`):
    * the de-facto "is this a <platform> store" probes that scrapers, price tools and technology detectors request. Public fields only
    * (no cost, stock counts or seller data); a locked (password / coming-soon) store exposes nothing. */
-  @SkipThrottle()
+  @Throttle(CATALOG_JSON_LIMIT)
   @Get('products.json')
   async productsJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Query('page') pageParam: string | undefined, @Query('limit') limitParam: string | undefined, @Res() res: Response) {
     const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
@@ -229,7 +230,7 @@ export class StorefrontSeoController {
     this.sendCatalogJson(res, store, { products: products.map((p) => toProductJson(p, variants.get(String(p._id)) ?? [])) });
   }
 
-  @SkipThrottle()
+  @Throttle(CATALOG_JSON_LIMIT)
   @Get('products/:file')
   async productJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Param('file') file: string, @Res() res: Response) {
     const handle = /^(.{1,200})\.json$/.exec(String(file ?? ''))?.[1];
@@ -244,7 +245,7 @@ export class StorefrontSeoController {
     this.sendCatalogJson(res, store, { product: toProductJson(product, variants.get(String(product._id)) ?? []) });
   }
 
-  @SkipThrottle()
+  @Throttle(CATALOG_JSON_LIMIT)
   @Get('collections.json')
   async collectionsJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Query('page') pageParam: string | undefined, @Query('limit') limitParam: string | undefined, @Res() res: Response) {
     const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
@@ -271,7 +272,7 @@ export class StorefrontSeoController {
 
   /** `/cart.js` probe. The shopper's real cart lives in their own browser/session (never on a shared, cacheable response), so this
    * answers with the same shape as an empty cart; themes' own cart code does not use it. */
-  @SkipThrottle()
+  @Throttle(CATALOG_JSON_LIMIT)
   @Get('cart.js')
   async cartJson(@Req() req: any, @Query('host') explicitHost: string | undefined, @Res() res: Response) {
     const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
@@ -316,7 +317,7 @@ export class StorefrontSeoController {
     const languages = await this.storeLanguages(storeId, store);
     const [products, pages, posts, collections, blogs, categories] = await Promise.all([
       productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false }).select('slug updatedAt').lean(),
+      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').lean(),
       blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').lean(),
       collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
@@ -362,7 +363,7 @@ export class StorefrontSeoController {
     const languages = await this.storeLanguages(storeId, store);
     const [products, pages, posts, collections, blogs, categories] = await Promise.all([
       productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
+      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').sort({ _id: 1 }).lean(),
       blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').sort({ _id: 1 }).lean(),
       collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),

@@ -1,4 +1,5 @@
-import { Controller, Get, Param, UseInterceptors, Query } from '@nestjs/common';
+import { Controller, Get, Param, UseGuards, UseInterceptors, Query, Req } from '@nestjs/common';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { ApiTags } from '@nestjs/swagger';
 import { PublicCache, PublicCacheInterceptor } from './public-cache.interceptor';
 import { Throttle } from '@nestjs/throttler';
@@ -28,10 +29,13 @@ export class PublicStorePagesController {
     return this.storePagesService.listPublicPages(storeId);
   }
 
+  // The optional guard reads the caller's token (if any) so a member can read a members-only page. A request that carries a token
+  // is never served from the shared cache, and an anonymous request is only ever cached with the locked notice.
+  @UseGuards(OptionalJwtAuthGuard)
   @UseInterceptors(PublicCacheInterceptor)
   @PublicCache(15, undefined, { cdn: false })
   @Get(':storeId/page/:slug')
-  getPage(@Param('storeId') storeId: string, @Param('slug') slug: string, @Query('locale') locale?: string) {
-    return this.storePagesService.getPublicPage(storeId, slug, locale);
+  getPage(@Req() req: any, @Param('storeId') storeId: string, @Param('slug') slug: string, @Query('locale') locale?: string) {
+    return this.storePagesService.getPublicPage(storeId, slug, locale, req.user ?? null);
   }
 }

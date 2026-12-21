@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import type { CustomerEmailEvent } from './customer-email-events';
 import { BOOKING_EMAIL_TEXTS } from './customer-email-locales-bookings';
+import { DIGITAL_EMAIL_TEXTS } from './customer-email-locales-digital';
 
 /**
  * Built-in customer-email text per language. English lives in the catalog (`customer-email-events.ts`); a language
@@ -398,6 +399,10 @@ const BASE_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent,
       subject: "{{productName}} کے لیے آپ کی لائسنس کی",
       body: "سلام {{customerName}}،\n\nآپ کی خریداری کا شکریہ! {{productName}} کے لیے آپ کی لائسنس کی یہ ہے:\n\n{{licenseKey}}\n\nیہ کی زیادہ سے زیادہ {{activationLimit}} ڈیوائسز پر کام کرتی ہے۔\n\nاس ای میل کو سنبھال کر رکھیں۔ آپ یہ کی اپنے اکاؤنٹ میں بھی کسی بھی وقت دیکھ سکتے ہیں:\n{{licensesUrl}}",
     },
+    ticket_issued: {
+      subject: "{{productName}} کے لیے آپ کے ٹکٹ",
+      body: "سلام {{customerName}}،\n\nآپ کی خریداری کا شکریہ! {{productName}} کے لیے آپ کے ٹکٹ PDF کی صورت میں ساتھ لگے ہیں ({{ticketCount}})۔\n{{eventDate}}\n{{venue}}\n\nدروازے پر کوڈ یا بار کوڈ دکھائیں۔ آپ اپنے ٹکٹ اپنے اکاؤنٹ میں بھی کسی بھی وقت دیکھ سکتے ہیں:\n{{ticketsUrl}}",
+    },
     digital_access_link: {
       subject: "{{storeName}} سے آپ کی ڈاؤن لوڈز",
       body: "سلام {{customerName}}،\n\nاپنی ڈاؤن لوڈز کھولنے کے لیے یہ لنک استعمال کریں۔ یہ 30 منٹ تک کام کرتا ہے:\n{{libraryUrl}}\n\nاگر آپ نے یہ درخواست نہیں کی تو اس ای میل کو نظر انداز کر دیں۔",
@@ -498,5 +503,5 @@ export function emailUiStrings(locale: string | null | undefined): EmailUiString
 
 /** The hand-written texts plus the appointment texts of every language. */
 export const CUSTOMER_EMAIL_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent, { subject: string; body: string }>>> = Object.fromEntries(
-  [...new Set([...Object.keys(BASE_DEFAULTS_BY_LOCALE), ...Object.keys(BOOKING_EMAIL_TEXTS)])].map((l) => [l, { ...BASE_DEFAULTS_BY_LOCALE[l], ...BOOKING_EMAIL_TEXTS[l] }]),
+  [...new Set([...Object.keys(BASE_DEFAULTS_BY_LOCALE), ...Object.keys(BOOKING_EMAIL_TEXTS), ...Object.keys(DIGITAL_EMAIL_TEXTS)])].map((l) => [l, { ...DIGITAL_EMAIL_TEXTS[l], ...BASE_DEFAULTS_BY_LOCALE[l], ...BOOKING_EMAIL_TEXTS[l] }]),
 );

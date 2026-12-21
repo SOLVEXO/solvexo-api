@@ -15,6 +15,7 @@ import { AdminConfigModule } from '@/admin-config/admin-config.module';
 import { MarketingModule } from '@/marketing/marketing.module';
 import { UploadModule } from '@/upload/upload.module';
 import { ProductVariantsModule } from '@/product-variants/product-variants.module';
+import { MembershipsModule } from '@/memberships/memberships.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { ProductVariantsModule } from '@/product-variants/product-variants.modul
     MarketingModule,
     UploadModule,
     ProductVariantsModule,
+    MembershipsModule,
   ],
   controllers: [productController, ImportJobsController],
   providers: [ProductsService, EducationLevelService, CatalogIntegrityService, ImportJobsService, ProductImportProcessor],
