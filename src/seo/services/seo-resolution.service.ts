@@ -1,10 +1,12 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { RedisService } from '@/redis/redis.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
 import { SeoSchemaGeneratorService } from './seo-schema-generator.service';
 import { availableStock } from '@/common/stock-availability.util';
+import { firstPublicImage, publicImageUrl } from './seo-image.util';
 
 export type SeoEntityType = 'product' | 'category' | 'store';
 
@@ -88,7 +90,8 @@ export class SeoResolutionService {
     if (!product) throw new NotFoundException('Product not found.');
 
     const [category, store, variants] = await Promise.all([
-      product.categoryId ? categoryModel.findById(product.categoryId).lean() : null,
+      // Some old products hold a category NAME instead of an id: that must not fail the whole page (it used to answer 400).
+      product.categoryId && Types.ObjectId.isValid(String(product.categoryId)) ? categoryModel.findById(product.categoryId).lean() : null,
       storeModel.findById(product.storeId).lean(),
       productVariantModel.find({ productId: product._id.toString(), isDelete: false }).lean(),
     ]);
@@ -109,7 +112,7 @@ export class SeoResolutionService {
     const description = seo.metaDescription
       || truncate(plainDescription, 160);
 
-    const ogImage = seo.ogImage || product.images?.[0] || storeSeo.ogImage || null;
+    const ogImage = firstPublicImage([seo.ogImage, product.images?.[0], storeSeo.ogImage]);
     // Product pages belong to the merchant storefront domain, not the
     // platform marketplace host. This is also the URL crawlers must index.
     const storefrontOrigin = getStorefrontOrigin(store as any);
@@ -120,7 +123,7 @@ export class SeoResolutionService {
         productId: product._id.toString(),
         name: product.name,
         description: truncate(plainDescription, 5000),
-        images: product.images ?? [],
+        images: ((product.images ?? []) as unknown[]).map(publicImageUrl).filter((u): u is string => !!u),
         slug: product.slug,
         price: defaultVariant?.price ?? null,
         // Prices are in the store's own currency (older stores without one were backfilled as PKR).
@@ -182,7 +185,7 @@ export class SeoResolutionService {
       noindex: !!seo.noindex,
       ogTitle: seo.ogTitle || title,
       ogDescription: seo.ogDescription || description,
-      ogImage: seo.ogImage || (category as any).image || null,
+      ogImage: firstPublicImage([seo.ogImage, (category as any).image]),
       twitterCard: seo.twitterCard ?? 'summary_large_image',
       jsonLd: [this.schemaGenerator.buildBreadcrumbSchema([
         { name: 'Marketplace', url: `${PLATFORM_ORIGIN}/marketplace` },
@@ -213,14 +216,14 @@ export class SeoResolutionService {
       noindex: !!seo.noindex,
       ogTitle: seo.ogTitle || title,
       ogDescription: seo.ogDescription || description,
-      ogImage: seo.ogImage || store.logo || null,
+      ogImage: firstPublicImage([seo.ogImage, store.logo]),
       twitterCard: seo.twitterCard ?? 'summary_large_image',
       jsonLd: [this.schemaGenerator.buildStoreSchema({
         storeId: store._id.toString(),
         name: store.name,
         slug: store.slug,
         description: plainText(store.description) || undefined,
-        logo: store.logo,
+        logo: publicImageUrl(store.logo),
         url: canonicalUrl,
       })],
     };

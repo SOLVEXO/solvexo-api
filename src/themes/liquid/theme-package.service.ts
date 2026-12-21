@@ -27,6 +27,10 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const THEME_FOLDERS = new Set(['assets', 'blocks', 'config', 'layout', 'locales', 'sections', 'snippets', 'templates']);
 const REQUIRED_FILES = new Set(['layout/theme.liquid', 'config/settings_schema.json', 'templates/index.json']);
 const MAX_REVISIONS = 20;
+/** Reserved storeId under which admin-uploaded catalog packages are stored (a real store id is a 24-char hex string). */
+export const CATALOG_NAMESPACE = 'catalog';
+/** A catalog Liquid theme still needs a registered React theme id on its installed row (the row is never rendered by it while a Liquid package is live). */
+const LIQUID_BASE_THEME_ID = 'theme-03-fashion';
 const TEXT_EXTENSIONS = new Set(['.liquid', '.json', '.css', '.js', '.svg', '.txt', '.xml', '.html', '.map']);
 const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp4', '.webm']);
 
@@ -906,6 +910,72 @@ export class ThemePackageService {
       total_price: items.reduce((total, item) => total + item.final_line_price, 0),
       items,
     };
+  }
+
+  // ── Admin theme catalog: Liquid entries ────────────────────────────────────────────────────────────────────────
+  // A catalog package is a normal ThemePackage revision stored under the reserved namespace storeId = 'catalog'
+  // and installedThemeId = the ThemeDefinition id, so it reuses the same asset de-duplication and revision pruning.
+
+  /** Admin: read, validate and save a ZIP as the newest package of one catalog entry, and record the compatibility report on it. */
+  async uploadCatalogPackage(definitionId: string, adminId: string, archive: Buffer) {
+    if (!/^[a-f\d]{24}$/i.test(String(definitionId))) throw new NotFoundException('Theme not found');
+    const definition: any = await this.db.repositories.themeDefinitionModel.findById(definitionId).select('_id kind').lean();
+    if (!definition) throw new NotFoundException('Theme not found');
+    if (!archive?.length || archive.length > MAX_ARCHIVE_BYTES) throw new BadRequestException('Theme ZIP must be between 1 byte and 20 MiB.');
+    if (archive.length < 4 || archive[0] !== 0x50 || archive[1] !== 0x4b) throw new BadRequestException('Upload must be a ZIP archive.');
+    const files = await readThemeZip(archive);
+    validateThemePackage(files);
+    const created: any = await this.createRevision(CATALOG_NAMESPACE, definitionId, adminId, files, 'upload');
+    const version: number = created.data.version;
+    let compatibility: Record<string, any> | null = null;
+    try {
+      compatibility = await checkThemeCompatibility(files, (list, context, path) => renderThemePreview(list as any, context, path)) as any;
+      await this.packages.updateOne({ storeId: CATALOG_NAMESPACE, installedThemeId: definitionId, version }, { $set: { compatibility } });
+    } catch { /* the package is saved either way; a missing report must never block the admin */ }
+    await this.db.repositories.themeDefinitionModel.updateOne({ _id: definitionId }, {
+      $set: { kind: 'liquid', liquid: { packageVersion: version, fileCount: files.length, uploadedAt: new Date(), uploadedBy: adminId, compatibility } },
+      $inc: { version: 1 },
+    });
+    return { success: true, message: `Theme package saved as version ${version}`, data: { packageVersion: version, fileCount: files.length, compatibility } };
+  }
+
+  /**
+   * Seller: install a published Liquid catalog entry. Creates a new installed row (never active: the seller
+   * previews and publishes it like any imported theme) and copies the entry's files into that row as revision 1.
+   * Installing the same entry twice returns the row that already exists.
+   */
+  async installCatalogLiquid(storeId: string, sellerId: string, definitionId: string) {
+    await verifyStoreOwnershipStrict(this.stores, storeId, sellerId);
+    if (!/^[a-f\d]{24}$/i.test(String(definitionId))) throw new NotFoundException('Theme not found');
+    const definition: any = await this.db.repositories.themeDefinitionModel.findOne({ _id: definitionId, status: 'published', kind: 'liquid' }).select('name slug kind liquid').lean();
+    const packageVersion = definition?.liquid?.packageVersion;
+    if (!definition || !packageVersion) throw new NotFoundException('Theme not found or not available');
+    const existing: any = await this.themes.findOne({ storeId, catalogDefinitionId: definitionId }).lean();
+    if (existing) return { success: true, message: 'Theme already installed', data: existing };
+    const source: any = await this.packages.findOne({ storeId: CATALOG_NAMESPACE, installedThemeId: definitionId, version: packageVersion }).lean();
+    if (!source) throw new NotFoundException('The theme files are not available. Please tell the platform team.');
+    const files: PackageFile[] = (await this.hydrateAssets(CATALOG_NAMESPACE, source.files)).map((f: any) => ({
+      path: f.path, encoding: f.encoding, content: f.content ?? '', size: f.size, sha256: f.sha256,
+    }));
+    const row: any = await this.themes.create({
+      storeId,
+      themeDefinitionId: LIQUID_BASE_THEME_ID,
+      baseThemeId: LIQUID_BASE_THEME_ID,
+      status: 'installed',
+      name: String(definition.name).slice(0, 80),
+      catalogDefinitionId: definitionId,
+      catalogVersion: packageVersion,
+    });
+    try {
+      await this.createRevision(storeId, String(row._id), sellerId, files, 'upload');
+      if (source.compatibility) await this.packages.updateOne({ storeId, installedThemeId: String(row._id), version: 1 }, { $set: { compatibility: source.compatibility } });
+    } catch (error) {
+      await this.themes.deleteOne({ _id: row._id }); // never leave an installed theme with no files
+      throw error;
+    }
+    await this.db.repositories.themeDefinitionModel.updateOne({ _id: definitionId }, { $inc: { applyCount: 1 } });
+    const created = await this.themes.findById(row._id).lean();
+    return { success: true, message: 'Theme installed. Preview it and publish when you are ready.', data: created };
   }
 
   private async assertInstalledTheme(storeId: string, installedThemeId: string) {

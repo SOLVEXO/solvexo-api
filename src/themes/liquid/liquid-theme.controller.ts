@@ -63,6 +63,12 @@ export class LiquidThemeController {
     return this.themePackageService.completeUpload(storeId, actingSellerId(req.user), installedThemeId, String(body?.uploadId), Number(body?.total), body?.fileName);
   }
 
+  // Install a published Liquid entry of the admin theme catalog into this store (a new, inactive installed theme).
+  @Post(':storeId/catalog/:definitionId/install')
+  installCatalogTheme(@Req() req: any, @Param('storeId') storeId: string, @Param('definitionId') definitionId: string) {
+    return this.themePackageService.installCatalogLiquid(storeId, actingSellerId(req.user), definitionId);
+  }
+
   @Post(':storeId/installed/:installedThemeId/package/preview')
   previewThemePackage(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string, @Body('version') version?: number, @Body('path') path?: string, @Body('draft') draft?: { path: string; content: string }) {
     return this.themePackageService.preview(storeId, actingSellerId(req.user), installedThemeId, version, path, draft);
