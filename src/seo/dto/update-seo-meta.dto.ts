@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsOptional, IsBoolean, IsIn, IsArray, MaxLength } from 'class-validator';
+import { IsString, IsOptional, IsBoolean, IsIn, IsArray, MaxLength, Matches } from 'class-validator';
 
 /**
  * Shared shape for editing the embedded `SeoMeta`/`StoreSeo` sub-document —
@@ -17,7 +17,7 @@ export class UpdateSeoMetaDto {
   metaDescription?: string;
 
   @ApiProperty({ required: false })
-  @IsOptional() @IsString()
+  @IsOptional() @IsString() @MaxLength(2048) @Matches(/^(https?:\/\/\S+)?$/i, { message: 'ogImage must be an https image address (a file link, not embedded image data).' })
   ogImage?: string;
 
   @ApiProperty({ required: false, maxLength: 70 })
