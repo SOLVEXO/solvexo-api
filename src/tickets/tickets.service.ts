@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { randomInt } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
 import { Ticket, TicketDocument } from './ticket.schema';
+import { TicketSeatHold, TicketSeatHoldDocument } from './seat-hold.schema';
+import { MAX_SEATS_PER_ORDER, seatLabel, type SeatSection } from './seat-map.util';
 import { buildTicketsPdf, type TicketPdfEntry } from './ticket-pdf.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 
@@ -33,11 +35,15 @@ export interface TicketMailBatch { storeId: string; customerId: string; productN
 /** A ticket e-mail only goes out for tickets made in the last day: a buyer who opens an old order must not get a surprise mail. */
 const MAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-export interface TicketInfo { id: string; code: string; seq: number; productId: string; productName: string; holder: string | null; startsAt: Date | null; venue: string | null; usedAt: Date | null }
+export interface TicketInfo { seat?: string | null; id: string; code: string; seq: number; productId: string; productName: string; holder: string | null; startsAt: Date | null; venue: string | null; usedAt: Date | null }
 
 @Injectable()
 export class TicketsService {
-  constructor(private readonly db: DatabaseService, @InjectModel(Ticket.name) readonly ticketModel: Model<TicketDocument>) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @InjectModel(Ticket.name) readonly ticketModel: Model<TicketDocument>,
+    @InjectModel(TicketSeatHold.name) readonly holdModel: Model<TicketSeatHoldDocument>,
+  ) {}
 
   // ---------------- issuing ----------------
 
@@ -54,16 +60,21 @@ export class TicketsService {
         const p: any = await productModel.findOne({ _id: item.productId, storeId }).select('digital.ticket').lean();
         if (!p?.digital?.ticket?.enabled) continue;
         const qty = Math.max(1, Math.min(MAX_TICKETS_PER_ITEM, Math.floor(Number(item.quantity) || 1)));
-        for (let seq = 1; seq <= qty; seq++) created += await this.createOne(storeId, String(item.productId), String(order.userId), String(order._id), String(item._id), seq);
+        const sections: SeatSection[] = p.digital.ticket.seatSections ?? [];
+        const seats = sections.length ? await this.seatsOfItem(String(item._id)) : [];
+        for (let seq = 1; seq <= qty; seq++) {
+          const seat = seats[seq - 1] ?? null;
+          created += await this.createOne(storeId, String(item.productId), String(order.userId), String(order._id), String(item._id), seq, seat, seat ? seatLabel(sections, seat) : null);
+        }
       }
     }
     return created;
   }
 
-  private async createOne(storeId: string, productId: string, customerId: string, orderId: string, orderItemId: string, seq: number): Promise<number> {
+  private async createOne(storeId: string, productId: string, customerId: string, orderId: string, orderItemId: string, seq: number, seatId: string | null = null, label: string | null = null): Promise<number> {
     for (let attempt = 0; attempt < 6; attempt++) {
       try {
-        await this.ticketModel.create({ storeId, productId, customerId, orderId, orderItemId, seq, code: generateTicketCode() });
+        await this.ticketModel.create({ storeId, productId, customerId, orderId, orderItemId, seq, code: generateTicketCode(), seatId, seatLabel: label });
         return 1;
       } catch (e: any) {
         if (e?.code !== 11000) throw e;
@@ -71,6 +82,100 @@ export class TicketsService {
       }
     }
     return 0;
+  }
+
+  // ---------------- seat map ----------------
+
+  private static readonly HOLD_MS = 15 * 60 * 1000;
+  private static readonly CHECKOUT_HOLD_MS = 30 * 60 * 1000;
+
+  private async seatSectionsOf(storeId: string, productId: string): Promise<SeatSection[] | null> {
+    const p: any = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false, status: 'active' }).select('digital.ticket').lean().catch(() => null);
+    if (!p?.digital?.ticket?.enabled) return null;
+    return p.digital.ticket.seatSections ?? [];
+  }
+
+  /** The seats of a claimed order item, in seat order (ticket n gets seat n). */
+  private async seatsOfItem(orderItemId: string): Promise<string[]> {
+    const rows: any[] = await this.holdModel.find({ orderItemId }).select('seatId').lean();
+    return rows.map((r) => String(r.seatId)).sort();
+  }
+
+  /** Claimed holds whose order item was cancelled / refunded give their seat back. */
+  private async freeDeadSeats(productId: string): Promise<void> {
+    const claimed: any[] = await this.holdModel.find({ productId, expiresAt: null }).select('orderId orderItemId').lean();
+    if (!claimed.length) return;
+    const dead = await this.deadItems([...new Set(claimed.map((c) => String(c.orderId)))]);
+    const ids = claimed.filter((c) => dead.has(String(c.orderItemId))).map((c) => c._id);
+    if (ids.length) await this.holdModel.deleteMany({ _id: { $in: ids }, expiresAt: null });
+  }
+
+  /** Public view of the map: the sections, the seats nobody can take any more, and (signed in) the seats this buyer is holding. null = no seat map. */
+  async seatMap(storeId: string, productId: string, userId?: string | null) {
+    const sections = await this.seatSectionsOf(storeId, productId);
+    if (!sections || !sections.length) return null;
+    await this.freeDeadSeats(productId);
+    const now = new Date();
+    const rows: any[] = await this.holdModel.find({ productId, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }).select('seatId userId expiresAt').lean();
+    const mine = userId ? rows.filter((r) => r.expiresAt && String(r.userId) === String(userId)).map((r) => String(r.seatId)) : [];
+    const mineSet = new Set(mine);
+    return { sections, taken: rows.map((r) => String(r.seatId)).filter((id) => !mineSet.has(id)), mine, maxPerOrder: MAX_SEATS_PER_ORDER };
+  }
+
+  /** Replaces this buyer's short holds for the event with exactly these seats (15 minutes). A seat somebody else has gives 409 and changes nothing. */
+  async holdSeats(storeId: string, productId: string, userId: string, seats: unknown) {
+    const sections = await this.seatSectionsOf(storeId, productId);
+    if (!sections || !sections.length) throw new BadRequestException('This event has no seat map');
+    const list = Array.isArray(seats) ? [...new Set(seats.map((x) => String(x)))] : null;
+    if (!list || list.length > MAX_SEATS_PER_ORDER) throw new BadRequestException(`Choose up to ${MAX_SEATS_PER_ORDER} seats`);
+    for (const id of list) if (!seatLabel(sections, id)) throw new BadRequestException('That seat does not exist');
+    await this.freeDeadSeats(productId);
+    const now = new Date();
+    // expired short holds that the cleanup has not removed yet must not block a seat
+    await this.holdModel.deleteMany({ productId, expiresAt: { $ne: null, $lte: now } });
+    const before: any[] = await this.holdModel.find({ productId, userId, expiresAt: { $ne: null } }).select('seatId').lean();
+    const keep = new Set(list);
+    const drop = before.filter((h) => !keep.has(String(h.seatId))).map((h) => h._id);
+    const have = new Set(before.map((h) => String(h.seatId)));
+    const added: string[] = [];
+    const expiresAt = new Date(Date.now() + TicketsService.HOLD_MS);
+    for (const id of list) {
+      if (have.has(id)) continue;
+      try { await this.holdModel.create({ storeId, productId, seatId: id, userId, expiresAt }); added.push(id); }
+      catch (e: any) {
+        if (e?.code !== 11000) throw e;
+        if (added.length) await this.holdModel.deleteMany({ productId, userId, seatId: { $in: added }, expiresAt: { $ne: null } });
+        throw new ConflictException({ message: 'Someone just took one of those seats. Pick again.', seat: id });
+      }
+    }
+    if (drop.length) await this.holdModel.deleteMany({ _id: { $in: drop }, expiresAt: { $ne: null } });
+    await this.holdModel.updateMany({ productId, userId, expiresAt: { $ne: null } }, { $set: { expiresAt } });
+    return { held: list, expiresAt };
+  }
+
+  /** Checkout rule for an event with a seat map: the buyer must hold at least as many seats as tickets in the cart. Gives the hold 30 more minutes for paying. */
+  async assertSeatsHeld(storeId: string, productId: string, userId: string, quantity: number, productName: string): Promise<void> {
+    const sections = await this.seatSectionsOf(storeId, productId);
+    if (!sections || !sections.length) return;
+    const held = await this.holdModel.countDocuments({ productId, userId, expiresAt: { $gt: new Date() } });
+    if (held < quantity) throw new BadRequestException(`Pick ${quantity} seat${quantity === 1 ? '' : 's'} for "${productName}" first (your choice may have expired).`);
+    await this.holdModel.updateMany({ productId, userId, expiresAt: { $ne: null } }, { $set: { expiresAt: new Date(Date.now() + TicketsService.CHECKOUT_HOLD_MS) } });
+  }
+
+  /** Called for every new or changed order: turns the buyer's holds into seats of the order item (idempotent). Unpaid orders keep their seats too. */
+  async claimSeatsForOrder(order: any): Promise<void> {
+    for (const so of order.sellerOrders ?? []) {
+      const storeId = String(so.storeId);
+      for (const item of so.items ?? []) {
+        if (item.type !== 'digital' || DEAD_ITEM.includes(item.status)) continue;
+        if (await this.holdModel.exists({ orderItemId: String(item._id) })) continue;
+        const sections = await this.seatSectionsOf(storeId, String(item.productId));
+        if (!sections || !sections.length) continue;
+        const qty = Math.max(1, Math.min(MAX_SEATS_PER_ORDER, Math.floor(Number(item.quantity) || 1)));
+        const mine: any[] = await this.holdModel.find({ productId: String(item.productId), userId: String(order.userId), expiresAt: { $gt: new Date() } }).sort({ createdAt: 1, seatId: 1 }).limit(qty).lean();
+        for (const h of mine) await this.holdModel.updateOne({ _id: h._id, expiresAt: { $ne: null } }, { $set: { expiresAt: null, orderId: String(order._id), orderItemId: String(item._id) } });
+      }
+    }
   }
 
   // ---------------- state ----------------
@@ -97,7 +202,7 @@ export class TicketsService {
       const p = pm.get(String(r.productId));
       return [String(r._id), {
         id: String(r._id), code: r.code, seq: r.seq, productId: String(r.productId), productName: p?.name ?? 'Deleted product',
-        holder: um.get(String(r.customerId))?.name ?? null, startsAt: p?.digital?.ticket?.startsAt ?? null, venue: p?.digital?.ticket?.venue || null, usedAt: r.usedAt ?? null,
+        holder: um.get(String(r.customerId))?.name ?? null, seat: r.seatLabel ?? null, startsAt: p?.digital?.ticket?.startsAt ?? null, venue: p?.digital?.ticket?.venue || null, usedAt: r.usedAt ?? null,
       }];
     }));
   }
@@ -132,7 +237,7 @@ export class TicketsService {
         code: r.code, seq: r.seq, total: totalOf.get(String(r.orderItemId)) ?? r.seq,
         storeName: store?.name ?? '', eventName: i.productName, holder: i.holder,
         when: i.startsAt ? new Date(i.startsAt).toLocaleString('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
-        venue: i.venue,
+        venue: i.venue, seat: i.seat ?? null,
       };
     });
   }

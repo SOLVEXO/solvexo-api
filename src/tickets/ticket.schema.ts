@@ -18,6 +18,9 @@ export class Ticket {
   @Prop({ type: String, enum: ['issued', 'used'], default: 'issued' }) status: string;
   @Prop({ type: Date, default: null }) usedAt: Date | null;
   @Prop({ type: String, default: null }) usedBy: string | null;
+  /** Assigned seat of an event with a seat map (null = open admission). */
+  @Prop({ type: String, default: null }) seatId: string | null;
+  @Prop({ type: String, default: null }) seatLabel: string | null;
   /** Set when the ticket e-mail (with the PDF) was handed to the mail system; claimed before sending so it goes out once. */
   @Prop({ type: Date, default: null }) mailedAt: Date | null;
 }

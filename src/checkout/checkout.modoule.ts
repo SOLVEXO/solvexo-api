@@ -30,11 +30,12 @@ import { MarketsModule } from '@/markets/markets.module';
 import { CustomerSegmentsModule } from '@/customer-segments/customer-segments.module';
 import { B2BModule } from '@/b2b/b2b.module';
 import { LicensesModule } from '@/licenses/licenses.module';
+import { TicketsModule } from '@/tickets/tickets.module';
 import { CodProtectionModule } from '@/cod-protection/cod-protection.module';
 import { MembershipsModule } from '@/memberships/memberships.module';
 
 @Module({
-  imports: [AuthModule, RedisModule, MarketingModule, AdminConfigModule, ExchangeRateModule, GiftCardsModule, DiscountsModule, IntegrationsModule, StripeConnectModule, ShippingZonesModule, MarketsModule, CustomerSegmentsModule, B2BModule, CodProtectionModule, LicensesModule, MembershipsModule],
+  imports: [AuthModule, RedisModule, MarketingModule, AdminConfigModule, ExchangeRateModule, GiftCardsModule, DiscountsModule, IntegrationsModule, StripeConnectModule, ShippingZonesModule, MarketsModule, CustomerSegmentsModule, B2BModule, CodProtectionModule, LicensesModule, MembershipsModule, TicketsModule],
   controllers: [CheckoutController],
   providers: [CheckoutService],
   exports: [CheckoutService],

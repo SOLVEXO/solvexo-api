@@ -63,6 +63,8 @@ export class DigitalAccessService implements OnModuleInit {
     for (const storeId of new Set<string>((order.sellerOrders ?? []).map((so: any) => String(so.storeId)))) {
       await this.grantForOrder(order, storeId);
     }
+    // Event seats follow the order from the moment it exists (an unpaid COD order keeps its seats too).
+    if (this.tickets) await this.tickets.claimSeatsForOrder(order).catch((e) => this.logger.warn(`seat claim for order ${orderId} failed: ${e?.message}`));
     // License keys are issued at payment time too (not only when the buyer first opens /licenses). A failure here must not stop the revoke pass below.
     if (order.isPaid && this.licenses) {
       await this.licenses.issueForOrder(orderId).catch((e) => this.logger.warn(`license issue for order ${orderId} failed: ${e?.message}`));

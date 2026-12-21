@@ -14,6 +14,8 @@ export interface TicketPdfEntry {
   /** Already formatted in the store's time zone (empty = no date was set). */
   when: string;
   venue: string | null;
+  /** "Balcony · Row 3 · Seat 12" for an event with a seat map. */
+  seat?: string | null;
 }
 
 /** Draws the QR code of `text` (error correction M) as black squares in a box of `size` points whose bottom-left corner is (x, y). */
@@ -64,6 +66,7 @@ export async function buildTicketsPdf(tickets: TicketPdfEntry[]): Promise<Buffer
     let y = H - 172;
     if (t.when) { center(t.when, y, 13, font); y -= 22; }
     if (t.venue) { center(t.venue, y, 13, font); y -= 22; }
+    if (t.seat) { center(t.seat, y, 15, bold); y -= 24; }
     if (t.holder) { center(`Holder: ${t.holder}`, y - 8, 11, font, muted); y -= 30; }
     center(`Ticket ${t.seq} of ${t.total}`, y - 8, 11, font, muted);
 

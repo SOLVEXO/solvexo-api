@@ -10,6 +10,7 @@ import { CustomerSegmentsService } from '../customer-segments/customer-segments.
 import { assertOrderQuantity } from '@/products/selling-options.util';
 import { LicensesService, MAX_KEY_UNITS_PER_ITEM } from '@/licenses/licenses.service';
 import { MembersGateService } from '@/memberships/members-gate.service';
+import { TicketsService } from '@/tickets/tickets.service';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
 import { loadOfferContext, tiersForProduct } from '@/common/quantity-offers.loader';
 import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
@@ -96,6 +97,7 @@ export class CheckoutService {
     @Optional() private readonly checkoutRules?: CheckoutRulesService,
     // "Members only" products: the buyer must hold a live membership of the product's plan. The server-side gate, whatever the storefront shows.
     @Optional() private readonly membersGate?: MembersGateService,
+    @Optional() private readonly tickets?: TicketsService,
   ) {}
 
   private round(n: number) {
@@ -518,6 +520,11 @@ export class CheckoutService {
       // Generated license keys: every copy bought gets its own key (and its own device limit), up to MAX_KEY_UNITS_PER_ITEM copies per order.
       if ((product as any).digital?.licenseKeys?.enabled && !(product as any).digital?.keyStock?.enabled && cartItem.quantity > MAX_KEY_UNITS_PER_ITEM) {
         throw new BadRequestException(`"${product.name}" can be bought up to ${MAX_KEY_UNITS_PER_ITEM} copies at a time.`);
+      }
+
+      // Event with a seat map: the buyer must hold one seat per ticket (held while choosing, kept while paying).
+      if (this.tickets && (product as any).digital?.ticket?.enabled) {
+        await this.tickets.assertSeatsHeld(String(product.storeId), String(product._id), String(userId), cartItem.quantity, product.name);
       }
 
       // Product sold from a stock of pre-loaded keys: one key per order, and never sell what could not be delivered.
