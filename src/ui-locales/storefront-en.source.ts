@@ -1674,6 +1674,8 @@ export const STOREFRONT_EN: Record<string, any> = {
   "nameYourPrice": "Name your price",
   "minPriceError": "Enter at least {{min}}",
   "minPriceHelp": "Pay what you like, minimum {{min}}",
+  "membersOnly": "Members only: available to members of {{plan}}.",
+  "membersOnlyJoin": "See membership plans",
   "quantityOffers": "Quantity offers",
   "savePct": "SAVE {{pct}}%",
   "saveUpTo": "Save up to {{pct}}%"
