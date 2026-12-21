@@ -8,7 +8,7 @@ import { filterPaymentMethodsForB2B } from '../b2b/b2b-order.util';
 import { CodProtectionService } from '../cod-protection/cod-protection.service';
 import { CustomerSegmentsService } from '../customer-segments/customer-segments.service';
 import { assertOrderQuantity } from '@/products/selling-options.util';
-import { LicensesService } from '@/licenses/licenses.service';
+import { LicensesService, MAX_KEY_UNITS_PER_ITEM } from '@/licenses/licenses.service';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
 import { loadOfferContext, tiersForProduct } from '@/common/quantity-offers.loader';
 import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
@@ -508,10 +508,9 @@ export class CheckoutService {
       // "Name your price" products are one unit per order; the amount itself is validated where the price is set (pass 2).
       if (isPayWhatYouWant(product) && cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
 
-      // Generated license keys are one key per order item (the unit that carries the device limit): one unit per order,
-      // so a buyer is never charged for several copies while receiving a single key.
-      if ((product as any).digital?.licenseKeys?.enabled && cartItem.quantity !== 1) {
-        throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
+      // Generated license keys: every copy bought gets its own key (and its own device limit), up to MAX_KEY_UNITS_PER_ITEM copies per order.
+      if ((product as any).digital?.licenseKeys?.enabled && !(product as any).digital?.keyStock?.enabled && cartItem.quantity > MAX_KEY_UNITS_PER_ITEM) {
+        throw new BadRequestException(`"${product.name}" can be bought up to ${MAX_KEY_UNITS_PER_ITEM} copies at a time.`);
       }
 
       // Product sold from a stock of pre-loaded keys: one key per order, and never sell what could not be delivered.

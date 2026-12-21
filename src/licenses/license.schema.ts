@@ -10,6 +10,8 @@ export class LicenseKey {
   @Prop({ required: true }) customerId: string;
   @Prop({ required: true }) orderId: string;
   @Prop({ required: true }) orderItemId: string;
+  /** Which copy of the order item this key belongs to (1..quantity): buying 3 copies gives 3 keys, each with its own device limit. */
+  @Prop({ type: Number, default: 1, min: 1 }) unit: number;
 
   @Prop({ required: true }) keyHash: string; // sha256 of the normalised key: used for validation
   @Prop({ required: true, select: false }) keyEnc: string; // AES-GCM copy, only so the BUYER can see their key again
@@ -23,5 +25,6 @@ export class LicenseKey {
 }
 export const LicenseKeySchema = SchemaFactory.createForClass(LicenseKey);
 LicenseKeySchema.index({ storeId: 1, keyHash: 1 }, { unique: true });
-LicenseKeySchema.index({ storeId: 1, orderItemId: 1 }, { unique: true });
+LicenseKeySchema.index({ storeId: 1, orderItemId: 1, unit: 1 }, { unique: true });
+LicenseKeySchema.index({ storeId: 1, orderItemId: 1 });
 LicenseKeySchema.index({ storeId: 1, customerId: 1 });
