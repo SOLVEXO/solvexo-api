@@ -572,6 +572,14 @@ export class StoreTheme {
   @Prop({ type: Number, default: null })
   sourcePackageVersion: number | null;
 
+  // Set when this installed row came from the admin theme catalog's Liquid entries: which entry, and which
+  // catalog package version it was copied from (Phase 6 compares it with the entry's current version).
+  @Prop({ type: String, default: null, index: true })
+  catalogDefinitionId: string | null;
+
+  @Prop({ type: Number, default: null })
+  catalogVersion: number | null;
+
   // Exactly one row per store is `'active'` (enforced in
   // `StoreThemeService.activateTheme`, not by a schema constraint — Mongo
   // has no native "at most one true" index). Every other installed row is

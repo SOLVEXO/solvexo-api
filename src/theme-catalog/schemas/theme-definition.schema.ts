@@ -96,6 +96,17 @@ export class ThemeDefinition {
   @Prop({ type: String, enum: ['free', 'premium'], default: 'free' })
   tier: 'free' | 'premium';
 
+  // One catalog, two kinds of entry. A 'preset' carries design tokens + home sections (applied to a seller's
+  // draft). A 'liquid' entry carries an uploaded Shopify-format theme package, stored once under the catalog
+  // namespace (ThemePackage with storeId 'catalog', installedThemeId = this id) and copied to a store on install.
+  @Prop({ type: String, enum: ['preset', 'liquid'], default: 'preset', index: true })
+  kind: 'preset' | 'liquid';
+
+  // Summary of the newest uploaded package (null for a preset). `packageVersion` is the ThemePackage revision a
+  // seller gets on install; `compatibility` is the import-time report the admin reads before publishing.
+  @Prop({ type: Object, default: null })
+  liquid: { packageVersion: number; fileCount: number; uploadedAt: Date; uploadedBy: string; compatibility: Record<string, any> | null } | null;
+
   @Prop({ type: StorefrontColorsSchema, default: () => ({}) })
   theme: StorefrontColors;
 
