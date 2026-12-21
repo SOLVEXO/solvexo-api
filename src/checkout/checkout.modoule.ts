@@ -31,9 +31,10 @@ import { CustomerSegmentsModule } from '@/customer-segments/customer-segments.mo
 import { B2BModule } from '@/b2b/b2b.module';
 import { LicensesModule } from '@/licenses/licenses.module';
 import { CodProtectionModule } from '@/cod-protection/cod-protection.module';
+import { MembershipsModule } from '@/memberships/memberships.module';
 
 @Module({
-  imports: [AuthModule, RedisModule, MarketingModule, AdminConfigModule, ExchangeRateModule, GiftCardsModule, DiscountsModule, IntegrationsModule, StripeConnectModule, ShippingZonesModule, MarketsModule, CustomerSegmentsModule, B2BModule, CodProtectionModule, LicensesModule],
+  imports: [AuthModule, RedisModule, MarketingModule, AdminConfigModule, ExchangeRateModule, GiftCardsModule, DiscountsModule, IntegrationsModule, StripeConnectModule, ShippingZonesModule, MarketsModule, CustomerSegmentsModule, B2BModule, CodProtectionModule, LicensesModule, MembershipsModule],
   controllers: [CheckoutController],
   providers: [CheckoutService],
   exports: [CheckoutService],

@@ -14,6 +14,7 @@ import {
 import { isPurchasableOnline } from '@/common/stock-availability.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { AddToCartDto } from './dto/add-to-cart.dto';
+import { MembersGateService } from '../memberships/members-gate.service';
 import { B2BContextService } from '../b2b/b2b-context.service';
 
 @Injectable()
@@ -22,6 +23,8 @@ export class CartService {
     private readonly databaseService: DatabaseService,
     // Wholesale prices in the cart view and the wholesale-only store gate; retail buyers are unaffected.
     @Optional() private readonly b2bContext?: B2BContextService,
+    // "Members only" products: only members of the product's plan can put it in a cart (checkout checks again).
+    @Optional() private readonly membersGate?: MembersGateService,
   ) {}
 
   async addToCart(userId: string, storeId: string, dto: AddToCartDto) {
@@ -52,6 +55,10 @@ export class CartService {
         .lean();
       if (!product || product.status !== 'active' || product.storeId !== storeId) {
         throw new BadRequestException('Product not found');
+      }
+
+      if ((product as any).requiresPlan && this.membersGate) {
+        await this.membersGate.assertCanBuy(storeId, String((product as any).requiresPlan), String(userId), String(product.name));
       }
 
       // 2️⃣ Get variant — must be an active variant of that product

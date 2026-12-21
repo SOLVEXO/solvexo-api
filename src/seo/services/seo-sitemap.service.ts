@@ -110,7 +110,7 @@ export class SeoSitemapService {
     if (storeIds.length === 0) { await this.writeChunks('storefront_content', null, []); return; }
 
     const [pages, posts, blogs, categories] = await Promise.all([
-      storePageModel.find({ storeId: { $in: storeIds }, type: 'custom', status: 'published', isDelete: false }).select('storeId slug updatedAt').lean(),
+      storePageModel.find({ storeId: { $in: storeIds }, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('storeId slug updatedAt').lean(),
       blogPostModel.find({ storeId: { $in: storeIds }, status: 'published', isDelete: false }).select('storeId blogId slug updatedAt').lean(),
       blogModel.find({ storeId: { $in: storeIds }, isDelete: false }).sort({ createdAt: 1 }).select('_id storeId slug').lean(),
       categoryModel.find({ storeId: { $in: storeIds }, status: 'active', isDelete: false, slug: { $exists: true, $ne: null } }).select('storeId slug updatedAt').lean(),

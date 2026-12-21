@@ -277,6 +277,11 @@ export class Product {
   @Prop({ type: String, default: '', trim: true, maxlength: 20 })
   cardBadgeColor: string;
 
+  // "Members only": the id of an AccessPlan of this store. Only buyers with a live membership of that plan (or a higher tier) can add it to the
+  // cart or check out; everyone can still see it. null = sold to everyone.
+  @Prop({ type: String, default: null })
+  requiresPlan: string | null;
+
   // "Let buyers name their price" (digital products only). The listed price is the suggested price; minPrice may be 0.
   @Prop({ type: { enabled: { type: Boolean, default: false }, minPrice: { type: Number, default: 0, min: 0 } }, _id: false, default: () => ({ enabled: false, minPrice: 0 }) })
   payWhatYouWant: { enabled: boolean; minPrice: number };

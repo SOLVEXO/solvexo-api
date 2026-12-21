@@ -9,6 +9,7 @@ import { CodProtectionService } from '../cod-protection/cod-protection.service';
 import { CustomerSegmentsService } from '../customer-segments/customer-segments.service';
 import { assertOrderQuantity } from '@/products/selling-options.util';
 import { LicensesService, MAX_KEY_UNITS_PER_ITEM } from '@/licenses/licenses.service';
+import { MembersGateService } from '@/memberships/members-gate.service';
 import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-you-want.util';
 import { loadOfferContext, tiersForProduct } from '@/common/quantity-offers.loader';
 import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
@@ -93,6 +94,8 @@ export class CheckoutService {
     @Optional() private readonly codProtection?: CodProtectionService,
     // The store's own declarative checkout rules (discounts, payment / shipping filters, validation blocks).
     @Optional() private readonly checkoutRules?: CheckoutRulesService,
+    // "Members only" products: the buyer must hold a live membership of the product's plan. The server-side gate, whatever the storefront shows.
+    @Optional() private readonly membersGate?: MembersGateService,
   ) {}
 
   private round(n: number) {
@@ -504,6 +507,10 @@ export class CheckoutService {
 
       // A wholesale buyer's quantity rule (catalog entry, falling back to the product's) is enforced in pass 2 by the B2B resolver.
       if (!b2bCtx) assertOrderQuantity(product as any, cartItem.quantity);
+
+      if ((product as any).requiresPlan && this.membersGate) {
+        await this.membersGate.assertCanBuy(String(product.storeId), String((product as any).requiresPlan), String(userId), String(product.name));
+      }
 
       // "Name your price" products are one unit per order; the amount itself is validated where the price is set (pass 2).
       if (isPayWhatYouWant(product) && cartItem.quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);

@@ -173,7 +173,7 @@ export class StorefrontSeoController {
 
     const pageSlug = routePath.slice(1);
     if (!pageSlug.includes('/') && !BUILT_IN_STOREFRONT_PATHS.has(pageSlug)) {
-      const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations').lean() as any;
+      const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations requiresPlan').lean() as any;
       if (!page && pageSlug === 'faqs') {
         const faqUrl = `${getCanonicalOrigin(store)}/faqs`;
         const faqTitle = `FAQs - ${(store as any).name}`;
@@ -184,7 +184,7 @@ export class StorefrontSeoController {
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/${encodeURIComponent(page.slug)}`;
       const title = seo.metaTitle || page.title || (store as any).name;
       const description = seo.metaDescription || seo.metaDesc || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? null, noindex: !!seo.noindex, jsonLd: [], _translations: page.translations };
+      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? null, noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [], _translations: page.translations };
     }
 
     if (isBuiltInStorefrontPath(routePath)) {
@@ -317,7 +317,7 @@ export class StorefrontSeoController {
     const languages = await this.storeLanguages(storeId, store);
     const [products, pages, posts, collections, blogs, categories] = await Promise.all([
       productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false }).select('slug updatedAt').lean(),
+      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').lean(),
       blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').lean(),
       collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
@@ -363,7 +363,7 @@ export class StorefrontSeoController {
     const languages = await this.storeLanguages(storeId, store);
     const [products, pages, posts, collections, blogs, categories] = await Promise.all([
       productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
+      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').sort({ _id: 1 }).lean(),
       blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').sort({ _id: 1 }).lean(),
       collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
