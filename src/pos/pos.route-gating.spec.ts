@@ -24,7 +24,7 @@ const routes = () => Object.getOwnPropertyNames(PosController.prototype)
 describe('which POS routes need an active POS plan (decision Q4)', () => {
   const GATED = [
     'GET products/search', 'GET products/:storeId', 'GET products/barcode/:storeId/:barcode',
-    'POST sessions/open', 'POST sales', 'POST sales/quote', 'POST sales/:saleId/complete', 'PATCH sales/:saleId/items',
+    'POST sessions/open', 'POST sales', 'POST sales/batch', 'POST sales/quote', 'POST sales/:saleId/complete', 'PATCH sales/:saleId/items',
   ];
   const MUST_STAY_OPEN = [
     'POST sessions/close', 'POST sessions/:sessionId/force-close', 'POST sessions/:sessionId/cash-adjustment', 'GET sessions/:sessionId/report',
@@ -49,7 +49,7 @@ describe('which POS routes need an active POS plan (decision Q4)', () => {
  */
 describe('which POS routes are idempotent (Idempotency-Key honoured)', () => {
   const IDEMPOTENT = [
-    'POST sessions/open', 'POST sessions/close', 'POST sessions/:sessionId/cash-adjustment', 'POST sales',
+    'POST sessions/open', 'POST sessions/close', 'POST sessions/:sessionId/cash-adjustment', 'POST sales', 'POST sales/batch',
     'POST sales/:saleId/complete', 'POST sales/:saleId/refund', 'POST sales/:saleId/void', 'POST offline-discards',
   ];
 

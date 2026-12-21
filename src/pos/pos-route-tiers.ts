@@ -59,6 +59,7 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'POST /api/pos/catalog-admin/modifiers/:storeId': 'manager-with-limit',
   'PATCH /api/pos/catalog-admin/modifiers/:storeId/:id': 'manager-with-limit',
   'GET /api/pos/catalog-admin/price-books/:storeId': 'cashier',
+  'GET /api/pos/catalog-admin/price-books/:storeId/sync': 'cashier', // L1.1
   'POST /api/pos/catalog-admin/price-books/:storeId': 'manager-with-limit',
   'PATCH /api/pos/catalog-admin/price-books/:storeId/:id': 'manager-with-limit',
   'POST /api/pos/catalog-admin/price-books/:storeId/customers/:customerId': 'manager-with-limit',
@@ -141,6 +142,9 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'GET /api/pos/reports/tax/:storeId': 'manager-with-limit',
   'POST /api/pos/reprints/:storeId': 'cashier',
   'POST /api/pos/sales': 'cashier',
+  'POST /api/pos/sales/batch': 'cashier',
+  'GET /api/pos/sync/:storeId/catalog': 'cashier',
+  'GET /api/pos/reports/price-differences/:storeId': 'manager-with-limit',
   'POST /api/pos/sales/:saleId/complete': 'cashier',
   'DELETE /api/pos/sales/:saleId/discard': 'cashier',
   'PATCH /api/pos/sales/:saleId/items': 'cashier',

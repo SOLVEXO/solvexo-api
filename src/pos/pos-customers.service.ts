@@ -47,7 +47,7 @@ export class PosCustomersService {
 
   // ── directory ───────────────────────────────────────────────────────────────────────────────────────────────────
   private row(c: any, extra: any = {}) {
-    return { id: String(c._id), kind: 'pos', name: c.name, phone: c.phone ?? null, email: c.email ?? null, address: c.address ?? null, ntn: c.ntn ?? null, cnic: c.cnic ?? null, registrationType: c.registrationType ?? null, group: c.group ?? null, notes: c.notes ?? null, marketingConsent: !!c.marketingConsent, linkedUserId: c.userId ?? null, createdAt: c.createdAt, ...extra };
+    return { id: String(c._id), kind: 'pos', name: c.name, phone: c.phone ?? null, email: c.email ?? null, address: c.address ?? null, ntn: c.ntn ?? null, cnic: c.cnic ?? null, registrationType: c.registrationType ?? null, group: c.group ?? null, notes: c.notes ?? null, marketingConsent: !!c.marketingConsent, linkedUserId: c.userId ?? null, priceBookId: c.priceBookId ?? null, createdAt: c.createdAt, ...extra };
   }
 
   async search(req: Req, storeId: string, q: string, t: Tokens) {

@@ -55,6 +55,9 @@ export class PosCatalogAdminController {
   @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard) @Roles('seller') @Patch('modifiers/:storeId/:id')
   modifierUpdate(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.modifierUpdate(req, s, id, b, this.t(e)); }
 
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('price-books/:storeId/sync')
+  priceBooksDelta(@Req() req: any, @Param('storeId') s: string, @Query() q: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.priceBooksDelta(req, s, q, this.t(e)); }
+
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('price-books/:storeId')
   priceBooks(@Req() req: any, @Param('storeId') s: string, @Headers('x-pos-employee-token') e?: string) { return this.svc.priceBooks(req, s, this.t(e)); }
 

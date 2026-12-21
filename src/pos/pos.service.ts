@@ -33,6 +33,7 @@ import {
   allocateRefund, assertClientTotal, byTender, computeTotals, digitalRefundPlan, DiscountType, effectivePayments, exponentOf, fromMinor, isDigitalTender,
   moneyError, partialRefundAmount, roundMoney, settlePayments, tenderNets, toMinor, Totals,
 } from './pos-money.util';
+import { buildPriceDifference, resolvePriceDifferenceSettings, type PriceDifferenceRecord } from './pos-price-difference.util';
 import { CLOCK_SKEW_MS, offlineWindowMs, parseOffline } from './pos-offline.util';
 import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
@@ -553,6 +554,94 @@ export class PosService {
     return { success: true, count: result.length, data: result };
   }
 
+  /**
+   * L1: delta sync of the till's catalogue. Everything that changed since `updatedSince` (ISO; absent = a full snapshot), keyset-paged by
+   * (updatedAt, _id). Variants are the unit of change (stock, price, barcode…); a product-level change (name, image, category) re-sends its
+   * variants. `deleted` lists variants / products that stopped being sellable (deleted, archived, not physical) so the till drops them.
+   * `serverTime` (minus a 5 s overlap) is the next `updatedSince`.
+   */
+  async getCatalogDelta(sellerId: string, storeId: string, query: { updatedSince?: string; cursor?: string; limit?: string | number }) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const limit = Math.min(Math.max(parseInt(String(query.limit)) || 500, 1), 1000);
+    const since = query.updatedSince ? new Date(query.updatedSince) : new Date(0);
+    if (Number.isNaN(since.getTime())) throw new BadRequestException({ statusCode: 400, code: 'INVALID_SINCE', message: 'updatedSince must be an ISO date' });
+    const serverTime = new Date(Date.now() - 5000);
+    let cur: { t: Date; id: string } | null = null;
+    if (query.cursor) {
+      const [t, id] = Buffer.from(String(query.cursor), 'base64').toString('utf8').split('|');
+      const td = new Date(t);
+      if (!id || Number.isNaN(td.getTime())) throw new BadRequestException({ statusCode: 400, code: 'INVALID_CURSOR', message: 'Invalid cursor' });
+      cur = { t: td, id };
+    }
+    // a full snapshot (no updatedSince) also takes legacy rows that predate timestamps (no updatedAt at all)
+    const vFilter: any = { storeId };
+    if (query.updatedSince) vFilter.updatedAt = { $gt: since };
+    if (cur) {
+      const oid = new Types.ObjectId(cur.id);
+      const ors: any[] = [{ updatedAt: { $gt: cur.t } }, { updatedAt: cur.t, _id: { $gt: oid } }];
+      if (cur.t.getTime() === 0) ors.push({ updatedAt: { $exists: false }, _id: { $gt: oid } });
+      vFilter.$and = [{ $or: ors }];
+    }
+    const rows: any[] = await this.r.productVariantModel.find(vFilter).sort({ updatedAt: 1, _id: 1 }).limit(limit + 1).lean();
+    const more = rows.length > limit;
+    const page = more ? rows.slice(0, limit) : rows;
+    const productIds = new Set<string>(page.map((v) => String(v.productId)));
+    // a product-level change (first page only) re-sends that product's variants
+    let extraVariants: any[] = [];
+    if (!cur) {
+      const changedProducts: any[] = await this.r.productModel.find({ storeId, updatedAt: { $gt: since } }).select('_id').limit(1000).lean();
+      const ids = changedProducts.map((p) => String(p._id)).filter((id) => !productIds.has(id));
+      if (ids.length) extraVariants = await this.r.productVariantModel.find({ productId: { $in: ids }, storeId }).limit(5000).lean();
+      ids.forEach((id) => productIds.add(id));
+    }
+    const prods: any[] = await this.r.productModel.find({ _id: { $in: [...productIds] } }).select('_id name type status isDelete images gallery coverImages categoryId').lean();
+    const prodById = new Map(prods.map((p) => [String(p._id), p]));
+    const sellableP = (p: any) => !!p && !p.isDelete && p.status === 'active' && p.type === 'physical';
+    const products: any[] = [];
+    const variants: any[] = [];
+    const deleted = { variantIds: [] as string[], productIds: [] as string[] };
+    const seenV = new Set<string>();
+    for (const v of [...page, ...extraVariants]) {
+      if (seenV.has(String(v._id))) continue;
+      seenV.add(String(v._id));
+      const p = prodById.get(String(v.productId));
+      if (!sellableP(p) || v.isDelete || v.status !== 'active') { deleted.variantIds.push(String(v._id)); continue; }
+      variants.push({
+        productId: String(v.productId), variantId: String(v._id), sku: v.sku, barcode: v.barcode ?? null, hsCode: v.hsCode ?? null, price: v.price, compareAtPrice: v.compareAtPrice,
+        stock: v.stock, unlimitedStock: v.unlimitedStock === true, options: v.options, isDefault: v.isDefault, images: v.images, updatedAt: v.updatedAt,
+      });
+    }
+    for (const id of productIds) {
+      const p = prodById.get(id);
+      if (!p || !sellableP(p)) deleted.productIds.push(id);
+      else products.push({ productId: id, name: p.name, type: p.type, image: productCoverImage(p), categoryId: p.categoryId });
+    }
+    const last = page[page.length - 1];
+    return {
+      success: true,
+      data: {
+        serverTime: serverTime.toISOString(), more,
+        nextCursor: more && last ? Buffer.from(`${new Date(last.updatedAt ?? 0).toISOString()}|${String(last._id)}`).toString('base64') : null,
+        products, variants, deleted,
+      },
+    };
+  }
+
+  /** L1: sales whose sold prices differed from the server's (every record; `alertOnly` = the ones above the owner's threshold). */
+  async getPriceDifferences(sellerId: string, storeId: string, query: { from?: string; to?: string; alertOnly?: string | boolean; page?: string | number; limit?: string | number }) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const page = Math.max(parseInt(String(query.page)) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(String(query.limit)) || 30, 1), 100);
+    const filter: any = { storeId, priceDifference: { $ne: null } };
+    if (query.from || query.to) { filter.createdAt = {}; if (query.from) filter.createdAt.$gte = new Date(query.from); if (query.to) filter.createdAt.$lte = new Date(query.to); }
+    if (String(query.alertOnly) === 'true') filter['priceDifference.alert'] = true;
+    const [total, rows] = await Promise.all([
+      this.r.saleModel.countDocuments(filter),
+      this.r.saleModel.find(filter).select('saleNumber provisionalNumber invoice.number createdAt employeeName total currency currencyExponent priceDifference needsReview reviewedAt').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    ]);
+    return { success: true, data: { pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, sales: rows } };
+  }
+
   async getPosProducts(sellerId: string, storeId: string, query: any) {
     await this.verifyStoreOwnership(storeId, sellerId);
 
@@ -963,6 +1052,8 @@ export class PosService {
 
     // Offline replay? Validates the device timestamp (not future, not older than the offline window).
     const off = parseOffline(dto);
+    // L1: coupon / points / store credit need a live check. A genuine offline replay cannot have one; a local-first sale is synced online, so they are re-validated here.
+    const liveChecks = !off.isOffline || dto.localFirst === true;
 
     // Online: the session must be open. Offline: the sale belongs to the session that was open WHEN it was made —
     // even if that session has been closed since (checked below against its open period).
@@ -1076,7 +1167,7 @@ export class PosService {
     // coupon: validated here against THIS sale's subtotal; its usage is counted inside the sale transaction
     let couponUsed: any = null;
     if (dto.couponCode && !isHeld) {
-      if (off.isOffline) throw moneyError('COUPON_ONLINE_ONLY', 'A coupon needs a live check and cannot be used on an offline sale');
+      if (!liveChecks) throw moneyError('COUPON_ONLINE_ONLY', 'A coupon needs a live check and cannot be used on an offline sale');
       const pre = computeTotals(this.taxLines(saleItems), { exp: money.exp, taxRate: money.taxRate });
       const r = await this.resolveCoupon(dto.storeId, dto.couponCode, pre.minor.subtotal, money);
       discountReq = { type: r.type, value: r.value };
@@ -1089,7 +1180,7 @@ export class PosService {
     const loyaltyCfg = custInfo && this.customers ? await this.customers.loyaltyConfig(dto.storeId) : null;
     let loyaltyRedeem = { points: 0, valueMinor: 0 };
     if (dto.redeemPoints) {
-      if (off.isOffline) throw moneyError('LOYALTY_ONLINE_ONLY', 'Points can only be redeemed on a live sale (the balance is checked on the server)');
+      if (!liveChecks) throw moneyError('LOYALTY_ONLINE_ONLY', 'Points can only be redeemed on a live sale (the balance is checked on the server)');
       if (isHeld) throw moneyError('LOYALTY_ON_HELD_SALE', 'Redeem points when the sale is paid');
       if (!custInfo) throw moneyError('CUSTOMER_REQUIRED', 'Attach the customer to redeem points');
       if (!loyaltyCfg?.enabled || !loyaltyCfg.redeemMinorPerPoint) throw moneyError('LOYALTY_NOT_ENABLED', 'Points cannot be redeemed at the till for this store');
@@ -1119,6 +1210,19 @@ export class PosService {
     } else {
       assertClientTotal(dto.clientTotal, totals);
     }
+    // L1: every sold-vs-server price difference of a locally priced sale is stored as a structured record; an UNVERIFIED difference above the
+    // store's threshold also raises an owner alert (flag + audit + activity log). Never a rejection: the customer has already paid.
+    let priceDifference: PriceDifferenceRecord | null = null;
+    if (off.isOffline) {
+      const pdSettings = resolvePriceDifferenceSettings(((await this.r.posSettingsModel.findOne({ storeId: dto.storeId }).select('priceDifferenceSettings').lean()) as any)?.priceDifferenceSettings);
+      priceDifference = buildPriceDifference(
+        saleItems.filter((it) => it.listPrice !== null && it.listPrice !== undefined).map((it) => ({ variantId: String(it.variantId), sku: it.sku, qty: it.qty, soldMinor: toMinor(it.price, money.exp), serverMinor: toMinor(it.listPrice, money.exp), verified: it.priceVerified !== false })),
+        { soldSubtotalMinor: totals.minor.subtotal, serverTotalMinor: totals.minor.total, deviceTotalMinor: dto.clientTotal !== undefined && dto.clientTotal !== null ? toMinor(dto.clientTotal, money.exp) : null, settings: pdSettings },
+      );
+      // a genuine offline replay keeps its exact old behaviour (unverified_price flag only); the threshold alert belongs to local-first sales
+      if (priceDifference && !dto.localFirst) priceDifference.alert = false;
+      if (priceDifference?.alert) flags.push({ type: 'price_difference_alert', detail: { differenceMinor: priceDifference.differenceMinor, thresholdMinor: priceDifference.thresholdMinor, lines: priceDifference.lines.filter((l) => !l.verified).length } });
+    }
     saleItems.forEach((it, i) => { it.lineTotal = totals.lineTotals[i]; });
     const expiredOverrides = saleItems.filter((it) => it._sellExpired).map((it) => ({ variantId: String(it.variantId), sku: it.sku, qty: it.qty }));
     // (the lots are attached after the stock is taken, below; the temporary markers never reach the stored sale)
@@ -1143,7 +1247,7 @@ export class PosService {
     // G3.3 (D3): a store-credit tender — online only, needs the customer, needs the new ledger (the check that the balance covers it is the guarded spend inside the sale transaction)
     const creditLine: any = settled?.lines.find((l: any) => l.method === 'store_credit') ?? null;
     if (creditLine) {
-      if (off.isOffline) throw moneyError('STORE_CREDIT_ONLINE_ONLY', 'Store credit needs a live check and cannot be used on an offline sale');
+      if (!liveChecks) throw moneyError('STORE_CREDIT_ONLINE_ONLY', 'Store credit needs a live check and cannot be used on an offline sale');
       if (!custInfo) throw moneyError('CUSTOMER_REQUIRED', 'Attach the customer to pay with store credit');
       if (!this.customers) throw businessConflict('STORE_CREDIT_NOT_ENABLED', 'Store credit is not switched on');
       this.customers.requireLedger();
@@ -1236,7 +1340,7 @@ export class PosService {
             shiftId: (session as any).shiftId ?? null,
             deviceId: this.callerDeviceId(),
             receivedAt: new Date(),
-            ...(off.isOffline ? { isOffline: true, clientCreatedAt: off.at, createdAt: off.at } : {}),
+            ...(off.isOffline ? { isOffline: true, clientCreatedAt: off.at, createdAt: off.at, ...(dto.localFirst ? { localFirst: true } : {}), ...(priceDifference ? { priceDifference } : {}) } : {}),
             flags: [...flags, ...oversold.map((o) => ({ type: 'oversold_on_sync', detail: o }))],
             needsReview: flags.length > 0 || oversold.length > 0,
             customerId: dto.customerId ?? null,
@@ -1323,6 +1427,13 @@ export class PosService {
       await this.recordPosSaleInLedger(sale);
     }
 
+    if (priceDifference?.alert) {
+      void this.activityLogService.log({
+        storeId: dto.storeId, category: 'security', action: 'pos_price_difference_alert',
+        description: `Sale ${sale.saleNumber} was sold at prices that could not be verified (difference ${priceDifference.differenceMinor} minor units, threshold ${priceDifference.thresholdMinor})`,
+        actorId: dto.employeeId, actorRole: 'pos_employee', targetId: String(sale._id), targetType: 'sale', metadata: { saleId: String(sale._id), differenceMinor: priceDifference.differenceMinor, thresholdMinor: priceDifference.thresholdMinor },
+      });
+    }
     if (off.isOffline) {
       for (const o of oversold) {
         void this.activityLogService.log({
@@ -1525,6 +1636,8 @@ export class PosService {
     if (ref.length > 40 || !/^[A-Z0-9-]+$/.test(ref) || (ref.length < 2 && !/^\d$/.test(ref))) return [];
     const candidates = [ref];
     if (/^\d{1,6}$/.test(ref)) candidates.push(`INV-${ref.padStart(6, '0')}`, `POS-${ref.padStart(5, '0')}`);
+    // L1.1: a register receipt number (R1-000123) is stored as the lookup reference OFF-R1-000123
+    if (/^[A-Z0-9]{1,12}-\d{6,8}$/.test(ref) && !ref.startsWith('INV-') && !ref.startsWith('OFF-')) candidates.push(`OFF-${ref}`);
     const or: any[] = [{ provisionalNumber: { $in: candidates } }, { 'invoice.number': { $in: candidates } }, { saleNumber: { $in: candidates } }];
     const ids = new Set<string>((await this.r.saleModel.find({ storeId, deletedAt: null, $or: or }).select('_id').limit(10).lean()).map((s: any) => String(s._id)));
     if (/^CN-\d+$/.test(ref)) {

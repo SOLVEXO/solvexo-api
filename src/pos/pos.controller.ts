@@ -4,7 +4,7 @@ import {
   Controller, Get, Post, Patch, Delete,
   Body, Param, Query, Req, Res, UseGuards, Headers, UseInterceptors, UploadedFile,
 } from '@nestjs/common';
-import { ForbiddenException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Optional } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { buildTemplatePayload, readUploadedCsv } from '../common/bulk-import/bulk-import.util';
@@ -12,6 +12,7 @@ import { LOCATION_IMPORT_COLUMNS } from './store-locations-bulk-import';
 import { Response } from 'express';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { PosService } from './pos.service';
+import { BatchSalesDto } from './dto/create-sale.dto';
 import { PosDeviceService } from './pos-device.service';
 import { PosReceiptService } from './pos-receipt.service';
 import { PosDeviceScopeInterceptor } from './pos-device-scope';
@@ -424,6 +425,49 @@ export class PosController {
     const res = await this.posService.createSale(req.user.userId, dto, employeeToken, { expiredApproval });
     await this.fiscal?.afterSaleResponse(dto.storeId, res); // G5.5: fiscalise the new invoice (store flag on; never fails the sale)
     return res;
+  }
+
+  /**
+   * L1: a batch of queued (local-first) sales, oldest first. Each item is processed independently, in order, exactly like POST sales with its own
+   * employee / approver tokens and its own idempotencyKey (a replay returns the first result). One refusal does not stop the rest.
+   */
+  @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard)
+  @Roles('seller')
+  @UseInterceptors(IdempotencyInterceptor)
+  @Post('sales/batch')
+  async createSalesBatch(@Req() req: any, @Body() body: BatchSalesDto) {
+    const items = body?.sales ?? [];
+    if (!items.length || items.length > 25) throw new BadRequestException({ statusCode: 400, code: 'BATCH_SIZE', message: 'A batch holds 1 to 25 sales' });
+    const results: any[] = [];
+    for (const it of items) {
+      const key = it.sale.idempotencyKey ?? null;
+      try {
+        const res: any = await this.posService.createSale(req.user.userId, it.sale, it.employeeToken);
+        await this.fiscal?.afterSaleResponse(it.sale.storeId, res);
+        results.push({ idempotencyKey: key, ok: true, status: 201, duplicate: /^Duplicate/.test(res?.message ?? ''), data: res?.data ?? null });
+      } catch (e: any) {
+        const status = typeof e?.getStatus === 'function' ? e.getStatus() : 500;
+        const r = typeof e?.getResponse === 'function' ? e.getResponse() : null;
+        results.push({ idempotencyKey: key, ok: false, status, code: r?.code ?? null, message: (typeof r === 'string' ? r : r?.message) ?? e?.message ?? 'Failed', retryable: status >= 500 || status === 429 });
+      }
+    }
+    return { success: true, data: { results } };
+  }
+
+  /** L1: changed catalogue rows since `updatedSince` (delta sync for the till's local cache). */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('sync/:storeId/catalog')
+  getCatalogDelta(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.posService.getCatalogDelta(req.user.userId, storeId, query);
+  }
+
+  /** L1: the "Price differences" report (manager / owner). */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('reports/price-differences/:storeId')
+  getPriceDifferences(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.posService.getPriceDifferences(req.user.userId, storeId, query);
   }
 
   // Price a cart without selling it — gated exactly like selling (it is part of ringing a sale), no side effects.

@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { resolvePriceDifferenceSettings } from './pos-price-difference.util';
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { UploadService } from '@/upload/upload.service';
 import { detectImageMime } from './pos-product-edit.service';
@@ -7,6 +8,7 @@ import { PosService } from './pos.service';
 import { PosAuthorizer } from './pos-authorizer.service';
 import { fiscalProviderFor, NotConfiguredFiscalProvider } from './connectors/fiscal';
 import { cardGatewayFor, NotConfiguredCardGateway } from './connectors/card-gateway';
+import { isoExponent } from '@/common/money-minor.util';
 
 /** G6.1: a provider exists and is not a "not configured" placeholder (the mock counts outside production; it is never built in production). */
 export const providerUsable = (p: object | null): boolean => !!p && !(p instanceof NotConfiguredFiscalProvider) && !(p instanceof NotConfiguredCardGateway);
@@ -21,9 +23,9 @@ const bad = (code: string, message: string, extra: object = {}) => new BadReques
 export const RECEIPT_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const RECEIPT_DEFAULTS = { showLogo: true, showStoreAddress: true, showTaxId: true, showTaxBreakdown: true, showQr: true, showCashierName: true, showCustomerName: true, showLoyaltyBalance: true, showBarcode: false, defaultPaperWidth: 80, promoText: null as string | null };
 /** Which in-app alerts managers see (Home pulse / Needs attention). Delivery is in-app only for now. */
-export const ALERT_DEFAULTS = { lowStock: true, expiringLots: true, largeRefund: true, cashVariance: true, attendanceAnomalies: true, unsyncedSales: true, sealFailure: true };
+export const ALERT_DEFAULTS = { lowStock: true, expiringLots: true, largeRefund: true, cashVariance: true, attendanceAnomalies: true, unsyncedSales: true, sealFailure: true, priceDifferences: true };
 /** Till security (the PIN and its lock-out rules stay as built; these are the knobs the owner turns). */
-export const SECURITY_DEFAULTS = { autoLockMinutes: 5, lockOnBackground: false, requirePinForReprint: false, hideCostsFromManagers: false };
+export const SECURITY_DEFAULTS = { autoLockMinutes: 5, lockOnBackground: false, requirePinForReprint: false, hideCostsFromManagers: false, blockSalesAtZeroStock: false };
 /** G5.3–G5.5 — provider-dependent features (pending-decision pattern): every one OFF by default; the admin panel / owner turns them on. */
 export const CONNECTOR_DEFAULTS = { emailReceipts: false, smsReceipts: false, cardExternalTerminal: false, cardGateway: false, fiscal: false, raastDisabled: false };
 /** G5.3: the printed receipt QR's lifetime is at least 30 days. */
@@ -43,13 +45,16 @@ export class PosStoreSettingsService {
 
   private async read(storeId: string) {
     await this.r.posSettingsModel.updateOne({ storeId }, { $setOnInsert: { storeId } }, { upsert: true });
-    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('receiptLogoUrl receiptOptions alertPrefs securityPrefs connectorPrefs receiptLinkDays receiptLinkDaysSince returnApprovalAfterDays autoLockMinutes receiptHeader receiptFooter businessName businessAddress businessTaxId').lean();
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('receiptLogoUrl receiptOptions alertPrefs securityPrefs connectorPrefs receiptLinkDays receiptLinkDaysSince returnApprovalAfterDays autoLockMinutes receiptHeader receiptFooter businessName businessAddress businessTaxId priceDifferenceSettings').lean();
+    const store: any = await this.r.storeModel.findById(storeId).select('baseCurrency').lean();
+    const currency = String(store?.baseCurrency || 'USD').toUpperCase();
     return {
       receipt: { ...RECEIPT_DEFAULTS, ...(s?.receiptOptions ?? {}), header: s?.receiptHeader ?? null, footer: s?.receiptFooter ?? null, logoUrl: s?.receiptLogoUrl ?? null },
       alerts: { ...ALERT_DEFAULTS, ...(s?.alertPrefs ?? {}) },
       security: { ...SECURITY_DEFAULTS, ...(s?.securityPrefs ?? {}), autoLockMinutes: s?.autoLockMinutes ?? SECURITY_DEFAULTS.autoLockMinutes },
       profile: { businessName: s?.businessName ?? null, businessAddress: s?.businessAddress ?? null, businessTaxId: s?.businessTaxId ?? null },
       connectors: { ...CONNECTOR_DEFAULTS, ...(s?.connectorPrefs ?? {}) },
+      priceDifference: { ...resolvePriceDifferenceSettings(s?.priceDifferenceSettings), currency, currencyExponent: isoExponent(currency) }, // L1: owner alert threshold = max(percent of the sale, fixedMinor)
       receiptLinks: { days: receiptLinkDays(s), custom: s?.receiptLinkDays ?? null, minDays: RECEIPT_LINK_MIN_DAYS, since: s?.receiptLinkDaysSince ?? null },
     };
   }
@@ -167,6 +172,14 @@ export class PosStoreSettingsService {
       if (autoLockMinutes !== undefined) { if (!Number.isInteger(autoLockMinutes) || autoLockMinutes < 1 || autoLockMinutes > 240) throw bad('INVALID_SETTINGS', 'security.autoLockMinutes must be 1–240'); set.autoLockMinutes = autoLockMinutes; }
     }
     bools(body?.connectors, CONNECTOR_DEFAULTS, 'connectors', 'connectorPrefs');
+    const pd = body?.priceDifference;
+    if (pd !== undefined) {
+      if (!pd || typeof pd !== 'object' || Array.isArray(pd)) throw bad('INVALID_SETTINGS', 'priceDifference must be an object');
+      const cur = resolvePriceDifferenceSettings((await this.r.posSettingsModel.findOne({ storeId }).select('priceDifferenceSettings').lean() as any)?.priceDifferenceSettings);
+      if (pd.percent !== undefined && !(typeof pd.percent === 'number' && pd.percent >= 0 && pd.percent <= 100)) throw bad('INVALID_SETTINGS', 'priceDifference.percent must be 0–100');
+      if (pd.fixedMinor !== undefined && !(Number.isInteger(pd.fixedMinor) && pd.fixedMinor >= 0)) throw bad('INVALID_SETTINGS', 'priceDifference.fixedMinor must be a whole number of minor units, 0 or more');
+      set.priceDifferenceSettings = { percent: pd.percent ?? cur.percent, fixedMinor: pd.fixedMinor ?? cur.fixedMinor };
+    }
     // G6.1: a provider-dependent switch can only be turned ON when the server has a usable provider for it (production: none until a real
     // adapter is configured) — so a real store never runs with fiscal "pending" forever or a gateway that cannot charge
     if (body?.connectors?.fiscal === true && !providerUsable(fiscalProviderFor())) throw bad('PROVIDER_NOT_CONFIGURED', 'Fiscal invoices cannot be switched on yet: no tax-authority connection is configured on the server.');
@@ -226,7 +239,7 @@ export class PosStoreSettingsService {
   }
 }
 const pick = (o: any, path: string) => {
-  const map: Record<string, string> = { receiptOptions: 'receipt', alertPrefs: 'alerts', securityPrefs: 'security', connectorPrefs: 'connectors', receiptLinkDays: 'receiptLinks.custom', receiptLinkDaysSince: 'receiptLinks.since', receiptHeader: 'receipt.header', receiptFooter: 'receipt.footer', autoLockMinutes: 'security.autoLockMinutes' };
+  const map: Record<string, string> = { receiptOptions: 'receipt', alertPrefs: 'alerts', securityPrefs: 'security', connectorPrefs: 'connectors', receiptLinkDays: 'receiptLinks.custom', priceDifferenceSettings: 'priceDifference', receiptLinkDaysSince: 'receiptLinks.since', receiptHeader: 'receipt.header', receiptFooter: 'receipt.footer', autoLockMinutes: 'security.autoLockMinutes' };
   const [head, ...rest] = path.split('.');
   const p = (map[head] ?? head).split('.').concat(rest);
   return p.reduce((x, k) => (x == null ? x : x[k]), o);
