@@ -1636,6 +1636,8 @@ export class PosService {
     if (ref.length > 40 || !/^[A-Z0-9-]+$/.test(ref) || (ref.length < 2 && !/^\d$/.test(ref))) return [];
     const candidates = [ref];
     if (/^\d{1,6}$/.test(ref)) candidates.push(`INV-${ref.padStart(6, '0')}`, `POS-${ref.padStart(5, '0')}`);
+    // L1.1: a register receipt number (R1-000123) is stored as the lookup reference OFF-R1-000123
+    if (/^[A-Z0-9]{1,12}-\d{6,8}$/.test(ref) && !ref.startsWith('INV-') && !ref.startsWith('OFF-')) candidates.push(`OFF-${ref}`);
     const or: any[] = [{ provisionalNumber: { $in: candidates } }, { 'invoice.number': { $in: candidates } }, { saleNumber: { $in: candidates } }];
     const ids = new Set<string>((await this.r.saleModel.find({ storeId, deletedAt: null, $or: or }).select('_id').limit(10).lean()).map((s: any) => String(s._id)));
     if (/^CN-\d+$/.test(ref)) {

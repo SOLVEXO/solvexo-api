@@ -59,6 +59,7 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'POST /api/pos/catalog-admin/modifiers/:storeId': 'manager-with-limit',
   'PATCH /api/pos/catalog-admin/modifiers/:storeId/:id': 'manager-with-limit',
   'GET /api/pos/catalog-admin/price-books/:storeId': 'cashier',
+  'GET /api/pos/catalog-admin/price-books/:storeId/sync': 'cashier', // L1.1
   'POST /api/pos/catalog-admin/price-books/:storeId': 'manager-with-limit',
   'PATCH /api/pos/catalog-admin/price-books/:storeId/:id': 'manager-with-limit',
   'POST /api/pos/catalog-admin/price-books/:storeId/customers/:customerId': 'manager-with-limit',

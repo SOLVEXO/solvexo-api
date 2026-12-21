@@ -31,6 +31,7 @@ export const POS_CAPABILITIES = {
     'barcodeGenerate', // P2 in-store EAN-13 generate (one / bulk with dry run) + typed-barcode check (POST catalog-admin/barcodes/...)
     'localFirstSales', // L1 sales may be sent with localFirst=true (sold price accepted + structured price-difference record + owner alert)
     'salesBatch', // L1 POST sales/batch
+    'pricingSync', // L1.1 GET catalog-admin/price-books/:storeId/sync (price books + customer assignments)
     'deltaSync', // L1 GET sync/:storeId/catalog?updatedSince=
     'priceDifferences', // L1 GET reports/price-differences/:storeId + settings priceDifference threshold
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses

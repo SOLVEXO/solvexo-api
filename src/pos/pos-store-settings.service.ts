@@ -25,7 +25,7 @@ export const RECEIPT_DEFAULTS = { showLogo: true, showStoreAddress: true, showTa
 /** Which in-app alerts managers see (Home pulse / Needs attention). Delivery is in-app only for now. */
 export const ALERT_DEFAULTS = { lowStock: true, expiringLots: true, largeRefund: true, cashVariance: true, attendanceAnomalies: true, unsyncedSales: true, sealFailure: true, priceDifferences: true };
 /** Till security (the PIN and its lock-out rules stay as built; these are the knobs the owner turns). */
-export const SECURITY_DEFAULTS = { autoLockMinutes: 5, lockOnBackground: false, requirePinForReprint: false, hideCostsFromManagers: false };
+export const SECURITY_DEFAULTS = { autoLockMinutes: 5, lockOnBackground: false, requirePinForReprint: false, hideCostsFromManagers: false, blockSalesAtZeroStock: false };
 /** G5.3–G5.5 — provider-dependent features (pending-decision pattern): every one OFF by default; the admin panel / owner turns them on. */
 export const CONNECTOR_DEFAULTS = { emailReceipts: false, smsReceipts: false, cardExternalTerminal: false, cardGateway: false, fiscal: false, raastDisabled: false };
 /** G5.3: the printed receipt QR's lifetime is at least 30 days. */

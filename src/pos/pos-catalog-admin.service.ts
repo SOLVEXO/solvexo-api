@@ -337,6 +337,53 @@ export class PosCatalogAdminService {
     const tz = await this.pos.storeTz(storeId);
     return { success: true, data: { ...(await this.cur(storeId)), books: rows.map((b) => ({ ...this.bookView(b, tz), inForce: b.active !== false && (!b.startsAt || b.startsAt <= now) && (!b.endsAt || b.endsAt > now) })) } };
   }
+  /**
+   * L1.1: delta feed for the till's local pricing: the price books changed since `updatedSince` (first page only — a store has a handful) and the
+   * customers whose price-book assignment changed (keyset-paged on updatedAt,_id). A customer that was deleted comes back with priceBookId null.
+   * Only ids travel here — no customer details.
+   */
+  async priceBooksDelta(req: Req, storeId: string, q: { updatedSince?: string; cursor?: string; limit?: string | number }, t: Tokens) {
+    await this.gate(req, storeId, 'inventory.view', t);
+    const limit = Math.min(Math.max(parseInt(String(q.limit)) || 1000, 1), 2000);
+    const since = q.updatedSince ? new Date(q.updatedSince) : new Date(0);
+    if (Number.isNaN(since.getTime())) throw err(400, 'INVALID_SINCE', 'updatedSince must be an ISO date');
+    const serverTime = new Date(Date.now() - 5000);
+    let cur: { t: Date; id: string } | null = null;
+    if (q.cursor) {
+      const [ts, id] = Buffer.from(String(q.cursor), 'base64').toString('utf8').split('|');
+      const td = new Date(ts);
+      if (!id || Number.isNaN(td.getTime()) || !Types.ObjectId.isValid(id)) throw err(400, 'INVALID_CURSOR', 'Invalid cursor');
+      cur = { t: td, id };
+    }
+    let books: any[] = [];
+    if (!cur) {
+      const bf: any = { storeId };
+      if (q.updatedSince) bf.updatedAt = { $gt: since };
+      const rows: any[] = await this.r.posPriceBookModel.find(bf).sort({ name: 1 }).lean();
+      const now = new Date();
+      const tz = await this.pos.storeTz(storeId);
+      books = rows.map((b) => ({ ...this.bookView(b, tz), inForce: b.active !== false && (!b.startsAt || b.startsAt <= now) && (!b.endsAt || b.endsAt > now) }));
+    }
+    // a full snapshot lists only customers that HAVE a book; a delta also lists the ones that just lost theirs (priceBookId null)
+    const cf: any = { storeId };
+    if (q.updatedSince) cf.updatedAt = { $gt: since }; else cf.priceBookId = { $ne: null };
+    if (cur) cf.$and = [{ $or: [{ updatedAt: { $gt: cur.t } }, { updatedAt: cur.t, _id: { $gt: new Types.ObjectId(cur.id) } }] }];
+    const rows: any[] = await this.r.posCustomerModel.find(cf).select('_id priceBookId isDelete updatedAt').sort({ updatedAt: 1, _id: 1 }).limit(limit + 1).lean();
+    const more = rows.length > limit;
+    const page = more ? rows.slice(0, limit) : rows;
+    const last = page[page.length - 1];
+    return {
+      success: true,
+      data: {
+        ...(await this.cur(storeId)),
+        serverTime: serverTime.toISOString(),
+        more,
+        nextCursor: more && last ? Buffer.from(`${new Date(last.updatedAt ?? 0).toISOString()}|${last._id}`).toString('base64') : null,
+        books,
+        customers: page.map((c) => ({ id: String(c._id), priceBookId: c.isDelete ? null : (c.priceBookId ?? null) })),
+      },
+    };
+  }
   async priceBookCreate(req: Req, storeId: string, body: any, t: Tokens) {
     const a = await this.gate(req, storeId, 'catalog.pricebooks.edit', t);
     const set = await this.bookInput(storeId, body, false);
