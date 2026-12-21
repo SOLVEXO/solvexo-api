@@ -29,6 +29,10 @@ export const POS_CAPABILITIES = {
     'labelTemplates', // P3 per-store label designs synced to every till (GET/PUT store/label-templates)
     'labelSizes', // saved custom label sizes ride along with the templates; template sizes may have 0.1 mm precision
     'barcodeGenerate', // P2 in-store EAN-13 generate (one / bulk with dry run) + typed-barcode check (POST catalog-admin/barcodes/...)
+    'localFirstSales', // L1 sales may be sent with localFirst=true (sold price accepted + structured price-difference record + owner alert)
+    'salesBatch', // L1 POST sales/batch
+    'deltaSync', // L1 GET sync/:storeId/catalog?updatedSince=
+    'priceDifferences', // L1 GET reports/price-differences/:storeId + settings priceDifference threshold
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],
 } as const;

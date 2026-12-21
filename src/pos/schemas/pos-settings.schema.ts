@@ -65,6 +65,8 @@ export class PosSettings {
   /** G5.6: the receipt logo the owner uploaded for printing (tills turn it into a 1-bit bitmap per paper width); null = none. Printed when receipt.showLogo is on. */
   @Prop({ type: String, default: null }) receiptLogoUrl: string | null;
   @Prop({ type: Object, default: {} }) alertPrefs: Record<string, boolean>;
+  /** L1: owner-alert threshold for price differences on locally priced sales: max(percent of the server subtotal, fixedMinor). Missing = 5 % / 0. */
+  @Prop({ type: Object, default: {} }) priceDifferenceSettings: { percent?: number; fixedMinor?: number };
   // P3: the store's label designs (synced to every till); validated by PosStoreSettingsService.putLabelTemplates
   @Prop({ type: [Object], default: [] }) labelTemplates: Record<string, any>[];
   @Prop({ type: Date, default: null }) labelTemplatesUpdatedAt: Date | null;

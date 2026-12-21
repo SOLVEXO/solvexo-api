@@ -224,6 +224,8 @@ applyPriceHistoryHooks(ProductVariantSchema);
 
 ProductVariantSchema.index({ productId: 1 });
 ProductVariantSchema.index({ sku: 1 });
+// L1: the till's delta catalogue sync (GET api/pos/sync/:storeId/catalog) reads variants by store + updatedAt
+ProductVariantSchema.index({ storeId: 1, updatedAt: 1 });
 // A SKU identifies ONE live variant inside a store (Shopify: "SKU must be unique" is the merchant's inventory key). Partial, so
 // deleted variants release their SKU and rows that predate `storeId` are not indexed until CatalogIntegrityService fills them in.
 ProductVariantSchema.index(

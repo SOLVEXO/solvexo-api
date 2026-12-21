@@ -338,6 +338,14 @@ export class Sale {
   @Prop({ type: Boolean, default: false })
   needsReview: boolean;
 
+  // L1: the till priced this sale locally (local-first sync). Set together with isOffline; coupon / points / store credit were validated live before the sale.
+  @Prop({ type: Boolean, default: false })
+  localFirst: boolean;
+
+  // L1: structured price-difference record (see pos-price-difference.util.ts); absent when sold price == server price.
+  @Prop({ type: Object, default: null })
+  priceDifference: Record<string, any> | null;
+
   @Prop({ type: String, default: null })
   reviewedBy: string | null;
 

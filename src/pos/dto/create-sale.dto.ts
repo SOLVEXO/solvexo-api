@@ -231,8 +231,25 @@ export class CreateSaleDto {
   @IsBoolean()
   offline?: boolean;
 
+  @ApiProperty({ required: false, description: 'L1: the till priced and recorded this sale locally BEFORE syncing (send together with offline=true and clientCreatedAt). The sold price is accepted (differences stored as a price-difference record, flagged/alerted when unverified); a coupon, points or store credit on it were validated live by the till and are validated again here.' })
+  @IsOptional()
+  @IsBoolean()
+  localFirst?: boolean;
+
   @ApiProperty({ required: false, example: 'idem_abc123', description: 'Client-generated key — prevents duplicate sales on retry' })
   @IsOptional()
   @IsString()
   idempotencyKey?: string;
+}
+
+/** L1: one queued sale inside a batch, with the employee / approver tokens it was rung up under (the headers of a single POST sales). */
+export class BatchSaleItemDto {
+  @ApiProperty({ type: () => CreateSaleDto }) @ValidateNested() @Type(() => CreateSaleDto) sale: CreateSaleDto;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() employeeToken?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() approverToken?: string;
+}
+
+export class BatchSalesDto {
+  @ApiProperty({ type: [BatchSaleItemDto], description: 'Oldest first, at most 25. Each is processed in order and independently: one refusal does not stop the others.' })
+  @IsArray() @ValidateNested({ each: true }) @Type(() => BatchSaleItemDto) sales: BatchSaleItemDto[];
 }
