@@ -157,8 +157,8 @@ export class DigitalConfig {
   bundleProductIds: string[];
 
   // "Sell as event ticket": every unit bought becomes a ticket with its own QR code (venue staff check it in once).
-  @Prop({ type: { enabled: { type: Boolean, default: false }, startsAt: { type: Date, default: null }, venue: { type: String, default: '' }, seatSections: { type: [{ id: String, name: String, rows: Number, seatsPerRow: Number, _id: false }], default: [] } }, _id: false, default: () => ({ enabled: false, startsAt: null, venue: '', seatSections: [] }) })
-  ticket: { enabled: boolean; startsAt: Date | null; venue: string; seatSections: { id: string; name: string; rows: number; seatsPerRow: number }[] };
+  @Prop({ type: { enabled: { type: Boolean, default: false }, startsAt: { type: Date, default: null }, venue: { type: String, default: '' }, seatSections: { type: [{ id: String, name: String, rows: Number, seatsPerRow: Number, price: { type: Number, default: null }, _id: false }], default: [] } }, _id: false, default: () => ({ enabled: false, startsAt: null, venue: '', seatSections: [] }) })
+  ticket: { enabled: boolean; startsAt: Date | null; venue: string; seatSections: { id: string; name: string; rows: number; seatsPerRow: number; price?: number | null }[] };
 
   // per-sale license keys (M7)
   @Prop({ type: { enabled: { type: Boolean, default: false }, activationLimit: { type: Number, default: 1 } }, _id: false, default: () => ({ enabled: false, activationLimit: 1 }) })

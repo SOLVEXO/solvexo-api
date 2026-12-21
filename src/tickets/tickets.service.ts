@@ -5,7 +5,7 @@ import { randomInt } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
 import { Ticket, TicketDocument } from './ticket.schema';
 import { TicketSeatHold, TicketSeatHoldDocument } from './seat-hold.schema';
-import { MAX_SEATS_PER_ORDER, seatLabel, type SeatSection } from './seat-map.util';
+import { MAX_SEATS_PER_ORDER, seatLabel, type SeatSection, unitPriceForSeats } from './seat-map.util';
 import { buildTicketsPdf, type TicketPdfEntry } from './ticket-pdf.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 
@@ -160,6 +160,15 @@ export class TicketsService {
     const held = await this.holdModel.countDocuments({ productId, userId, expiresAt: { $gt: new Date() } });
     if (held < quantity) throw new BadRequestException(`Pick ${quantity} seat${quantity === 1 ? '' : 's'} for "${productName}" first (your choice may have expired).`);
     await this.holdModel.updateMany({ productId, userId, expiresAt: { $ne: null } }, { $set: { expiresAt: new Date(Date.now() + TicketsService.CHECKOUT_HOLD_MS) } });
+  }
+
+  /** Price of one seat for the seats this buyer holds (first `quantity` of them), or null = the ticket's own price. `strict` throws when the seats mix price blocks. */
+  async seatUnitPrice(storeId: string, productId: string, userId: string, quantity: number, strict = true): Promise<number | null> {
+    const sections = await this.seatSectionsOf(storeId, productId);
+    if (!sections || !sections.length || !sections.some((s) => s.price)) return null;
+    const mine: any[] = await this.holdModel.find({ productId, userId, expiresAt: { $gt: new Date() } }).sort({ createdAt: 1, seatId: 1 }).limit(Math.max(1, quantity)).select('seatId').lean();
+    if (!mine.length) return null;
+    try { return unitPriceForSeats(sections, mine.map((h) => String(h.seatId))); } catch (e) { if (strict) throw e; return null; }
   }
 
   /** Called for every new or changed order: turns the buyer's holds into seats of the order item (idempotent). Unpaid orders keep their seats too. */

@@ -15,6 +15,7 @@ import { isPurchasableOnline } from '@/common/stock-availability.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { AddToCartDto } from './dto/add-to-cart.dto';
 import { MembersGateService } from '../memberships/members-gate.service';
+import { TicketsService } from '../tickets/tickets.service';
 import { B2BContextService } from '../b2b/b2b-context.service';
 
 @Injectable()
@@ -25,6 +26,8 @@ export class CartService {
     @Optional() private readonly b2bContext?: B2BContextService,
     // "Members only" products: only members of the product's plan can put it in a cart (checkout checks again).
     @Optional() private readonly membersGate?: MembersGateService,
+    // Seat blocks with their own price show that price in the cart (checkout recomputes it).
+    @Optional() private readonly tickets?: TicketsService,
   ) {}
 
   async addToCart(userId: string, storeId: string, dto: AddToCartDto) {
@@ -289,6 +292,19 @@ export class CartService {
 
       const offerCtx = await loadOfferContext(this.databaseService.repositories as any, storeId);
 
+      // Events whose chosen seat block has its own price
+      const seatPriceByProduct = new Map<string, number>();
+      if (this.tickets) {
+        for (const it of cart.items) {
+          const pr: any = productById.get(it.productId);
+          if (!pr?.digital?.ticket?.enabled || !(pr.digital.ticket.seatSections ?? []).some((s: any) => s?.price)) continue;
+          try {
+            const p = await this.tickets.seatUnitPrice(String(pr.storeId), String(pr._id), String(userId), it.quantity, false);
+            if (p !== null) seatPriceByProduct.set(String(it.productId), p);
+          } catch { /* the cart still opens; checkout checks it */ }
+        }
+      }
+
       // Cart items map karo
       const items = cart.items.map((item) => {
         let unitPrice = item.price;
@@ -313,9 +329,11 @@ export class CartService {
           try { unitPrice = resolvePayWhatYouWantPrice(pwywProduct, (item as any).customAmount, variantById.get(String(item.productVariantId))?.price ?? item.price); }
           catch { unitPrice = (pwywProduct as any).payWhatYouWant.minPrice; }
         }
+        const seatPrice = seatPriceByProduct.get(String(item.productId));
+        if (seatPrice !== undefined) unitPrice = seatPrice;
         // Quantity offer ("2 pcs = 5% off"): server-side, retail buyers only (wholesale and name-your-price keep their own price).
         let quantityOffer: { label: string; qty: number; listUnitPrice: number } | null = null;
-        if (!b2bCtx && !isPayWhatYouWant(pwywProduct)) {
+        if (!b2bCtx && !isPayWhatYouWant(pwywProduct) && seatPrice === undefined) {
           const base = variantById.get(String(item.productVariantId))?.price;
           const tier = typeof base === 'number' ? pickTier(tiersForProduct(pwywProduct, offerCtx), item.quantity) : null;
           if (tier && typeof base === 'number') {

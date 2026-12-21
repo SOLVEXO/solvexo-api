@@ -5,9 +5,10 @@ import { AuthModule } from '@/auth/auth.module';
 import { RedisModule } from '@/redis/redis.module';
 import { B2BModule } from '@/b2b/b2b.module';
 import { MembershipsModule } from '@/memberships/memberships.module';
+import { TicketsModule } from '@/tickets/tickets.module';
 
 @Module({
-  imports: [AuthModule, RedisModule, B2BModule, MembershipsModule],
+  imports: [AuthModule, RedisModule, B2BModule, MembershipsModule, TicketsModule],
   controllers: [CartController],
   providers: [CartService],
   exports: [CartService],

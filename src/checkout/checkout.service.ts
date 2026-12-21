@@ -480,6 +480,8 @@ export class CheckoutService {
 
     // Wholesale: resolved from the logged-in buyer on the server (never from the request). Null = retail rules.
     const b2bPricedVariants = new Set<string>();
+    // Event with a seat map where the chosen block has its own seat price (productId -> price of one seat).
+    const seatPrices = new Map<string, number>();
     // Wholesale-only store: nobody but an approved company buyer may check out.
     if ((targetStore as any)?.wholesaleOnly && !b2bCtx) {
       throw new BadRequestException({ message: 'This store sells to approved wholesale customers only.', code: 'B2B_ONLY' });
@@ -525,6 +527,8 @@ export class CheckoutService {
       // Event with a seat map: the buyer must hold one seat per ticket (held while choosing, kept while paying).
       if (this.tickets && (product as any).digital?.ticket?.enabled) {
         await this.tickets.assertSeatsHeld(String(product.storeId), String(product._id), String(userId), cartItem.quantity, product.name);
+        const seatPrice = await this.tickets.seatUnitPrice(String(product.storeId), String(product._id), String(userId), cartItem.quantity);
+        if (seatPrice !== null) seatPrices.set(String(product._id), seatPrice);
       }
 
       // Product sold from a stock of pre-loaded keys: one key per order, and never sell what could not be delivered.
@@ -621,7 +625,11 @@ export class CheckoutService {
       let unitPrice = variant.price;
       let quantityOfferLabel: string | null = null;
       let quantityOfferRatio: number | null = null;
-      if (isPayWhatYouWant(product)) {
+      if (seatPrices.has(String(product._id))) {
+        // A seat block with its own price: server-side from the held seats, never from the browser. The market price rule must not move it.
+        unitPrice = seatPrices.get(String(product._id))!;
+        b2bPricedVariants.add(String(variant._id));
+      } else if (isPayWhatYouWant(product)) {
         // The buyer's own amount, checked again against the seller's minimum. The market price rule must not move it.
         unitPrice = resolvePayWhatYouWantPrice(product, cartItem.customAmount, variant.price);
         b2bPricedVariants.add(String(variant._id));
