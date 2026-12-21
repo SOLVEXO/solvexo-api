@@ -679,7 +679,7 @@ export class StorePagesService {
 
 /** What a visitor who may not read a members-only page receives: the page's title and one plain notice, never its content. */
 export function lockedPage(page: any, plan: { id: string; name: string } | null) {
-  const planName = plan?.name ?? 'this membership';
+  const planName = String(plan?.name ?? 'this membership').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return {
     _id: page._id, storeId: page.storeId, type: page.type, slug: page.slug, title: page.title, status: 'published',
     seo: { noindex: true, metaTitle: page.title, metaDescription: null },
@@ -689,7 +689,8 @@ export function lockedPage(page: any, plan: { id: string; name: string } | null)
       type: 'rich_text',
       settings: { heading: page.title, alignment: 'center' },
       blocks: [
-        { type: 'text', settings: { text: `This page is for members of "${planName}". Join to read it, or sign in if you are already a member.` } },
+        // "paragraph" is a block type every rich-text section accepts; its text is sanitised HTML, so the notice can carry the two links.
+        { type: 'paragraph', settings: { text: `<p>This page is for members of <strong>${planName}</strong>.</p><p><a href="/memberships">Join to read it</a> &nbsp;·&nbsp; <a href="/login">Sign in</a> if you are already a member.</p>` } },
       ],
     }],
   };

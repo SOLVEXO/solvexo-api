@@ -119,6 +119,21 @@ describe('members-only pages', () => {
     const out: any = lockedPage(page, null);
     expect(Object.keys(out).sort()).toEqual(['_id', 'locked', 'lockedPlan', 'sections', 'seo', 'slug', 'status', 'storeId', 'title', 'type']);
     expect(JSON.stringify(out)).toContain('this membership');
+    const block = out.sections[0].blocks[0];
+    expect(block.type).toBe('paragraph'); // a block type the rich-text section really accepts
+    expect(block.settings.text).toContain('href="/memberships"');
+    expect(block.settings.text).toContain('href="/login"');
+  });
+
+  it('the notice HTML is valid for the real section validator and a plan name cannot inject markup', async () => {
+    const { validateSectionSettings, validateBlocksOfType, SECTION_ALLOWED_BLOCK_TYPES } = require('../common/store-content/section-settings.validator');
+    const evil: any = lockedPage(page, { id: PLAN, name: '<img src=x onerror=alert(1)> & "Gold"' });
+    expect(evil.sections[0].blocks[0].settings.text.includes('<img')).toBe(false);
+    expect(evil.sections[0].blocks[0].settings.text).toContain('&#60;img');
+    const ok: any = lockedPage(page, { id: PLAN, name: 'Gold & Silver "VIP"' });
+    let err: any;
+    try { validateSectionSettings('rich_text', ok.sections[0].settings); validateBlocksOfType(ok.sections[0].blocks, SECTION_ALLOWED_BLOCK_TYPES.rich_text); } catch (e) { err = e; }
+    expect(err).toBe(undefined);
   });
 
   it('the page list says "members only" without giving the plan id', async () => {
