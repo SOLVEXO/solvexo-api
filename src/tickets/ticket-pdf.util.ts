@@ -1,6 +1,6 @@
 import { PDFDocument, PDFFont, PDFPage, rgb } from 'pdf-lib';
 import * as QRCode from 'qrcode';
-import { drawCenteredLine, embedPdfFonts, hasArabicScript } from '../common/pdf-unicode.util';
+import { drawCenteredLine, embedPdfFonts } from '../common/pdf-unicode.util';
 import { code128Bars, code128TotalModules } from './code128.util';
 
 export interface TicketPdfEntry {
@@ -44,7 +44,7 @@ function fit(text: string, font: PDFFont, size: number, maxWidth: number): strin
 /** One A5 page per ticket: event, date, venue, holder, a QR code, the code in large type and the same code as a Code 128 barcode. Urdu / Arabic text is drawn with a real font. */
 export async function buildTicketsPdf(tickets: TicketPdfEntry[]): Promise<Buffer> {
   const pdf = await PDFDocument.create();
-  const fonts = await embedPdfFonts(pdf, tickets.some((t) => [t.storeName, t.eventName, t.holder, t.when, t.venue].some((v) => hasArabicScript(v ?? ''))));
+  const fonts = await embedPdfFonts(pdf, tickets.flatMap((t) => [t.storeName, t.eventName, t.holder, t.when, t.venue, t.seat ?? ''].map((v) => String(v ?? ''))));
   const font = fonts.latin;
   const bold = fonts.latinBold;
   const W = 420;

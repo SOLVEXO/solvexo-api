@@ -13,7 +13,7 @@ function setup() {
   kit.userModel.rows.push({ _id: 'c1', name: 'Sara Khan', email: 'sara@example.com' });
   kit.productModel.rows.push(digitalProduct({ digital: { ticket: { enabled: true, startsAt: new Date('2026-12-20T13:00:00Z'), venue: 'Main Hall, Karachi' } } }));
   kit.orderModel.rows.push(paidOrder({ sellerOrders: [{ storeId: 's1', items: [{ _id: 'i1', type: 'digital', productId: 'p1', quantity: 2, status: 'pending' }] }] }));
-  const svc = new TicketsService(kit.db, ticketModel as any);
+  const svc = new TicketsService(kit.db, ticketModel as any, new FakeModel() as any);
   return { kit, ticketModel, svc };
 }
 

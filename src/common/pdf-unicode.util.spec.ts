@@ -1,6 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
 import { buildTicketsPdf } from '../tickets/ticket-pdf.util';
-import { drawCenteredLine, embedPdfFonts, fitLine, hasArabicScript, isRtlLine, lineWidth, splitRuns } from './pdf-unicode.util';
+import { drawCenteredLine, embedPdfFonts, fitLine, hasArabicScript, isRtlLine, lineWidth, scriptsNeeded, splitRuns, undrawableChars } from './pdf-unicode.util';
 
 describe('pdf-unicode: script detection and runs', () => {
   it('detects Arabic-script text (Urdu, Arabic, Persian) and nothing else', () => {
@@ -69,5 +69,34 @@ describe('ticket PDF', () => {
     expect((await PDFDocument.load(urdu)).getPageCount()).toBe(1);
     const latinOne = await buildTicketsPdf([entry()]);
     expect(urdu.length).toBeGreaterThan(latinOne.length); // only the Urdu ticket carries the font subset
+  });
+});
+
+describe('pdf-unicode: other scripts', () => {
+  const names = ['Анна Петрова', 'Ελένη Παπά', 'Łukasz Żółć', 'प्रिया शर्मा', 'สมชาย ใจดี', '王小明', '田中 たろう', '김민준'];
+  it('detects which script fonts a set of texts needs', () => {
+    expect(scriptsNeeded(['Ali Khan'])).toEqual([]);
+    expect(scriptsNeeded(names).sort()).toEqual(['deva', 'jp', 'kr', 'sans', 'sc', 'thai'].sort());
+    expect(scriptsNeeded(['東京 カフェ'])).toEqual(['jp']);
+  });
+  it('draws every script without "?" and with a measurable width', async () => {
+    const pdf = await PDFDocument.create();
+    const fonts = await embedPdfFonts(pdf, names);
+    const page = pdf.addPage([500, 300]);
+    names.forEach((n, i) => {
+      expect(lineWidth(n, fonts, false, 14)).toBeGreaterThan(20);
+      expect(undrawableChars(n, fonts)).toEqual([]);
+      drawCenteredLine(page, `Name: ${n}`, { centerX: 250, y: 280 - i * 30, size: 14, fonts });
+    });
+    // a Latin-only PDF does not carry the big fonts
+    const small = await PDFDocument.create();
+    await embedPdfFonts(small, ['Ali Khan']);
+    small.addPage([100, 100]);
+    expect((await small.save()).length).toBeLessThan(20000);
+    expect((await pdf.save()).length).toBeGreaterThan(5000);
+  });
+  it('a certificate-style ticket PDF is built for a Cyrillic holder', async () => {
+    const buf = await buildTicketsPdf([{ code: 'TK-AAAA-BBBB-CCCC', seq: 1, count: 1, storeName: 'Магазин', eventName: 'Концерт', holder: 'Анна Петрова', when: '2027-01-01', venue: 'Москва', seat: null } as any]);
+    expect(buf.length).toBeGreaterThan(2000);
   });
 });

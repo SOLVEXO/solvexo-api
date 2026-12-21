@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { PDFDocument, PDFFont, rgb } from 'pdf-lib';
-import { drawCenteredLine, embedPdfFonts, hasArabicScript } from '../common/pdf-unicode.util';
+import { drawCenteredLine, embedPdfFonts } from '../common/pdf-unicode.util';
 import { DatabaseService } from '../database/databaseservice';
 import { UploadService } from '../upload/upload.service';
 import { DigitalAccessService } from '../digital-access/digital-access.service';
@@ -244,7 +244,7 @@ export class CoursesService {
     const studentName = String(user?.name || 'Student');
     const courseTitle = String(course.title ?? '').slice(0, 70);
     const storeTitle = String(store?.name || '');
-    const fonts = await embedPdfFonts(pdf, [studentName, courseTitle, storeTitle].some(hasArabicScript));
+    const fonts = await embedPdfFonts(pdf, [studentName, courseTitle, storeTitle]);
     const bold = fonts.latinBold;
     const font = fonts.latin;
     // Urdu / Arabic names use a real font; anything a font cannot draw becomes "?" (never throws).
