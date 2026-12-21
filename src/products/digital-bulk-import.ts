@@ -10,6 +10,9 @@ import {
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { normalizeShortDescription } from './product-input.util';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
+import { zonedLocalToUtc } from '../bookings/utils/zoned-time.util';
+import { MAX_BUNDLE_PRODUCTS, MAX_COPIES_LIMIT } from './digital-input.util';
 import { assertPublicHttpsUrl, ingestPrivateFile, IngestedFile } from './remote-file-ingest.util';
 
 export const DIGITAL_IMPORT_MAX_ROWS = 100; // each row can download files, so the cap is lower than for physical products
@@ -35,6 +38,12 @@ export const DIGITAL_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Minimum Price', description: 'Lowest amount a buyer may pay (needed when Pay What You Want = yes).', example: '5' },
   { key: 'License Keys', description: 'yes / no — give each buyer a license key (needs a plan that includes license keys).', example: 'no' },
   { key: 'Devices Per Key', description: 'How many devices one license key may be used on (1-1000). Blank = 1.', example: '1' },
+  { key: 'Copies Limit', description: 'Sell at most this many copies (a whole number, 1 or more). Blank = unlimited.', example: '200' },
+  { key: 'Event Ticket', description: 'yes / no — every unit sold becomes a ticket with its own code (scan it at the door in Digital > Tickets).', example: 'no' },
+  { key: 'Event Date', description: 'Event start, YYYY-MM-DD or YYYY-MM-DD HH:mm, in YOUR store time zone. Only used when Event Ticket = yes.', example: '2027-03-15 19:00' },
+  { key: 'Venue', description: 'Where the event takes place (max 200 characters). Only used when Event Ticket = yes.', example: 'City Hall, Main Road' },
+  { key: 'Delivery Message', description: 'Message the buyer sees with their purchase, e.g. how to use the files (max 2000 characters).', example: 'Unzip, then open the README first.' },
+  { key: 'Bundle Products', description: 'Names of your OTHER digital products to give together with this one; separate with a semicolon (;). Max 30. They must already exist (put them on earlier rows or import them first); a product that is already a bundle cannot be inside another.', example: 'Brush Pack; Texture Pack' },
   { key: 'Key Stock', description: 'yes / no — sell game keys / voucher codes from a stock you upload (Inventory > Digital > Key stock or "Import keys").', example: 'no' },
 ];
 
@@ -50,6 +59,20 @@ export interface DigitalImportDeps {
 
 const STATUSES = ['active', 'draft', 'archived'] as const;
 const LIMITS = ['unlimited', '1', '3', '5'] as const;
+/** "YYYY-MM-DD" or "YYYY-MM-DD HH:mm" (also with a T) read as the store's local time; a missing time = start of that day. */
+export function parseEventDate(raw: string, timeZone: string): Date | null {
+  const v = raw.trim();
+  if (!v) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(v);
+  if (!m) throw new BulkRowError('Event Date must look like 2027-03-15 or 2027-03-15 19:00');
+  const [, y, mo, d, hh = '00', mi = '00'] = m;
+  const probe = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
+  if (probe.getUTCFullYear() !== Number(y) || probe.getUTCMonth() !== Number(mo) - 1 || probe.getUTCDate() !== Number(d) || Number(hh) > 23 || Number(mi) > 59) {
+    throw new BulkRowError('Event Date is not a real date or time');
+  }
+  return zonedLocalToUtc(`${y}-${mo}-${d}`, `${hh}:${mi}`, timeZone);
+}
+
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export async function importDigitalProductsCsvRows(
@@ -71,7 +94,8 @@ export async function importDigitalProductsCsvRows(
     await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
   };
   const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
-  await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
+  const store: any = await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
+  const timeZone = resolveStoreTimeZone(store);
 
   const cats: any[] = await categoryModel.find({ storeId, isDelete: false, status: 'active' }).select('_id name').lean();
   const categoryIdByName = new Map<string, string>(cats.map((c) => [String(c.name).trim().toLowerCase(), String(c._id)]));
@@ -92,6 +116,15 @@ export async function importDigitalProductsCsvRows(
     const keyStock = parseBoolCell(r['Key Stock'] ?? '', 'Key Stock') ?? false;
     if (licenses) await deps.assertFeature(storeId, 'digitalLicensesAllowed', 'License keys');
     if (keyStock && licenses) throw new BulkRowError('Use either License Keys or Key Stock, not both');
+    const copies = parseNumberCell(r['Copies Limit'] ?? '', 'Copies Limit', { integer: true, min: 1, max: MAX_COPIES_LIMIT });
+    const isTicket = parseBoolCell(r['Event Ticket'] ?? '', 'Event Ticket') ?? false;
+    const venue = (r['Venue'] ?? '').trim();
+    if (venue.length > 200) throw new BulkRowError('Venue must be 200 characters or less');
+    const startsAt = isTicket ? parseEventDate(r['Event Date'] ?? '', timeZone) : null;
+    const deliveryMessage = (r['Delivery Message'] ?? '').trim();
+    if (deliveryMessage.length > 2000) throw new BulkRowError('Delivery Message must be 2000 characters or less');
+    const bundleNames = parseListCell(r['Bundle Products'] ?? '');
+    if (bundleNames.length > MAX_BUNDLE_PRODUCTS) throw new BulkRowError(`A bundle can hold at most ${MAX_BUNDLE_PRODUCTS} products`);
 
     const catName = (r['Category'] ?? '').trim().toLowerCase();
     const categoryId = catName ? categoryIdByName.get(catName) : undefined;
@@ -134,6 +167,15 @@ export async function importDigitalProductsCsvRows(
         await addToCollections(String(dup._id), collectionIds);
       }
       return { outcome: 'updated' as const, changes };
+    }
+
+    // Bundle members are looked up by name among this store's live digital products (the server re-checks every rule on save).
+    const bundleProductIds: string[] = [];
+    for (const bn of bundleNames) {
+      const member: any = await productModel.findOne({ storeId, isDelete: false, type: 'digital', name: new RegExp(`^${esc(bn)}$`, 'i') }).select('_id digital.bundleProductIds').lean();
+      if (!member) throw new BulkRowError(`Bundle product "${bn}" not found — it must be an existing digital product of your store`);
+      if ((member.digital?.bundleProductIds ?? []).length) throw new BulkRowError(`"${bn}" is already a bundle and cannot be put inside another bundle`);
+      if (!bundleProductIds.includes(String(member._id))) bundleProductIds.push(String(member._id));
     }
 
     const images = parseListCell(r['Image Src'] ?? '');
@@ -181,6 +223,10 @@ export async function importDigitalProductsCsvRows(
         accessLinks,
         keyStock: { enabled: keyStock },
         licenseKeys: { enabled: licenses, activationLimit: devices },
+        ...(copies !== undefined ? { copiesLimit: copies } : {}),
+        ...(isTicket ? { ticket: { enabled: true, startsAt, venue } } : {}),
+        ...(deliveryMessage ? { buyerDeliveryMessage: deliveryMessage } : {}),
+        ...(bundleProductIds.length ? { bundleProductIds } : {}),
       },
     });
     const newId = made?.data?.product?._id ?? made?.data?.created?.product?._id;

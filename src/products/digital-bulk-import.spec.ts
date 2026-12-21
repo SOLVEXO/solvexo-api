@@ -83,6 +83,92 @@ describe('digital products import', () => {
   });
 });
 
+describe('digital import: copies, tickets, delivery message, bundles', () => {
+  const build = (store: any, members: Record<string, any>) => {
+    const created: any[] = [];
+    const deps: any = {
+      repos: {
+        storeModel: { findOne: () => ({ lean: async () => store, select: () => ({ lean: async () => store }), ...store }) },
+        categoryModel: { find: () => chain([]) },
+        productModel: {
+          findOne: (q: any) => {
+            if (q.type === 'digital') {
+              const source = q.name.source.slice(1, -1).replace(/\\/g, '');
+              const hit = members[source.toLowerCase()];
+              return chain(hit ?? null);
+            }
+            return chain(null); // no product with this name yet
+          },
+        },
+      },
+      addDigitalProduct: async (_s: string, body: any) => { created.push(body); return { success: true }; },
+      upload: { uploadPrivateFile: async () => { throw new Error('no upload'); } },
+      assertFeature: async () => undefined,
+    };
+    return { deps, created };
+  };
+  const base = { _id: 's1', sellerId: 'u1', status: 'active', timezone: 'Asia/Karachi' };
+  const head = 'Title,Price,Access Links,Copies Limit,Event Ticket,Event Date,Venue,Delivery Message,Bundle Products\n';
+  const link = 'Group|https://chat.example.com/x';
+
+  it('stores copies, delivery message and a ticket with the date read in the STORE time zone', async () => {
+    const { deps, created } = build(base, {});
+    const res: any = await importDigitalProductsCsvRows(deps, 'u1', 's1', `${head}Gala,50,${link},200,yes,2027-03-15 19:00,City Hall,Read me first,\n`);
+    expect(res.data.created).toBe(1);
+    const d = created[0].digital;
+    expect(d.copiesLimit).toBe(200);
+    expect(d.buyerDeliveryMessage).toBe('Read me first');
+    expect(d.ticket.enabled).toBe(true);
+    expect(d.ticket.venue).toBe('City Hall');
+    // 19:00 in Karachi (UTC+5) is 14:00 UTC
+    expect(d.ticket.startsAt.toISOString()).toBe('2027-03-15T14:00:00.000Z');
+  });
+
+  it('a product without these cells gets none of the new fields', async () => {
+    const { deps, created } = build(base, {});
+    await importDigitalProductsCsvRows(deps, 'u1', 's1', `${head}Plain,5,${link},,,,,,\n`);
+    const d = created[0].digital;
+    expect(d.copiesLimit).toBe(undefined);
+    expect(d.ticket).toBe(undefined);
+    expect(d.bundleProductIds).toBe(undefined);
+    expect(d.buyerDeliveryMessage).toBe(undefined);
+  });
+
+  it('refuses a bad copies number, a bad or impossible date, and a too-long venue', async () => {
+    const { deps, created } = build(base, {});
+    const csv = `${head}A,5,${link},0,no,,,,\nB,5,${link},,yes,15/03/2027,,,\nC,5,${link},,yes,2027-02-31,,,\nD,5,${link},,yes,2027-03-15 25:00,,,\nE,5,${link},,yes,2027-03-15,${'x'.repeat(201)},,\n`;
+    const res: any = await importDigitalProductsCsvRows(deps, 'u1', 's1', csv);
+    expect(created.length).toBe(0);
+    expect(res.data.failedCount).toBe(5);
+    const errs = res.data.failed.map((f: any) => f.error).join(' | ');
+    expect(errs).toContain('Copies Limit');
+    expect(errs).toContain('2027-03-15 19:00');
+    expect(errs).toContain('not a real date');
+    expect(errs).toContain('Venue');
+  });
+
+  it('an event date is ignored when the product is not a ticket', async () => {
+    const { deps, created } = build(base, {});
+    const res: any = await importDigitalProductsCsvRows(deps, 'u1', 's1', `${head}Nope,5,${link},,no,not-a-date,,,\n`);
+    expect(res.data.created).toBe(1);
+    expect(created[0].digital.ticket).toBe(undefined);
+  });
+
+  it('finds bundle members by name (case-insensitive), refuses unknown ones and members that are already bundles', async () => {
+    const { deps, created } = build(base, {
+      'brush pack': { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', digital: {} },
+      'texture pack': { _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', digital: { bundleProductIds: ['x'] } },
+    });
+    const csv = `${head}All,30,${link},,,,,,Brush Pack\nBad1,30,${link},,,,,,Nothing Here\nBad2,30,${link},,,,,,Texture Pack\n`;
+    const res: any = await importDigitalProductsCsvRows(deps, 'u1', 's1', csv);
+    expect(res.data.created).toBe(1);
+    expect(created[0].digital.bundleProductIds).toEqual(['aaaaaaaaaaaaaaaaaaaaaaaa']);
+    const errs = res.data.failed.map((f: any) => f.error).join(' | ');
+    expect(errs).toContain('"Nothing Here" not found');
+    expect(errs).toContain('already a bundle');
+  });
+});
+
 describe('key stock import', () => {
   const deps = (added: any[]) => ({
     repos: {
