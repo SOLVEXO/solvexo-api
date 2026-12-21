@@ -66,7 +66,7 @@ export class SeoContentService {
       const product = await this.db.repositories.productModel.findById(entityId).lean();
       if (!product) throw new NotFoundException('Product not found.');
       const [category, store] = await Promise.all([
-        (product as any).categoryId ? this.db.repositories.categoryModel.findById((product as any).categoryId).lean() : null,
+        (product as any).categoryId && /^[a-f\d]{24}$/i.test(String((product as any).categoryId)) ? this.db.repositories.categoryModel.findById((product as any).categoryId).lean() : null,
         this.db.repositories.storeModel.findById((product as any).storeId).lean(),
       ]);
       return {

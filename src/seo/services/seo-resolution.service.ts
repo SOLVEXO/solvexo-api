@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { RedisService } from '@/redis/redis.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
@@ -88,7 +89,8 @@ export class SeoResolutionService {
     if (!product) throw new NotFoundException('Product not found.');
 
     const [category, store, variants] = await Promise.all([
-      product.categoryId ? categoryModel.findById(product.categoryId).lean() : null,
+      // Some old products hold a category NAME instead of an id: that must not fail the whole page (it used to answer 400).
+      product.categoryId && Types.ObjectId.isValid(String(product.categoryId)) ? categoryModel.findById(product.categoryId).lean() : null,
       storeModel.findById(product.storeId).lean(),
       productVariantModel.find({ productId: product._id.toString(), isDelete: false }).lean(),
     ]);
