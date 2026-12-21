@@ -1,4 +1,6 @@
-import { PDFDocument, PDFFont, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFFont, PDFPage, rgb } from 'pdf-lib';
+import * as QRCode from 'qrcode';
+import { drawCenteredLine, embedPdfFonts, hasArabicScript } from '../common/pdf-unicode.util';
 import { code128Bars, code128TotalModules } from './code128.util';
 
 export interface TicketPdfEntry {
@@ -14,13 +16,19 @@ export interface TicketPdfEntry {
   venue: string | null;
 }
 
-/** The standard Helvetica font can only draw WinAnsi characters (Urdu, emoji, ... would throw), so anything it can't encode becomes "?". */
-function safe(text: string, font: PDFFont): string {
-  let out = '';
-  for (const ch of String(text ?? '').replace(/\s+/g, ' ')) {
-    try { font.encodeText(ch); out += ch; } catch { out += '?'; }
+/** Draws the QR code of `text` (error correction M) as black squares in a box of `size` points whose bottom-left corner is (x, y). */
+export function drawQr(page: PDFPage, text: string, x: number, y: number, size: number): void {
+  const qr = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const n = qr.modules.size;
+  const quiet = 2; // modules of white border around the code
+  const cell = size / (n + quiet * 2);
+  page.drawRectangle({ x, y, width: size, height: size, color: rgb(1, 1, 1) });
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      if (!qr.modules.get(row, col)) continue;
+      page.drawRectangle({ x: x + (col + quiet) * cell, y: y + size - (row + quiet + 1) * cell, width: cell, height: cell, color: rgb(0, 0, 0) });
+    }
   }
-  return out;
 }
 
 /** Cuts `text` with "..." so it fits `maxWidth` on one line. */
@@ -31,11 +39,12 @@ function fit(text: string, font: PDFFont, size: number, maxWidth: number): strin
   return `${t}...`;
 }
 
-/** One A5 page per ticket: event, date, venue, holder, the code in large type and the same code as a Code 128 barcode. */
+/** One A5 page per ticket: event, date, venue, holder, a QR code, the code in large type and the same code as a Code 128 barcode. Urdu / Arabic text is drawn with a real font. */
 export async function buildTicketsPdf(tickets: TicketPdfEntry[]): Promise<Buffer> {
   const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const fonts = await embedPdfFonts(pdf, tickets.some((t) => [t.storeName, t.eventName, t.holder, t.when, t.venue].some((v) => hasArabicScript(v ?? ''))));
+  const font = fonts.latin;
+  const bold = fonts.latinBold;
   const W = 420;
   const H = 595;
   const M = 36;
@@ -45,10 +54,8 @@ export async function buildTicketsPdf(tickets: TicketPdfEntry[]): Promise<Buffer
   for (const t of tickets) {
     const page = pdf.addPage([W, H]);
     const inner = W - M * 2;
-    const center = (text: string, y: number, size: number, f: PDFFont, color = ink) => {
-      const s = fit(safe(text, f), f, size, inner);
-      page.drawText(s, { x: (W - f.widthOfTextAtSize(s, size)) / 2, y, size, font: f, color });
-    };
+    const center = (text: string, y: number, size: number, f: PDFFont, color = ink) =>
+      drawCenteredLine(page, text, { centerX: W / 2, y, size, fonts, bold: f === bold, color, maxWidth: inner });
 
     page.drawRectangle({ x: 18, y: 18, width: W - 36, height: H - 36, borderColor: rgb(0.8, 0.8, 0.8), borderWidth: 1 });
     center(t.storeName, H - 64, 11, font, muted);
@@ -60,15 +67,18 @@ export async function buildTicketsPdf(tickets: TicketPdfEntry[]): Promise<Buffer
     if (t.holder) { center(`Holder: ${t.holder}`, y - 8, 11, font, muted); y -= 30; }
     center(`Ticket ${t.seq} of ${t.total}`, y - 8, 11, font, muted);
 
+    // QR code (a phone camera or any scanner reads it; it carries only the ticket code)
+    drawQr(page, t.code, (W - 110) / 2, 215, 110);
+
     // barcode: 1.7 pt per module keeps a 16-character code inside the page width
     const modules = code128TotalModules(t.code);
     const unit = Math.min(2, inner / (modules + 20));
     const barW = modules * unit;
     const x0 = (W - barW) / 2;
-    const top = 250;
-    for (const b of code128Bars(t.code)) page.drawRectangle({ x: x0 + b.x * unit, y: top - 90, width: b.w * unit, height: 90, color: rgb(0, 0, 0) });
-    center(t.code, top - 118, 18, bold);
-    center('Show this code or barcode at the door. Valid once.', 70, 9, font, muted);
+    const top = 190;
+    for (const b of code128Bars(t.code)) page.drawRectangle({ x: x0 + b.x * unit, y: top - 60, width: b.w * unit, height: 60, color: rgb(0, 0, 0) });
+    center(t.code, top - 84, 16, bold);
+    center('Show this QR code or barcode at the door. Valid once.', 60, 9, font, muted);
   }
 
   return Buffer.from(await pdf.save());

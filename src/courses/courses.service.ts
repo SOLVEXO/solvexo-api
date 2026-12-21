@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFFont, rgb } from 'pdf-lib';
+import { drawCenteredLine, embedPdfFonts, hasArabicScript } from '../common/pdf-unicode.util';
 import { DatabaseService } from '../database/databaseservice';
 import { UploadService } from '../upload/upload.service';
 import { DigitalAccessService } from '../digital-access/digital-access.service';
@@ -14,7 +15,6 @@ import { signCourseStreamToken, verifyCourseStreamToken } from '../common/course
 const DEAD_ITEM = ['cancelled', 'refunded'];
 const MEDIA_URL_SECONDS = 300;
 const STREAM_TOKEN_HOURS = 6;
-const latin = (s: string) => String(s ?? '').replace(/[^\x20-\x7E]/g, '?'); // standard PDF fonts cannot draw other scripts
 
 @Injectable()
 export class CoursesService {
@@ -241,16 +241,22 @@ export class CoursesService {
     ]);
     const pdf = await PDFDocument.create();
     const page = pdf.addPage([842, 595]);
-    const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-    const font = await pdf.embedFont(StandardFonts.Helvetica);
-    const center = (t: string, y: number, size: number, f = font) => page.drawText(t, { x: (842 - f.widthOfTextAtSize(t, size)) / 2, y, size, font: f, color: rgb(0.1, 0.1, 0.1) });
+    const studentName = String(user?.name || 'Student');
+    const courseTitle = String(course.title ?? '').slice(0, 70);
+    const storeTitle = String(store?.name || '');
+    const fonts = await embedPdfFonts(pdf, [studentName, courseTitle, storeTitle].some(hasArabicScript));
+    const bold = fonts.latinBold;
+    const font = fonts.latin;
+    // Urdu / Arabic names use a real font; anything a font cannot draw becomes "?" (never throws).
+    const center = (t: string, y: number, size: number, f: PDFFont = font) =>
+      drawCenteredLine(page, t, { centerX: 421, y, size, fonts, bold: f === bold, color: rgb(0.1, 0.1, 0.1), maxWidth: 740 });
     page.drawRectangle({ x: 24, y: 24, width: 794, height: 547, borderColor: rgb(0.2, 0.2, 0.2), borderWidth: 2 });
     center('Certificate of Completion', 440, 34, bold);
     center('This certifies that', 385, 14);
-    center(latin(user?.name || 'Student'), 335, 30, bold);
+    center(studentName, 335, 30, bold);
     center('has completed', 295, 14);
-    center(latin(course.title).slice(0, 70), 250, 22, bold);
-    center(latin(store?.name || ''), 205, 14);
+    center(courseTitle, 250, 22, bold);
+    center(storeTitle, 205, 14);
     center(`Completed on ${enrollment.completedAt.toISOString().slice(0, 10)}`, 150, 12);
     center(`Certificate ID: ${enrollment.certificateId}`, 125, 12);
     return { buffer: Buffer.from(await pdf.save()), fileName: `certificate-${enrollment.certificateId}.pdf` };
