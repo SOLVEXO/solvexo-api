@@ -207,6 +207,14 @@ export class DigitalSellerController {
     return this.access.sellerResetLimit(storeId, id, req.user.userId ?? req.user.staffId ?? 'seller');
   }
 
+  @Post('tickets/:ticketId/resend')
+  @RequirePermission('digital.manage')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async resendTicketMail(@Req() req: any, @Param('storeId') storeId: string, @Param('ticketId') ticketId: string) {
+    await this.own(req, storeId);
+    return this.access.resendTickets(storeId, ticketId);
+  }
+
   @Post('access/:id/resend')
   @RequirePermission('digital.manage')
   async resend(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {

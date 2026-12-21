@@ -163,16 +163,29 @@ export class TicketsService {
       groups.set(k, [...(groups.get(k) ?? []), r]);
     }
     const out: TicketMailBatch[] = [];
-    for (const list of groups.values()) {
-      const storeId = String(list[0].storeId);
-      const info = (await this.infoFor(list, storeId)).get(String(list[0]._id))!;
-      const entries = await this.pdfEntries(list, storeId);
-      out.push({
-        storeId, customerId: String(list[0].customerId), productName: info.productName, count: list.length,
-        when: entries[0]?.when ?? '', venue: info.venue, ticketIds: list.map((r) => String(r._id)), pdf: await buildTicketsPdf(entries),
-      });
-    }
+    for (const list of groups.values()) out.push(await this.buildBatch(list));
     return out;
+  }
+
+  private async buildBatch(list: any[]): Promise<TicketMailBatch> {
+    const storeId = String(list[0].storeId);
+    const info = (await this.infoFor(list, storeId)).get(String(list[0]._id))!;
+    const entries = await this.pdfEntries(list, storeId);
+    return {
+      storeId, customerId: String(list[0].customerId), productName: info.productName, count: list.length,
+      when: entries[0]?.when ?? '', venue: info.venue, ticketIds: list.map((r) => String(r._id)), pdf: await buildTicketsPdf(entries),
+    };
+  }
+
+  /** For the seller's "Resend e-mail": the still-valid tickets this buyer got with the same order and product as `ticketId`, with their PDF.
+   *  Null = unknown ticket (of another store too) or nothing valid left (refunded / cancelled). Claims nothing: a resend never changes mail state. */
+  async batchForResend(storeId: string, ticketId: string): Promise<TicketMailBatch | null> {
+    const one: any = await this.ticketModel.findOne({ _id: ticketId, storeId }).lean().catch(() => null);
+    if (!one) return null;
+    const rows: any[] = await this.ticketModel.find({ storeId, orderId: one.orderId, productId: one.productId, customerId: one.customerId }).sort({ seq: 1 }).limit(200).lean();
+    const dead = await this.deadItems([String(one.orderId)]);
+    const live = rows.filter((r) => !dead.has(String(r.orderItemId)));
+    return live.length ? this.buildBatch(live) : null;
   }
 
   async releaseMailClaim(ticketIds: string[]): Promise<void> {

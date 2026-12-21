@@ -110,3 +110,25 @@ describe('DigitalMailerService.ticketsIssued', () => {
     expect(m.sent).toHaveLength(0);
   });
 });
+
+describe('seller resend', () => {
+  it('rebuilds the valid tickets of the same order + product, even for old tickets, and changes no mail state', async () => {
+    const s = setup();
+    await s.svc.issueForOrder('o1');
+    s.ticketModel.rows.forEach((r) => { r.createdAt = new Date(Date.now() - 90 * HOUR); r.mailedAt = new Date(); });
+    const batch = await s.svc.batchForResend('s1', String(s.ticketModel.rows[0]._id));
+    expect(batch).toMatchObject({ storeId: 's1', customerId: 'c1', count: 2, productName: 'Brand Kit' });
+    expect(batch!.pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(s.ticketModel.rows.every((r) => r.mailedAt)).toBe(true);
+  });
+
+  it('gives nothing for a refunded order, another store, or an unknown ticket', async () => {
+    const s = setup();
+    await s.svc.issueForOrder('o1');
+    const id = String(s.ticketModel.rows[0]._id);
+    expect(await s.svc.batchForResend('other-store', id)).toBeNull();
+    expect(await s.svc.batchForResend('s1', 'nope')).toBeNull();
+    s.kit.orderModel.rows[0].sellerOrders[0].items[0].status = 'refunded';
+    expect(await s.svc.batchForResend('s1', id)).toBeNull();
+  });
+});
