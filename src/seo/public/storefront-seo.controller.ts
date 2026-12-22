@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { composeSeoTitle } from '../services/seo-title.util';
 import { Controller, Get, Param, Query, Req, Res, NotFoundException, BadRequestException } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
@@ -98,14 +99,14 @@ export class StorefrontSeoController {
 
     if (routePath === '/blog') {
       const blog = await this.db.repositories.blogModel.findOne({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('title slug').lean() as any;
-      const title = blog?.title || 'Blog';
+      const title = composeSeoTitle(null, blog?.title || 'Blog', (store as any).name);
       const url = `${getCanonicalOrigin(store)}/blog`;
       return { title, description: '', canonicalUrl: url, url, ogTitle: title, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
     }
 
     if (routePath === '/collections') {
       const url = `${getCanonicalOrigin(store)}/collections`;
-      const title = `Collections - ${(store as any).name}`;
+      const title = composeSeoTitle(null, 'Collections', (store as any).name);
       return { title, description: '', canonicalUrl: url, url, ogTitle: title, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
     }
 
@@ -123,7 +124,7 @@ export class StorefrontSeoController {
       const post = await this.db.repositories.blogPostModel.findOne({ storeId, blogId: blog?._id?.toString(), slug: blogMatch[1], status: 'published', isDelete: false }).select('title excerpt seoTitle seoDescription coverImage slug translations').lean() as any;
       if (!post) throw new NotFoundException('Blog article not found');
       const url = `${getCanonicalOrigin(store)}/blog/${encodeURIComponent(post.slug)}`;
-      const title = post.seoTitle || post.title;
+      const title = composeSeoTitle(post.seoTitle, post.title, (store as any).name);
       const description = post.seoDescription || post.excerpt || '';
       return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: post.coverImage ?? null, noindex: false, jsonLd: [], _translations: post.translations };
     }
@@ -134,12 +135,13 @@ export class StorefrontSeoController {
       if (!blog) throw new NotFoundException('Blog not found');
       if (!namedBlogMatch[2]) {
         const url = `${getCanonicalOrigin(store)}/blogs/${encodeURIComponent(blog.slug)}`;
-        return { title: blog.title, description: '', canonicalUrl: url, url, ogTitle: blog.title, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
+        const listTitle = composeSeoTitle(null, blog.title, (store as any).name);
+        return { title: listTitle, description: '', canonicalUrl: url, url, ogTitle: listTitle, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
       }
       const post = await this.db.repositories.blogPostModel.findOne({ storeId, blogId: blog._id.toString(), slug: namedBlogMatch[2], status: 'published', isDelete: false }).select('title excerpt seoTitle seoDescription coverImage slug translations').lean() as any;
       if (!post) throw new NotFoundException('Blog article not found');
       const url = `${getCanonicalOrigin(store)}/blogs/${encodeURIComponent(blog.slug)}/${encodeURIComponent(post.slug)}`;
-      const title = post.seoTitle || post.title;
+      const title = composeSeoTitle(post.seoTitle, post.title, (store as any).name);
       const description = post.seoDescription || post.excerpt || '';
       return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: post.coverImage ?? null, noindex: false, jsonLd: [], _translations: post.translations };
     }
@@ -153,7 +155,7 @@ export class StorefrontSeoController {
       const url = `${getCanonicalOrigin(store)}/collections/${encodeURIComponent(collection.slug)}`;
       // The seller's own SEO title/description (collection form and SEO > Collections tab) wins over the plain name/description.
       const seo = collection.seo ?? {};
-      const title = seo.metaTitle || collection.name || (store as any).name;
+      const title = composeSeoTitle(seo.metaTitle, collection.name, (store as any).name);
       const description = seo.metaDescription || collection.description || '';
       return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: collection.image ?? null, noindex: false, jsonLd: [], _translations: collection.translations };
     }
@@ -166,7 +168,7 @@ export class StorefrontSeoController {
       if (!category) throw new NotFoundException('Category not found');
       const seo = category.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/category/${encodeURIComponent(category.slug || category._id.toString())}`;
-      const title = seo.metaTitle || category.name || (store as any).name;
+      const title = composeSeoTitle(seo.metaTitle, category.name, (store as any).name);
       const description = seo.metaDescription || seo.metaDesc || category.description || '';
       return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? category.image ?? null, noindex: !!seo.noindex, jsonLd: [] };
     }
@@ -176,13 +178,13 @@ export class StorefrontSeoController {
       const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations requiresPlan').lean() as any;
       if (!page && pageSlug === 'faqs') {
         const faqUrl = `${getCanonicalOrigin(store)}/faqs`;
-        const faqTitle = `FAQs - ${(store as any).name}`;
+        const faqTitle = composeSeoTitle(null, 'FAQs', (store as any).name);
         return { title: faqTitle, description: '', canonicalUrl: faqUrl, url: faqUrl, ogTitle: faqTitle, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
       }
       if (!page) throw new NotFoundException('Store page not found');
       const seo = page.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/${encodeURIComponent(page.slug)}`;
-      const title = seo.metaTitle || page.title || (store as any).name;
+      const title = composeSeoTitle(seo.metaTitle, page.title, (store as any).name);
       const description = seo.metaDescription || seo.metaDesc || '';
       return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? null, noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [], _translations: page.translations };
     }
