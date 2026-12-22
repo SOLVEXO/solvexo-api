@@ -1063,6 +1063,11 @@ export class Store {
   @Prop({ type: StoreAnnouncementBarSchema, default: () => ({}) })
   announcementBar: StoreAnnouncementBar;
 
+  // Unpublished edit of the announcement bar (same shape as `announcementBar`, validated on save).
+  // Never read by the storefront; it becomes `announcementBar` when the seller publishes.
+  @Prop({ type: Object, default: null })
+  announcementBarDraft: Record<string, unknown> | null;
+
   // Real Shopify-style "Customer Privacy" — a cookie-consent banner that
   // gates tracking-pixel script injection (see `StorefrontLayout.tsx`'s
   // pixel-loading effect) until a visitor accepts, plus a CCPA-style

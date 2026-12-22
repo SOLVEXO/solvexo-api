@@ -1215,11 +1215,77 @@ export class StoreService {
     return { success: true, message: 'Pinned products updated', data: { pinnedProductIds: store.pinnedProductIds } };
   }
 
-  async updateAnnouncementBar(sellerId: string, storeId: string, body: any) {
-    const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId, isDelete: false });
+  private async assertAnnouncementOwner(sellerId: string, storeId: string) {
+    const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId, isDelete: false }).select('sellerId').lean();
     if (!store) throw new NotFoundException('Store not found');
     if (store.sellerId !== sellerId) throw new UnauthorizedException('Unauthorized');
+  }
 
+  /** Saves straight to the live bar (older callers). It also drops any unpublished draft so a stale draft can never overwrite it later. */
+  async updateAnnouncementBar(sellerId: string, storeId: string, body: any) {
+    await this.assertAnnouncementOwner(sellerId, storeId);
+    const bar = this.buildAnnouncementBar(body);
+    // Narrow `$set` (same reason as updateStorePrivacy: a full `save()` fails on unrelated legacy subdocuments).
+    await this.databaseService.repositories.storeModel.updateOne(
+      { _id: storeId, sellerId },
+      { $set: { announcementBar: bar, announcementBarDraft: null } },
+    );
+
+    this.activityLogService.log({
+      storeId, category: 'marketing', action: 'announcement_bar_updated',
+      description: bar.isActive ? 'Store announcement bar activated' : 'Store announcement bar updated',
+      actorId: sellerId, actorRole: 'seller',
+    });
+
+    return { success: true, message: 'Announcement bar updated', data: bar };
+  }
+
+  /** The unpublished announcement bar, or null when there is none (the live bar is then the current one). */
+  async getAnnouncementDraft(sellerId: string, storeId: string) {
+    await this.assertAnnouncementOwner(sellerId, storeId);
+    const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId }).select('announcementBarDraft').lean() as { announcementBarDraft?: unknown } | null;
+    return { success: true, data: store?.announcementBarDraft ?? null };
+  }
+
+  /** Validates like the live save but stores the result as a draft: nothing changes on the storefront until it is published. */
+  async saveAnnouncementDraft(sellerId: string, storeId: string, body: any) {
+    await this.assertAnnouncementOwner(sellerId, storeId);
+    const bar = this.buildAnnouncementBar(body);
+    await this.databaseService.repositories.storeModel.updateOne(
+      { _id: storeId, sellerId },
+      { $set: { announcementBarDraft: bar } },
+    );
+    return { success: true, message: 'Announcement draft saved', data: bar };
+  }
+
+  /** Makes the draft the live bar. Does nothing (and says so) when there is no draft. */
+  async publishAnnouncementDraft(sellerId: string, storeId: string) {
+    await this.assertAnnouncementOwner(sellerId, storeId);
+    const { storeModel } = this.databaseService.repositories;
+    // Atomic: take the draft out and make it live in one write, so two clicks cannot publish twice or lose it.
+    const res = await storeModel.updateOne(
+      { _id: storeId, sellerId, announcementBarDraft: { $ne: null } },
+      [{ $set: { announcementBar: '$announcementBarDraft', announcementBarDraft: null } }],
+      { updatePipeline: true },
+    );
+    if (!res.modifiedCount) return { success: true, message: 'No announcement draft to publish', data: null };
+    const store = await storeModel.findOne({ _id: storeId }).select('announcementBar').lean() as { announcementBar?: { isActive?: boolean } } | null;
+    this.activityLogService.log({
+      storeId, category: 'marketing', action: 'announcement_bar_updated',
+      description: store?.announcementBar?.isActive ? 'Store announcement bar published (active)' : 'Store announcement bar published',
+      actorId: sellerId, actorRole: 'seller',
+    });
+    return { success: true, message: 'Announcement bar published', data: store?.announcementBar ?? null };
+  }
+
+  async discardAnnouncementDraft(sellerId: string, storeId: string) {
+    await this.assertAnnouncementOwner(sellerId, storeId);
+    await this.databaseService.repositories.storeModel.updateOne({ _id: storeId, sellerId }, { $set: { announcementBarDraft: null } });
+    return { success: true, message: 'Announcement draft discarded', data: null };
+  }
+
+  /** Checks and normalises an announcement-bar body (shared by the live save and the draft save). */
+  private buildAnnouncementBar(body: any) {
     // Body is untyped, so check it here: it is rendered on every storefront page, and the CTA becomes an <a href>.
     const text = (v: unknown, max: number, field: string) => {
       if (v === undefined || v === null || v === '') return null;
@@ -1309,19 +1375,7 @@ export class StoreService {
       align,
       ...design,
     };
-    // Narrow `$set` (same reason as updateStorePrivacy: a full `save()` fails on unrelated legacy subdocuments).
-    await this.databaseService.repositories.storeModel.updateOne(
-      { _id: storeId, sellerId },
-      { $set: { announcementBar: bar } },
-    );
-
-    this.activityLogService.log({
-      storeId, category: 'marketing', action: 'announcement_bar_updated',
-      description: bar.isActive ? 'Store announcement bar activated' : 'Store announcement bar updated',
-      actorId: sellerId, actorRole: 'seller',
-    });
-
-    return { success: true, message: 'Announcement bar updated', data: bar };
+    return bar;
   }
 
   // seller ke saare stores

@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
-import { Controller, Post, Get, Patch, Delete, Body, Req, Res, Param, Query, UseGuards, UseInterceptors, UploadedFile, ForbiddenException } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Put, Delete, Body, Req, Res, Param, Query, UseGuards, UseInterceptors, UploadedFile, ForbiddenException } from '@nestjs/common';
 import { PublicCache, PublicCacheInterceptor } from '@/storefront/public-cache.interceptor';
 import { PUBLIC_BROWSE_LIMIT } from '@/storefront/public-throttle';
 import { resolveCountryFromIp } from '@/common/geo-locate.util';
@@ -161,6 +161,39 @@ export class StoreController {
   @Patch(':storeId/announcement')
   async updateAnnouncementBar(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
     return this.storeService.updateAnnouncementBar(actingSellerId(req.user), storeId, body);
+  }
+
+  // Announcement bar draft: edit without touching the live storefront, then publish together with the theme.
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('onlinestore.content.manage')
+  @Get(':storeId/announcement/draft')
+  async getAnnouncementDraft(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.storeService.getAnnouncementDraft(actingSellerId(req.user), storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('onlinestore.content.manage')
+  @Put(':storeId/announcement/draft')
+  async saveAnnouncementDraft(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
+    return this.storeService.saveAnnouncementDraft(actingSellerId(req.user), storeId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('onlinestore.content.manage')
+  @Post(':storeId/announcement/publish')
+  async publishAnnouncementDraft(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.storeService.publishAnnouncementDraft(actingSellerId(req.user), storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('onlinestore.content.manage')
+  @Delete(':storeId/announcement/draft')
+  async discardAnnouncementDraft(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.storeService.discardAnnouncementDraft(actingSellerId(req.user), storeId);
   }
 
   // ── Seller business verification (Leads review) ────────────────────────
