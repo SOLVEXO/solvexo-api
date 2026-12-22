@@ -683,6 +683,27 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Post(':storeId/bookings/check-in')
+  async checkIn(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { code?: string }) {
+    const own = await this.ownProvider(req, storeId);
+    return this.bookingsService.checkIn(actingSellerId(req.user), storeId, String(body?.code ?? ''), String(req.user?.userId ?? req.user?.sub ?? req.user?.id ?? ''), own);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/undo-check-in')
+  async undoCheckIn(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.bookingsService.undoCheckIn(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/bookings/:id/no-show')
   async markNoShow(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);

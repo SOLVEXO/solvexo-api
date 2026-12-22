@@ -2,6 +2,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { InPersonAddress } from './bookable-service.schema';
+import { generateCheckInCode } from '../utils/check-in-code.util';
 
 export type BookingDocument = Booking & Document;
 
@@ -129,9 +130,21 @@ export class Booking {
   @Prop({ type: Date, default: null }) reminderSentAt: Date | null;
   /** The optional "thank you + book again" mail was handled for this booking (sent or switched off). */
   @Prop({ type: Date, default: null }) followUpSentAt: Date | null;
+
+  /** What the customer shows at the door (BK-XXXX-XXXX). Made on first save; older bookings get one the first time they are opened. */
+  @Prop({ type: String, default: null }) checkInCode: string | null;
+  /** Set once, atomically, when the door staff admit the customer. */
+  @Prop({ type: Date, default: null }) checkedInAt: Date | null;
+  @Prop({ type: String, default: null }) checkedInBy: string | null;
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);
+
+BookingSchema.pre('validate', function () {
+  const doc: any = this;
+  if (doc.isNew && !doc.checkInCode) doc.checkInCode = generateCheckInCode();
+});
+BookingSchema.index({ storeId: 1, checkInCode: 1 }, { partialFilterExpression: { checkInCode: { $type: 'string' } } });
 
 // Prevents double-booking the same buyer into the same slot — same
 // "atomic insert-or-fail beats check-then-create" pattern used by

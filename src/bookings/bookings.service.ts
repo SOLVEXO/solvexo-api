@@ -20,6 +20,7 @@ import { answersFor, pickAddons, feeAfterMiss } from './utils/service-extras.uti
 import { priceLinesFor, type BookingPriceLine } from './utils/price-options.util';
 import { applyPriceRules, type PriceQuote } from './utils/pricing.util';
 import { personDetailsFor } from './utils/person-details.util';
+import { checkInStatusAllowed, generateCheckInCode, normalizeCheckInCode, type CheckInOutcome } from './utils/check-in-code.util';
 import { BookingDeparturesService } from './booking-departures.service';
 import { SellerCreateBookingDto } from './dto/seller-create-booking.dto';
 import { zonedLocalToUtc, reminderDueAt } from './utils/zoned-time.util';
@@ -717,6 +718,7 @@ export class BookingsService {
   async getMyBookingById(buyerId: string, id: string, storeId?: string) {
     const booking = await this.verifyMyBooking(buyerId, id, storeId);
     const service = await this.serviceModel.findById(booking.serviceId).lean();
+    if (['confirmed', 'completed'].includes(booking.status)) await this.ensureCheckInCode(booking);
     return { success: true, data: { ...booking.toObject(), payments: publicPayments((booking as any).payments), service: service ?? null } };
   }
 
@@ -1208,6 +1210,59 @@ export class BookingsService {
     return { success: true, message: `${rows.length} appointment(s) cancelled`, data: { cancelled: rows.length } };
   }
 
+  /**
+   * Door check-in by the code the customer shows. One atomic update sets `checkedInAt`, so two scanners admit a booking once.
+   * Cancelled / unpaid / no-show bookings are refused with 'void'; a second scan answers 'already_used' with the first time.
+   */
+  async checkIn(sellerId: string, storeId: string, rawCode: string, by: string, providerId?: string | null) {
+    await this.verifyStoreOwnership(sellerId, storeId);
+    const code = normalizeCheckInCode(rawCode);
+    if (!/^BK-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return { success: true, data: { result: 'not_found' as CheckInOutcome } };
+    const filter: any = { storeId, checkInCode: code };
+    const found: any = await this.bookingModel.findOne(filter).lean();
+    if (!found) return { success: true, data: { result: 'not_found' as CheckInOutcome } };
+    if (providerId && String(found.providerId || '') !== String(providerId)) throw new ForbiddenException('This appointment belongs to someone else.');
+    const svc: any = await this.serviceModel.findById(found.serviceId).select('name').lean();
+    const view = (b: any) => ({
+      id: String(b._id), serviceName: svc?.name ?? null, date: b.date, startTime: b.startTime, endTime: b.endTime,
+      customerName: b.customerName ?? null, partySize: b.partySize ?? 1, balanceDue: b.balanceDue ?? 0, checkedInAt: b.checkedInAt ?? null,
+    });
+    if (!checkInStatusAllowed(found.status)) return { success: true, data: { result: 'void' as CheckInOutcome, status: found.status, booking: view(found) } };
+    const claimed: any = await this.bookingModel.findOneAndUpdate(
+      { _id: found._id, storeId, checkedInAt: null, status: { $in: ['confirmed', 'completed'] } },
+      { $set: { checkedInAt: new Date(), checkedInBy: by } },
+      { new: true },
+    ).lean();
+    if (!claimed) {
+      const again: any = await this.bookingModel.findById(found._id).lean();
+      return { success: true, data: { result: 'already_used' as CheckInOutcome, booking: view(again ?? found) } };
+    }
+    return { success: true, data: { result: 'ok' as CheckInOutcome, booking: view(claimed) } };
+  }
+
+  /** The door staff admitted the wrong person: put the booking back to "not arrived". */
+  async undoCheckIn(sellerId: string, storeId: string, id: string) {
+    const booking = await this.verifySellerBooking(sellerId, storeId, id);
+    if (!booking.checkedInAt) throw new BadRequestException('This booking is not checked in.');
+    booking.checkedInAt = null;
+    booking.checkedInBy = null;
+    await booking.save();
+    return { success: true, message: 'Check-in undone', data: { id: String(booking._id) } };
+  }
+
+  /** Old bookings made before check-in codes existed get theirs the first time they are asked for. */
+  async ensureCheckInCode(booking: any): Promise<string> {
+    if (booking.checkInCode) return booking.checkInCode;
+    for (let i = 0; i < 5; i++) {
+      const code = generateCheckInCode();
+      const res = await this.bookingModel.updateOne({ _id: booking._id, checkInCode: null }, { $set: { checkInCode: code } });
+      if (res.modifiedCount) { booking.checkInCode = code; return code; }
+      const fresh: any = await this.bookingModel.findById(booking._id).select('checkInCode').lean();
+      if (fresh?.checkInCode) { booking.checkInCode = fresh.checkInCode; return fresh.checkInCode; }
+    }
+    return '';
+  }
+
   /** The customer did not come. Allowed once the appointment time has passed (also after the automatic "completed"). A used package session stays used. */
   async markNoShow(sellerId: string, storeId: string, id: string) {
     const booking = await this.verifySellerBooking(sellerId, storeId, id);
@@ -1266,10 +1321,11 @@ export class BookingsService {
     // With cancellation tiers a booking can always be cancelled (the price of it depends on the time left); moving it still follows the window.
     const canCancel = ['confirmed', 'pending_payment'].includes(booking.status) && (((service as any)?.cancellationTiers?.length ?? 0) > 0 || canChange);
     const b: any = booking.toObject();
+    const checkInCode = ['confirmed', 'completed'].includes(booking.status) ? await this.ensureCheckInCode(booking) : null;
     return {
       success: true,
       data: {
-        canCancel,
+        canCancel, checkInCode, checkedInAt: b.checkedInAt ?? null,
         id: String(booking._id), storeId: booking.storeId, serviceId: booking.serviceId, departureId: (booking as any).departureId ?? null, storeName: (store as any)?.name ?? '',
         timeZone: resolveStoreTimeZone(store as any),
         serviceName: (service as any)?.name ?? 'Appointment', durationMinutes: (service as any)?.durationMinutes ?? null, providerName,
