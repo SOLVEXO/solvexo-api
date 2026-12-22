@@ -52,7 +52,8 @@ export class SellerSeoRedirectsController {
   async importCsv(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: any) {
     await this.assertAccess(storeId, actingSellerId(req.user));
     const actor = { id: req.user.userId, role: req.user.role };
-    const res = await importSeoRedirectsCsv({ create: (dto) => this.redirects.create(storeId, dto, actor) }, readUploadedCsv(file));
+    const res = await importSeoRedirectsCsv({ create: (dto) => this.redirects.create(storeId, dto, actor, { silent: true }) }, readUploadedCsv(file));
+    await this.redirects.logImportSummary(storeId, res.data, actor);
     return alreadyEnveloped(res);
   }
 

@@ -35,9 +35,9 @@ describe('SEO audit judges what the storefront really serves', () => {
     expect(codes(r)).toContain('title_length');
   });
   it('a title inherited from the category or store counts as a title too (and is checked for length)', async () => {
-    const withCat = setup(storeOk, [{ name: 'Mug', categoryId: 'c1', seo: {} }], [{ _id: 'c1', seo: { metaTitle: 'y'.repeat(90) } }]);
+    const withCat = setup(storeOk, [{ name: 'Mug', categoryId: '64b7f0f2a1b2c3d4e5f60701', seo: {} }], [{ _id: '64b7f0f2a1b2c3d4e5f60701', seo: { metaTitle: 'y'.repeat(90) } }]);
     expect(codes(await withCat.svc.run('s1'))).toContain('title_length');
-    const fine = setup(storeOk, [{ name: 'Mug', categoryId: 'c1', seo: {} }], [{ _id: 'c1', seo: { metaTitle: 'Mugs' } }]);
+    const fine = setup(storeOk, [{ name: 'Mug', categoryId: '64b7f0f2a1b2c3d4e5f60701', seo: {} }], [{ _id: '64b7f0f2a1b2c3d4e5f60701', seo: { metaTitle: 'Mugs' } }]);
     expect(codes(await fine.svc.run('s1')).includes('title_length')).toBe(false);
   });
   it('a product with a description but no meta description is fine (the description is used)', async () => {
@@ -80,7 +80,7 @@ describe('duplicate titles are judged on the title each product really gets', ()
     expect(codes(await svc.run('s1'))).toContain('duplicate_meta');
   });
   it('products that only share a category title are reported', async () => {
-    const { svc } = setup(storeOk, [{ name: 'A', categoryId: 'c1', seo: {} }, { name: 'B', categoryId: 'c1', seo: {} }], [{ _id: 'c1', seo: { metaTitle: 'Mugs' } }]);
+    const { svc } = setup(storeOk, [{ name: 'A', categoryId: '64b7f0f2a1b2c3d4e5f60701', seo: {} }, { name: 'B', categoryId: '64b7f0f2a1b2c3d4e5f60701', seo: {} }], [{ _id: '64b7f0f2a1b2c3d4e5f60701', seo: { metaTitle: 'Mugs' } }]);
     expect(codes(await svc.run('s1'))).toContain('duplicate_meta');
   });
 });
@@ -153,5 +153,51 @@ describe('collections, pages and the sitemap', () => {
   it('a normal public store has no sitemap issue', async () => {
     const { svc } = setup(storeOk, [{ name: 'A', status: 'active', seo: {} }]);
     expect(codes(await svc.run('s1')).includes('sitemap_excluded')).toBe(false);
+  });
+});
+
+describe('a crashing audit is no longer silent', () => {
+  function withQueue(jobs: any[], products: any[] = []) {
+    const { m } = setup(storeOk, products);
+    const lookups: any[] = [];
+    const realFind = m.categoryModel.find.bind(m.categoryModel);
+    (m.categoryModel as any).find = (filter: any) => { lookups.push(filter); return realFind(filter); };
+    const svc = new SeoAuditService(
+      { repositories: m } as any,
+      { log: async () => undefined } as any,
+      { getSettings: async () => ({ rules: [] }) } as any,
+      { getChecklist: async () => [] } as any,
+      {} as any,
+      { getJobs: async () => jobs } as any,
+    );
+    return { svc, m, lookups };
+  }
+
+  it('a product whose categoryId is a name (not an id) no longer breaks the run', async () => {
+    const { svc, lookups } = withQueue([], [{ name: 'Mug', categoryId: 'Education & Learning', seo: {} }, { name: 'Cup', categoryId: '64b7f0f2a1b2c3d4e5f60718', seo: {} }]);
+    const r: any = await svc.run('s1');
+    expect(r.score).toBeGreaterThan(0);
+    const asked = lookups.flatMap((f) => f?._id?.$in ?? []);
+    expect(asked).toEqual(['64b7f0f2a1b2c3d4e5f60718']);
+  });
+
+  it('a failed run is stored and reported, but never shown as a score or in the history', async () => {
+    const { svc } = withQueue([]);
+    await svc.recordFailure('s1', new Error('boom'));
+    expect((await svc.getStatus('s1'))).toMatchObject({ state: 'failed', error: 'boom' });
+    await expect(svc.getLatest('s1')).rejects.toThrow();
+    const history: any = await svc.getHistory('s1', {});
+    expect(history.items).toHaveLength(0);
+  });
+
+  it('a good run after a failure clears the failed state; a waiting job shows as running', async () => {
+    const { svc } = withQueue([]);
+    await svc.recordFailure('s1', new Error('boom'));
+    await new Promise((r) => setTimeout(r, 5));
+    await svc.run('s1');
+    expect((await svc.getStatus('s1')).state).toBe('idle');
+    const running = withQueue([{ data: { storeId: 's1' } }]);
+    expect((await running.svc.getStatus('s1')).state).toBe('running');
+    expect((await running.svc.getStatus('other')).state).not.toBe('running');
   });
 });

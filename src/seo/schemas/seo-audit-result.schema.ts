@@ -39,6 +39,13 @@ export class SeoAuditResult {
 
   @Prop({ type: Date, required: true })
   runAt: Date;
+
+  /** A run that crashed is kept (score 0, no issues) so the seller can be told, but it is never shown as a score. Older rows have no status = completed. */
+  @Prop({ type: String, enum: ['completed', 'failed'], default: 'completed' })
+  status: string;
+
+  @Prop({ type: String, default: null })
+  error: string | null;
 }
 
 export const SeoAuditResultSchema = SchemaFactory.createForClass(SeoAuditResult);

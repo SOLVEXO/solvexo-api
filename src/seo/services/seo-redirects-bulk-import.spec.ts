@@ -54,6 +54,16 @@ describe('seo redirects bulk import', () => {
     expect(res.data.failed[0].error).toContain('Duplicate');
   });
 
+  it('counts "/Old", "/old/" and "/old?x=1" as ONE redirect: later rows are duplicates in the file, not "already exists"', async () => {
+    const s = fakeScope();
+    const res = await importSeoRedirectsCsv({ create: s.create }, [HEADER, '/Old,/b,,', '/old/,/c,,', '/old?x=1,/d,,', '/other,/e,,'].join('\n'));
+    expect(res.data.created).toBe(2);
+    expect(res.data.failedCount).toBe(2);
+    expect(res.data.skipped).toBe(0);
+    expect(res.data.failed.every((f: any) => f.error.includes('Duplicate of row 2'))).toBe(true);
+    expect(res.data.total).toBe(4);
+  });
+
   it('rejects a self redirect and a missing required column', async () => {
     const s = fakeScope();
     const res = await importSeoRedirectsCsv({ create: s.create }, [HEADER, '/a,/a,,'].join('\n'));

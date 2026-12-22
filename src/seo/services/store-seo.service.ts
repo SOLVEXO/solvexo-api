@@ -9,6 +9,7 @@ import { parseGoogleSiteVerification } from './google-site-verification.util';
 import { UpdateStoreChecklistItemDto } from '../dto/update-store-checklist.dto';
 import { assertSafeSeoDestination } from './seo-url-safety.util';
 import { computeSeoCompleteness } from './seo-content.service';
+import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 
 // Manual checklist items a seller ticks themselves — the automated ones
 // (https_enabled, meta_title_set, etc.) are derived at read time instead of
@@ -62,27 +63,33 @@ export class StoreSeoService {
   async updateStoreSeo(storeId: string, dto: UpdateStoreSeoDto, actor: { id: string; name?: string; role?: string }) {
     if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride);
 
-    const store = await this.db.repositories.storeModel.findById(storeId);
+    // Read plain (lean) and write only the `seo` field. A full `store.save()` validates EVERY field of the store, so one old
+    // invalid value elsewhere in the store document made this save answer 500.
+    const store = await this.db.repositories.storeModel.findById(storeId).select('seo').lean() as any;
     if (!store) throw new NotFoundException('Store not found.');
 
-    const current = (store as any).seo?.toObject?.() ?? (store as any).seo ?? {};
+    const current = store.seo ?? {};
     const patch: Record<string, unknown> = { ...dto };
     // Only touched when the request carries it, so saving other SEO fields never wipes a stored code.
     if (dto.googleSiteVerification !== undefined) patch.googleSiteVerification = parseGoogleSiteVerification(dto.googleSiteVerification);
-    (store as any).seo = { ...current, ...patch, aiGenerated: false, updatedAt: new Date() };
-    await store.save();
+    const next = { ...current, ...patch, aiGenerated: false, updatedAt: new Date() };
+    await this.db.repositories.storeModel.updateOne({ _id: storeId }, { $set: { seo: next } });
 
     await this.resolution.invalidate('store', storeId);
+    StorefrontCachePurgeService.purge(storeId); // the edge copies of the store's pages show the new title / robots within seconds
 
-    await this.activityLog.log({
-      storeId, category: 'seo', action: 'store_seo_updated',
-      description: 'Store SEO meta updated',
-      metadata: (() => { const changes = diffFields(current, patch, Object.keys(patch)); return changes.length ? { changes } : null; })(),
-      actorId: actor.id, actorName: actor.name ?? null, actorRole: actor.role ?? null,
-      targetId: storeId, targetType: 'store_seo',
-    });
+    // The change is already saved: a failing activity-log write must never turn it into an error for the seller.
+    try {
+      await this.activityLog.log({
+        storeId, category: 'seo', action: 'store_seo_updated',
+        description: 'Store SEO meta updated',
+        metadata: (() => { const changes = diffFields(current, patch, Object.keys(patch)); return changes.length ? { changes } : null; })(),
+        actorId: actor.id, actorName: actor.name ?? null, actorRole: actor.role ?? null,
+        targetId: storeId, targetType: 'store_seo',
+      });
+    } catch { /* logged by the activity-log service */ }
 
-    return store.toObject().seo;
+    return next;
   }
 
   async getChecklist(storeId: string) {

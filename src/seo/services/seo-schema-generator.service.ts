@@ -102,6 +102,40 @@ export class SeoSchemaGeneratorService {
     };
   }
 
+  /** A plain page of a store (About, Contact, Privacy...), or a listing page (CollectionPage) with its own name and text. */
+  buildWebPageSchema(input: { type?: 'WebPage' | 'CollectionPage' | 'AboutPage' | 'ContactPage' | 'Blog'; name: string; description?: string | null; url: string; storeName?: string | null }): Record<string, any> {
+    return {
+      '@context': 'https://schema.org',
+      '@type': input.type ?? 'WebPage',
+      name: input.name,
+      description: input.description || undefined,
+      url: input.url,
+      isPartOf: input.storeName ? { '@type': 'WebSite', name: input.storeName } : undefined,
+    };
+  }
+
+  buildArticleSchema(input: { headline: string; description?: string | null; url: string; image?: string | null; datePublished?: string | null; author?: string | null; storeName?: string | null }): Record<string, any> {
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'BlogPosting',
+      headline: input.headline.slice(0, 110),
+      description: input.description || undefined,
+      mainEntityOfPage: input.url,
+      image: input.image || undefined,
+      datePublished: input.datePublished || undefined,
+      author: input.author ? { '@type': 'Person', name: input.author } : undefined,
+      publisher: input.storeName ? { '@type': 'Organization', name: input.storeName } : undefined,
+    };
+  }
+
+  buildFaqPageSchema(entries: Array<{ question: string; answer: string }>): Record<string, any> {
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: entries.map((e) => ({ '@type': 'Question', name: e.question, acceptedAnswer: { '@type': 'Answer', text: e.answer } })),
+    };
+  }
+
   buildBreadcrumbSchema(items: Array<{ name: string; url: string }>): Record<string, any> {
     return {
       '@context': 'https://schema.org',

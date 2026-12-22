@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { DatabaseService } from '@/database/databaseservice';
@@ -8,6 +9,7 @@ import { QUEUE_NAMES, SEO_AUDIT_RUN_JOB } from '@/queues/queue.constants';
 import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
 import { StoreSeoService } from './store-seo.service';
+import { SEO_LIMITS } from '../seo-limits';
 
 interface AuditIssue {
   severity: 'info' | 'warning' | 'error';
@@ -57,8 +59,26 @@ export class SeoAuditService {
     return { queued };
   }
 
+  /** Is a run waiting or running for this store, and did the last attempt fail (and was not followed by a good run)? */
+  async getStatus(storeId: string): Promise<{ state: 'idle' | 'running' | 'failed'; failedAt?: Date; error?: string | null; lastRunAt?: Date | null }> {
+    const jobs: any[] = await this.auditQueue.getJobs(['waiting', 'active', 'delayed', 'prioritized'], 0, 200).catch(() => [] as any[]);
+    const lastGood = await this.db.repositories.seoAuditResultModel.findOne({ storeId, status: { $ne: 'failed' } }).sort({ runAt: -1 }).select('runAt').lean() as any;
+    if (jobs.some((j) => j?.data?.storeId === storeId)) return { state: 'running', lastRunAt: lastGood?.runAt ?? null };
+    const lastFailed = await this.db.repositories.seoAuditResultModel.findOne({ storeId, status: 'failed' }).sort({ runAt: -1 }).select('runAt error').lean() as any;
+    if (lastFailed && (!lastGood || new Date(lastFailed.runAt) > new Date(lastGood.runAt))) {
+      return { state: 'failed', failedAt: lastFailed.runAt, error: lastFailed.error ?? null, lastRunAt: lastGood?.runAt ?? null };
+    }
+    return { state: 'idle', lastRunAt: lastGood?.runAt ?? null };
+  }
+
+  /** Called by the processor when a run has used all its attempts, so a crash is visible to the seller instead of silent. */
+  async recordFailure(storeId: string, err: unknown): Promise<void> {
+    const message = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    await this.db.repositories.seoAuditResultModel.create({ storeId, score: 0, issues: [], checklistCompletionPercent: 0, runAt: new Date(), status: 'failed', error: message });
+  }
+
   async getLatest(storeId: string) {
-    const latest = await this.db.repositories.seoAuditResultModel.findOne({ storeId }).sort({ runAt: -1 }).lean();
+    const latest = await this.db.repositories.seoAuditResultModel.findOne({ storeId, status: { $ne: 'failed' } }).sort({ runAt: -1 }).lean();
     if (!latest) throw new NotFoundException('No audit has been run for this store yet — run one first.');
     return latest;
   }
@@ -66,7 +86,7 @@ export class SeoAuditService {
   async getHistory(storeId: string, query: { page?: number; limit?: number }) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(query.limit) || 10));
-    const filter = { storeId };
+    const filter = { storeId, status: { $ne: 'failed' } };
 
     const [items, total] = await Promise.all([
       this.db.repositories.seoAuditResultModel.find(filter).select('score runAt checklistCompletionPercent').sort({ runAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -100,7 +120,8 @@ export class SeoAuditService {
     // template -> "Name – Store" (see SeoResolutionService). The audit judges the title/description a visitor and Google actually
     // get, so a page that is fine on the automatic text is not reported as "missing".
     const storeSeo0 = (store as any).seo ?? {};
-    const categoryIds = [...new Set((products as any[]).map((p) => p.categoryId).filter(Boolean).map(String))];
+    // Some old products hold a category NAME instead of an id: asking the database for it as an id throws and used to kill the whole audit.
+    const categoryIds = [...new Set((products as any[]).map((p) => p.categoryId).filter(Boolean).map(String).filter((id) => Types.ObjectId.isValid(id)))];
     const categories: any[] = categoryIds.length
       ? await this.db.repositories.categoryModel.find({ _id: { $in: categoryIds } }).select('seo').lean()
       : [];
@@ -117,7 +138,7 @@ export class SeoAuditService {
 
       if (isEnabled('title_length') && customTitle) {
         // Only a title the seller (or the category / store) wrote can be too long; the automatic "Name – Store" title is not reported.
-        const max = threshold('title_length', 'max', 60);
+        const max = threshold('title_length', 'max', SEO_LIMITS.title.ideal);
         if (customTitle.length > max) {
           issues.push({ severity: severityOf('title_length', 'warning'), code: 'title_length', message: `Product "${product.name}" meta title exceeds ${max} characters.`, ...productRef });
         }
@@ -125,7 +146,7 @@ export class SeoAuditService {
 
       if (isEnabled('description_length')) {
         const min = threshold('description_length', 'min', 70);
-        const max = threshold('description_length', 'max', 160);
+        const max = threshold('description_length', 'max', SEO_LIMITS.description.ideal);
         if (customDescription) {
           if (customDescription.length < min || customDescription.length > max) {
             issues.push({ severity: severityOf('description_length', 'info'), code: 'description_length', message: `Product "${product.name}" meta description is outside the ideal ${min}-${max} character range.`, ...productRef });
@@ -189,9 +210,9 @@ export class SeoAuditService {
     // ── Collections: same rule as products. A collection page falls back to its name and description, so only a written
     //    title that is too long, a description that is missing everywhere or badly sized, and an EMPTY collection are reported.
     {
-      const max = threshold('title_length', 'max', 60);
+      const max = threshold('title_length', 'max', SEO_LIMITS.title.ideal);
       const min = threshold('description_length', 'min', 70);
-      const maxDesc = threshold('description_length', 'max', 160);
+      const maxDesc = threshold('description_length', 'max', SEO_LIMITS.description.ideal);
       for (const c of collections as any[]) {
         const ref = { entityType: 'collection' as const, entityId: String(c._id) };
         const seo = c.seo ?? {};
@@ -216,9 +237,9 @@ export class SeoAuditService {
 
     // ── Custom pages: a page can always be read from its content, so only badly sized written meta text is reported.
     {
-      const max = threshold('title_length', 'max', 60);
+      const max = threshold('title_length', 'max', SEO_LIMITS.title.ideal);
       const min = threshold('description_length', 'min', 70);
-      const maxDesc = threshold('description_length', 'max', 160);
+      const maxDesc = threshold('description_length', 'max', SEO_LIMITS.description.ideal);
       for (const pg of pages as any[]) {
         const ref = { entityType: 'page' as const, entityId: String(pg._id) };
         const seo = pg.seo ?? {};

@@ -76,6 +76,7 @@ import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { MarketPricingService } from '../markets/market-pricing.service';
 import { browseDisplayPrice, compareCheapestVariant, priceInRange, type BrowsePriceContext } from '../markets/browse-price.util';
 import { SUB_ORDER_SPEND_EXPR } from './customer-spend.util';
+import { checkRobotsTxt } from '@/seo/robots-txt.util';
 
 // Real EU member states + UK (retains UK GDPR post-Brexit, same as Shopify's
 // own "regions with consent laws" cookie-banner scoping) — a plain, explicit
@@ -1126,8 +1127,9 @@ export class StoreService {
     if (!store) throw new NotFoundException('Store not found');
     if (store.sellerId !== sellerId) throw new UnauthorizedException('Unauthorized');
 
-    const trimmed = robotsTxtOverride?.trim() || null;
-    if (trimmed && trimmed.length > 5000) throw new BadRequestException('robots.txt must be 5000 characters or fewer');
+    // An empty value resets to the generated default; anything else must be a valid robots.txt (a typo is served to search engines as written).
+    const checked = robotsTxtOverride === null || robotsTxtOverride === undefined || (typeof robotsTxtOverride === 'string' && !robotsTxtOverride.trim()) ? null : checkRobotsTxt(robotsTxtOverride);
+    const trimmed = checked?.text ?? null;
 
     // Narrow `$set` (same reason as updateStorePrivacy: a full `save()` fails on unrelated legacy subdocuments).
     await this.databaseService.repositories.storeModel.updateOne(
@@ -1141,7 +1143,7 @@ export class StoreService {
       actorId: sellerId, actorRole: 'seller',
     });
 
-    return { success: true, message: 'robots.txt updated', data: { robotsTxtOverride: trimmed } };
+    return { success: true, message: 'robots.txt updated', data: { robotsTxtOverride: trimmed, warnings: checked?.warnings ?? [] } };
   }
 
   /** Public — the resolved `robots.txt` body for one store's storefront.

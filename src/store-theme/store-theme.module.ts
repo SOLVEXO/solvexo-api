@@ -10,6 +10,7 @@ import { PublicStoreThemeController } from '../storefront/public-store-theme.con
 import { StoreThemeService } from './store-theme.service';
 import { ThemeContentCarryService } from './theme-content-carry.service';
 import { LiquidThemeController } from '../themes/liquid/liquid-theme.controller';
+import { AdminLiquidCatalogController } from '../themes/liquid/admin-liquid-catalog.controller';
 import { PublicLiquidThemeController } from '../themes/liquid/public-liquid-theme.controller';
 import { ThemePackageService } from '../themes/liquid/theme-package.service';
 import { ThemeImportProcessor } from '../themes/liquid/theme-import.processor';
@@ -26,7 +27,7 @@ import { ThemeImportProcessor } from '../themes/liquid/theme-import.processor';
     MenusModule,
     ThemeCatalogModule,
   ],
-  controllers: [StoreThemeController, PublicStoreThemeController, LiquidThemeController, PublicLiquidThemeController],
+  controllers: [StoreThemeController, PublicStoreThemeController, LiquidThemeController, PublicLiquidThemeController, AdminLiquidCatalogController],
   providers: [StoreThemeService, ThemeContentCarryService, ThemePackageService, ThemeImportProcessor],
   exports: [StoreThemeService],
 })

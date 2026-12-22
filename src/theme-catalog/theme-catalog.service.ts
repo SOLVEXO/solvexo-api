@@ -95,6 +95,12 @@ export class ThemeCatalogService {
   }
 
   async setStatus(id: string, status: 'draft' | 'published' | 'archived') {
+    if (status === 'published') {
+      const current: any = await this.themeDefinitionModel.findById(id).select('kind liquid').lean();
+      if (current?.kind === 'liquid' && !current?.liquid?.packageVersion) {
+        throw new BadRequestException('Upload the theme ZIP before publishing a Liquid theme.');
+      }
+    }
     const theme = await this.themeDefinitionModel.findByIdAndUpdate(id, { $set: { status } }, { new: true });
     if (!theme) throw new NotFoundException('Theme not found');
     return { success: true, message: `Theme ${status}`, data: theme };
@@ -123,7 +129,7 @@ export class ThemeCatalogService {
     }
     const themes = await this.themeDefinitionModel
       .find(filter)
-      .select('-homePageSections') // list view doesn't need the full section payload
+      .select('-homePageSections -liquid.compatibility') // list view doesn't need the full section payload or the import report
       .sort({ featured: -1, category: 1, name: 1 })
       .lean();
     return { success: true, data: themes };
@@ -143,6 +149,7 @@ export class ThemeCatalogService {
   async getPublishedForApply(themeDefinitionId: string) {
     const theme = await this.themeDefinitionModel.findOne({ _id: themeDefinitionId, status: 'published' });
     if (!theme) throw new NotFoundException('Theme not found or not available');
+    if ((theme as any).kind === 'liquid') throw new BadRequestException('This is a Liquid theme. Install it instead of applying it.');
     return theme;
   }
 

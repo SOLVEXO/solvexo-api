@@ -3,12 +3,13 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, Matches, MaxLength, ValidateNested, ValidateIf, IsISO8601 } from 'class-validator';
 import { STORE_PAGE_POLICY_TYPES, type StorePagePolicyType } from '../schemas/store-page.schema';
+import { SEO_LIMITS } from '@/seo/seo-limits';
 
 class StorePageSeoInputDto {
-  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(70) metaTitle?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(SEO_LIMITS.title.max) metaTitle?: string;
   @ApiProperty({ required: false, deprecated: true, description: 'Superseded by metaDescription — kept as a one-release write-compat alias.' })
   @IsOptional() @IsString() @MaxLength(160) metaDesc?: string;
-  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(160) metaDescription?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(SEO_LIMITS.description.max) metaDescription?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() ogImage?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(70) ogTitle?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(200) ogDescription?: string;

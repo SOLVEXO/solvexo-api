@@ -1,12 +1,16 @@
 /* eslint-disable prettier/prettier */
 import { diffFields } from '@/activity-log/activity-log-format.util';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { SeoResolutionService } from './seo-resolution.service';
 import { UpdateSeoMetaDto } from '../dto/update-seo-meta.dto';
+import { UpdateProductSeoDto } from '../dto/update-product-seo.dto';
+import { normalizeUrlHandle, recordHandleRedirect } from '@/common/url-handle.util';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
 import { toCsv } from '@/analytics/utils/csv.util';
+import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 
 /**
  * Manages the embedded `.seo` field on content entities. Category methods
@@ -30,7 +34,7 @@ export class SeoContentService {
   }
 
   async updateCategorySeo(categoryId: string, dto: UpdateSeoMetaDto, actor: { id: string; name?: string; role?: string }) {
-    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride);
+    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, [], 'The canonical address');
 
     const category = await this.db.repositories.categoryModel.findById(categoryId);
     if (!category || (category as any).isDelete) throw new NotFoundException('Category not found.');
@@ -66,7 +70,7 @@ export class SeoContentService {
       const product = await this.db.repositories.productModel.findById(entityId).lean();
       if (!product) throw new NotFoundException('Product not found.');
       const [category, store] = await Promise.all([
-        (product as any).categoryId ? this.db.repositories.categoryModel.findById((product as any).categoryId).lean() : null,
+        (product as any).categoryId && /^[a-f\d]{24}$/i.test(String((product as any).categoryId)) ? this.db.repositories.categoryModel.findById((product as any).categoryId).lean() : null,
         this.db.repositories.storeModel.findById((product as any).storeId).lean(),
       ]);
       return {
@@ -117,6 +121,9 @@ export class SeoContentService {
     await doc.save();
 
     await this.resolution.invalidate(entityType, entityId);
+    // A store's own pages (store / product) are also cached at the edge; a platform category is not part of any store.
+    if (entityType === 'store') StorefrontCachePurgeService.purge(entityId);
+    else if (entityType === 'product') StorefrontCachePurgeService.purge(String(doc.storeId));
   }
 
   // ── Seller-facing: Product SEO (Phase 7) ─────────────────────────────────
@@ -141,63 +148,110 @@ export class SeoContentService {
   async getProductSeo(storeId: string, productId: string) {
     const product = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false }).lean();
     if (!product) throw new NotFoundException('Product not found.');
-    return (product as any).seo ?? {};
+    // The page address travels with the SEO form (it is edited in the same "Search engine listing").
+    return { ...((product as any).seo ?? {}), urlHandle: (product as any).slug ?? '' };
   }
 
-  async updateProductSeo(storeId: string, productId: string, dto: UpdateSeoMetaDto, actor: { id: string; name?: string; role?: string }) {
-    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, await storeSeoHosts(this.db, storeId));
+  async updateProductSeo(storeId: string, productId: string, input: UpdateProductSeoDto, actor: { id: string; name?: string; role?: string }) {
+    const { urlHandle, ...dto } = input;
+    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, await storeSeoHosts(this.db, storeId), 'The canonical address');
 
     const product = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false });
     if (!product) throw new NotFoundException('Product not found.');
 
+    // A changed URL handle: checked for the store first, so a clash never leaves the SEO text half saved.
+    let renamedFrom: string | null = null;
+    if (urlHandle !== undefined && String(urlHandle).trim() !== '') {
+      const handle = normalizeUrlHandle(urlHandle);
+      if (handle !== (product as any).slug) {
+        const clash = await this.db.repositories.productModel.findOne({ storeId, slug: handle, isDelete: false, _id: { $ne: productId } }).select('_id').lean();
+        if (clash) throw new ConflictException(`Another product already uses /product/${handle}. Choose a different URL handle.`);
+        renamedFrom = (product as any).slug ?? null;
+        (product as any).slug = handle;
+        (product as any).slugCustom = true;
+      }
+    }
+
     const merged = { ...(product as any).seo?.toObject?.() ?? (product as any).seo, ...dto, aiGenerated: false, updatedAt: new Date() };
     (product as any).seo = merged;
-    await product.save();
+    try {
+      await product.save();
+    } catch (err: any) {
+      if (err?.code === 11000) throw new ConflictException('Another product already uses that URL handle. Choose a different one.');
+      throw err;
+    }
+    if (renamedFrom) await recordHandleRedirect(this.db.repositories.seoRedirectModel, storeId, '/product', renamedFrom, (product as any).slug);
 
     await this.resolution.invalidate('product', productId);
+    StorefrontCachePurgeService.purge(storeId);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'product_seo_updated',
-      description: `SEO meta updated for product "${(product as any).name}"`,
+      description: renamedFrom ? `SEO meta updated for product "${(product as any).name}" (URL handle ${renamedFrom} → ${(product as any).slug})` : `SEO meta updated for product "${(product as any).name}"`,
       actorId: actor.id, actorName: actor.name ?? null, actorRole: actor.role ?? null,
       targetId: productId, targetType: 'product_seo',
     });
 
-    return merged;
+    return { ...merged, urlHandle: (product as any).slug };
   }
 
-  /** Applies a token-templated title/description to every product matching the filter — real business value at catalog scale (see architecture plan Refinement #4). */
+  /**
+   * Applies a token-templated title/description to the products matching the filter.
+   * Safe by default: a title or description the seller already wrote is NEVER replaced (only empty fields are filled), unless
+   * `overwrite` is set. `dryRun` returns the same counts and a sample of before/after texts without saving anything.
+   */
   async bulkApplyProductTemplate(
     storeId: string,
-    template: { titleTemplate?: string; descriptionTemplate?: string; categoryId?: string; onlyMissing?: boolean },
+    template: { titleTemplate?: string; descriptionTemplate?: string; categoryId?: string; onlyMissing?: boolean; overwrite?: boolean; dryRun?: boolean },
     actor: { id: string; name?: string; role?: string },
-  ): Promise<{ updated: number }> {
+  ): Promise<BulkTemplateResult> {
+    const titleTemplate = String(template.titleTemplate ?? '').trim();
+    const descriptionTemplate = String(template.descriptionTemplate ?? '').trim();
+    if (!titleTemplate && !descriptionTemplate) throw new BadRequestException('Write a title or a description template first.');
+    const unknown = unknownTemplateTokens(titleTemplate + ' ' + descriptionTemplate);
+    if (unknown.length) throw new BadRequestException(`Unknown placeholder${unknown.length > 1 ? 's' : ''}: ${unknown.map((t) => '{{' + t + '}}').join(', ')}. You can use ${TEMPLATE_TOKENS.map((t) => '{{' + t + '}}').join(', ')}.`);
+    if (template.categoryId && !Types.ObjectId.isValid(String(template.categoryId))) throw new BadRequestException('Unknown category.');
+
+    const overwrite = template.overwrite === true || template.onlyMissing === false;
+    const dryRun = template.dryRun === true;
+    const store: any = await this.db.repositories.storeModel.findById(storeId).select('name').lean();
     const filter: Record<string, any> = { storeId, isDelete: false };
     if (template.categoryId) filter.categoryId = template.categoryId;
-    if (template.onlyMissing) filter['seo.metaTitle'] = { $in: [null, undefined, ''] };
 
-    const products = await this.db.repositories.productModel.find(filter).lean();
-    let updated = 0;
-    for (const product of products as any[]) {
-      const metaTitle = template.titleTemplate ? renderProductTemplate(template.titleTemplate, product) : product.seo?.metaTitle;
-      const metaDescription = template.descriptionTemplate ? renderProductTemplate(template.descriptionTemplate, product) : product.seo?.metaDescription;
-      await this.db.repositories.productModel.updateOne(
-        { _id: product._id },
-        { $set: { 'seo.metaTitle': metaTitle, 'seo.metaDescription': metaDescription, 'seo.updatedAt': new Date() } },
-      );
-      await this.resolution.invalidate('product', product._id.toString());
-      updated++;
+    const products = await this.db.repositories.productModel.find(filter).select('name vendor seo').lean() as any[];
+    const ops: any[] = [];
+    const sample: BulkTemplateSample[] = [];
+    let skipped = 0;
+    for (const product of products) {
+      const titleBefore: string = product.seo?.metaTitle ?? '';
+      const descriptionBefore: string = product.seo?.metaDescription ?? '';
+      const titleAfter = titleTemplate && (overwrite || !titleBefore.trim()) ? clip(renderProductTemplate(titleTemplate, product, store), 200) : titleBefore;
+      const descriptionAfter = descriptionTemplate && (overwrite || !descriptionBefore.trim()) ? clip(renderProductTemplate(descriptionTemplate, product, store), 500) : descriptionBefore;
+      const titleChanges = titleAfter !== titleBefore && titleAfter.trim() !== '';
+      const descriptionChanges = descriptionAfter !== descriptionBefore && descriptionAfter.trim() !== '';
+      if (!titleChanges && !descriptionChanges) { skipped++; continue; }
+      if (sample.length < 10) sample.push({ _id: String(product._id), name: product.name, titleBefore, titleAfter: titleChanges ? titleAfter : titleBefore, descriptionBefore, descriptionAfter: descriptionChanges ? descriptionAfter : descriptionBefore });
+      const set: Record<string, unknown> = { 'seo.updatedAt': new Date() };
+      if (titleChanges) set['seo.metaTitle'] = titleAfter;
+      if (descriptionChanges) set['seo.metaDescription'] = descriptionAfter;
+      ops.push({ updateOne: { filter: { _id: product._id, storeId }, update: { $set: set } } });
     }
+    const result: BulkTemplateResult = { dryRun, updated: dryRun ? 0 : ops.length, willChange: ops.length, skipped, total: products.length, overwrite, sample };
+    if (dryRun || ops.length === 0) return result;
+
+    for (let i = 0; i < ops.length; i += 500) await this.db.repositories.productModel.bulkWrite(ops.slice(i, i + 500));
+    await Promise.all(ops.map((op) => this.resolution.invalidate('product', String(op.updateOne.filter._id)).catch(() => undefined)));
+    StorefrontCachePurgeService.purge(storeId);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'product_seo_bulk_applied',
-      description: `Bulk SEO template applied to ${updated} products`,
+      description: `Bulk SEO template applied to ${ops.length} product${ops.length === 1 ? '' : 's'}${overwrite ? ' (replacing written text)' : ' (empty fields only)'}`,
       actorId: actor.id, actorName: actor.name ?? null, actorRole: actor.role ?? null,
       targetType: 'product_seo_bulk',
-      metadata: { updated, ...template },
+      metadata: { updated: ops.length, skipped, overwrite, titleTemplate, descriptionTemplate, categoryId: template.categoryId ?? null },
     });
 
-    return { updated };
+    return result;
   }
 
   async exportProductSeoCsv(storeId: string): Promise<string> {
@@ -234,18 +288,38 @@ export class SeoContentService {
       .lean();
   }
 
-  async updateCollectionSeo(storeId: string, collectionId: string, dto: { metaTitle?: string | null; metaDescription?: string | null }, actor: { id: string; name?: string; role?: string }) {
+  async updateCollectionSeo(storeId: string, collectionId: string, dto: { metaTitle?: string | null; metaDescription?: string | null; urlHandle?: string | null }, actor: { id: string; name?: string; role?: string }) {
     if (!/^[a-f0-9]{24}$/i.test(String(collectionId))) throw new NotFoundException('Collection not found.');
     const set: Record<string, unknown> = {};
     if (dto.metaTitle !== undefined) set['seo.metaTitle'] = String(dto.metaTitle ?? '').trim().slice(0, 200) || null;
     if (dto.metaDescription !== undefined) set['seo.metaDescription'] = String(dto.metaDescription ?? '').trim().slice(0, 500) || null;
     set['seo.updatedAt'] = new Date();
-    const colBefore: any = await this.db.repositories.collectionModel.findOne({ _id: collectionId, storeId, isDelete: false }).select('seo.metaTitle seo.metaDescription').lean();
-    const updated = await this.db.repositories.collectionModel
-      .findOneAndUpdate({ _id: collectionId, storeId, isDelete: false }, { $set: set }, { new: true })
-      .select('name slug status seo.metaTitle seo.metaDescription')
-      .lean();
+    const colBefore: any = await this.db.repositories.collectionModel.findOne({ _id: collectionId, storeId, isDelete: false }).select('slug seo.metaTitle seo.metaDescription').lean();
+    if (!colBefore) throw new NotFoundException('Collection not found.');
+    // A changed URL handle: the old address keeps working (301), the new one must be free in this store.
+    let renamedFrom: string | null = null;
+    if (dto.urlHandle !== undefined && dto.urlHandle !== null && String(dto.urlHandle).trim() !== '') {
+      const handle = normalizeUrlHandle(dto.urlHandle);
+      if (handle !== colBefore.slug) {
+        const clash = await this.db.repositories.collectionModel.findOne({ storeId, slug: handle, isDelete: false, _id: { $ne: collectionId } }).select('_id').lean();
+        if (clash) throw new ConflictException(`Another collection already uses /collections/${handle}. Choose a different URL handle.`);
+        set.slug = handle;
+        set.slugCustom = true;
+        renamedFrom = colBefore.slug ?? null;
+      }
+    }
+    let updated: any;
+    try {
+      updated = await this.db.repositories.collectionModel
+        .findOneAndUpdate({ _id: collectionId, storeId, isDelete: false }, { $set: set }, { new: true })
+        .select('name slug status seo.metaTitle seo.metaDescription')
+        .lean();
+    } catch (err: any) {
+      if (err?.code === 11000) throw new ConflictException('Another collection already uses that URL handle. Choose a different one.');
+      throw err;
+    }
     if (!updated) throw new NotFoundException('Collection not found.');
+    if (renamedFrom) await recordHandleRedirect(this.db.repositories.seoRedirectModel, storeId, '/collections', renamedFrom, updated.slug);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'collection_seo_updated',
@@ -257,6 +331,7 @@ export class SeoContentService {
         return changes.length ? { changes } : null;
       })(),
     });
+    StorefrontCachePurgeService.purge(storeId);
     return updated;
   }
 
@@ -301,9 +376,27 @@ export function computeSeoCompleteness(seo: any): number {
   return score;
 }
 
-function renderProductTemplate(template: string, product: any): string {
+export const TEMPLATE_TOKENS = ['productName', 'storeName', 'vendor'];
+
+export interface BulkTemplateSample { _id: string; name: string; titleBefore: string; titleAfter: string; descriptionBefore: string; descriptionAfter: string }
+export interface BulkTemplateResult { dryRun: boolean; updated: number; willChange: number; skipped: number; total: number; overwrite: boolean; sample: BulkTemplateSample[] }
+
+/** Placeholders a seller wrote that the template engine does not know (a typo used to be silently replaced by nothing). */
+export function unknownTemplateTokens(text: string): string[] {
+  const found = new Set<string>();
+  for (const m of text.matchAll(/\{\{(\w+)\}\}/g)) if (!TEMPLATE_TOKENS.includes(m[1])) found.add(m[1]);
+  return [...found];
+}
+
+function clip(text: string, max: number): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+export function renderProductTemplate(template: string, product: any, store?: any): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_match, key) => {
     if (key === 'productName') return product.name ?? '';
+    if (key === 'storeName') return store?.name ?? '';
+    if (key === 'vendor') return product.vendor ?? '';
     return '';
   });
 }

@@ -1,13 +1,17 @@
 /* eslint-disable prettier/prettier */
+import { composeSeoTitle } from '../services/seo-title.util';
 import { Controller, Get, Param, Query, Req, Res, NotFoundException, BadRequestException } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { DatabaseService } from '@/database/databaseservice';
-import { SeoResolutionService } from '../services/seo-resolution.service';
+import { SeoResolutionService, plainText, truncate } from '../services/seo-resolution.service';
+import { SeoSchemaGeneratorService } from '../services/seo-schema-generator.service';
+import { hiddenCategoryIds, isCategoryPubliclyVisible } from '@/categories/category-visibility.util';
 import { SeoRedirectsService } from '../services/seo-redirects.service';
 import { SeoCanonicalService } from '../services/seo-canonical.service';
 import { availableStock } from '@/common/stock-availability.util';
 import { CATALOG_JSON_LIMIT } from '@/storefront/public-throttle';
+import { textDirection } from '../text-direction.util';
 
 const PLATFORM_ROOT = 'solvexo.store';
 const MAX_URLS_PER_SITEMAP = 45_000;
@@ -22,7 +26,13 @@ export class StorefrontSeoController {
     private readonly seo: SeoResolutionService,
     private readonly redirects: SeoRedirectsService,
     private readonly canonicalRules: SeoCanonicalService,
+    private readonly schemaGenerator: SeoSchemaGeneratorService,
   ) {}
+
+  /** Breadcrumb trail for a store page: Home > ...items. */
+  private crumbs(store: any, ...items: Array<{ name: string; url: string }>) {
+    return this.schemaGenerator.buildBreadcrumbSchema([{ name: store.name || 'Home', url: getCanonicalOrigin(store) }, ...items]);
+  }
 
   /** Host-aware document metadata and route existence for the Vercel HTML
    * shell. The Vercel function injects these tags into index.html before the
@@ -31,7 +41,8 @@ export class StorefrontSeoController {
   @SkipThrottle()
   @Get('document')
   async document(@Query('host') host: string, @Query('path') path: string) {
-    const [meta, store] = await Promise.all([this.documentMeta(host, path), this.resolveStore(host)]);
+    const store = await this.resolveStore(host);
+    const meta = await this.metaForStore(store, path);
     // A store's primary domain is the one address it lives on (Shopify): any other host (the free <slug>.solvexo.store address,
     // a secondary domain) is sent there by the server, before any script loads. The browser used to do this after downloading
     // the whole app, so a visitor on the free address loaded everything twice. Never for a store without a different primary.
@@ -47,8 +58,7 @@ export class StorefrontSeoController {
   }
 
   /** Crawler view of a page, in the language its URL asks for (`/ur/product/x`), with hreflang alternates. */
-  private async documentMeta(host: string, path: string) {
-    const store = await this.resolveStore(host);
+  async metaForStore(store: any, path: string, opts: { countHit?: boolean } = {}) {
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
     const defaultLanguage = languages[0] ?? 'en';
@@ -58,7 +68,7 @@ export class StorefrontSeoController {
     const barePath = language !== defaultLanguage ? prefixed?.[2] || '/' : path;
     const routePath = normalizeRoutePath(barePath);
 
-    const meta: any = await this.routeMeta(store, storeId, routePath);
+    const meta: any = await this.routeMeta(store, storeId, routePath, opts);
     if (meta.redirect) return meta;
     // The seller's path-pattern canonical rules (e.g. /collections/:handle -> one preferred URL). An override set on the page itself
     // (product / page / category / store) always wins, so a rule only applies when the page is still its own canonical.
@@ -75,6 +85,7 @@ export class StorefrontSeoController {
       if (description) { meta.description = description; meta.ogDescription = description; }
     }
     meta.lang = language;
+    meta.dir = textDirection(language); // the page itself must already read right to left in the first HTML, not only after the app loads
     if (languages.length > 1 && !meta.noindex) {
       const origin = getCanonicalOrigin(store);
       const plain = `${origin}${routePath}`;
@@ -91,22 +102,24 @@ export class StorefrontSeoController {
     return meta;
   }
 
-  private async routeMeta(store: any, storeId: string, routePath: string): Promise<any> {
-    const redirect = await this.redirects.resolve(storeId, routePath);
+  private async routeMeta(store: any, storeId: string, routePath: string, opts: { countHit?: boolean } = {}): Promise<any> {
+    const redirect = await this.redirects.resolve(storeId, routePath, opts);
     if (redirect) return { redirect: redirect.destination, statusCode: redirect.statusCode };
     if (routePath === '/') return this.seo.resolve('store', storeId);
 
     if (routePath === '/blog') {
       const blog = await this.db.repositories.blogModel.findOne({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('title slug').lean() as any;
-      const title = blog?.title || 'Blog';
+      const title = composeSeoTitle(null, blog?.title || 'Blog', (store as any).name);
       const url = `${getCanonicalOrigin(store)}/blog`;
-      return { title, description: '', canonicalUrl: url, url, ogTitle: title, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
+      const description = `Stories, guides and news from ${(store as any).name}.`;
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: null, noindex: false, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'Blog', name: blog?.title || 'Blog', description, url, storeName: (store as any).name }), this.crumbs(store, { name: blog?.title || 'Blog', url })] };
     }
 
     if (routePath === '/collections') {
       const url = `${getCanonicalOrigin(store)}/collections`;
-      const title = `Collections - ${(store as any).name}`;
-      return { title, description: '', canonicalUrl: url, url, ogTitle: title, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
+      const title = composeSeoTitle(null, 'Collections', (store as any).name);
+      const description = `Browse every collection at ${(store as any).name}.`;
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: null, noindex: false, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: 'Collections', description, url, storeName: (store as any).name }), this.crumbs(store, { name: 'Collections', url })] };
     }
 
     const productMatch = routePath.match(/^\/product\/([^/]+)$/);
@@ -120,12 +133,13 @@ export class StorefrontSeoController {
     const blogMatch = routePath.match(/^\/blog\/([^/]+)$/);
     if (blogMatch) {
       const blog = await this.db.repositories.blogModel.findOne({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id title slug').lean() as any;
-      const post = await this.db.repositories.blogPostModel.findOne({ storeId, blogId: blog?._id?.toString(), slug: blogMatch[1], status: 'published', isDelete: false }).select('title excerpt seoTitle seoDescription coverImage slug translations').lean() as any;
+      const post = await this.db.repositories.blogPostModel.findOne({ storeId, blogId: blog?._id?.toString(), slug: blogMatch[1], status: 'published', isDelete: false }).select('title excerpt seoTitle seoDescription coverImage slug translations publishedAt authorName').lean() as any;
       if (!post) throw new NotFoundException('Blog article not found');
       const url = `${getCanonicalOrigin(store)}/blog/${encodeURIComponent(post.slug)}`;
-      const title = post.seoTitle || post.title;
-      const description = post.seoDescription || post.excerpt || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: post.coverImage ?? null, noindex: false, jsonLd: [], _translations: post.translations };
+      const title = composeSeoTitle(post.seoTitle, post.title, (store as any).name);
+      const description = truncate(plainText(post.seoDescription || post.excerpt || ''), 160);
+      const image = publicHttps(post.coverImage);
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: image, noindex: false, jsonLd: [this.schemaGenerator.buildArticleSchema({ headline: post.title, description, url, image, datePublished: post.publishedAt ? new Date(post.publishedAt).toISOString() : null, author: post.authorName, storeName: (store as any).name }), this.crumbs(store, { name: 'Blog', url: `${getCanonicalOrigin(store)}/blog` }, { name: post.title, url })], _translations: post.translations };
     }
 
     const namedBlogMatch = routePath.match(/^\/blogs\/([^/]+)(?:\/([^/]+))?$/);
@@ -134,14 +148,17 @@ export class StorefrontSeoController {
       if (!blog) throw new NotFoundException('Blog not found');
       if (!namedBlogMatch[2]) {
         const url = `${getCanonicalOrigin(store)}/blogs/${encodeURIComponent(blog.slug)}`;
-        return { title: blog.title, description: '', canonicalUrl: url, url, ogTitle: blog.title, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
+        const listTitle = composeSeoTitle(null, blog.title, (store as any).name);
+        const listDescription = `Stories, guides and news from ${(store as any).name}.`;
+        return { title: listTitle, description: listDescription, canonicalUrl: url, url, ogTitle: listTitle, ogDescription: listDescription, ogImage: null, noindex: false, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'Blog', name: blog.title, description: listDescription, url, storeName: (store as any).name }), this.crumbs(store, { name: blog.title, url })] };
       }
-      const post = await this.db.repositories.blogPostModel.findOne({ storeId, blogId: blog._id.toString(), slug: namedBlogMatch[2], status: 'published', isDelete: false }).select('title excerpt seoTitle seoDescription coverImage slug translations').lean() as any;
+      const post = await this.db.repositories.blogPostModel.findOne({ storeId, blogId: blog._id.toString(), slug: namedBlogMatch[2], status: 'published', isDelete: false }).select('title excerpt seoTitle seoDescription coverImage slug translations publishedAt authorName').lean() as any;
       if (!post) throw new NotFoundException('Blog article not found');
       const url = `${getCanonicalOrigin(store)}/blogs/${encodeURIComponent(blog.slug)}/${encodeURIComponent(post.slug)}`;
-      const title = post.seoTitle || post.title;
-      const description = post.seoDescription || post.excerpt || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: post.coverImage ?? null, noindex: false, jsonLd: [], _translations: post.translations };
+      const title = composeSeoTitle(post.seoTitle, post.title, (store as any).name);
+      const description = truncate(plainText(post.seoDescription || post.excerpt || ''), 160);
+      const image = publicHttps(post.coverImage);
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: image, noindex: false, jsonLd: [this.schemaGenerator.buildArticleSchema({ headline: post.title, description, url, image, datePublished: post.publishedAt ? new Date(post.publishedAt).toISOString() : null, author: post.authorName, storeName: (store as any).name }), this.crumbs(store, { name: 'Blog', url: `${getCanonicalOrigin(store)}/blog` }, { name: post.title, url })], _translations: post.translations };
     }
 
     const collectionMatch = routePath.match(/^\/collections\/([^/]+)$/);
@@ -153,22 +170,24 @@ export class StorefrontSeoController {
       const url = `${getCanonicalOrigin(store)}/collections/${encodeURIComponent(collection.slug)}`;
       // The seller's own SEO title/description (collection form and SEO > Collections tab) wins over the plain name/description.
       const seo = collection.seo ?? {};
-      const title = seo.metaTitle || collection.name || (store as any).name;
-      const description = seo.metaDescription || collection.description || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: collection.image ?? null, noindex: false, jsonLd: [], _translations: collection.translations };
+      const title = composeSeoTitle(seo.metaTitle, collection.name, (store as any).name);
+      const description = truncate(plainText(seo.metaDescription || collection.description || `Shop ${collection.name} at ${(store as any).name}.`), 160);
+      const image = publicHttps(collection.image);
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: image, noindex: !!seo.noindex, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: collection.name, description, url, storeName: (store as any).name }), this.crumbs(store, { name: 'Collections', url: `${getCanonicalOrigin(store)}/collections` }, { name: collection.name, url })], _translations: collection.translations };
     }
 
     const categoryMatch = routePath.match(/^\/category\/([^/]+)$/);
     if (categoryMatch) {
       const segment = categoryMatch[1];
       const idOrSlug = /^[a-f0-9]{24}$/i.test(segment) ? [{ slug: segment }, { _id: segment }] : [{ slug: segment }];
-      const category = await this.db.repositories.categoryModel.findOne({ storeId, status: 'active', isDelete: false, $or: idOrSlug }).select('name description image slug seo').lean() as any;
-      if (!category) throw new NotFoundException('Category not found');
+      const category = await this.db.repositories.categoryModel.findOne({ storeId, status: 'active', isDelete: false, $or: idOrSlug }).select('name description image slug seo parentId status isDelete').lean() as any;
+      // A category under a hidden parent is hidden too.
+      if (!category || !(await isCategoryPubliclyVisible(this.db.repositories.categoryModel as any, category))) throw new NotFoundException('Category not found');
       const seo = category.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/category/${encodeURIComponent(category.slug || category._id.toString())}`;
-      const title = seo.metaTitle || category.name || (store as any).name;
-      const description = seo.metaDescription || seo.metaDesc || category.description || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? category.image ?? null, noindex: !!seo.noindex, jsonLd: [] };
+      const title = composeSeoTitle(seo.metaTitle, category.name, (store as any).name);
+      const description = truncate(plainText(seo.metaDescription || seo.metaDesc || category.description || `Shop ${category.name} at ${(store as any).name}.`), 160);
+      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: publicHttps(seo.ogImage) ?? publicHttps(category.image), noindex: !!seo.noindex, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: category.name, description, url, storeName: (store as any).name }), this.crumbs(store, { name: category.name, url })] };
     }
 
     const pageSlug = routePath.slice(1);
@@ -176,15 +195,19 @@ export class StorefrontSeoController {
       const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations requiresPlan').lean() as any;
       if (!page && pageSlug === 'faqs') {
         const faqUrl = `${getCanonicalOrigin(store)}/faqs`;
-        const faqTitle = `FAQs - ${(store as any).name}`;
-        return { title: faqTitle, description: '', canonicalUrl: faqUrl, url: faqUrl, ogTitle: faqTitle, ogDescription: '', ogImage: null, noindex: false, jsonLd: [] };
+        const faqTitle = composeSeoTitle(null, 'FAQs', (store as any).name);
+        const faqDescription = `Answers to common questions about shopping at ${(store as any).name}.`;
+        const faqs = await this.db.repositories.storeFaqModel.find({ storeId, isActive: true }).sort({ order: 1 }).limit(50).select('question answer').lean() as any[];
+        const entries = faqs.map((q) => ({ question: String(q.question), answer: plainText(q.answer) })).filter((q) => q.question && q.answer);
+        return { title: faqTitle, description: faqDescription, canonicalUrl: faqUrl, url: faqUrl, ogTitle: faqTitle, ogDescription: faqDescription, ogImage: null, noindex: false, jsonLd: [...(entries.length ? [this.schemaGenerator.buildFaqPageSchema(entries)] : []), this.crumbs(store, { name: 'FAQs', url: faqUrl })] };
       }
       if (!page) throw new NotFoundException('Store page not found');
       const seo = page.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/${encodeURIComponent(page.slug)}`;
-      const title = seo.metaTitle || page.title || (store as any).name;
-      const description = seo.metaDescription || seo.metaDesc || '';
-      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: seo.ogImage ?? null, noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [], _translations: page.translations };
+      const title = composeSeoTitle(seo.metaTitle, page.title, (store as any).name);
+      const description = truncate(plainText(seo.metaDescription || seo.metaDesc || `${page.title} – ${(store as any).name}`), 160);
+      const pageType = /^(about|about-us)$/i.test(page.slug) ? 'AboutPage' : /^(contact|contact-us)$/i.test(page.slug) ? 'ContactPage' : 'WebPage';
+      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: publicHttps(seo.ogImage), noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: pageType, name: page.title, description, url, storeName: (store as any).name }), this.crumbs(store, { name: page.title, url })], _translations: page.translations };
     }
 
     if (isBuiltInStorefrontPath(routePath)) {
@@ -312,30 +335,9 @@ export class StorefrontSeoController {
     const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
     if (isLockedStore(store)) throw new NotFoundException('Sitemap not available');
     const origin = getCanonicalOrigin(store);
-    const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
-    const [products, pages, posts, collections, blogs, categories] = await Promise.all([
-      productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').lean(),
-      blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').lean(),
-      collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
-      blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
-      categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null } }).select('slug updatedAt').lean(),
-    ]);
-    const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
-    const defaultBlogId = blogs[0]?._id?.toString();
-    const urls = [
-      { loc: `${origin}/`, lastmod: (store as any).updatedAt },
-      ...(blogs[0] ? [{ loc: `${origin}/blog`, lastmod: blogs[0].updatedAt }] : []),
-      ...products.map((item: any) => ({ loc: `${origin}/product/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...categories.map((item: any) => ({ loc: `${origin}/category/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...pages.map((item: any) => ({ loc: `${origin}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...blogs.slice(1).map((blog: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(blog.slug)}`, lastmod: blog.updatedAt })),
-      ...posts.filter((item: any) => String(item.blogId) === defaultBlogId || !item.blogId).map((item: any) => ({ loc: `${origin}/blog/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...posts.filter((item: any) => item.blogId && blogSlugById.get(String(item.blogId)) && String(item.blogId) !== defaultBlogId).map((item: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(String(blogSlugById.get(String(item.blogId))))}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...collections.map((item: any) => ({ loc: `${origin}/collections/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-    ];
+    const urls = await this.sitemapUrls(store, false);
     const chunkCount = Math.max(1, Math.ceil(urls.length / MAX_URLS_PER_SITEMAP));
     let xml: string;
     if (chunkCount === 1) {
@@ -358,21 +360,41 @@ export class StorefrontSeoController {
     const store = await this.resolveStore(rawHost);
     if (isLockedStore(store)) throw new NotFoundException('Sitemap not available');
     const origin = getCanonicalOrigin(store);
-    const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
-    const [products, pages, posts, collections, blogs, categories] = await Promise.all([
-      productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').sort({ _id: 1 }).lean(),
-      blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').sort({ _id: 1 }).lean(),
-      collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
+    const urls = await this.sitemapUrls(store, true);
+    const slice = urls.slice((page - 1) * MAX_URLS_PER_SITEMAP, page * MAX_URLS_PER_SITEMAP);
+    if (!slice.length) throw new NotFoundException('Sitemap chunk not found');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    res.send(urlset(slice, origin, languages));
+  }
+
+  /**
+   * Every address of the store that belongs in the sitemap, in one place for the single file and the numbered chunks.
+   * A page, product, collection or category the seller set to "noindex" is NOT listed (a sitemap must only offer pages that may be indexed).
+   */
+  private async sitemapUrls(store: any, stable: boolean): Promise<Array<{ loc: string; lastmod?: Date }>> {
+    const origin = getCanonicalOrigin(store);
+    const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
+    const storeId = String(store._id);
+    const visible = { 'seo.noindex': { $ne: true } };
+    const order = (q: any) => (stable ? q.sort({ _id: 1 }) : q);
+    const [products, pages, posts, collections, blogs, categoryRows, hiddenCategories] = await Promise.all([
+      order(productModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
+      order(storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null, ...visible }).select('slug updatedAt')).lean(),
+      order(blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt')).lean(),
+      order(collectionModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
-      categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null } }).select('slug updatedAt').sort({ _id: 1 }).lean(),
+      order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt parentId')).lean(),
+      hiddenCategoryIds(categoryModel as any, { storeId }),
     ]);
+    // A category under a hidden parent is not listed either.
+    const categories = categoryRows.filter((c: any) => !hiddenCategories.has(String(c._id)));
     const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
     const defaultBlogId = blogs[0]?._id?.toString();
-    const urls = [
-      { loc: `${origin}/`, lastmod: (store as any).updatedAt },
+    return [
+      { loc: `${origin}/`, lastmod: store.updatedAt },
       ...(blogs[0] ? [{ loc: `${origin}/blog`, lastmod: blogs[0].updatedAt }] : []),
       ...products.map((item: any) => ({ loc: `${origin}/product/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
       ...categories.map((item: any) => ({ loc: `${origin}/category/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
@@ -382,11 +404,6 @@ export class StorefrontSeoController {
       ...posts.filter((item: any) => item.blogId && blogSlugById.get(String(item.blogId)) && String(item.blogId) !== defaultBlogId).map((item: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(String(blogSlugById.get(String(item.blogId))))}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
       ...collections.map((item: any) => ({ loc: `${origin}/collections/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
     ];
-    const slice = urls.slice((page - 1) * MAX_URLS_PER_SITEMAP, page * MAX_URLS_PER_SITEMAP);
-    if (!slice.length) throw new NotFoundException('Sitemap chunk not found');
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-    res.send(urlset(slice, origin, languages));
   }
 
   /** Every language the store offers (default + its active markets), lowercase; one entry = a single-language store. */
@@ -407,14 +424,14 @@ export class StorefrontSeoController {
     let store: any = null;
     if (host.endsWith(`.${PLATFORM_ROOT}`)) {
       const slug = host.slice(0, -(`.${PLATFORM_ROOT}`).length);
-      if (slug && !slug.includes('.')) store = await storeModel.findOne({ slug, status: 'active', isDelete: false }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt _id').lean();
+      if (slug && !slug.includes('.')) store = await storeModel.findOne({ slug, status: 'active', isDelete: false }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
     } else {
       store = await storeModel.findOne({
         $or: [
           { customDomains: { $elemMatch: { domain: host, status: 'verified' } } },
           { customDomain: host, customDomainStatus: 'verified' },
         ], status: 'active', isDelete: false,
-      }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt _id').lean();
+      }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
     }
     if (!store) throw new NotFoundException('No active store is connected to this host');
     return store;
@@ -528,4 +545,9 @@ function urlset(urls: Array<{ loc: string; lastmod?: Date }>, origin: string, la
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+/** A picture address that is safe to put in a meta tag or JSON-LD: a real http(s) link only (never embedded data). */
+function publicHttps(value: unknown): string | null {
+  return typeof value === 'string' && /^https?:\/\//i.test(value) && value.length <= 2048 ? value : null;
 }

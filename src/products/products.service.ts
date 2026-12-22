@@ -25,7 +25,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types, isValidObjectId } from 'mongoose';
 import {
   PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
-  normalizeImages, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
+  normalizeImages, normalizeImageAlts, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { softDeleteProducts } from './product-cascade.util';
 import { normalizeComplementaryIds } from './complementary-products.util';
 import { buildStoreProductFilter, productSort } from './product-list-filter.util';
@@ -1303,6 +1303,7 @@ export class ProductsService {
             categoryId,
             subCategoryId: subCategoryId ?? null,
             images,
+            imageAlts: normalizeImageAlts(body.imageAlts, images),
             videoUrl: normalizeVideoUrl(body.videoUrl),
             moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
@@ -1543,6 +1544,7 @@ export class ProductsService {
             customLevel: normalizedFields.customLevel,
             normalizedCustomLevel: normalizedFields.normalizedCustomLevel,
             images,
+            imageAlts: normalizeImageAlts(body.imageAlts, images),
             videoUrl: normalizeVideoUrl(body.videoUrl),
             moreVideos: normalizeMoreVideos(body.moreVideos),
             videoFirst: body.videoFirst === true,
@@ -1745,8 +1747,11 @@ export class ProductsService {
       const cleanName = normalizeName(name);
       if (cleanName !== product.name) {
         productUpdate.name = cleanName;
-        productUpdate.slug = await generateUniqueSlug(productModel, cleanName, { excludeId: productId, scope: { storeId: product.storeId } });
-        renamedFrom = product.slug ?? null;
+        // A URL handle the seller chose themselves (Search engine listing) stays when the name changes.
+        if (!product.slugCustom) {
+          productUpdate.slug = await generateUniqueSlug(productModel, cleanName, { excludeId: productId, scope: { storeId: product.storeId } });
+          renamedFrom = product.slug ?? null;
+        }
       }
     }
 
@@ -1760,6 +1765,10 @@ export class ProductsService {
     }
     if (subCategoryId !== undefined) productUpdate.subCategoryId = subCategoryId;
     if (images !== undefined) productUpdate.images = normalizeImages(images);
+    // Descriptions follow the photos: a removed photo drops its description even when the form sent none.
+    if (body?.imageAlts !== undefined || images !== undefined) {
+      productUpdate.imageAlts = normalizeImageAlts(body?.imageAlts ?? (product as any).imageAlts, productUpdate.images ?? (product as any).images ?? []);
+    }
     if (body?.videoUrl !== undefined) productUpdate.videoUrl = normalizeVideoUrl(body.videoUrl);
     if (body?.moreVideos !== undefined) productUpdate.moreVideos = normalizeMoreVideos(body.moreVideos);
     if (body?.videoFirst !== undefined) productUpdate.videoFirst = body.videoFirst === true;

@@ -190,6 +190,10 @@ export class Product {
   @Prop({ type: String })
   slug: string;
 
+  /** The seller chose this URL handle themselves (Search engine listing): renaming the product no longer regenerates it. */
+  @Prop({ type: Boolean, default: false })
+  slugCustom: boolean;
+
   @Prop({ type: String, default: '' })
   description: string;
 
@@ -249,6 +253,10 @@ export class Product {
   // product gallery / cover images (dono type ke liye)
   @Prop({ type: [String], default: [] })
   images: string[];
+
+  // Alt text per gallery image (by URL). Empty = the storefront falls back to the product name.
+  @Prop({ type: [{ _id: false, url: String, alt: String }], default: [] })
+  imageAlts: { url: string; alt: string }[];
 
   // Optional product video shown in the storefront gallery: an uploaded file (Cloudinary) or a YouTube / Vimeo link.
   @Prop({ type: String, default: '' })

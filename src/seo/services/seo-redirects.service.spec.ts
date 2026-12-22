@@ -1,4 +1,5 @@
 import { SeoRedirectsService, redirectKey, MAX_REDIRECT_CHAIN } from './seo-redirects.service';
+import { StorefrontCachePurgeService } from '../../storefront/storefront-cache-purge.service';
 import { FakeModel } from '../../digital-access/testing/fake-db.kit-spec';
 
 const actor = { id: 'a1' };
@@ -27,6 +28,17 @@ describe('redirectKey: how two paths are compared', () => {
 });
 
 describe('finding a redirect for a requested page', () => {
+  it('counts a visitor\'s hit (count + time) but not the seller\'s own preview', async () => {
+    const { svc, add, model } = setup();
+    await add('/old', '/new');
+    await svc.resolve('s1', '/old', { countHit: false });
+    await new Promise(r => setTimeout(r, 5));
+    expect(model.rows[0].hitCount).toBe(0);
+    await svc.resolve('s1', '/old');
+    await new Promise(r => setTimeout(r, 5));
+    expect(model.rows[0].hitCount).toBe(1);
+    expect(model.rows[0].lastHitAt instanceof Date).toBe(true);
+  });
   it('matches however the visitor types it: other case, trailing slash, with a query string', async () => {
     const { svc, add } = setup();
     await add('/old-product', '/product/new');
@@ -122,5 +134,37 @@ describe('redirect loops are refused when the rule is saved', () => {
     const { add } = setup();
     await add('/Old', '/new');
     await expect(add('/old', '/other')).rejects.toThrow();
+  });
+});
+
+describe('imports write one activity row, not one per redirect', () => {
+  it('a silent create logs nothing and the summary logs once with the counts', async () => {
+    const logs: any[] = [];
+    const model = new FakeModel({ isActive: true, isDelete: false, hitCount: 0 });
+    const db: any = { repositories: { seoRedirectModel: model, storeModel: new FakeModel() } };
+    const svc = new SeoRedirectsService(db, { log: async (l: any) => { logs.push(l); } } as any);
+    await svc.create('s1', { source: '/a', destination: '/b' } as any, actor, { silent: true });
+    await svc.create('s1', { source: '/c', destination: '/d' } as any, actor, { silent: true });
+    expect(logs).toHaveLength(0);
+    await svc.logImportSummary('s1', { total: 3, created: 2, skipped: 1, failedCount: 0 }, actor);
+    expect(logs).toHaveLength(1);
+    expect(logs[0].description).toContain('2 added');
+    await svc.create('s1', { source: '/e', destination: '/f' } as any, actor);
+    expect(logs).toHaveLength(2);
+  });
+});
+
+describe('the edge cache is told when a redirect changes', () => {
+  it('creating, editing and deleting a redirect each ask for a purge of that store', async () => {
+    const purger = new StorefrontCachePurgeService();
+    const calls: unknown[] = [];
+    (purger as any).purgeStore = (id: unknown) => { calls.push(id); };
+    const { svc, add, model } = setup();
+    await add('/old', '/new');
+    expect(calls).toEqual(['s1']);
+    const id = String(model.rows[0]._id);
+    await svc.update('s1', id, { destination: '/newer' } as any, actor);
+    await svc.delete('s1', id, actor);
+    expect(calls).toEqual(['s1', 's1', 's1']);
   });
 });
