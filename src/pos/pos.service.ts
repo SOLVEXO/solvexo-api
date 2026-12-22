@@ -2584,6 +2584,12 @@ export class PosService {
    * the current settings. That is what keeps TOTAL_MISMATCH meaning "tampering or a client bug": a tax-rate change
    * made while a device was offline or mid-checkout no longer makes an honest sale disagree with the server.
    */
+  /** L3: currency, exponent and tax rate for pricing a till-created online order with the SAME rules as a sale. */
+  async orderPricingContext(storeId: string): Promise<{ currency: string; exp: number; taxRate: number }> {
+    const m = await this.moneyContext(storeId, {});
+    return { currency: m.currency, exp: m.exp, taxRate: m.taxRate };
+  }
+
   private async moneyContext(storeId: string, opts: { version?: number | null } = {}): Promise<{ currency: string; exp: number; taxRate: number; settingsVersion: number; usedRequestedVersion: boolean }> {
     const [store, settings]: any[] = await Promise.all([
       this.r.storeModel.findById(storeId).select('baseCurrency').lean(),

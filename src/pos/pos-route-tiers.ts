@@ -44,6 +44,13 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'GET /api/pos/audit-logs/:storeId': 'manager-with-limit',
   'GET /api/pos/offline-approvals/:storeId': 'manager-with-limit', // L2.3 owner review
   'POST /api/pos/offline-approvals/:storeId/report': 'cashier', // L2.3 a till reports an offline approval; the token itself is verified server-side
+  // L3: online orders at the till. Moving an order along and creating one: any PIN-signed employee; cancel and return/refund inside them need a manager (own session or approver token)
+  'GET /api/pos/online-orders/:storeId': 'cashier',
+  'GET /api/pos/online-orders/:storeId/lookup': 'cashier',
+  'GET /api/pos/online-orders/:storeId/:orderId': 'cashier',
+  'POST /api/pos/online-orders/:storeId': 'cashier',
+  'POST /api/pos/online-orders/:storeId/:orderId/status': 'cashier',
+  'POST /api/pos/online-orders/:storeId/:orderId/return': 'manager-with-limit',
   'GET /api/pos/audit/verify/:storeId': 'manager-with-limit',
   'GET /api/pos/cash/daybook/:storeId': 'cashier',
   'GET /api/pos/inventory/locations/:storeId': 'cashier', // G5.1: names / ids only, for the stock-list filter

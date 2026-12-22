@@ -22,6 +22,10 @@ export const ReturnLabelSchema = SchemaFactory.createForClass(ReturnLabel);
 
 @Schema({ _id: true })
 export class OrderItem {
+  /** L3: units of this line returned at a till (cross-channel return). Additive; storefront code never reads it. */
+  @Prop({ type: Number, default: 0 })
+  posReturnedQty: number;
+
   @Prop({ type: String, required: true })
   productId: string;
 
@@ -548,6 +552,18 @@ export class Order {
   // Local delivery by the store itself (Shopify "Local delivery" order tag) + the promised window.
   @Prop({ type: Boolean, default: false })
   localDelivery: boolean;
+
+  /** L3: where the order was created. null/absent = the storefront (unchanged); 'pos' = created at a till. Additive. */
+  @Prop({ type: String, default: null })
+  channel: string | null;
+
+  /**
+   * L3: the POS fulfilment record. Additive and optional — storefront orders have none until a till touches them.
+   * `{ stage, locationId, requestId?, createdBy?, payment?, deliveryFee?, log:[{stage, at, employeeId, requestId}] }`.
+   * `stage`: new | preparing | ready | out_for_delivery | handed_over | delivered | cancelled (the underlying seller-order status keeps its own words).
+   */
+  @Prop({ type: Object, default: null })
+  posFulfillment: Record<string, any> | null;
 
   @Prop({ type: String, default: null, maxlength: 120 })
   localDeliveryEta: string | null;
