@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { diffFields } from '@/activity-log/activity-log-format.util';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { SeoResolutionService } from './seo-resolution.service';
@@ -166,38 +167,62 @@ export class SeoContentService {
     return merged;
   }
 
-  /** Applies a token-templated title/description to every product matching the filter — real business value at catalog scale (see architecture plan Refinement #4). */
+  /**
+   * Applies a token-templated title/description to the products matching the filter.
+   * Safe by default: a title or description the seller already wrote is NEVER replaced (only empty fields are filled), unless
+   * `overwrite` is set. `dryRun` returns the same counts and a sample of before/after texts without saving anything.
+   */
   async bulkApplyProductTemplate(
     storeId: string,
-    template: { titleTemplate?: string; descriptionTemplate?: string; categoryId?: string; onlyMissing?: boolean },
+    template: { titleTemplate?: string; descriptionTemplate?: string; categoryId?: string; onlyMissing?: boolean; overwrite?: boolean; dryRun?: boolean },
     actor: { id: string; name?: string; role?: string },
-  ): Promise<{ updated: number }> {
+  ): Promise<BulkTemplateResult> {
+    const titleTemplate = String(template.titleTemplate ?? '').trim();
+    const descriptionTemplate = String(template.descriptionTemplate ?? '').trim();
+    if (!titleTemplate && !descriptionTemplate) throw new BadRequestException('Write a title or a description template first.');
+    const unknown = unknownTemplateTokens(titleTemplate + ' ' + descriptionTemplate);
+    if (unknown.length) throw new BadRequestException(`Unknown placeholder${unknown.length > 1 ? 's' : ''}: ${unknown.map((t) => '{{' + t + '}}').join(', ')}. You can use ${TEMPLATE_TOKENS.map((t) => '{{' + t + '}}').join(', ')}.`);
+    if (template.categoryId && !Types.ObjectId.isValid(String(template.categoryId))) throw new BadRequestException('Unknown category.');
+
+    const overwrite = template.overwrite === true || template.onlyMissing === false;
+    const dryRun = template.dryRun === true;
+    const store: any = await this.db.repositories.storeModel.findById(storeId).select('name').lean();
     const filter: Record<string, any> = { storeId, isDelete: false };
     if (template.categoryId) filter.categoryId = template.categoryId;
-    if (template.onlyMissing) filter['seo.metaTitle'] = { $in: [null, undefined, ''] };
 
-    const products = await this.db.repositories.productModel.find(filter).lean();
-    let updated = 0;
-    for (const product of products as any[]) {
-      const metaTitle = template.titleTemplate ? renderProductTemplate(template.titleTemplate, product) : product.seo?.metaTitle;
-      const metaDescription = template.descriptionTemplate ? renderProductTemplate(template.descriptionTemplate, product) : product.seo?.metaDescription;
-      await this.db.repositories.productModel.updateOne(
-        { _id: product._id },
-        { $set: { 'seo.metaTitle': metaTitle, 'seo.metaDescription': metaDescription, 'seo.updatedAt': new Date() } },
-      );
-      await this.resolution.invalidate('product', product._id.toString());
-      updated++;
+    const products = await this.db.repositories.productModel.find(filter).select('name vendor seo').lean() as any[];
+    const ops: any[] = [];
+    const sample: BulkTemplateSample[] = [];
+    let skipped = 0;
+    for (const product of products) {
+      const titleBefore: string = product.seo?.metaTitle ?? '';
+      const descriptionBefore: string = product.seo?.metaDescription ?? '';
+      const titleAfter = titleTemplate && (overwrite || !titleBefore.trim()) ? clip(renderProductTemplate(titleTemplate, product, store), 200) : titleBefore;
+      const descriptionAfter = descriptionTemplate && (overwrite || !descriptionBefore.trim()) ? clip(renderProductTemplate(descriptionTemplate, product, store), 500) : descriptionBefore;
+      const titleChanges = titleAfter !== titleBefore && titleAfter.trim() !== '';
+      const descriptionChanges = descriptionAfter !== descriptionBefore && descriptionAfter.trim() !== '';
+      if (!titleChanges && !descriptionChanges) { skipped++; continue; }
+      if (sample.length < 10) sample.push({ _id: String(product._id), name: product.name, titleBefore, titleAfter: titleChanges ? titleAfter : titleBefore, descriptionBefore, descriptionAfter: descriptionChanges ? descriptionAfter : descriptionBefore });
+      const set: Record<string, unknown> = { 'seo.updatedAt': new Date() };
+      if (titleChanges) set['seo.metaTitle'] = titleAfter;
+      if (descriptionChanges) set['seo.metaDescription'] = descriptionAfter;
+      ops.push({ updateOne: { filter: { _id: product._id, storeId }, update: { $set: set } } });
     }
+    const result: BulkTemplateResult = { dryRun, updated: dryRun ? 0 : ops.length, willChange: ops.length, skipped, total: products.length, overwrite, sample };
+    if (dryRun || ops.length === 0) return result;
+
+    for (let i = 0; i < ops.length; i += 500) await this.db.repositories.productModel.bulkWrite(ops.slice(i, i + 500));
+    await Promise.all(ops.map((op) => this.resolution.invalidate('product', String(op.updateOne.filter._id)).catch(() => undefined)));
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'product_seo_bulk_applied',
-      description: `Bulk SEO template applied to ${updated} products`,
+      description: `Bulk SEO template applied to ${ops.length} product${ops.length === 1 ? '' : 's'}${overwrite ? ' (replacing written text)' : ' (empty fields only)'}`,
       actorId: actor.id, actorName: actor.name ?? null, actorRole: actor.role ?? null,
       targetType: 'product_seo_bulk',
-      metadata: { updated, ...template },
+      metadata: { updated: ops.length, skipped, overwrite, titleTemplate, descriptionTemplate, categoryId: template.categoryId ?? null },
     });
 
-    return { updated };
+    return result;
   }
 
   async exportProductSeoCsv(storeId: string): Promise<string> {
@@ -301,9 +326,27 @@ export function computeSeoCompleteness(seo: any): number {
   return score;
 }
 
-function renderProductTemplate(template: string, product: any): string {
+export const TEMPLATE_TOKENS = ['productName', 'storeName', 'vendor'];
+
+export interface BulkTemplateSample { _id: string; name: string; titleBefore: string; titleAfter: string; descriptionBefore: string; descriptionAfter: string }
+export interface BulkTemplateResult { dryRun: boolean; updated: number; willChange: number; skipped: number; total: number; overwrite: boolean; sample: BulkTemplateSample[] }
+
+/** Placeholders a seller wrote that the template engine does not know (a typo used to be silently replaced by nothing). */
+export function unknownTemplateTokens(text: string): string[] {
+  const found = new Set<string>();
+  for (const m of text.matchAll(/\{\{(\w+)\}\}/g)) if (!TEMPLATE_TOKENS.includes(m[1])) found.add(m[1]);
+  return [...found];
+}
+
+function clip(text: string, max: number): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+export function renderProductTemplate(template: string, product: any, store?: any): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_match, key) => {
     if (key === 'productName') return product.name ?? '';
+    if (key === 'storeName') return store?.name ?? '';
+    if (key === 'vendor') return product.vendor ?? '';
     return '';
   });
 }
