@@ -105,6 +105,28 @@ export function normalizeImages(raw: unknown): string[] {
   return out;
 }
 
+/** Alt text (what a screen reader and Google read for a photo) per product image, keyed by the image URL so reordering never mixes them up. */
+export const IMAGE_ALT_MAX = 125;
+export function normalizeImageAlts(raw: unknown, images: string[]): { url: string; alt: string }[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new BadRequestException('imageAlts must be a list');
+  const known = new Set(images);
+  const seen = new Set<string>();
+  const out: { url: string; alt: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') throw new BadRequestException('Each image description needs a url and an alt text');
+    const url = typeof (item as any).url === 'string' ? (item as any).url.trim() : '';
+    const altRaw = (item as any).alt;
+    if (altRaw !== undefined && altRaw !== null && typeof altRaw !== 'string') throw new BadRequestException('Image description must be text');
+    const alt = String(altRaw ?? '').replace(/\s+/g, ' ').trim();
+    if (!url || !alt || !known.has(url) || seen.has(url)) continue;
+    if (alt.length > IMAGE_ALT_MAX) throw new BadRequestException(`An image description can be at most ${IMAGE_ALT_MAX} characters`);
+    seen.add(url);
+    out.push({ url, alt });
+  }
+  return out;
+}
+
 /** Up to 5 extra product videos (after the first one in `videoUrl`): each one a valid https link, duplicates and empties dropped. */
 export const MAX_MORE_VIDEOS = 5;
 export function normalizeMoreVideos(raw: unknown): string[] {

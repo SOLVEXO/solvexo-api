@@ -254,6 +254,10 @@ export class Product {
   @Prop({ type: [String], default: [] })
   images: string[];
 
+  // Alt text per gallery image (by URL). Empty = the storefront falls back to the product name.
+  @Prop({ type: [{ _id: false, url: String, alt: String }], default: [] })
+  imageAlts: { url: string; alt: string }[];
+
   // Optional product video shown in the storefront gallery: an uploaded file (Cloudinary) or a YouTube / Vimeo link.
   @Prop({ type: String, default: '' })
   videoUrl: string;
