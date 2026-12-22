@@ -4,6 +4,7 @@ import * as jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
 import { PosService } from './pos.service';
 import { PosController } from './pos.controller';
+import { PosEntitlementGuard } from './guards/pos-entitlement.guard';
 import { buildPriceDifference, resolvePriceDifferenceSettings, thresholdMinor } from './pos-price-difference.util';
 import { MongoHarness, seedStore, startMongoHarness } from './testing/mongo-harness';
 
@@ -217,6 +218,22 @@ describe('POST sales/batch', () => {
     const res: any = await ctl.createSalesBatch({ user: { userId: s.sellerId } }, { sales: [{ sale: mine }, { sale: other }] } as any);
     expect(res.data.results.map((x: any) => x.ok)).toEqual([true, false]);
     expect(res.data.results[1]).toMatchObject({ code: 'BATCH_STORE_MISMATCH', retryable: false });
+    expect(await h.repos.saleModel.countDocuments({ storeId: s.storeId })).toBe(1);
+  });
+
+  it('through the REAL entitlement guard (the route\'s first guard): a batch body names its store inside the sales — it is not refused with 400 "storeId is required", it succeeds for that store, and a sale for another store is refused', async () => {
+    const svc = makeService();
+    const s = await seedStore(h, { stock: 10, price: 100 });
+    const sid = await open(svc, s);
+    const guard = new PosEntitlementGuard({ repositories: h.repos } as any);
+    const mine: any = lf(s, sid, { idempotencyKey: 'g-1', amountTendered: 100 });
+    const other: any = { ...lf(s, sid, { idempotencyKey: 'g-2', amountTendered: 100 }), storeId: new Types.ObjectId().toHexString() };
+    const body: any = { sales: [{ sale: mine, employeeToken: cashierToken(s) }, { sale: other }] };
+    const request: any = { method: 'POST', params: {}, query: {}, body, user: { userId: s.sellerId, role: 'seller' } };
+    await expect(guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) } as any)).resolves.toBe(true);
+    const res: any = await controllerOver(svc).createSalesBatch(request, body);
+    expect(res.data.results.map((x: any) => x.ok)).toEqual([true, false]);
+    expect(res.data.results[1].code).toBe('BATCH_STORE_MISMATCH');
     expect(await h.repos.saleModel.countDocuments({ storeId: s.storeId })).toBe(1);
   });
 

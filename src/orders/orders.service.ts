@@ -39,6 +39,7 @@ import { codForShipment, lineKeyFor, orderDueInOrderCurrency, roundCod } from '@
 import type { CustomsLine } from '@/shipping-rates/customs.util';
 import { fulfilStockForSellerOrders } from '@/common/fulfil-stock.util';
 import { drainLocationStock, restoreLocationStock, resolveOrderLocationId } from '@/common/location-stock.util';
+import { runAtomic } from '@/common/atomic.util';
 import { consumeLots } from '@/common/lot-consumption.util';
 import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { GiftCardsService } from '@/gift-cards/gift-cards.service';
@@ -1938,19 +1939,21 @@ export class OrdersService {
         .select('unlimitedStock stock committedStock trackLots')
         .lean();
       if (!variant || (variant as any).unlimitedStock) continue;
-      // One atomic, relative update (the old read-then-$set overwrote any receipt/adjustment that landed in between),
-      // then the same movement on the per-location rows.
-      await productVariantModel.updateOne(
-        { _id: line.variantId ?? item.variantId },
-        [{
-          $set: {
-            stock: { $max: [0, { $subtract: ['$stock', line.quantity] }] },
-            committedStock: { $max: [0, { $subtract: [{ $ifNull: ['$committedStock', 0] }, line.quantity] }] },
-          },
-        }],
-        { updatePipeline: true } as any,
-      );
-      await drainLocationStock(this.databaseService.repositories, String(line.variantId ?? item.variantId), line.quantity, locationId ? { onlyLocationId: locationId } : {});
+      // One atomic, relative update (the old read-then-$set overwrote any receipt/adjustment that landed in between), and the same movement on
+      // the per-location rows — L3.1: both in ONE transaction where the deployment has them (stock + reservation + the order's own location row).
+      await runAtomic((productVariantModel as any).db, async (session) => {
+        await productVariantModel.updateOne(
+          { _id: line.variantId ?? item.variantId },
+          [{
+            $set: {
+              stock: { $max: [0, { $subtract: ['$stock', line.quantity] }] },
+              committedStock: { $max: [0, { $subtract: [{ $ifNull: ['$committedStock', 0] }, line.quantity] }] },
+            },
+          }],
+          { updatePipeline: true, ...(session ? { session } : {}) } as any,
+        );
+        await drainLocationStock(this.databaseService.repositories, String(line.variantId ?? item.variantId), line.quantity, { ...(locationId ? { onlyLocationId: locationId } : {}), session });
+      });
 
       // Real FIFO/FEFO cost-of-goods-sold — only for a lot-tracked variant (see StockLot schema /
       // consumeLotsFifo). This is the ACTUAL moment the unit leaves the building.

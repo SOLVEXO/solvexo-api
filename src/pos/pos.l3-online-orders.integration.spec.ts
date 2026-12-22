@@ -260,6 +260,45 @@ describe('L3.1 stock leaves the order\'s own location', () => {
   });
 });
 
+describe('L3.1 variant stock + reservation + location row move in ONE transaction', () => {
+  it('the three writes share one session; a failing location write rolls the variant update back (nothing half-moved)', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'tx-1', locationId: w.loc2, paid: { method: 'cash' } })).data;
+    const r: any = h.repos;
+    // (1) both writes carry the same session
+    const sessions: any[] = [];
+    const vSpy: any = jest.spyOn(r.productVariantModel, 'updateOne');
+    const lSpy: any = jest.spyOn(r.variantLocationStockModel, 'updateOne');
+    lSpy.mockRejectedValueOnce(new Error('boom: location write failed'));
+    // (2) the location write fails inside the transaction → the order is not moved on and the variant is untouched
+    await expect(w.stage(o.id, 'ready', 'tx-r')).rejects.toThrow(/boom/);
+    const failedVariantCall = vSpy.mock.calls.find((c: any[]) => c[2]?.session) as any[];
+    expect(failedVariantCall).toBeTruthy(); // the variant update ran inside a session (a real transaction on the replica-set harness)
+    sessions.push(failedVariantCall![2].session);
+    const v1 = await w.variant();
+    expect(v1.stock).toBe(10);
+    expect(v1.committedStock).toBe(2);
+    const rows: any[] = await h.repos.variantLocationStockModel.collection.find({ variantId: w.s.variantId }).toArray();
+    expect(rows.find((x) => x.locationId === w.loc2).stock).toBe(4);
+    // (3) a second order: the variant update and the location update share ONE session, and all three numbers move together
+    //     (note: the order's own status is claimed before the stock moves — existing behaviour; the transaction makes the STOCK side all-or-nothing)
+    vSpy.mockClear(); lSpy.mockClear();
+    const o2: any = (await w.create({ requestId: 'tx-2', locationId: w.loc2, paid: { method: 'cash' } })).data;
+    vSpy.mockClear(); lSpy.mockClear();
+    await w.stage(o2.id, 'ready', 'tx-r2');
+    const vCall = vSpy.mock.calls.find((c: any[]) => c[2]?.session) as any[];
+    const lCall = lSpy.mock.calls.find((c: any[]) => c[2]?.session) as any[];
+    expect(vCall[2].session).toBe(lCall[2].session);
+    const v2 = await w.variant();
+    expect(v2.stock).toBe(8);
+    expect(v2.committedStock).toBe(2); // the first order's reservation is still held (its stock move rolled back)
+    const rows2: any[] = await h.repos.variantLocationStockModel.collection.find({ variantId: w.s.variantId }).toArray();
+    expect(rows2.find((x) => x.locationId === w.loc2).stock).toBe(2);
+    expect(rows2.find((x) => x.locationId === w.loc1).stock).toBe(6);
+    vSpy.mockRestore(); lSpy.mockRestore();
+  });
+});
+
 describe('L3.1 tax on till-created orders follows the POS-sale / storefront rule (one rounding for the whole order)', () => {
   /** three lines of 0.10 at 5%: per line 0.005 → 0.01 each = 0.03; per order 0.015 → 0.02 (what a POS sale charges). */
   async function threeLines() {
