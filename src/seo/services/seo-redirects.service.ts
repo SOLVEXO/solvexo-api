@@ -5,6 +5,7 @@ import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { CreateRedirectDto } from '../dto/create-redirect.dto';
 import { UpdateRedirectDto } from '../dto/update-redirect.dto';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
+import { redirectKey } from './seo-redirect-key.util';
 
 /**
  * Shared between the admin (`storeId: null`, platform-wide) and seller
@@ -23,7 +24,8 @@ export class SeoRedirectsService {
     return this.db.repositories.seoRedirectModel;
   }
 
-  async create(storeId: string | null, dto: CreateRedirectDto, actor: { id: string; name?: string; role?: string }) {
+  /** `silent` = no activity row for this redirect: an import writes ONE summary row instead (see `logImportSummary`). */
+  async create(storeId: string | null, dto: CreateRedirectDto, actor: { id: string; name?: string; role?: string }, opts: { silent?: boolean } = {}) {
     assertSafeSeoDestination(dto.destination, await storeSeoHosts(this.db, storeId));
     const source = normalizeSource(dto.source);
     const sourceKey = redirectKey(source);
@@ -41,7 +43,7 @@ export class SeoRedirectsService {
       isActive: dto.isActive ?? true,
     });
 
-    await this.activityLog.log({
+    if (!opts.silent) await this.activityLog.log({
       storeId: storeId ?? undefined,
       category: 'seo',
       action: 'seo_redirect_created',
@@ -54,6 +56,21 @@ export class SeoRedirectsService {
     });
 
     return redirect;
+  }
+
+  /** One activity row for a whole CSV import (a 1000-row file used to write 1000 rows). */
+  async logImportSummary(storeId: string | null, counts: { total: number; created: number; skipped: number; failedCount: number }, actor: { id: string; name?: string; role?: string }) {
+    await this.activityLog.log({
+      storeId: storeId ?? undefined,
+      category: 'seo',
+      action: 'seo_redirects_imported',
+      description: `Redirect import: ${counts.created} added, ${counts.skipped} skipped, ${counts.failedCount} failed (${counts.total} in file)`,
+      actorId: actor.id,
+      actorName: actor.name ?? null,
+      actorRole: actor.role ?? null,
+      targetType: 'seo_redirect',
+      metadata: { ...counts },
+    }).catch(() => undefined);
   }
 
   async list(storeId: string | null, query: { page?: number; limit?: number; isActive?: boolean }) {
@@ -184,21 +201,7 @@ function normalizeSource(source: string): string {
 
 const isRelative = (v: string) => typeof v === 'string' && v.startsWith('/') && !v.startsWith('//');
 
-/**
- * The form two paths are compared in: query and #hash dropped, %-escapes decoded, doubled slashes collapsed, no trailing slash,
- * lower case. A full https:// address is reduced to its path. "/Shop/Old-Page/?ref=x" and "/shop/old-page" give the same key.
- */
-export function redirectKey(input: string): string {
-  let value = String(input ?? '').trim();
-  if (/^https?:\/\//i.test(value)) {
-    try { value = new URL(value).pathname; } catch { /* keep as is */ }
-  }
-  value = value.replace(/[?#].*$/, '');
-  try { value = decodeURIComponent(value); } catch { /* keep the raw text */ }
-  if (!value.startsWith('/')) value = `/${value}`;
-  value = value.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
-  return (value || '/').toLowerCase();
-}
+export { redirectKey };
 
 /** How many redirects one visitor may be sent through before it counts as a chain that is too long. */
 export const MAX_REDIRECT_CHAIN = 10;

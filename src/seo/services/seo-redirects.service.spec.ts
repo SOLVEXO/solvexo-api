@@ -124,3 +124,20 @@ describe('redirect loops are refused when the rule is saved', () => {
     await expect(add('/old', '/other')).rejects.toThrow();
   });
 });
+
+describe('imports write one activity row, not one per redirect', () => {
+  it('a silent create logs nothing and the summary logs once with the counts', async () => {
+    const logs: any[] = [];
+    const model = new FakeModel({ isActive: true, isDelete: false, hitCount: 0 });
+    const db: any = { repositories: { seoRedirectModel: model, storeModel: new FakeModel() } };
+    const svc = new SeoRedirectsService(db, { log: async (l: any) => { logs.push(l); } } as any);
+    await svc.create('s1', { source: '/a', destination: '/b' } as any, actor, { silent: true });
+    await svc.create('s1', { source: '/c', destination: '/d' } as any, actor, { silent: true });
+    expect(logs).toHaveLength(0);
+    await svc.logImportSummary('s1', { total: 3, created: 2, skipped: 1, failedCount: 0 }, actor);
+    expect(logs).toHaveLength(1);
+    expect(logs[0].description).toContain('2 added');
+    await svc.create('s1', { source: '/e', destination: '/f' } as any, actor);
+    expect(logs).toHaveLength(2);
+  });
+});

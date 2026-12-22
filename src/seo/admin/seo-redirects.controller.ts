@@ -38,7 +38,8 @@ export class AdminSeoRedirectsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
   async importCsv(@Req() req: any, @UploadedFile() file: any) {
     const actor = { id: req.user.userId, role: req.user.role };
-    const res = await importSeoRedirectsCsv({ create: (dto) => this.redirects.create(null, dto, actor) }, readUploadedCsv(file));
+    const res = await importSeoRedirectsCsv({ create: (dto) => this.redirects.create(null, dto, actor, { silent: true }) }, readUploadedCsv(file));
+    await this.redirects.logImportSummary(null, res.data, actor);
     return alreadyEnveloped(res);
   }
 

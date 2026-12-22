@@ -7,6 +7,7 @@ import {
   runBulkImport,
 } from '@/common/bulk-import/bulk-import.util';
 import { CreateRedirectDto } from '../dto/create-redirect.dto';
+import { redirectKey } from './seo-redirect-key.util';
 
 export const SEO_REDIRECT_IMPORT_MAX_ROWS = 1000;
 
@@ -33,7 +34,9 @@ export function importSeoRedirectsCsv(deps: SeoRedirectImportDeps, text: string)
     columns: SEO_REDIRECT_IMPORT_COLUMNS,
     maxRows: SEO_REDIRECT_IMPORT_MAX_ROWS,
     label: 'redirect',
-    fileDedupeKey: (r) => (r['Source Path'] ? norm(r['Source Path']).toLowerCase() : null),
+    // Compared the way the redirect itself is matched: "/Old", "/old/" and "/old?x=1" are ONE redirect, so a second such row is
+    // reported as a duplicate in the file (not counted as "already exists").
+    fileDedupeKey: (r) => (r['Source Path'] ? redirectKey(r['Source Path']) : null),
     handler: async (r) => {
       const rawSource = r['Source Path'];
       if (!rawSource) throw new BulkRowError('Source Path is required');
