@@ -273,6 +273,7 @@ export class StorefrontHeader {
   // Premium header controls; every default reproduces the earlier look.
   @Prop({ type: String, enum: ['off', 'always', 'scroll-up'], default: null }) stickyMode: 'off' | 'always' | 'scroll-up' | null; // null = follow `sticky`
   @Prop({ type: Boolean, default: false }) transparentOnHome: boolean;
+  @Prop({ type: Boolean, default: false }) transparentOnAllPages: boolean; // transparent header on every page, not only the home page
   @Prop({ type: String, default: null }) transparentTextColor: string | null;
   @Prop({ type: String, enum: ['sm', 'md', 'lg'], default: 'md' }) navFontSize: 'sm' | 'md' | 'lg';
   @Prop({ type: Boolean, default: false }) navUppercase: boolean;
@@ -383,6 +384,7 @@ export class StorefrontFooter {
   @Prop({ type: String, default: null }) columnsJustify: string | null; // start | center | end | between
   @Prop({ type: String, default: null }) columnsAlign: string | null;
   @Prop({ type: Number, default: null }) headingSize: number | null; // footer column heading font size in px
+  @Prop({ type: Number, default: null }) headingSizeMobile: number | null; // same, on phones (the size glides between the two)
   @Prop({ type: Number, default: null }) headingWeight: number | null; // 400-800
   @Prop({ type: Number, default: null }) linkSize: number | null; // footer link font size in px
   @Prop({ type: Number, default: null }) linkGap: number | null; // space between links in px

@@ -99,6 +99,7 @@ export class UpdateHeaderDto {
   @ApiProperty({ required: false, nullable: true, enum: ['none', 'soft', 'strong'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['none', 'soft', 'strong']) headerShadow?: string | null;
   @ApiProperty({ required: false, nullable: true, enum: ['off', 'always', 'scroll-up'] }) @ValidateIf((_, v) => v !== null && v !== undefined) @IsIn(['off', 'always', 'scroll-up']) stickyMode?: 'off' | 'always' | 'scroll-up' | null;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() transparentOnHome?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() transparentOnAllPages?: boolean;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined) @Matches(/^#[0-9a-fA-F]{6}$/) transparentTextColor?: string | null;
   @ApiProperty({ required: false, enum: ['sm', 'md', 'lg'] }) @IsOptional() @IsIn(['sm', 'md', 'lg']) navFontSize?: 'sm' | 'md' | 'lg';
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() navUppercase?: boolean;
