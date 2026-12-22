@@ -244,7 +244,7 @@ function renderTemplate(template: string | undefined | null, tokens: Record<stri
   return template.replace(/\{\{(\w+)\}\}/g, (_match, key) => tokens[key] ?? '');
 }
 
-function truncate(text: string | null | undefined, maxLength: number): string {
+export function truncate(text: string | null | undefined, maxLength: number): string {
   if (!text) return '';
   return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1).trimEnd()}…`;
 }

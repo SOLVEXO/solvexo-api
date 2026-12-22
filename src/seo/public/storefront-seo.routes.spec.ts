@@ -1,21 +1,23 @@
 import { NotFoundException } from '@nestjs/common';
 import { StorefrontSeoController } from './storefront-seo.controller';
+import { SeoSchemaGeneratorService } from '../services/seo-schema-generator.service';
 
-const q = (value: unknown): any => ({ select: () => q(value), sort: () => q(value), lean: async () => value });
+const q = (value: unknown): any => ({ select: () => q(value), sort: () => q(value), limit: () => q(value), lean: async () => value });
 
-function make(overrides: { page?: unknown } = {}) {
+function make(overrides: { page?: unknown; collection?: unknown; faqs?: unknown[]; post?: unknown } = {}) {
   const db: any = {
     repositories: {
       storePageModel: { findOne: () => q(overrides.page ?? null) },
       productModel: { findOne: () => q(null) },
-      collectionModel: { findOne: () => q(null) },
+      collectionModel: { findOne: () => q(overrides.collection ?? null) },
+      storeFaqModel: { find: () => q(overrides.faqs ?? []) },
       categoryModel: { findOne: () => q(null) },
-      blogModel: { findOne: () => q(null) },
-      blogPostModel: { findOne: () => q(null) },
+      blogModel: { findOne: () => q({ _id: 'B1', title: 'Journal', slug: 'journal' }) },
+      blogPostModel: { findOne: () => q(overrides.post ?? null) },
     },
   };
   const redirects: any = { resolve: async () => null };
-  return new StorefrontSeoController(db, {} as any, redirects, {} as any);
+  return new StorefrontSeoController(db, {} as any, redirects, {} as any, new SeoSchemaGeneratorService());
 }
 const store: any = { _id: 'S1', name: 'Hello Shop', slug: 'hello' };
 const meta = (c: StorefrontSeoController, path: string) => (c as any).routeMeta(store, 'S1', path);
@@ -24,19 +26,24 @@ describe('storefront SEO document: which addresses exist', () => {
   it('/collections is a real, indexable page (it used to answer 404)', async () => {
     const m = await meta(make(), '/collections');
     expect(m.noindex).toBe(false);
-    expect(m.title).toBe('Collections - Hello Shop');
+    expect(m.title).toBe('Collections – Hello Shop');
+    expect(m.description).toContain('Hello Shop');
+    expect(m.jsonLd.map((j: any) => j['@type'])).toEqual(['CollectionPage', 'BreadcrumbList']);
     expect(m.canonicalUrl).toBe('https://hello.solvexo.store/collections');
   });
 
   it('/faqs is a real, indexable page even when the seller made no page of that name', async () => {
     const m = await meta(make(), '/faqs');
     expect(m.noindex).toBe(false);
-    expect(m.title).toBe('FAQs - Hello Shop');
+    expect(m.title).toBe('FAQs – Hello Shop');
+    expect(m.description).toBeTruthy();
   });
 
   it('a seller-made faqs page still wins', async () => {
     const m = await meta(make({ page: { title: 'Our questions', slug: 'faqs', seo: {} } }), '/faqs');
-    expect(m.title).toBe('Our questions');
+    expect(m.title).toBe('Our questions – Hello Shop');
+    expect(m.description).toBeTruthy();
+    expect(m.jsonLd.map((j: any) => j['@type'])).toEqual(['WebPage', 'BreadcrumbList']);
   });
 
   it('customer-area and digital pages exist for the app but stay out of search engines', async () => {
@@ -44,6 +51,27 @@ describe('storefront SEO document: which addresses exist', () => {
       const m = await meta(make(), p);
       expect(m.noindex).toBe(true);
     }
+  });
+
+  it('the FAQ page lists the active questions as FAQPage data', async () => {
+    const m = await meta(make({ faqs: [{ question: 'Do you ship?', answer: '<p>Yes, <b>worldwide</b>.</p>' }] }), '/faqs');
+    const faq = m.jsonLd.find((j: any) => j['@type'] === 'FAQPage');
+    expect(faq.mainEntity[0].acceptedAnswer.text).toBe('Yes, worldwide .');
+  });
+
+  it('a collection gets a description, a title with the store and CollectionPage + breadcrumb data', async () => {
+    const m = await meta(make({ collection: { name: 'Shoes', slug: 'shoes', description: '', seo: {} } }), '/collections/shoes');
+    expect(m.title).toBe('Shoes – Hello Shop');
+    expect(m.description).toBe('Shop Shoes at Hello Shop.');
+    expect(m.jsonLd.map((j: any) => j['@type'])).toEqual(['CollectionPage', 'BreadcrumbList']);
+  });
+
+  it('a blog post description is cut to 160 characters and the post gets Article data', async () => {
+    const long = 'word '.repeat(80);
+    const m = await meta(make({ post: { title: 'Hello', slug: 'hello-post', excerpt: long, authorName: 'Sam', publishedAt: new Date('2026-01-01') } }), '/blog/hello-post');
+    expect(m.description.length).toBeLessThanOrEqual(160);
+    expect(m.jsonLd[0]['@type']).toBe('BlogPosting');
+    expect(m.jsonLd[0].author.name).toBe('Sam');
   });
 
   it('a made-up address is still a 404', async () => {
