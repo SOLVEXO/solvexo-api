@@ -11,7 +11,7 @@ import { DatabaseService } from '@/database/databaseservice';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { actingSellerId } from '@/common/acting-seller-id.util';
 import { SeoContentService } from '../services/seo-content.service';
-import { UpdateSeoMetaDto } from '../dto/update-seo-meta.dto';
+import { UpdateProductSeoDto } from '../dto/update-product-seo.dto';
 import { BulkApplyProductTemplateDto } from '../dto/bulk-apply-template.dto';
 import { SeoResponseInterceptor } from '../seo-response.interceptor';
 
@@ -61,7 +61,7 @@ export class SellerProductSeoController {
 
   @RequirePermission('seo.manage')
   @Patch(':productId')
-  async update(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string, @Body() dto: UpdateSeoMetaDto) {
+  async update(@Req() req: any, @Param('storeId') storeId: string, @Param('productId') productId: string, @Body() dto: UpdateProductSeoDto) {
     await verifyStoreOwnershipStrict(this.db.repositories.storeModel, storeId, actingSellerId(req.user));
     return this.seoContent.updateProductSeo(storeId, productId, dto, { id: req.user.userId, role: req.user.role });
   }

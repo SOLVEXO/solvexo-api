@@ -22,6 +22,8 @@ class UpdatePageSeoDto {
 class UpdateCollectionSeoDto {
   metaTitle?: string | null;
   metaDescription?: string | null;
+  /** The page address part (/collections/<handle>). */
+  urlHandle?: string | null;
 }
 
 // Categories are platform-owned/admin-curated (see master doc §5.2) — sellers

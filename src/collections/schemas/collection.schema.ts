@@ -31,6 +31,10 @@ export class Collection {
   @Prop({ required: true, trim: true, lowercase: true })
   slug: string;
 
+  /** The seller chose this URL handle themselves (Search engine listing): renaming the collection no longer regenerates it. */
+  @Prop({ type: Boolean, default: false })
+  slugCustom: boolean;
+
   @Prop({ type: String, default: null })
   description: string | null;
 

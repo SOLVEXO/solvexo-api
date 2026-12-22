@@ -1745,8 +1745,11 @@ export class ProductsService {
       const cleanName = normalizeName(name);
       if (cleanName !== product.name) {
         productUpdate.name = cleanName;
-        productUpdate.slug = await generateUniqueSlug(productModel, cleanName, { excludeId: productId, scope: { storeId: product.storeId } });
-        renamedFrom = product.slug ?? null;
+        // A URL handle the seller chose themselves (Search engine listing) stays when the name changes.
+        if (!product.slugCustom) {
+          productUpdate.slug = await generateUniqueSlug(productModel, cleanName, { excludeId: productId, scope: { storeId: product.storeId } });
+          renamedFrom = product.slug ?? null;
+        }
       }
     }
 

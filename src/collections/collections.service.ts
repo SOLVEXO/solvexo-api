@@ -121,7 +121,8 @@ export class CollectionsService {
     const set: Record<string, unknown> = {};
     if (dto.name !== undefined && dto.name !== collection.name) {
       set.name = dto.name;
-      set.slug = await this.generateStoreScopedSlug(storeId, dto.name, collectionId);
+      // A URL handle the seller chose themselves (Search engine listing) stays when the name changes.
+      if (!(collection as any).slugCustom) set.slug = await this.generateStoreScopedSlug(storeId, dto.name, collectionId);
     }
     if (dto.description !== undefined) set.description = dto.description;
     if (dto.image !== undefined) set.image = dto.image;

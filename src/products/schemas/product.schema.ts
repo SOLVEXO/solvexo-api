@@ -190,6 +190,10 @@ export class Product {
   @Prop({ type: String })
   slug: string;
 
+  /** The seller chose this URL handle themselves (Search engine listing): renaming the product no longer regenerates it. */
+  @Prop({ type: Boolean, default: false })
+  slugCustom: boolean;
+
   @Prop({ type: String, default: '' })
   description: string;
 

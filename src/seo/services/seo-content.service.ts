@@ -1,11 +1,13 @@
 /* eslint-disable prettier/prettier */
 import { diffFields } from '@/activity-log/activity-log-format.util';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { SeoResolutionService } from './seo-resolution.service';
 import { UpdateSeoMetaDto } from '../dto/update-seo-meta.dto';
+import { UpdateProductSeoDto } from '../dto/update-product-seo.dto';
+import { normalizeUrlHandle, recordHandleRedirect } from '@/common/url-handle.util';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
 import { toCsv } from '@/analytics/utils/csv.util';
 
@@ -142,29 +144,50 @@ export class SeoContentService {
   async getProductSeo(storeId: string, productId: string) {
     const product = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false }).lean();
     if (!product) throw new NotFoundException('Product not found.');
-    return (product as any).seo ?? {};
+    // The page address travels with the SEO form (it is edited in the same "Search engine listing").
+    return { ...((product as any).seo ?? {}), urlHandle: (product as any).slug ?? '' };
   }
 
-  async updateProductSeo(storeId: string, productId: string, dto: UpdateSeoMetaDto, actor: { id: string; name?: string; role?: string }) {
+  async updateProductSeo(storeId: string, productId: string, input: UpdateProductSeoDto, actor: { id: string; name?: string; role?: string }) {
+    const { urlHandle, ...dto } = input;
     if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, await storeSeoHosts(this.db, storeId), 'The canonical address');
 
     const product = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false });
     if (!product) throw new NotFoundException('Product not found.');
 
+    // A changed URL handle: checked for the store first, so a clash never leaves the SEO text half saved.
+    let renamedFrom: string | null = null;
+    if (urlHandle !== undefined && String(urlHandle).trim() !== '') {
+      const handle = normalizeUrlHandle(urlHandle);
+      if (handle !== (product as any).slug) {
+        const clash = await this.db.repositories.productModel.findOne({ storeId, slug: handle, isDelete: false, _id: { $ne: productId } }).select('_id').lean();
+        if (clash) throw new ConflictException(`Another product already uses /product/${handle}. Choose a different URL handle.`);
+        renamedFrom = (product as any).slug ?? null;
+        (product as any).slug = handle;
+        (product as any).slugCustom = true;
+      }
+    }
+
     const merged = { ...(product as any).seo?.toObject?.() ?? (product as any).seo, ...dto, aiGenerated: false, updatedAt: new Date() };
     (product as any).seo = merged;
-    await product.save();
+    try {
+      await product.save();
+    } catch (err: any) {
+      if (err?.code === 11000) throw new ConflictException('Another product already uses that URL handle. Choose a different one.');
+      throw err;
+    }
+    if (renamedFrom) await recordHandleRedirect(this.db.repositories.seoRedirectModel, storeId, '/product', renamedFrom, (product as any).slug);
 
     await this.resolution.invalidate('product', productId);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'product_seo_updated',
-      description: `SEO meta updated for product "${(product as any).name}"`,
+      description: renamedFrom ? `SEO meta updated for product "${(product as any).name}" (URL handle ${renamedFrom} → ${(product as any).slug})` : `SEO meta updated for product "${(product as any).name}"`,
       actorId: actor.id, actorName: actor.name ?? null, actorRole: actor.role ?? null,
       targetId: productId, targetType: 'product_seo',
     });
 
-    return merged;
+    return { ...merged, urlHandle: (product as any).slug };
   }
 
   /**
@@ -259,18 +282,38 @@ export class SeoContentService {
       .lean();
   }
 
-  async updateCollectionSeo(storeId: string, collectionId: string, dto: { metaTitle?: string | null; metaDescription?: string | null }, actor: { id: string; name?: string; role?: string }) {
+  async updateCollectionSeo(storeId: string, collectionId: string, dto: { metaTitle?: string | null; metaDescription?: string | null; urlHandle?: string | null }, actor: { id: string; name?: string; role?: string }) {
     if (!/^[a-f0-9]{24}$/i.test(String(collectionId))) throw new NotFoundException('Collection not found.');
     const set: Record<string, unknown> = {};
     if (dto.metaTitle !== undefined) set['seo.metaTitle'] = String(dto.metaTitle ?? '').trim().slice(0, 200) || null;
     if (dto.metaDescription !== undefined) set['seo.metaDescription'] = String(dto.metaDescription ?? '').trim().slice(0, 500) || null;
     set['seo.updatedAt'] = new Date();
-    const colBefore: any = await this.db.repositories.collectionModel.findOne({ _id: collectionId, storeId, isDelete: false }).select('seo.metaTitle seo.metaDescription').lean();
-    const updated = await this.db.repositories.collectionModel
-      .findOneAndUpdate({ _id: collectionId, storeId, isDelete: false }, { $set: set }, { new: true })
-      .select('name slug status seo.metaTitle seo.metaDescription')
-      .lean();
+    const colBefore: any = await this.db.repositories.collectionModel.findOne({ _id: collectionId, storeId, isDelete: false }).select('slug seo.metaTitle seo.metaDescription').lean();
+    if (!colBefore) throw new NotFoundException('Collection not found.');
+    // A changed URL handle: the old address keeps working (301), the new one must be free in this store.
+    let renamedFrom: string | null = null;
+    if (dto.urlHandle !== undefined && dto.urlHandle !== null && String(dto.urlHandle).trim() !== '') {
+      const handle = normalizeUrlHandle(dto.urlHandle);
+      if (handle !== colBefore.slug) {
+        const clash = await this.db.repositories.collectionModel.findOne({ storeId, slug: handle, isDelete: false, _id: { $ne: collectionId } }).select('_id').lean();
+        if (clash) throw new ConflictException(`Another collection already uses /collections/${handle}. Choose a different URL handle.`);
+        set.slug = handle;
+        set.slugCustom = true;
+        renamedFrom = colBefore.slug ?? null;
+      }
+    }
+    let updated: any;
+    try {
+      updated = await this.db.repositories.collectionModel
+        .findOneAndUpdate({ _id: collectionId, storeId, isDelete: false }, { $set: set }, { new: true })
+        .select('name slug status seo.metaTitle seo.metaDescription')
+        .lean();
+    } catch (err: any) {
+      if (err?.code === 11000) throw new ConflictException('Another collection already uses that URL handle. Choose a different one.');
+      throw err;
+    }
     if (!updated) throw new NotFoundException('Collection not found.');
+    if (renamedFrom) await recordHandleRedirect(this.db.repositories.seoRedirectModel, storeId, '/collections', renamedFrom, updated.slug);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'collection_seo_updated',
