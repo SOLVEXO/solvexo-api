@@ -2,6 +2,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, IsNotEmpty, IsOptional, IsEnum, IsArray, ValidateNested, IsIn, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
+import { SEO_LIMITS } from '@/seo/seo-limits';
 
 class CollectionRulesDto {
   @ApiProperty({ required: false })
@@ -28,8 +29,8 @@ class CollectionRulesDto {
 }
 
 class CollectionSeoDto {
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(70) metaTitle?: string | null;
-  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(160) metaDescription?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(SEO_LIMITS.title.max) metaTitle?: string | null;
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(SEO_LIMITS.description.max) metaDescription?: string | null;
 }
 
 export const COLLECTION_SORTS = ['manual', 'newest', 'oldest', 'title_asc', 'title_desc', 'price_asc', 'price_desc', 'best_rated', 'best_selling'] as const;

@@ -3,6 +3,7 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { aiModel } from '@/common/ai-model.util';
 import Anthropic from '@anthropic-ai/sdk';
 import { ISeoAiProvider, SeoAiSuggestion, SeoAiSuggestionInput } from './seo-ai-provider.interface';
+import { SEO_LIMITS } from '../seo-limits';
 
 const SUGGESTION_SCHEMA = {
   type: 'object',
@@ -74,8 +75,8 @@ export class AnthropicSeoAiProvider implements ISeoAiProvider {
     try {
       const parsed = JSON.parse(textBlock.text);
       return {
-        metaTitle: String(parsed.metaTitle).slice(0, 70),
-        metaDescription: String(parsed.metaDescription).slice(0, 320),
+        metaTitle: String(parsed.metaTitle).slice(0, SEO_LIMITS.title.max),
+        metaDescription: String(parsed.metaDescription).slice(0, SEO_LIMITS.description.max),
         keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 15).map(String) : [],
       };
     } catch (err: any) {

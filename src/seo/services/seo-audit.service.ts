@@ -9,6 +9,7 @@ import { QUEUE_NAMES, SEO_AUDIT_RUN_JOB } from '@/queues/queue.constants';
 import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
 import { StoreSeoService } from './store-seo.service';
+import { SEO_LIMITS } from '../seo-limits';
 
 interface AuditIssue {
   severity: 'info' | 'warning' | 'error';
@@ -137,7 +138,7 @@ export class SeoAuditService {
 
       if (isEnabled('title_length') && customTitle) {
         // Only a title the seller (or the category / store) wrote can be too long; the automatic "Name – Store" title is not reported.
-        const max = threshold('title_length', 'max', 60);
+        const max = threshold('title_length', 'max', SEO_LIMITS.title.ideal);
         if (customTitle.length > max) {
           issues.push({ severity: severityOf('title_length', 'warning'), code: 'title_length', message: `Product "${product.name}" meta title exceeds ${max} characters.`, ...productRef });
         }
@@ -145,7 +146,7 @@ export class SeoAuditService {
 
       if (isEnabled('description_length')) {
         const min = threshold('description_length', 'min', 70);
-        const max = threshold('description_length', 'max', 160);
+        const max = threshold('description_length', 'max', SEO_LIMITS.description.ideal);
         if (customDescription) {
           if (customDescription.length < min || customDescription.length > max) {
             issues.push({ severity: severityOf('description_length', 'info'), code: 'description_length', message: `Product "${product.name}" meta description is outside the ideal ${min}-${max} character range.`, ...productRef });
@@ -209,9 +210,9 @@ export class SeoAuditService {
     // ── Collections: same rule as products. A collection page falls back to its name and description, so only a written
     //    title that is too long, a description that is missing everywhere or badly sized, and an EMPTY collection are reported.
     {
-      const max = threshold('title_length', 'max', 60);
+      const max = threshold('title_length', 'max', SEO_LIMITS.title.ideal);
       const min = threshold('description_length', 'min', 70);
-      const maxDesc = threshold('description_length', 'max', 160);
+      const maxDesc = threshold('description_length', 'max', SEO_LIMITS.description.ideal);
       for (const c of collections as any[]) {
         const ref = { entityType: 'collection' as const, entityId: String(c._id) };
         const seo = c.seo ?? {};
@@ -236,9 +237,9 @@ export class SeoAuditService {
 
     // ── Custom pages: a page can always be read from its content, so only badly sized written meta text is reported.
     {
-      const max = threshold('title_length', 'max', 60);
+      const max = threshold('title_length', 'max', SEO_LIMITS.title.ideal);
       const min = threshold('description_length', 'min', 70);
-      const maxDesc = threshold('description_length', 'max', 160);
+      const maxDesc = threshold('description_length', 'max', SEO_LIMITS.description.ideal);
       for (const pg of pages as any[]) {
         const ref = { entityType: 'page' as const, entityId: String(pg._id) };
         const seo = pg.seo ?? {};
