@@ -5,6 +5,7 @@ import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { CreateCanonicalRuleDto } from '../dto/create-canonical-rule.dto';
 import { UpdateCanonicalRuleDto } from '../dto/update-canonical-rule.dto';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
+import { matchesCanonicalPattern, normalizeCanonicalPattern, patternSpecificity } from './seo-canonical-pattern.util';
 
 @Injectable()
 export class SeoCanonicalService {
@@ -18,23 +19,28 @@ export class SeoCanonicalService {
   }
 
   async create(storeId: string | null, dto: CreateCanonicalRuleDto, actor: { id: string; name?: string; role?: string }) {
-    assertSafeSeoDestination(dto.canonicalUrl, await storeSeoHosts(this.db, storeId));
+    assertSafeSeoDestination(dto.canonicalUrl, await storeSeoHosts(this.db, storeId), 'The preferred address');
+    const pathPattern = normalizeCanonicalPattern(dto.pathPattern);
 
-    const existing = await this.model.findOne({ storeId, pathPattern: dto.pathPattern });
-    if (existing) throw new ConflictException(`A canonical rule for "${dto.pathPattern}" already exists${storeId ? ' for this store' : ' at the platform level'}.`);
+    // The database keeps one row per pattern even after a delete, so a deleted rule is brought back instead of blocking the pattern forever.
+    const existing: any = await this.model.findOne({ storeId, pathPattern });
+    if (existing && !existing.isDelete) throw new ConflictException(`You already have a rule for ${pathPattern}. Edit that rule instead of adding another.`);
 
-    const rule = await this.model.create({
-      storeId,
-      pathPattern: dto.pathPattern,
-      canonicalUrl: dto.canonicalUrl,
-      isActive: dto.isActive ?? true,
-    });
+    let rule: any;
+    if (existing) {
+      existing.isDelete = false;
+      existing.canonicalUrl = dto.canonicalUrl;
+      existing.isActive = dto.isActive ?? true;
+      rule = await existing.save();
+    } else {
+      rule = await this.model.create({ storeId, pathPattern, canonicalUrl: dto.canonicalUrl, isActive: dto.isActive ?? true });
+    }
 
     await this.activityLog.log({
       storeId: storeId ?? undefined,
       category: 'seo',
       action: 'seo_canonical_rule_created',
-      description: `Canonical rule created: ${dto.pathPattern} → ${dto.canonicalUrl}`,
+      description: `Canonical rule created: ${pathPattern} → ${dto.canonicalUrl}`,
       actorId: actor.id,
       actorName: actor.name ?? null,
       actorRole: actor.role ?? null,
@@ -60,7 +66,15 @@ export class SeoCanonicalService {
 
   async update(storeId: string | null, ruleId: string, dto: UpdateCanonicalRuleDto, actor: { id: string; name?: string; role?: string }) {
     const rule = await this.findOwned(storeId, ruleId);
-    if (dto.canonicalUrl) assertSafeSeoDestination(dto.canonicalUrl, await storeSeoHosts(this.db, storeId));
+    if (dto.canonicalUrl) assertSafeSeoDestination(dto.canonicalUrl, await storeSeoHosts(this.db, storeId), 'The preferred address');
+    if (dto.pathPattern !== undefined) {
+      dto.pathPattern = normalizeCanonicalPattern(dto.pathPattern);
+      if (dto.pathPattern !== (rule as any).pathPattern) {
+        const clash = await this.model.findOne({ storeId, pathPattern: dto.pathPattern, _id: { $ne: ruleId } });
+        if (clash && !(clash as any).isDelete) throw new ConflictException(`You already have a rule for ${dto.pathPattern}. Edit that rule instead.`);
+        if (clash) throw new ConflictException(`${dto.pathPattern} was used by a rule you deleted earlier. Add it as a new rule to bring it back, then change this one.`);
+      }
+    }
 
     Object.assign(rule, dto);
     await rule.save();
@@ -102,7 +116,10 @@ export class SeoCanonicalService {
   /** Used by SeoResolutionService when resolving a filter/pagination path with no product/category/store entity behind it directly. */
   async resolveForPath(storeId: string | null, path: string): Promise<string | null> {
     const rules = await this.model.find({ storeId, isActive: true, isDelete: false }).lean();
-    const match = rules.find((r) => matchesPattern(path, (r as any).pathPattern));
+    // Several rules can fit one page: the most specific wins ("/collections/sale" over "/collections/:handle"), not whichever was saved first.
+    const match = rules
+      .filter((r) => matchesCanonicalPattern(path, (r as any).pathPattern))
+      .sort((a, b) => patternSpecificity((b as any).pathPattern) - patternSpecificity((a as any).pathPattern))[0];
     return match ? (match as any).canonicalUrl : null;
   }
 
@@ -111,12 +128,4 @@ export class SeoCanonicalService {
     if (!rule) throw new NotFoundException('Canonical rule not found.');
     return rule;
   }
-}
-
-/** Minimal `:param`-style matcher — good enough for the small, admin/seller-curated rule lists this feature targets. */
-function matchesPattern(path: string, pattern: string): boolean {
-  const patternParts = pattern.split('/').filter(Boolean);
-  const pathParts = path.split('/').filter(Boolean);
-  if (patternParts.length !== pathParts.length) return false;
-  return patternParts.every((part, i) => part.startsWith(':') || part === pathParts[i]);
 }

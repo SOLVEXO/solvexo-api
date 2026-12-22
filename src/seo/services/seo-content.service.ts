@@ -31,7 +31,7 @@ export class SeoContentService {
   }
 
   async updateCategorySeo(categoryId: string, dto: UpdateSeoMetaDto, actor: { id: string; name?: string; role?: string }) {
-    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride);
+    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, [], 'The canonical address');
 
     const category = await this.db.repositories.categoryModel.findById(categoryId);
     if (!category || (category as any).isDelete) throw new NotFoundException('Category not found.');
@@ -146,7 +146,7 @@ export class SeoContentService {
   }
 
   async updateProductSeo(storeId: string, productId: string, dto: UpdateSeoMetaDto, actor: { id: string; name?: string; role?: string }) {
-    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, await storeSeoHosts(this.db, storeId));
+    if (dto.canonicalUrlOverride) assertSafeSeoDestination(dto.canonicalUrlOverride, await storeSeoHosts(this.db, storeId), 'The canonical address');
 
     const product = await this.db.repositories.productModel.findOne({ _id: productId, storeId, isDelete: false });
     if (!product) throw new NotFoundException('Product not found.');

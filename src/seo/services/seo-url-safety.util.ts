@@ -14,22 +14,22 @@ const ALLOWED_ABSOLUTE_HOSTS = ['solvexo.store', 'staging.solvexo.store', 'api.e
  * own domains. Anything else is rejected outright — there is no legitimate
  * reason for this platform to redirect or canonicalize to a third-party host.
  */
-export function assertSafeSeoDestination(value: string, ownHosts: string[] = []): void {
+export function assertSafeSeoDestination(value: string, ownHosts: string[] = [], label = 'The destination'): void {
   if (value.startsWith('/') && !value.startsWith('//')) return;
 
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new BadRequestException('Destination must be a relative path (starting with "/") or a valid absolute URL.');
+    throw new BadRequestException(`${label} must be a page path starting with / (for example /new-page) or a full https:// address on your store.`);
   }
   if (url.protocol !== 'https:') {
-    throw new BadRequestException('Absolute destination URLs must use https.');
+    throw new BadRequestException(`${label} must start with https:// when it is a full address.`);
   }
   const host = url.hostname.toLowerCase();
   // `<slug>.solvexo.store` storefronts and the store's own connected domains are ours too.
   if (!ALLOWED_ABSOLUTE_HOSTS.includes(host) && !host.endsWith('.solvexo.store') && !ownHosts.includes(host)) {
-    throw new BadRequestException(`Absolute destination URLs must point to a Solvexo domain or one of your connected domains (got "${url.hostname}").`);
+    throw new BadRequestException(`${label} must be on your store (your solvexo.store address or a domain you have connected). "${url.hostname}" is not.`);
   }
 }
 
