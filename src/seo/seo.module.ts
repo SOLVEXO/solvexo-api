@@ -119,6 +119,8 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
     StoreSeoService,
     SeoAuditService,
     SeoAuditProcessor,
+    // Also a provider, so the seller's SEO preview builds a page's head with the very same function the live storefront uses.
+    StorefrontSeoController,
   ],
   exports: [
     PlatformSeoService,

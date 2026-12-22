@@ -39,7 +39,8 @@ export class StorefrontSeoController {
   @SkipThrottle()
   @Get('document')
   async document(@Query('host') host: string, @Query('path') path: string) {
-    const [meta, store] = await Promise.all([this.documentMeta(host, path), this.resolveStore(host)]);
+    const store = await this.resolveStore(host);
+    const meta = await this.metaForStore(store, path);
     // A store's primary domain is the one address it lives on (Shopify): any other host (the free <slug>.solvexo.store address,
     // a secondary domain) is sent there by the server, before any script loads. The browser used to do this after downloading
     // the whole app, so a visitor on the free address loaded everything twice. Never for a store without a different primary.
@@ -55,8 +56,7 @@ export class StorefrontSeoController {
   }
 
   /** Crawler view of a page, in the language its URL asks for (`/ur/product/x`), with hreflang alternates. */
-  private async documentMeta(host: string, path: string) {
-    const store = await this.resolveStore(host);
+  async metaForStore(store: any, path: string) {
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
     const defaultLanguage = languages[0] ?? 'en';
@@ -426,14 +426,14 @@ export class StorefrontSeoController {
     let store: any = null;
     if (host.endsWith(`.${PLATFORM_ROOT}`)) {
       const slug = host.slice(0, -(`.${PLATFORM_ROOT}`).length);
-      if (slug && !slug.includes('.')) store = await storeModel.findOne({ slug, status: 'active', isDelete: false }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt _id').lean();
+      if (slug && !slug.includes('.')) store = await storeModel.findOne({ slug, status: 'active', isDelete: false }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
     } else {
       store = await storeModel.findOne({
         $or: [
           { customDomains: { $elemMatch: { domain: host, status: 'verified' } } },
           { customDomain: host, customDomainStatus: 'verified' },
         ], status: 'active', isDelete: false,
-      }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt _id').lean();
+      }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
     }
     if (!store) throw new NotFoundException('No active store is connected to this host');
     return store;
