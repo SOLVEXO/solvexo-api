@@ -35,6 +35,8 @@ export const POS_CAPABILITIES = {
     'deltaSync', // L1 GET sync/:storeId/catalog?updatedSince=
     'exchanges', // L2 POST sales/:saleId/exchange (returned items + new sale, one linked pair, idempotent)
     'customersSync', // L2.1 GET customers/sync/:storeId (keyset delta of the till's customer cache, tombstones, last-known balances)
+    'offlineApproval', // L2.3 GET offline-approvers/:storeId (verifier sync), offapp.* approver tokens, GET offline-approvals/:storeId (owner review)
+    'returnedSync', // L2.3 GET sales/returned/:storeId?since= (returned quantities of recent sales)
     'priceDifferences', // L1 GET reports/price-differences/:storeId + settings priceDifference threshold
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],

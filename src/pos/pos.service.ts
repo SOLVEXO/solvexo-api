@@ -71,7 +71,7 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { assertWithinPosPlanLimit } from '../pos-plans/pos-plan-limits.util';
 import { PosTokenRevocationService } from './pos-token-revocation.service';
 import { currentDeviceScope } from './pos-device-scope';
-import { randomUUID } from 'crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 
 /** 409 for a *business* conflict — final, never to be retried by a client. (The idempotency
  *  "same key still running" 409 is a different, retryable code: IDEMPOTENCY_IN_PROGRESS.) */
@@ -167,8 +167,112 @@ export class PosService {
   // employee's _id/role via GET /pos/employees/:storeId and just pass one
   // through). This is the actual employee currently PIN-logged-in on the
   // device, proven by a signature only the server could have issued.
-  async verifyEmployeeToken(token: string | undefined, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; jti?: string } | null> {
+  // ── L2.3 offline manager approval ─────────────────────────────────────────────────────────────────
+  // The device holds a per-device key (HMAC of the server secret + store + device) and a sealed PBKDF2 verifier for each manager who
+  // PIN-logged in on it. A correct PIN offline makes the device sign `offapp.<payload>.<mac>`; it is accepted ONLY here, judged as of
+  // the sale's time: the employee must exist in the store, be a manager, be active now and have the same PIN version as approved.
+  // (Employee has no deactivation timestamp, so "was active at that time" is judged conservatively by the state at sync.)
+  offlineApprovalKey(storeId: string, deviceId?: string | null): Buffer {
+    return createHmac('sha256', requireJwtSecret()).update(`offapp-key:${storeId}:${deviceId || 'owner'}`).digest();
+  }
+
+  static pinVersion(pinHash: string | undefined | null): string {
+    return createHash('sha256').update(String(pinHash ?? '')).digest('hex').slice(0, 16);
+  }
+
+  private async verifyOfflineApproval(token: string, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; offline: true; nonce: string } | null> {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    let payload: any;
+    try { payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
+    if (!payload || payload.s !== storeId || typeof payload.e !== 'string' || typeof payload.t !== 'number' || typeof payload.n !== 'string') return null;
+    const scope = currentDeviceScope();
+    const mac = createHmac('sha256', this.offlineApprovalKey(storeId, scope?.deviceId)).update(parts[1]).digest();
+    let given: Buffer; try { given = Buffer.from(parts[2], 'base64url'); } catch { return null; }
+    if (given.length !== mac.length || !timingSafeEqual(given, mac)) return null;
+    const used = at ?? new Date();
+    if (payload.t > used.getTime() + 5 * 60 * 1000) return null; // approved "after" the sale it covers
+    if (used.getTime() - payload.t > 36 * 3600 * 1000) return null; // an approval covers one sale, made within a day and a half
+    const emp: any = await this.r.employeeModel.findOne({ _id: payload.e, storeId }).select('+pin role status isDelete').lean();
+    if (!emp || emp.isDelete === true || emp.status === 'inactive' || emp.role !== 'manager') return null;
+    if (PosService.pinVersion(emp.pin) !== payload.p) return null;
+    return { employeeId: String(emp._id), role: 'manager', offline: true, nonce: payload.n };
+  }
+
+  /** One audit entry per approval nonce (a replay or the exchange preflight verifies the same token several times). */
+  async auditOfflineApproval(storeId: string, a: { employeeId: string; nonce: string }, meta: object): Promise<void> {
+    const dup = await this.r.posAuditLogModel.findOne({ storeId, action: 'offline_approval_used', 'metadata.nonce': a.nonce }).select('_id').lean();
+    if (dup) return;
+    await this.writeAuditLog({ storeId, employeeId: a.employeeId, action: 'offline_approval_used', targetId: a.employeeId, targetType: 'employee', metadata: { nonce: a.nonce, ...meta } });
+  }
+
+  /** Active managers + this device's key, for the till to build/refresh its sealed verifiers. Never returns a PIN or hash. */
+  async offlineApproverSync(storeId: string) {
+    const list: any[] = await this.r.employeeModel.find({ storeId, isDelete: { $ne: true } }).select('+pin name email role status').lean();
+    const scope = currentDeviceScope();
+    return {
+      success: true,
+      data: {
+        deviceKey: this.offlineApprovalKey(storeId, scope?.deviceId).toString('base64'),
+        approvers: list.map((e) => ({ employeeId: String(e._id), email: e.email, name: e.name, role: e.role, active: e.status !== 'inactive', pinVersion: PosService.pinVersion(e.pin) })),
+        serverTime: new Date().toISOString(),
+      },
+    };
+  }
+
+  /** L2.3: sales that received a return since `since` (never older than 30 days), keyed by the till's idempotency key; paged by the credit note time. */
+  async returnedSince(sellerId: string, storeId: string, query: any) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const floor = new Date(Date.now() - 30 * 86400_000);
+    const sinceRaw = query?.since ? new Date(String(query.since)) : null;
+    const since = sinceRaw && !isNaN(sinceRaw.getTime()) && sinceRaw > floor ? sinceRaw : floor;
+    const limit = Math.min(Math.max(parseInt(query?.limit) || 100, 1), 200);
+    const notes: any[] = await this.r.posCreditNoteModel.find({ storeId, createdAt: { $gt: since } }).select('saleId createdAt').sort({ createdAt: 1 }).limit(limit).lean();
+    const ids = [...new Set(notes.map((n) => String(n.saleId)))];
+    const sales: any[] = ids.length ? await this.r.saleModel.find({ _id: { $in: ids }, storeId }).select('idempotencyKey items.refundedQty').lean() : [];
+    const cursor = notes.length ? new Date(notes[notes.length - 1].createdAt).toISOString() : since.toISOString();
+    return {
+      success: true,
+      data: {
+        sales: sales.map((s) => ({ saleId: String(s._id), idempotencyKey: s.idempotencyKey ?? null, returned: (s.items ?? []).map((i: any) => i.refundedQty || 0) })),
+        cursor, hasMore: notes.length === limit,
+      },
+    };
+  }
+
+  /** A report for an offline approval with no queue row (reprint). Judged as of `at`; an invalid one is audited as rejected, never silently dropped. */
+  async reportOfflineApproval(sellerId: string, storeId: string, body: { token?: string; at?: string; purpose?: string; documentType?: string; documentId?: string }) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const when = body.at && !isNaN(new Date(body.at).getTime()) ? new Date(body.at) : new Date();
+    const who = await this.verifyEmployeeToken(body.token, storeId, when);
+    const meta = { purpose: String(body.purpose ?? '').slice(0, 40), documentType: body.documentType ?? null, documentId: body.documentId ?? null, at: when.toISOString() };
+    if (!who || who.role !== 'manager') {
+      await this.writeAuditLog({ storeId, employeeId: null, action: 'offline_approval_rejected', targetType: 'employee', metadata: meta });
+      return { success: true, data: { accepted: false } };
+    }
+    await this.writeAuditLog({ storeId, employeeId: who.employeeId, action: 'offline_approval_reported', targetId: body.documentId ?? null, targetType: body.documentType ?? 'employee', metadata: meta });
+    return { success: true, data: { accepted: true } };
+  }
+
+  /** Owner review list: every offline approval used, newest first. */
+  async offlineApprovalsReview(sellerId: string, storeId: string, query: any) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const page = parseInt(query?.page) || 1; const limit = Math.min(parseInt(query?.limit) || 20, 100);
+    const filter = { storeId, action: 'offline_approval_used' };
+    const [total, logs] = await Promise.all([
+      this.r.posAuditLogModel.countDocuments(filter),
+      this.r.posAuditLogModel.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    ]);
+    return { success: true, data: { pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, approvals: logs } };
+  }
+
+  async verifyEmployeeToken(token: string | undefined, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; jti?: string; offline?: boolean; nonce?: string } | null> {
     if (!token) return null;
+    if (token.startsWith('offapp.')) {
+      const a = await this.verifyOfflineApproval(token, storeId, at);
+      if (a) await this.auditOfflineApproval(storeId, a, { at: (at ?? new Date()).toISOString(), deviceId: currentDeviceScope()?.deviceId ?? null }).catch(() => {});
+      return a;
+    }
     try {
       // For an offline sale replayed later, the token may have expired since — what matters is that it was a valid,
       // signed PIN session AT THE TIME of the sale (iat ≤ sale time ≤ exp), not at sync time.
@@ -191,7 +295,7 @@ export class PosService {
   // by every privileged action (refund, void, cash in/out, discounts).
   // Mandatory, unlike the old actingEmployeeId check it replaces: there is
   // no "skip the check if the field is omitted" path anymore.
-  async requireManagerEmployee(token: string | undefined, storeId: string, actionLabel: string, at?: Date): Promise<{ employeeId: string; role: string }> {
+  async requireManagerEmployee(token: string | undefined, storeId: string, actionLabel: string, at?: Date): Promise<{ employeeId: string; role: string; offline?: boolean }> {
     const actor = await this.verifyEmployeeToken(token, storeId, at);
     if (!actor) throw new ForbiddenException(`A valid employee PIN session is required to ${actionLabel}`);
     if (actor.role !== 'manager') throw new ForbiddenException(`Only managers can ${actionLabel}`);
@@ -1088,7 +1192,7 @@ export class PosService {
     // direct API calls. See requireManagerEmployee's doc comment.
     let discountReq = this.discountSpec(dto);
     if (dto.couponCode && discountReq.value > 0) throw moneyError('COUPON_WITH_DISCOUNT', 'A coupon and a manual discount cannot be combined on one sale');
-    let approver: { employeeId: string; role: string } | null = null;
+    let approver: { employeeId: string; role: string; offline?: boolean } | null = null;
     if (discountReq.value > 0) {
       approver = await this.requireManagerEmployee(employeeToken, dto.storeId, 'apply a discount', off.isOffline ? off.at : undefined);
     }
@@ -1357,6 +1461,7 @@ export class PosService {
             employeeName: (employee as any).name ?? null,
             settingsVersion: money.settingsVersion,
             approvedBy: approver?.employeeId ?? null,
+            approvedOffline: approver?.offline === true,
             approvedAt: approver ? (off.isOffline ? off.at : new Date()) : null,
             shiftId: (session as any).shiftId ?? null,
             deviceId: this.callerDeviceId(),
@@ -1964,7 +2069,7 @@ export class PosService {
       const creditNote = await this.createCreditNote(tx, {
         sale: sale as any, kind: 'return', scope: completesSale ? 'full' : 'partial', refundId: String(refundId), reason, exp, currency,
         lines: credit.map((c2) => ({ idx: c2.idx, qty: c2.qty, a: c2.a, restock: c2.restock, restockReason: c2.restockReason })),
-        tenders: this.tendersMinor(tenders, exp), actorId: actor.employeeId, approvedBy, approvalReasons: needs, ctx: refundCtx, exchangeId: opts.exchangeId ?? null,
+        tenders: this.tendersMinor(tenders, exp), actorId: actor.employeeId, approvedBy, approvedOffline: (who as any).offline === true, approvalReasons: needs, ctx: refundCtx, exchangeId: opts.exchangeId ?? null,
       });
       createdCreditNote = creditNote;
       // G3.3: store credit goes back (a refund AS credit, or a sale that was PAID with credit), and the points move — in this transaction
@@ -2920,7 +3025,7 @@ export class PosService {
   private async createCreditNote(tx: ClientSession | undefined, a: {
     sale: any; kind: 'return' | 'void'; scope: 'partial' | 'full'; refundId: string | null; reason: { note: string | null; code: string | null }; exp: number; currency: string;
     lines: Array<{ idx: number; qty: number; a: { grossMinor: number; discountMinor: number; netMinor: number; taxMinor: number; totalMinor: number }; restock: boolean; restockReason: string | null }>;
-    tenders: Array<{ method: string; amountMinor?: number; amount?: number }>; actorId: string; approvedBy: string | null; approvalReasons: string[];
+    tenders: Array<{ method: string; amountMinor?: number; amount?: number }>; actorId: string; approvedBy: string | null; approvedOffline?: boolean; approvalReasons: string[];
     ctx: { sessionId: string | null; registerId: string | null; shiftId?: string | null }; exchangeId?: string | null;
   }) {
     const n = await this.nextDocNumber(String(a.sale.storeId), 'creditNote', tx);
@@ -2942,7 +3047,7 @@ export class PosService {
       currency: a.currency, currencyExponent: a.exp,
       tenders: a.tenders.map((t: any) => ({ method: t.method, amountMinor: t.amountMinor ?? toMinor(t.amount ?? 0, a.exp), ...(t.approvalCodeRef ? { approvalCodeRef: t.approvalCodeRef } : {}) })),
       seller: a.sale.invoice?.seller ?? (await this.sellerSnapshot(String(a.sale.storeId), tx)), customerName: a.sale.customerName ?? null,
-      employeeId: a.actorId, approvedBy: a.approvedBy, approvalReasons: a.approvalReasons,
+      employeeId: a.actorId, approvedBy: a.approvedBy, approvedOffline: a.approvedOffline === true, approvalReasons: a.approvalReasons,
       // the REFUNDING till / shift (whose drawer paid) …
       registerId: a.ctx.registerId ?? null, sessionId: a.ctx.sessionId ?? null,
       // … and the ORIGINAL sale's till / shift — both are kept (G3.0)

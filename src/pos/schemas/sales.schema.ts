@@ -321,6 +321,10 @@ export class Sale {
   @Prop({ type: String, default: null })
   approvedBy: string | null;
 
+  /** L2.3: the approval came from the till's offline manager-PIN check (reviewable under Offline approvals). */
+  @Prop({ type: Boolean, default: false })
+  approvedOffline: boolean;
+
   @Prop({ type: Date, default: null })
   approvedAt: Date | null;
 

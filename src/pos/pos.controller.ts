@@ -479,6 +479,14 @@ export class PosController {
     return this.posService.quoteSale(req.user.userId, dto);
   }
 
+  /** L2.3: small delta for the till's "already returned" cache — sales (last 30 days) that got a return since `since`, with each line's returned qty. */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('sales/returned/:storeId')
+  returnedSince(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.posService.returnedSince(req.user.userId, storeId, query);
+  }
+
   /** G2.7: find a sale by the number on the customer's receipt: OFF-… (offline), INV-…, the receipt number or a credit note (a return at another till). */
   @UseGuards(PosAuthGuard, RolesGuard)
   @Roles('seller')
@@ -857,6 +865,32 @@ export class PosController {
   // ═══════════════════════════════════════════════════════════════════════════
   // AUDIT LOGS  (seller only)
   // ═══════════════════════════════════════════════════════════════════════════
+
+  // L2.3: the till refreshes its offline manager-approval verifiers (active managers + a per-device key; never a PIN or hash).
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('offline-approvers/:storeId')
+  async offlineApprovers(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.posService.verifyStoreOwnership(storeId, req.user.userId);
+    return this.posService.offlineApproverSync(storeId);
+  }
+
+  // L2.3: an approval that covered something with no queue row of its own (a reprint) is reported here when the till is back online.
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Post('offline-approvals/:storeId/report')
+  reportOfflineApproval(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
+    return this.posService.reportOfflineApproval(req.user.userId, storeId, body ?? {});
+  }
+
+  // L2.3: owner review — every approval a till gave without internet.
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @RequireManagerPin()
+  @Roles('seller')
+  @Get('offline-approvals/:storeId')
+  offlineApprovals(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.posService.offlineApprovalsReview(req.user.userId, storeId, query);
+  }
 
   @UseGuards(PosAuthGuard, RolesGuard)
   @RequireManagerPin()

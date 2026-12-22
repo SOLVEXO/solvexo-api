@@ -72,6 +72,8 @@ export class PosCreditNote {
 
   @Prop({ type: String, default: null }) employeeId: string | null;
   @Prop({ type: String, default: null }) approvedBy: string | null;
+  /** L2.3: approved by the till's offline manager-PIN check */
+  @Prop({ type: Boolean, default: false }) approvedOffline: boolean;
   /** why a manager was needed (empty when none) */
   @Prop({ type: [String], default: [] }) approvalReasons: string[];
   /** the REFUNDING till and shift — the drawer / terminal that paid (G3.0). Null when no shift was open (card-only fallback). */

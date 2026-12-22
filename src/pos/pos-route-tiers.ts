@@ -42,6 +42,8 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'GET /r/:token/credit-note/:number': 'public',
   'GET /r/s/:store/:key': 'public', // G4.9 offline-buildable link (store public id + the sale's client key); "syncing" page until the sale arrives
   'GET /api/pos/audit-logs/:storeId': 'manager-with-limit',
+  'GET /api/pos/offline-approvals/:storeId': 'manager-with-limit', // L2.3 owner review
+  'POST /api/pos/offline-approvals/:storeId/report': 'cashier', // L2.3 a till reports an offline approval; the token itself is verified server-side
   'GET /api/pos/audit/verify/:storeId': 'manager-with-limit',
   'GET /api/pos/cash/daybook/:storeId': 'cashier',
   'GET /api/pos/inventory/locations/:storeId': 'cashier', // G5.1: names / ids only, for the stock-list filter
