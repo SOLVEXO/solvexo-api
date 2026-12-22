@@ -4,7 +4,7 @@ import { SeoSchemaGeneratorService } from '../services/seo-schema-generator.serv
 
 const q = (value: unknown): any => ({ select: () => q(value), sort: () => q(value), limit: () => q(value), lean: async () => value });
 
-function make(overrides: { page?: unknown; collection?: unknown; faqs?: unknown[]; post?: unknown } = {}) {
+function make(overrides: { page?: unknown; collection?: unknown; faqs?: unknown[]; post?: unknown; languages?: string[]; defaultLanguage?: string } = {}) {
   const db: any = {
     repositories: {
       storePageModel: { findOne: () => q(overrides.page ?? null) },
@@ -14,10 +14,12 @@ function make(overrides: { page?: unknown; collection?: unknown; faqs?: unknown[
       categoryModel: { findOne: () => q(null) },
       blogModel: { findOne: () => q({ _id: 'B1', title: 'Journal', slug: 'journal' }) },
       blogPostModel: { findOne: () => q(overrides.post ?? null) },
+      marketModel: { find: () => q(overrides.languages ? [{ languages: overrides.languages }] : []) },
+      storeModel: { findById: () => q({ defaultLanguage: overrides.defaultLanguage ?? 'en' }) },
     },
   };
   const redirects: any = { resolve: async () => null };
-  return new StorefrontSeoController(db, {} as any, redirects, {} as any, new SeoSchemaGeneratorService());
+  return new StorefrontSeoController(db, {} as any, redirects, { resolveForPath: async () => null } as any, new SeoSchemaGeneratorService());
 }
 const store: any = { _id: 'S1', name: 'Hello Shop', slug: 'hello' };
 const meta = (c: StorefrontSeoController, path: string) => (c as any).routeMeta(store, 'S1', path);
@@ -77,5 +79,27 @@ describe('storefront SEO document: which addresses exist', () => {
   it('a made-up address is still a 404', async () => {
     await expect(meta(make(), '/definitely-not-a-page')).rejects.toBeInstanceOf(NotFoundException);
     await expect(meta(make(), '/collections/nope')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('storefront SEO document: language pages', () => {
+  const full = (c: StorefrontSeoController, path: string) => c.metaForStore(store, path);
+  it('an Urdu page is marked lang ur and reads right to left from the first HTML', async () => {
+    const m: any = await full(make({ languages: ['ur'] }), '/ur/faqs');
+    expect(m.lang).toBe('ur');
+    expect(m.dir).toBe('rtl');
+  });
+  it('the default English page and a left-to-right language stay ltr', async () => {
+    const en: any = await full(make({ languages: ['ur', 'hi'] }), '/faqs');
+    expect(en.lang).toBe('en');
+    expect(en.dir).toBe('ltr');
+    const hi: any = await full(make({ languages: ['ur', 'hi'] }), '/hi/faqs');
+    expect(hi.lang).toBe('hi');
+    expect(hi.dir).toBe('ltr');
+  });
+  it('a store whose own default language is Arabic is right to left on every page', async () => {
+    const m: any = await full(make({ defaultLanguage: 'ar' }), '/faqs');
+    expect(m.lang).toBe('ar');
+    expect(m.dir).toBe('rtl');
   });
 });

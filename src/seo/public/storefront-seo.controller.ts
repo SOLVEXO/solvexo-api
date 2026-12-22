@@ -11,6 +11,7 @@ import { SeoRedirectsService } from '../services/seo-redirects.service';
 import { SeoCanonicalService } from '../services/seo-canonical.service';
 import { availableStock } from '@/common/stock-availability.util';
 import { CATALOG_JSON_LIMIT } from '@/storefront/public-throttle';
+import { textDirection } from '../text-direction.util';
 
 const PLATFORM_ROOT = 'solvexo.store';
 const MAX_URLS_PER_SITEMAP = 45_000;
@@ -84,6 +85,7 @@ export class StorefrontSeoController {
       if (description) { meta.description = description; meta.ogDescription = description; }
     }
     meta.lang = language;
+    meta.dir = textDirection(language); // the page itself must already read right to left in the first HTML, not only after the app loads
     if (languages.length > 1 && !meta.noindex) {
       const origin = getCanonicalOrigin(store);
       const plain = `${origin}${routePath}`;
