@@ -34,6 +34,7 @@ export const POS_CAPABILITIES = {
     'pricingSync', // L1.1 GET catalog-admin/price-books/:storeId/sync (price books + customer assignments)
     'deltaSync', // L1 GET sync/:storeId/catalog?updatedSince=
     'exchanges', // L2 POST sales/:saleId/exchange (returned items + new sale, one linked pair, idempotent)
+    'customersSync', // L2.1 GET customers/sync/:storeId (keyset delta of the till's customer cache, tombstones, last-known balances)
     'priceDifferences', // L1 GET reports/price-differences/:storeId + settings priceDifference threshold
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],
