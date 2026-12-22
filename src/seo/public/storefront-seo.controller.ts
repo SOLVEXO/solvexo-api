@@ -170,7 +170,7 @@ export class StorefrontSeoController {
       const title = composeSeoTitle(seo.metaTitle, collection.name, (store as any).name);
       const description = truncate(plainText(seo.metaDescription || collection.description || `Shop ${collection.name} at ${(store as any).name}.`), 160);
       const image = publicHttps(collection.image);
-      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: image, noindex: false, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: collection.name, description, url, storeName: (store as any).name }), this.crumbs(store, { name: 'Collections', url: `${getCanonicalOrigin(store)}/collections` }, { name: collection.name, url })], _translations: collection.translations };
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: image, noindex: !!seo.noindex, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: collection.name, description, url, storeName: (store as any).name }), this.crumbs(store, { name: 'Collections', url: `${getCanonicalOrigin(store)}/collections` }, { name: collection.name, url })], _translations: collection.translations };
     }
 
     const categoryMatch = routePath.match(/^\/category\/([^/]+)$/);
@@ -331,30 +331,9 @@ export class StorefrontSeoController {
     const store = await this.resolveStore(explicitHost || req.headers['x-forwarded-host'] || req.headers.host);
     if (isLockedStore(store)) throw new NotFoundException('Sitemap not available');
     const origin = getCanonicalOrigin(store);
-    const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
-    const [products, pages, posts, collections, blogs, categories] = await Promise.all([
-      productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').lean(),
-      blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').lean(),
-      collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').lean(),
-      blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
-      categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null } }).select('slug updatedAt').lean(),
-    ]);
-    const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
-    const defaultBlogId = blogs[0]?._id?.toString();
-    const urls = [
-      { loc: `${origin}/`, lastmod: (store as any).updatedAt },
-      ...(blogs[0] ? [{ loc: `${origin}/blog`, lastmod: blogs[0].updatedAt }] : []),
-      ...products.map((item: any) => ({ loc: `${origin}/product/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...categories.map((item: any) => ({ loc: `${origin}/category/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...pages.map((item: any) => ({ loc: `${origin}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...blogs.slice(1).map((blog: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(blog.slug)}`, lastmod: blog.updatedAt })),
-      ...posts.filter((item: any) => String(item.blogId) === defaultBlogId || !item.blogId).map((item: any) => ({ loc: `${origin}/blog/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...posts.filter((item: any) => item.blogId && blogSlugById.get(String(item.blogId)) && String(item.blogId) !== defaultBlogId).map((item: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(String(blogSlugById.get(String(item.blogId))))}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...collections.map((item: any) => ({ loc: `${origin}/collections/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-    ];
+    const urls = await this.sitemapUrls(store, false);
     const chunkCount = Math.max(1, Math.ceil(urls.length / MAX_URLS_PER_SITEMAP));
     let xml: string;
     if (chunkCount === 1) {
@@ -377,21 +356,38 @@ export class StorefrontSeoController {
     const store = await this.resolveStore(rawHost);
     if (isLockedStore(store)) throw new NotFoundException('Sitemap not available');
     const origin = getCanonicalOrigin(store);
-    const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
+    const urls = await this.sitemapUrls(store, true);
+    const slice = urls.slice((page - 1) * MAX_URLS_PER_SITEMAP, page * MAX_URLS_PER_SITEMAP);
+    if (!slice.length) throw new NotFoundException('Sitemap chunk not found');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    res.send(urlset(slice, origin, languages));
+  }
+
+  /**
+   * Every address of the store that belongs in the sitemap, in one place for the single file and the numbered chunks.
+   * A page, product, collection or category the seller set to "noindex" is NOT listed (a sitemap must only offer pages that may be indexed).
+   */
+  private async sitemapUrls(store: any, stable: boolean): Promise<Array<{ loc: string; lastmod?: Date }>> {
+    const origin = getCanonicalOrigin(store);
+    const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
+    const storeId = String(store._id);
+    const visible = { 'seo.noindex': { $ne: true } };
+    const order = (q: any) => (stable ? q.sort({ _id: 1 }) : q);
     const [products, pages, posts, collections, blogs, categories] = await Promise.all([
-      productModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
-      storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null }).select('slug updatedAt').sort({ _id: 1 }).lean(),
-      blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt').sort({ _id: 1 }).lean(),
-      collectionModel.find({ storeId, status: 'active', isDelete: false }).select('slug updatedAt').sort({ _id: 1 }).lean(),
+      order(productModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
+      order(storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null, ...visible }).select('slug updatedAt')).lean(),
+      order(blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt')).lean(),
+      order(collectionModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
-      categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null } }).select('slug updatedAt').sort({ _id: 1 }).lean(),
+      order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt')).lean(),
     ]);
     const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
     const defaultBlogId = blogs[0]?._id?.toString();
-    const urls = [
-      { loc: `${origin}/`, lastmod: (store as any).updatedAt },
+    return [
+      { loc: `${origin}/`, lastmod: store.updatedAt },
       ...(blogs[0] ? [{ loc: `${origin}/blog`, lastmod: blogs[0].updatedAt }] : []),
       ...products.map((item: any) => ({ loc: `${origin}/product/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
       ...categories.map((item: any) => ({ loc: `${origin}/category/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
@@ -401,11 +397,6 @@ export class StorefrontSeoController {
       ...posts.filter((item: any) => item.blogId && blogSlugById.get(String(item.blogId)) && String(item.blogId) !== defaultBlogId).map((item: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(String(blogSlugById.get(String(item.blogId))))}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
       ...collections.map((item: any) => ({ loc: `${origin}/collections/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
     ];
-    const slice = urls.slice((page - 1) * MAX_URLS_PER_SITEMAP, page * MAX_URLS_PER_SITEMAP);
-    if (!slice.length) throw new NotFoundException('Sitemap chunk not found');
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-    res.send(urlset(slice, origin, languages));
   }
 
   /** Every language the store offers (default + its active markets), lowercase; one entry = a single-language store. */

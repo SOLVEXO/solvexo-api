@@ -1,0 +1,59 @@
+import { StorefrontSeoController } from './storefront-seo.controller';
+import { SeoSchemaGeneratorService } from '../services/seo-schema-generator.service';
+
+/** A query that remembers its filter and, like Mongo, drops rows that mention seo.noindex = true when the filter says `$ne: true`. */
+function model(rows: any[], filters: any[]) {
+  const make = (filter: any): any => {
+    filters.push(filter);
+    const keep = rows.filter((r) => !(filter?.['seo.noindex']?.$ne === true && r.seo?.noindex === true));
+    const q: any = { select: () => q, sort: () => q, lean: async () => keep };
+    return q;
+  };
+  return { find: make };
+}
+
+function make(rows: { products?: any[]; pages?: any[]; collections?: any[]; categories?: any[] }) {
+  const filters: Record<string, any[]> = { product: [], page: [], collection: [], category: [] };
+  const db: any = {
+    repositories: {
+      productModel: model(rows.products ?? [], filters.product),
+      storePageModel: model(rows.pages ?? [], filters.page),
+      collectionModel: model(rows.collections ?? [], filters.collection),
+      categoryModel: model(rows.categories ?? [], filters.category),
+      blogPostModel: model([], []),
+      blogModel: model([], []),
+    },
+  };
+  return { c: new StorefrontSeoController(db, {} as any, {} as any, {} as any, new SeoSchemaGeneratorService()), filters };
+}
+const store: any = { _id: 'S1', name: 'Hello', slug: 'hello', updatedAt: new Date() };
+const locs = (urls: any[]) => urls.map((u) => u.loc.replace('https://hello.solvexo.store', ''));
+
+describe('sitemap only lists pages that may be indexed', () => {
+  const rows = {
+    products: [{ slug: 'shown' }, { slug: 'hidden', seo: { noindex: true } }],
+    pages: [{ slug: 'about' }, { slug: 'secret', seo: { noindex: true } }],
+    collections: [{ slug: 'sale' }, { slug: 'private', seo: { noindex: true } }],
+    categories: [{ slug: 'shoes' }, { slug: 'old', seo: { noindex: true } }],
+  };
+
+  it('leaves out a product, page, collection and category set to noindex', async () => {
+    const { c } = make(rows);
+    const urls = locs(await (c as any).sitemapUrls(store, false));
+    for (const shown of ['/', '/product/shown', '/about', '/collections/sale', '/category/shoes']) expect(urls).toContain(shown);
+    for (const gone of ['/product/hidden', '/secret', '/collections/private', '/category/old']) expect(urls).not.toContain(gone);
+  });
+
+  it('the single file and the numbered chunks list the same addresses', async () => {
+    const { c } = make(rows);
+    const single = locs(await (c as any).sitemapUrls(store, false)).sort();
+    const chunked = locs(await (c as any).sitemapUrls(store, true)).sort();
+    expect(chunked).toEqual(single);
+  });
+
+  it('every query carries the noindex filter', async () => {
+    const { c, filters } = make(rows);
+    await (c as any).sitemapUrls(store, false);
+    for (const key of Object.keys(filters)) expect(filters[key][0]['seo.noindex']).toEqual({ $ne: true });
+  });
+});
