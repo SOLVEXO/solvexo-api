@@ -9,6 +9,7 @@ import { parseGoogleSiteVerification } from './google-site-verification.util';
 import { UpdateStoreChecklistItemDto } from '../dto/update-store-checklist.dto';
 import { assertSafeSeoDestination } from './seo-url-safety.util';
 import { computeSeoCompleteness } from './seo-content.service';
+import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 
 // Manual checklist items a seller ticks themselves — the automated ones
 // (https_enabled, meta_title_set, etc.) are derived at read time instead of
@@ -75,6 +76,7 @@ export class StoreSeoService {
     await this.db.repositories.storeModel.updateOne({ _id: storeId }, { $set: { seo: next } });
 
     await this.resolution.invalidate('store', storeId);
+    StorefrontCachePurgeService.purge(storeId); // the edge copies of the store's pages show the new title / robots within seconds
 
     // The change is already saved: a failing activity-log write must never turn it into an error for the seller.
     try {

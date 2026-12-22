@@ -6,6 +6,7 @@ import { CreateRedirectDto } from '../dto/create-redirect.dto';
 import { UpdateRedirectDto } from '../dto/update-redirect.dto';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
 import { redirectKey } from './seo-redirect-key.util';
+import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 
 /**
  * Shared between the admin (`storeId: null`, platform-wide) and seller
@@ -54,6 +55,7 @@ export class SeoRedirectsService {
       targetId: redirect._id.toString(),
       targetType: 'seo_redirect',
     });
+    if (storeId) StorefrontCachePurgeService.purge(storeId);
 
     return redirect;
   }
@@ -111,6 +113,7 @@ export class SeoRedirectsService {
       targetId: redirectId,
       targetType: 'seo_redirect',
     });
+    if (storeId) StorefrontCachePurgeService.purge(storeId);
 
     return redirect;
   }
@@ -131,6 +134,7 @@ export class SeoRedirectsService {
       targetId: redirectId,
       targetType: 'seo_redirect',
     });
+    if (storeId) StorefrontCachePurgeService.purge(storeId);
 
     return { success: true };
   }

@@ -10,6 +10,7 @@ import { UpdateProductSeoDto } from '../dto/update-product-seo.dto';
 import { normalizeUrlHandle, recordHandleRedirect } from '@/common/url-handle.util';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
 import { toCsv } from '@/analytics/utils/csv.util';
+import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 
 /**
  * Manages the embedded `.seo` field on content entities. Category methods
@@ -120,6 +121,9 @@ export class SeoContentService {
     await doc.save();
 
     await this.resolution.invalidate(entityType, entityId);
+    // A store's own pages (store / product) are also cached at the edge; a platform category is not part of any store.
+    if (entityType === 'store') StorefrontCachePurgeService.purge(entityId);
+    else if (entityType === 'product') StorefrontCachePurgeService.purge(String(doc.storeId));
   }
 
   // ── Seller-facing: Product SEO (Phase 7) ─────────────────────────────────
@@ -179,6 +183,7 @@ export class SeoContentService {
     if (renamedFrom) await recordHandleRedirect(this.db.repositories.seoRedirectModel, storeId, '/product', renamedFrom, (product as any).slug);
 
     await this.resolution.invalidate('product', productId);
+    StorefrontCachePurgeService.purge(storeId);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'product_seo_updated',
@@ -236,6 +241,7 @@ export class SeoContentService {
 
     for (let i = 0; i < ops.length; i += 500) await this.db.repositories.productModel.bulkWrite(ops.slice(i, i + 500));
     await Promise.all(ops.map((op) => this.resolution.invalidate('product', String(op.updateOne.filter._id)).catch(() => undefined)));
+    StorefrontCachePurgeService.purge(storeId);
 
     await this.activityLog.log({
       storeId, category: 'seo', action: 'product_seo_bulk_applied',
@@ -325,6 +331,7 @@ export class SeoContentService {
         return changes.length ? { changes } : null;
       })(),
     });
+    StorefrontCachePurgeService.purge(storeId);
     return updated;
   }
 

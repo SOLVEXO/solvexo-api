@@ -1,4 +1,5 @@
 import { SeoRedirectsService, redirectKey, MAX_REDIRECT_CHAIN } from './seo-redirects.service';
+import { StorefrontCachePurgeService } from '../../storefront/storefront-cache-purge.service';
 import { FakeModel } from '../../digital-access/testing/fake-db.kit-spec';
 
 const actor = { id: 'a1' };
@@ -150,5 +151,20 @@ describe('imports write one activity row, not one per redirect', () => {
     expect(logs[0].description).toContain('2 added');
     await svc.create('s1', { source: '/e', destination: '/f' } as any, actor);
     expect(logs).toHaveLength(2);
+  });
+});
+
+describe('the edge cache is told when a redirect changes', () => {
+  it('creating, editing and deleting a redirect each ask for a purge of that store', async () => {
+    const purger = new StorefrontCachePurgeService();
+    const calls: unknown[] = [];
+    (purger as any).purgeStore = (id: unknown) => { calls.push(id); };
+    const { svc, add, model } = setup();
+    await add('/old', '/new');
+    expect(calls).toEqual(['s1']);
+    const id = String(model.rows[0]._id);
+    await svc.update('s1', id, { destination: '/newer' } as any, actor);
+    await svc.delete('s1', id, actor);
+    expect(calls).toEqual(['s1', 's1', 's1']);
   });
 });

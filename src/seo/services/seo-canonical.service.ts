@@ -6,6 +6,7 @@ import { CreateCanonicalRuleDto } from '../dto/create-canonical-rule.dto';
 import { UpdateCanonicalRuleDto } from '../dto/update-canonical-rule.dto';
 import { assertSafeSeoDestination, storeSeoHosts } from './seo-url-safety.util';
 import { matchesCanonicalPattern, normalizeCanonicalPattern, patternSpecificity } from './seo-canonical-pattern.util';
+import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
 
 @Injectable()
 export class SeoCanonicalService {
@@ -47,6 +48,7 @@ export class SeoCanonicalService {
       targetId: rule._id.toString(),
       targetType: 'seo_canonical_rule',
     });
+    if (storeId) StorefrontCachePurgeService.purge(storeId);
 
     return rule;
   }
@@ -89,6 +91,7 @@ export class SeoCanonicalService {
       targetId: ruleId,
       targetType: 'seo_canonical_rule',
     });
+    if (storeId) StorefrontCachePurgeService.purge(storeId);
 
     return rule;
   }
@@ -109,6 +112,7 @@ export class SeoCanonicalService {
       targetId: ruleId,
       targetType: 'seo_canonical_rule',
     });
+    if (storeId) StorefrontCachePurgeService.purge(storeId);
 
     return { success: true };
   }
