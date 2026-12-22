@@ -38,6 +38,22 @@ async function world() {
 }
 
 describe('L2 exchange', () => {
+  it('OFFLINE original by key: `key:<idempotencyKey>` + lineIndex works, is idempotent, and an unsynced original is a retryable 409', async () => {
+    const w = await world();
+    const byKey = (dto: any, key: string) => w.sv.exchangeSale(w.s.sellerId, 'key:orig-1', dto, tok(w.s, 'manager'), key);
+    const ret = { items: [{ lineIndex: 0, qty: 1 }], reasonCode: 'wrong_item', registerId: w.s.registerId };
+    const res: any = await byKey({ return: ret, sale: w.newCoffee({ amountTendered: 120 }) }, 'ex-k1');
+    expect(res.data).toMatchObject({ direction: 'customer_pays', returnedMinor: 11000, newMinor: 22000, paidMinor: 11000 });
+    const again: any = await byKey({ return: ret, sale: w.newCoffee({ amountTendered: 120 }) }, 'ex-k1');
+    expect(String(again.data.exchangeId)).toBe(String(res.data.exchangeId));
+    expect(await stockOf(h, w.coffee)).toBe(9);
+    expect(await h.repos.posCreditNoteModel.countDocuments({ exchangeId: String(res.data.exchangeId) })).toBe(1);
+    const missing = await code(w.sv.exchangeSale(w.s.sellerId, 'key:not-yet', { return: ret, sale: w.newCoffee() } as any, tok(w.s, 'manager'), 'ex-k2'));
+    expect(missing).toBe('ORIGINAL_NOT_SYNCED');
+    const badLine = await code(byKey({ return: { ...ret, items: [{ lineIndex: 9, qty: 1 }] }, sale: w.newCoffee() }, 'ex-k3'));
+    expect(badLine).toBe('EXCHANGE_BAD_LINE');
+  });
+
   it('capabilities advertise exchanges', () => { expect(POS_CAPABILITIES.features).toContain('exchanges'); });
 
   it('CUSTOMER PAYS: returns 1 Tea (110), buys Coffee (220) → net 110, linked documents, stock moves both ways', async () => {

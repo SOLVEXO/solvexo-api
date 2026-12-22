@@ -7,8 +7,16 @@ import { Type } from 'class-transformer';
 
 export class RefundItemDto {
   @ApiProperty({ example: '664saleitem1', description: 'The _id of the SaleItem subdocument' })
+  @IsOptional()
   @IsString()
-  saleItemId: string;
+  saleItemId?: string;
+
+  @ApiProperty({ required: false, description: 'L2.1 (offline exchange): the 0-based line of the sale, used when the client only knows the sale by its idempotency key (no item ids). Needs the exchange route.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  lineIndex?: number;
 
   @ApiProperty({ example: 1 })
   @Type(() => Number)

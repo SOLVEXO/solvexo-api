@@ -1770,6 +1770,7 @@ export class PosService {
     } else {
       const seen = new Set<string>();
       for (const refundItem of dto!.items!) {
+        if (!refundItem.saleItemId) throw new BadRequestException('saleItemId is required');
         if (seen.has(refundItem.saleItemId)) throw new BadRequestException(`Sale item listed twice: ${refundItem.saleItemId}`);
         seen.add(refundItem.saleItemId);
         const idx = saleItems.findIndex((i: any) => i._id.toString() === refundItem.saleItemId);
@@ -2011,9 +2012,29 @@ export class PosService {
    * (`<key>:sale`, `<key>:return`), so a retry of the same request after a crash between the two simply finishes the missing leg and
    * returns the same result — there is never a second sale or a second refund.
    */
-  async exchangeSale(sellerId: string, saleId: string, dto: ExchangeSaleDto, employeeToken: string | undefined, idempotencyKey?: string) {
-    const original: any = await this.r.saleModel.findById(saleId);
-    if (!original) throw new NotFoundException('Sale not found');
+  async exchangeSale(sellerId: string, saleIdParam: string, dto: ExchangeSaleDto, employeeToken: string | undefined, idempotencyKey?: string) {
+    let saleId = saleIdParam;
+    let original: any;
+    if (saleIdParam.startsWith('key:')) {
+      // L2.1 (offline exchange): the till only knows the original by the key it was queued under. Not synced yet → a retryable 409.
+      const k = saleIdParam.slice(4).trim();
+      original = k ? await this.r.saleModel.findOne({ idempotencyKey: k, storeId: dto.sale?.storeId }) : null;
+      if (!original) throw new ConflictException({ statusCode: 409, code: 'ORIGINAL_NOT_SYNCED', message: 'The original sale has not reached the server yet — it will be retried after it syncs' });
+      saleId = String(original._id);
+      const lines: any[] = original.items ?? [];
+      for (const it of (dto.return?.items ?? []) as any[]) {
+        if (it.saleItemId) continue;
+        const line = Number.isInteger(it.lineIndex) ? lines[it.lineIndex] : undefined;
+        if (!line) throw moneyError('EXCHANGE_BAD_LINE', 'A returned line does not exist on the original sale');
+        it.saleItemId = String(line._id);
+      }
+    } else {
+      original = await this.r.saleModel.findById(saleId);
+      if (!original) throw new NotFoundException('Sale not found');
+      for (const it of (dto.return?.items ?? []) as any[]) {
+        if (!it.saleItemId) throw moneyError('EXCHANGE_BAD_LINE', 'saleItemId is required');
+      }
+    }
     const storeId = String(original.storeId);
     await this.verifyStoreOwnership(storeId, sellerId);
     const key = (idempotencyKey ?? dto.sale?.idempotencyKey ?? '').trim();
