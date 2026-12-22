@@ -1225,7 +1225,7 @@ export class BookingsService {
     const svc: any = await this.serviceModel.findById(found.serviceId).select('name').lean();
     const view = (b: any) => ({
       id: String(b._id), serviceName: svc?.name ?? null, date: b.date, startTime: b.startTime, endTime: b.endTime,
-      customerName: b.customerName ?? null, partySize: b.partySize ?? 1, balanceDue: b.balanceDue ?? 0, checkedInAt: b.checkedInAt ?? null,
+      customerName: b.customerName ?? null, partySize: b.partySize ?? 1, balanceDue: b.balanceDue ?? 0, currency: b.currency ?? null, checkedInAt: b.checkedInAt ?? null,
     });
     if (!checkInStatusAllowed(found.status)) return { success: true, data: { result: 'void' as CheckInOutcome, status: found.status, booking: view(found) } };
     const claimed: any = await this.bookingModel.findOneAndUpdate(
