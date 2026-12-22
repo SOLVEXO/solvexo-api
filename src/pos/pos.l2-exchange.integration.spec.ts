@@ -54,6 +54,35 @@ describe('L2 exchange', () => {
     expect(badLine).toBe('EXCHANGE_BAD_LINE');
   });
 
+  it('L2.2 OFFLINE RETURN by key + lineIndex: expectedCreditMinor must match, a mismatch writes nothing, over-return is refused, a replay is one refund', async () => {
+    const w = await world();
+    const ret = (extra: any = {}) => ({ storeId: w.s.storeId, items: [{ lineIndex: 0, qty: 1 }], reasonCode: 'wrong_item', registerId: w.s.registerId, offline: true, clientCreatedAt: new Date(Date.now() - 3600_000).toISOString(), ...extra });
+    const go = (dto: any, key: string) => w.sv.refundSale(w.s.sellerId, 'key:orig-1', dto, tok(w.s, 'manager'), key);
+    expect(await code(go(ret({ expectedCreditMinor: 9999 }), 'r-bad'))).toBe('CREDIT_MISMATCH');
+    expect(await h.repos.posRefundModel.countDocuments({})).toBe(0);
+    expect(await stockOf(h, w.s.variantId)).toBe(8);
+    const ok: any = await go(ret({ expectedCreditMinor: 11000 }), 'r-1');
+    expect(ok.data.refundedAmount).toBe(110);
+    const again: any = await go(ret({ expectedCreditMinor: 11000 }), 'r-1');
+    expect(again.data.refundId).toBe(ok.data.refundId);
+    expect(await h.repos.posRefundModel.countDocuments({})).toBe(1);
+    // the same line returned again from a second device's ledger: 2 sold, 1 back already → 2 more is an over-return (final, never paid)
+    expect(await code(go(ret({ items: [{ lineIndex: 0, qty: 2 }], expectedCreditMinor: 22000 }), 'r-2'))).toBeTruthy();
+    expect(await h.repos.posRefundModel.countDocuments({})).toBe(1);
+    expect(await code(w.sv.refundSale(w.s.sellerId, 'key:nope', ret() as any, tok(w.s, 'manager'), 'r-3'))).toBe('ORIGINAL_NOT_SYNCED');
+  });
+
+  it('L2.2 exchange: expectedCreditMinor mismatch → 409 CREDIT_MISMATCH before anything is written; a right one goes through', async () => {
+    const w = await world();
+    const ret = (n: number) => ({ items: [{ lineIndex: 0, qty: 1 }], reasonCode: 'wrong_item', registerId: w.s.registerId, expectedCreditMinor: n });
+    const byKey = (n: number, key: string) => w.sv.exchangeSale(w.s.sellerId, 'key:orig-1', { return: ret(n), sale: w.newCoffee({ amountTendered: 120 }) } as any, tok(w.s, 'manager'), key);
+    expect(await code(byKey(10000, 'x-1'))).toBe('CREDIT_MISMATCH');
+    expect(await stockOf(h, w.coffee)).toBe(10);
+    expect(await h.repos.saleModel.countDocuments({ idempotencyKey: 'x-1:sale' })).toBe(0);
+    const res: any = await byKey(11000, 'x-2');
+    expect(res.data.returnedMinor).toBe(11000);
+  });
+
   it('capabilities advertise exchanges', () => { expect(POS_CAPABILITIES.features).toContain('exchanges'); });
 
   it('CUSTOMER PAYS: returns 1 Tea (110), buys Coffee (220) → net 110, linked documents, stock moves both ways', async () => {

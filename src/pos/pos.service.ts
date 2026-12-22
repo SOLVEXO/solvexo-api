@@ -1716,8 +1716,29 @@ export class PosService {
   }
 
   async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string, opts: { exchangeId?: string; preflight?: boolean; exchange?: { offsetMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } } = {}) {
-    const sale = await this.r.saleModel.findById(saleId);
-    if (!sale) throw new NotFoundException('Sale not found');
+    let sale: any;
+    if (saleId.startsWith('key:')) {
+      // L2.2 (offline return): the till names the sale by the key it was queued under; its lines by index. Not synced yet → a retryable 409.
+      const k = saleId.slice(4).trim();
+      sale = k && dto?.storeId ? await this.r.saleModel.findOne({ idempotencyKey: k, storeId: dto.storeId }) : null;
+      if (!sale) throw new ConflictException({ statusCode: 409, code: 'ORIGINAL_NOT_SYNCED', message: 'The original sale has not reached the server yet — it will be retried after it syncs' });
+      saleId = String(sale._id);
+      for (const it of (dto?.items ?? []) as any[]) {
+        if (it.saleItemId) continue;
+        const line = Number.isInteger(it.lineIndex) ? sale.items?.[it.lineIndex] : undefined;
+        if (!line) throw moneyError('RETURN_BAD_LINE', 'A returned line does not exist on the original sale');
+        it.saleItemId = String(line._id);
+      }
+    } else {
+      sale = await this.r.saleModel.findById(saleId);
+      if (!sale) throw new NotFoundException('Sale not found');
+    }
+    // L2.2: an offline return is judged as of the moment it was made (never in the future, never before the sale)
+    let at: Date | undefined;
+    if (dto?.offline && dto.clientCreatedAt) {
+      const t = new Date(dto.clientCreatedAt);
+      if (!isNaN(t.getTime())) at = new Date(Math.min(Math.max(t.getTime(), new Date(sale.createdAt ?? 0).getTime()), Date.now()));
+    }
 
     // A retry of a refund that already went through (same Idempotency-Key) returns THAT refund — never a second one.
     // Checked first (before the "already refunded" status guards below) and only after the caller proves they may see it.
@@ -1739,7 +1760,7 @@ export class PosService {
     await this.verifyStoreOwnership((sale as any).storeId, sellerId);
 
     // WHO is returning is decided below, once the amount is known (a cashier may return within the store's limits; anything else needs a manager)
-    const who = await this.verifyEmployeeToken(employeeToken, (sale as any).storeId);
+    const who = await this.verifyEmployeeToken(employeeToken, (sale as any).storeId, at);
     if (!who) throw new ForbiddenException('A valid employee PIN session is required to issue refunds');
 
     const isPartial = !!(dto?.items && dto.items.length > 0);
@@ -1812,11 +1833,15 @@ export class PosService {
       creditMinor += delta;
     }
 
+    // L2.2: the till worked out the credit from its own ledger — the server's number is the only one that pays; a difference stops everything, nothing is written
+    if (dto?.expectedCreditMinor != null && Number(dto.expectedCreditMinor) !== toMinor(refundAmount, exp)) {
+      throw businessConflict('CREDIT_MISMATCH', `The till expected a credit of ${dto.expectedCreditMinor} but the server works out ${toMinor(refundAmount, exp)} — a manager must check this return`);
+    }
     // Who may do it: a manager always; a cashier only when the store allows it and the return is within every limit.
     const settingsDoc: any = await this.r.posSettingsModel.findOne({ storeId: (sale as any).storeId }).select('cashierReturnsEnabled returnApprovalAboveMinor returnApprovalAfterDays approvalLimits').lean();
     const needs = returnApprovalReasons({
       amountMinor: toMinor(refundAmount, exp), aboveMinor: settingsDoc?.returnApprovalAboveMinor ?? null,
-      daysSinceSale: daysBetween(new Date((sale as any).createdAt ?? Date.now()), new Date()), afterDays: settingsDoc?.returnApprovalAfterDays ?? null,
+      daysSinceSale: daysBetween(new Date((sale as any).createdAt ?? Date.now()), at ?? new Date()), afterDays: settingsDoc?.returnApprovalAfterDays ?? null,
       receiptPresented: dto?.receiptPresented !== false, cashierReturnsEnabled: settingsDoc?.cashierReturnsEnabled === true,
     });
     // G3.3 (D3): a refund AS store credit above the store's limit needs a manager (the same approval rule as a big return)

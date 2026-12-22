@@ -71,4 +71,28 @@ export class RefundSaleDto {
   @IsString()
   @MaxLength(40)
   reasonCode?: string;
+
+  @ApiProperty({ required: false, description: 'L2.2 (offline return): the credit the till worked out from its own sale ledger, in minor units. The server recomputes it and refuses (409 CREDIT_MISMATCH, nothing written) when it differs — a different amount is never paid silently.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  expectedCreditMinor?: number;
+
+  @ApiProperty({ required: false, description: 'L2.2: when the till really made this return (ISO). Only with `offline: true`; used for the return-window days and for judging the PIN session as of that moment. Never later than now.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  clientCreatedAt?: string;
+
+  @ApiProperty({ required: false, description: 'L2.2: this return is a replay of one made without the server' })
+  @IsOptional()
+  @IsBoolean()
+  offline?: boolean;
+
+  @ApiProperty({ required: false, description: 'L2.2: the store, needed when the sale is named as `key:<idempotencyKey>`' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  storeId?: string;
 }
