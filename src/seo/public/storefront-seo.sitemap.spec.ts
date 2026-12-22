@@ -57,3 +57,40 @@ describe('sitemap only lists pages that may be indexed', () => {
     for (const key of Object.keys(filters)) expect(filters[key][0]['seo.noindex']).toEqual({ $ne: true });
   });
 });
+
+describe('a category under a hidden parent is hidden too', () => {
+  const cats = [
+    { _id: 'p', slug: 'hidden-parent', status: 'inactive' },
+    { _id: 'k', slug: 'kid', parentId: 'p' },
+    { _id: 'v', slug: 'visible' },
+    { _id: 'vk', slug: 'visible-kid', name: 'Visible Kid', parentId: 'v' },
+  ];
+
+  it('the sitemap lists neither the hidden parent nor its sub-category', async () => {
+    const { c } = make({ categories: cats });
+    const urls = locs(await (c as any).sitemapUrls(store, false));
+    expect(urls).toContain('/category/visible');
+    expect(urls).toContain('/category/visible-kid');
+    expect(urls).not.toContain('/category/hidden-parent');
+    expect(urls).not.toContain('/category/kid');
+  });
+
+  it('the category page of the sub-category is a 404 for crawlers, the visible one is served', async () => {
+    const rows = cats;
+    const categoryModel: any = {
+      findOne: (filter: any) => {
+        const slug = filter.$or?.[0]?.slug;
+        const found = rows.find((r) => r.slug === slug) ?? null;
+        const q: any = { select: () => q, lean: async () => found };
+        return q;
+      },
+      findById: (id: string) => ({ select: () => ({ lean: async () => rows.find((r) => r._id === id) ?? null }) }),
+      find: () => ({ select: () => ({ lean: async () => rows }) }),
+    };
+    const db: any = { repositories: { categoryModel, marketModel: { find: () => ({ select: () => ({ lean: async () => [] }) }) }, storeModel: {} } };
+    const c: any = new StorefrontSeoController(db, {} as any, { resolve: async () => null } as any, {} as any, new SeoSchemaGeneratorService());
+    const ok = await c.routeMeta(store, 'S1', '/category/visible-kid');
+    expect(ok.title).toBe('Visible Kid – Hello');
+    await expect(c.routeMeta(store, 'S1', '/category/kid')).rejects.toThrow('Category not found');
+  });
+});

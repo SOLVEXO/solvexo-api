@@ -6,6 +6,7 @@ import type { Response } from 'express';
 import { DatabaseService } from '@/database/databaseservice';
 import { SeoResolutionService, plainText, truncate } from '../services/seo-resolution.service';
 import { SeoSchemaGeneratorService } from '../services/seo-schema-generator.service';
+import { hiddenCategoryIds, isCategoryPubliclyVisible } from '@/categories/category-visibility.util';
 import { SeoRedirectsService } from '../services/seo-redirects.service';
 import { SeoCanonicalService } from '../services/seo-canonical.service';
 import { availableStock } from '@/common/stock-availability.util';
@@ -177,8 +178,9 @@ export class StorefrontSeoController {
     if (categoryMatch) {
       const segment = categoryMatch[1];
       const idOrSlug = /^[a-f0-9]{24}$/i.test(segment) ? [{ slug: segment }, { _id: segment }] : [{ slug: segment }];
-      const category = await this.db.repositories.categoryModel.findOne({ storeId, status: 'active', isDelete: false, $or: idOrSlug }).select('name description image slug seo').lean() as any;
-      if (!category) throw new NotFoundException('Category not found');
+      const category = await this.db.repositories.categoryModel.findOne({ storeId, status: 'active', isDelete: false, $or: idOrSlug }).select('name description image slug seo parentId status isDelete').lean() as any;
+      // A category under a hidden parent is hidden too.
+      if (!category || !(await isCategoryPubliclyVisible(this.db.repositories.categoryModel as any, category))) throw new NotFoundException('Category not found');
       const seo = category.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/category/${encodeURIComponent(category.slug || category._id.toString())}`;
       const title = composeSeoTitle(seo.metaTitle, category.name, (store as any).name);
@@ -376,14 +378,17 @@ export class StorefrontSeoController {
     const storeId = String(store._id);
     const visible = { 'seo.noindex': { $ne: true } };
     const order = (q: any) => (stable ? q.sort({ _id: 1 }) : q);
-    const [products, pages, posts, collections, blogs, categories] = await Promise.all([
+    const [products, pages, posts, collections, blogs, categoryRows, hiddenCategories] = await Promise.all([
       order(productModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
       order(storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null, ...visible }).select('slug updatedAt')).lean(),
       order(blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt')).lean(),
       order(collectionModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
-      order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt')).lean(),
+      order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt parentId')).lean(),
+      hiddenCategoryIds(categoryModel as any, { storeId }),
     ]);
+    // A category under a hidden parent is not listed either.
+    const categories = categoryRows.filter((c: any) => !hiddenCategories.has(String(c._id)));
     const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
     const defaultBlogId = blogs[0]?._id?.toString();
     return [

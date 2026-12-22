@@ -5,6 +5,7 @@ import { Queue } from 'bullmq';
 import { DatabaseService } from '@/database/databaseservice';
 import { QUEUE_NAMES, SEO_SITEMAP_REGENERATE_JOB } from '@/queues/queue.constants';
 import { SITEMAP_URL_LIMIT_PER_CHUNK, SitemapType } from '../schemas/seo-sitemap-cache.schema';
+import { hiddenCategoryIds } from '@/categories/category-visibility.util';
 
 const PLATFORM_ORIGIN = 'https://solvexo.store';
 
@@ -86,10 +87,11 @@ export class SeoSitemapService {
     // Pre-migration categories without a slug yet (backfilled lazily on next
     // read via CategoriesService.ensureSlug) are skipped here rather than
     // emitting a broken `/marketplace/undefined` sitemap entry.
-    const categories = await categoryModel
+    const hidden = await hiddenCategoryIds(categoryModel as any, { storeId: null });
+    const categories = (await categoryModel
       .find({ status: 'active', isDelete: false, slug: { $exists: true, $ne: null } })
       .select('slug updatedAt')
-      .lean();
+      .lean()).filter((c: any) => !hidden.has(String(c._id)));
     const urls = categories.map((c: any) => ({ loc: `${PLATFORM_ORIGIN}/marketplace/${c.slug}`, lastmod: c.updatedAt }));
     await this.writeChunks('categories', null, urls);
   }
@@ -115,6 +117,7 @@ export class SeoSitemapService {
       blogModel.find({ storeId: { $in: storeIds }, isDelete: false }).sort({ createdAt: 1 }).select('_id storeId slug').lean(),
       categoryModel.find({ storeId: { $in: storeIds }, status: 'active', isDelete: false, slug: { $exists: true, $ne: null } }).select('storeId slug updatedAt').lean(),
     ]);
+    const hiddenCategories = await hiddenCategoryIds(categoryModel as any, { storeId: { $in: storeIds } });
 
     const blogById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog]));
     const defaultBlogByStore = new Map<string, string>();
@@ -130,7 +133,7 @@ export class SeoSitemapService {
         .filter((p: any) => slugById.has(p.storeId))
         .map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/${slugById.get(p.storeId)}/${p.slug}`, lastmod: p.updatedAt })),
       ...categories
-        .filter((c: any) => slugById.has(c.storeId))
+        .filter((c: any) => slugById.has(c.storeId) && !hiddenCategories.has(String(c._id)))
         .map((c: any) => ({ loc: `${PLATFORM_ORIGIN}/${slugById.get(c.storeId)}/category/${c.slug}`, lastmod: c.updatedAt })),
       ...posts
         .filter((p: any) => slugById.has(p.storeId) && (!p.blogId || String(p.blogId) === defaultBlogByStore.get(p.storeId)))

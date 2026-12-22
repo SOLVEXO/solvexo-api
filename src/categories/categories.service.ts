@@ -15,6 +15,7 @@ import { UpdateCategoryDto } from './dto/update-category.dto';
 import { generateUniqueSlug } from '@/common/slug.util';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { importCategoriesCsv } from './categories-bulk-import';
+import { isCategoryPubliclyVisible } from './category-visibility.util';
 
 @Injectable()
 export class CategoriesService {
@@ -293,7 +294,7 @@ export class CategoriesService {
         isDelete: false,
       });
 
-      if (!category) {
+      if (!category || !(await isCategoryPubliclyVisible(categoryModel, category))) {
         throw new NotFoundException('Category not found');
       }
 
@@ -496,7 +497,7 @@ export class CategoriesService {
       isDelete: false,
     });
 
-    if (!category) {
+    if (!category || !(await isCategoryPubliclyVisible(categoryModel, category))) {
       throw new NotFoundException('Category not found');
     }
 
