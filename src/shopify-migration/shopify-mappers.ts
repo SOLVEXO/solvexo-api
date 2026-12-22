@@ -5,6 +5,7 @@
  */
 import { gidTail } from './shopify-client';
 import type { MovedShipping, MovedShippingZone } from '../common/store-move/store-move-shipping';
+import { SEO_LIMITS } from '../seo/seo-limits';
 
 export const MAX_VARIANTS = 100;
 const money = (x: any) => { const n = Number(x?.shopMoney?.amount ?? x?.amount ?? x); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
@@ -123,7 +124,7 @@ export function mapProduct(p: any, takenSkus: Set<string>): MappedProduct {
       status,
       ...(str(p.vendor) ? { vendor: str(p.vendor).slice(0, 120) } : {}),
     },
-    seo: seoTitle || seoDesc ? { ...(seoTitle ? { metaTitle: seoTitle.slice(0, 70) } : {}), ...(seoDesc ? { metaDescription: seoDesc.slice(0, 320) } : {}) } : null,
+    seo: seoTitle || seoDesc ? { ...(seoTitle ? { metaTitle: seoTitle.slice(0, SEO_LIMITS.title.max) } : {}), ...(seoDesc ? { metaDescription: seoDesc.slice(0, SEO_LIMITS.description.max) } : {}) } : null,
     imageUrls: (p.MediaImages ?? []).map((m: any) => m.image?.url).filter((u: any) => typeof u === 'string' && /^https:\/\//.test(u)).slice(0, 20),
     variants,
     problems,

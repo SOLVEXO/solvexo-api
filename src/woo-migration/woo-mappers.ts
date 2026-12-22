@@ -11,6 +11,7 @@ import { MovedAddress, MovedCoupon } from '../common/store-move/store-move-write
 import { MovedShipping, MovedShippingZone, parsePlainPrice } from '../common/store-move/store-move-shipping';
 import { htmlToTextBlocks, mapAddress } from '../shopify-migration/shopify-mappers';
 import { decodeEntities } from './woo-client';
+import { SEO_LIMITS } from '../seo/seo-limits';
 
 export const MAX_VARIANTS = 100;
 const str = (x: any) => (typeof x === 'string' ? x.trim() : typeof x === 'number' ? String(x) : '');
@@ -100,7 +101,7 @@ function seoOf(meta: any[]): { metaTitle?: string; metaDescription?: string } | 
   };
   const title = get('_yoast_wpseo_title', 'rank_math_title', '_aioseo_title');
   const desc = get('_yoast_wpseo_metadesc', 'rank_math_description', '_aioseo_description');
-  return title || desc ? { ...(title ? { metaTitle: title.slice(0, 70) } : {}), ...(desc ? { metaDescription: desc.slice(0, 320) } : {}) } : null;
+  return title || desc ? { ...(title ? { metaTitle: title.slice(0, SEO_LIMITS.title.max) } : {}), ...(desc ? { metaDescription: desc.slice(0, SEO_LIMITS.description.max) } : {}) } : null;
 }
 
 const textOf = (html: string) => htmlToTextBlocks(stripWp(html)).map((b) => b.text).join('\n\n');
