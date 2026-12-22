@@ -13,7 +13,11 @@ import { stepCounter } from './store-move.util';
 export interface MovedShippingZone { country: string; province: string | null; name: string; price: number; freeAbove: number | null }
 
 /** One source zone, mapped: the Solvexo zones it makes and what could not be brought over. */
-export interface MovedShipping { ref: string; zones: MovedShippingZone[]; problems: string[] }
+/**
+ * `worldwide`: the source zone names no country or region (WooCommerce "Everywhere"), so it applies to every buyer.
+ * Zones here are per country, so it is made for the store's own country, with a note.
+ */
+export interface MovedShipping { ref: string; zones: MovedShippingZone[]; problems: string[]; worldwide?: { name: string; price: number; freeAbove: number | null } }
 
 export interface ShippingWriter {
   /** Keys (country|province|city) of the store's plain shipping zones already there: those are never changed. */
@@ -35,12 +39,22 @@ export async function importShippingZones<S extends string>(p: {
   progress: (step: S, patch: any) => Promise<void>;
   problem: (step: S, ref: string, message: string) => Promise<void>;
   items: AsyncIterable<MovedShipping>;
+  /** The store's own country (name or code): where a worldwide source zone is made. */
+  storeCountry?: () => Promise<string | null>;
 }) {
   const keys = await p.shipping.existingKeys();
   const n = stepCounter<S>(p.progress, p.step);
   for await (const item of p.items) {
     for (const msg of item.problems) await p.problem(p.step, item.ref, msg);
-    for (const z of item.zones) {
+    const zones = [...item.zones];
+    if (item.worldwide && !zones.length) {
+      const cc = p.storeCountry ? await p.storeCountry() : null;
+      if (cc) {
+        zones.push({ country: cc, province: null, name: item.worldwide.name, price: item.worldwide.price, freeAbove: item.worldwide.freeAbove });
+        await p.problem(p.step, item.ref, `This zone had no country in the old shop (it applied everywhere). It was made for your store country (${cc}). Add the other countries you ship to in Settings → Shipping.`);
+      }
+    }
+    for (const z of zones) {
       const ref = `${item.ref} · ${z.country}${z.province ? ` / ${z.province}` : ''}`;
       try {
         const country = resolveImportCountry(z.country);

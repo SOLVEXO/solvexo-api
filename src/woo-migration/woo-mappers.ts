@@ -542,6 +542,8 @@ export function mapWooShipping(raw: WooShippingRaw): MovedShipping {
       zones.push({ country: cc, province: raw.states?.[code] ?? code.split(':')[1] ?? null, name: title, price, freeAbove });
     } else problems.push(`Location "${code}" (${type || 'unknown'}) is not a country or state, so it was not brought over.`);
   }
+  // A zone with no locations at all applied to every buyer in the old shop: hand it over as worldwide.
+  if (!zones.length && !(raw.locations ?? []).length) return { ref: `Zone "${title}"`, zones, problems, worldwide: { name: title, price, freeAbove } };
   if (!zones.length && !problems.length) problems.push('This zone covers no country or state.');
   return { ref: `Zone "${title}"`, zones, problems };
 }
