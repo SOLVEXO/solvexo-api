@@ -57,7 +57,7 @@ export class StorefrontSeoController {
   }
 
   /** Crawler view of a page, in the language its URL asks for (`/ur/product/x`), with hreflang alternates. */
-  async metaForStore(store: any, path: string) {
+  async metaForStore(store: any, path: string, opts: { countHit?: boolean } = {}) {
     const storeId = String((store as any)._id);
     const languages = await this.storeLanguages(storeId, store);
     const defaultLanguage = languages[0] ?? 'en';
@@ -67,7 +67,7 @@ export class StorefrontSeoController {
     const barePath = language !== defaultLanguage ? prefixed?.[2] || '/' : path;
     const routePath = normalizeRoutePath(barePath);
 
-    const meta: any = await this.routeMeta(store, storeId, routePath);
+    const meta: any = await this.routeMeta(store, storeId, routePath, opts);
     if (meta.redirect) return meta;
     // The seller's path-pattern canonical rules (e.g. /collections/:handle -> one preferred URL). An override set on the page itself
     // (product / page / category / store) always wins, so a rule only applies when the page is still its own canonical.
@@ -100,8 +100,8 @@ export class StorefrontSeoController {
     return meta;
   }
 
-  private async routeMeta(store: any, storeId: string, routePath: string): Promise<any> {
-    const redirect = await this.redirects.resolve(storeId, routePath);
+  private async routeMeta(store: any, storeId: string, routePath: string, opts: { countHit?: boolean } = {}): Promise<any> {
+    const redirect = await this.redirects.resolve(storeId, routePath, opts);
     if (redirect) return { redirect: redirect.destination, statusCode: redirect.statusCode };
     if (routePath === '/') return this.seo.resolve('store', storeId);
 

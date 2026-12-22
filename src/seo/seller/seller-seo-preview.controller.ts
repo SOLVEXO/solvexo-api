@@ -49,7 +49,7 @@ export class SellerSeoPreviewController {
     if (!store) throw new NotFoundException('Store not found.');
     const wanted = typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && path.length <= 300 ? path : '/';
     try {
-      const meta: any = await this.storefrontSeo.metaForStore(store, wanted);
+      const meta: any = await this.storefrontSeo.metaForStore(store, wanted, { countHit: false });
       if (meta.redirect) return { found: true, redirectTo: meta.redirect, statusCode: meta.statusCode ?? 301, path: wanted };
       return {
         found: true,

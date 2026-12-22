@@ -27,6 +27,17 @@ describe('redirectKey: how two paths are compared', () => {
 });
 
 describe('finding a redirect for a requested page', () => {
+  it('counts a visitor\'s hit (count + time) but not the seller\'s own preview', async () => {
+    const { svc, add, model } = setup();
+    await add('/old', '/new');
+    await svc.resolve('s1', '/old', { countHit: false });
+    await new Promise(r => setTimeout(r, 5));
+    expect(model.rows[0].hitCount).toBe(0);
+    await svc.resolve('s1', '/old');
+    await new Promise(r => setTimeout(r, 5));
+    expect(model.rows[0].hitCount).toBe(1);
+    expect(model.rows[0].lastHitAt instanceof Date).toBe(true);
+  });
   it('matches however the visitor types it: other case, trailing slash, with a query string', async () => {
     const { svc, add } = setup();
     await add('/old-product', '/product/new');

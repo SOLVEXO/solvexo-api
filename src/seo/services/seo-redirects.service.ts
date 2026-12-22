@@ -140,14 +140,15 @@ export class SeoRedirectsService {
    * are ignored, a trailing slash does not matter, and upper/lower case does not matter. A rule whose destination is the very
    * page requested is never returned (it would send the visitor in circles).
    */
-  async resolve(storeId: string | null, path: string) {
+  async resolve(storeId: string | null, path: string, opts: { countHit?: boolean } = {}) {
     const key = redirectKey(path);
     const redirect: any = await this.model.findOne({
       storeId, isActive: true, isDelete: false,
       $or: [{ sourceKey: key }, { source: { $in: [key, `${key}/`] } }],
     }).lean();
     if (redirect && isRelative(redirect.destination) && redirectKey(redirect.destination) === key) return null;
-    if (redirect) {
+    // `countHit: false` = the seller's own SEO preview, which is not a visitor and must not raise the counter.
+    if (redirect && opts.countHit !== false) {
       // Fire-and-forget hit counter — not awaited, must never slow down the actual redirect.
       this.model.updateOne({ _id: (redirect as any)._id }, { $inc: { hitCount: 1 }, $set: { lastHitAt: new Date() } }).catch(() => {});
     }
