@@ -562,6 +562,14 @@ export class Order {
    * `{ stage, locationId, requestId?, createdBy?, payment?, deliveryFee?, log:[{stage, at, employeeId, requestId}] }`.
    * `stage`: new | preparing | ready | out_for_delivery | handed_over | delivered | cancelled (the underlying seller-order status keeps its own words).
    */
+  /**
+   * L3.1: the store location this order is fulfilled from / picked up at (a StoreLocation id). Stock leaves THAT location when the order is
+   * fulfilled, never another one. Set by the till for till-created orders (`posFulfillment.locationId`); a storefront checkout may set it too.
+   * Absent = the old behaviour (pickupLocation name is matched to a location; otherwise the location with the most stock).
+   */
+  @Prop({ type: String, default: null })
+  fulfilmentLocationId: string | null;
+
   @Prop({ type: Object, default: null })
   posFulfillment: Record<string, any> | null;
 

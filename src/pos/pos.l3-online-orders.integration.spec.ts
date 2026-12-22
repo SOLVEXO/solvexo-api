@@ -205,3 +205,107 @@ describe('L3 online orders at the till', () => {
     expect(isPurchasableOnline(v, 6)).toBe(false);
   });
 });
+
+describe('L3.1 stock leaves the order\'s own location', () => {
+  const locRows = async (w: Awaited<ReturnType<typeof world>>) => {
+    const rows: any[] = await h.repos.variantLocationStockModel.collection.find({ variantId: w.s.variantId }).toArray();
+    return { a: rows.find((x) => x.locationId === w.loc1).stock as number, b: rows.find((x) => x.locationId === w.loc2).stock as number };
+  };
+
+  it('two locations, pickup at B: when it is ready B is decremented, A is untouched, the reservation is released in the same update', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'b-1', locationId: w.loc2, paid: { method: 'cash' } })).data;
+    expect(o.locationId).toBe(w.loc2);
+    expect(await locRows(w)).toEqual({ a: 6, b: 4 }); // reserved only: no location moved yet
+    expect((await w.variant()).committedStock).toBe(2);
+    await w.stage(o.id, 'ready', 'b-r');
+    expect(await locRows(w)).toEqual({ a: 6, b: 2 });
+    const v = await w.variant();
+    expect(v.stock).toBe(8);
+    expect(v.committedStock).toBe(0);
+  });
+
+  it('B holds fewer units than the order needs: B goes to 0 and A is still never touched', async () => {
+    const w = await world();
+    await h.repos.variantLocationStockModel.collection.updateOne({ variantId: w.s.variantId, locationId: w.loc2 }, { $set: { stock: 1 } });
+    const o: any = (await w.create({ requestId: 'b-2', locationId: w.loc2, items: [{ variantId: w.s.variantId, qty: 3 }], paid: { method: 'cash' } })).data;
+    await w.stage(o.id, 'ready', 'b-r2');
+    expect(await locRows(w)).toEqual({ a: 6, b: 0 });
+  });
+
+  it('cancelling releases the reservation and moves no location stock (A and B unchanged)', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'b-3', locationId: w.loc2 })).data;
+    expect((await w.variant()).committedStock).toBe(2);
+    await w.stage(o.id, 'cancelled', 'b-c', { reason: 'customer changed mind' }, w.M);
+    expect((await w.variant()).committedStock).toBe(0);
+    expect(await locRows(w)).toEqual({ a: 6, b: 4 });
+    expect((await w.variant()).stock).toBe(10);
+  });
+
+  it('a till-created order uses the till\'s location (the default one when none is named) and records it', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'b-4', locationId: undefined, paid: { method: 'cash' } })).data;
+    expect(o.locationId).toBe(w.loc1); // default = Main shop
+    await w.stage(o.id, 'ready', 'b-r4');
+    expect(await locRows(w)).toEqual({ a: 4, b: 4 });
+  });
+
+  it('an order with only a pickup location NAME (storefront style) is matched to that store location', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'b-5', locationId: w.loc1, paid: { method: 'cash' } })).data;
+    await h.repos.orderModel.collection.updateOne({ _id: new Types.ObjectId(o.id) }, { $set: { 'posFulfillment.locationId': null, fulfilmentLocationId: null, 'pickupLocation.name': 'Warehouse' } });
+    await w.stage(o.id, 'ready', 'b-r5');
+    expect(await locRows(w)).toEqual({ a: 6, b: 2 });
+  });
+});
+
+describe('L3.1 tax on till-created orders follows the POS-sale / storefront rule (one rounding for the whole order)', () => {
+  /** three lines of 0.10 at 5%: per line 0.005 → 0.01 each = 0.03; per order 0.015 → 0.02 (what a POS sale charges). */
+  async function threeLines() {
+    const w = await world();
+    const r: any = h.repos;
+    await r.posSettingsModel.updateOne({ storeId: w.s.storeId }, { $set: { taxRate: 0.05 } }, { upsert: true });
+    await r.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.s.variantId) }, { $set: { price: 0.1 } });
+    const base: any = await r.productVariantModel.collection.findOne({ _id: new Types.ObjectId(w.s.variantId) });
+    const ids = [w.s.variantId];
+    for (const n of [2, 3]) {
+      const id = new Types.ObjectId();
+      const { _id, barcode, sku, ...rest } = base;
+      await r.productVariantModel.collection.insertOne({ ...rest, _id: id, sku: `${sku}-${n}` });
+      ids.push(String(id));
+    }
+    return { w, ids };
+  }
+
+  it('three 0.10 lines at 5%: the order tax is 0.02 (one rounding), not 0.03; the lines add up to it; total = subtotal + tax', async () => {
+    const { w, ids } = await threeLines();
+    const o: any = (await w.create({ requestId: 't-1', items: ids.map((variantId) => ({ variantId, qty: 1 })) })).data;
+    expect(o).toMatchObject({ subtotal: 0.3, tax: 0.02, total: 0.32 });
+    const doc: any = await h.repos.orderModel.findById(o.id).lean();
+    expect(doc.taxAmount).toBe(0.02);
+    const lineTax = (doc.sellerOrders[0].items as any[]).reduce((s, i) => Math.round((s + (i.taxUSD || 0)) * 100) / 100, 0);
+    expect(lineTax).toBe(0.02);
+  });
+
+  it('the same cart rung up as a POS sale gets the same tax (the two channels agree to the minor unit)', async () => {
+    const { w, ids } = await threeLines();
+    const totals = (await import('./pos-money.util')).computeTotals(ids.map(() => ({ price: 0.1, qty: 1 })), { exp: 2, taxRate: 0.05 });
+    const o: any = (await w.create({ requestId: 't-2', items: ids.map((variantId) => ({ variantId, qty: 1 })) })).data;
+    expect(o.tax).toBe(totals.tax);
+    expect(o.total).toBe(totals.total);
+  });
+
+  it('allocateTax splits by largest remainder and always sums to the order tax', async () => {
+    const { allocateTax } = await import('./pos-online-orders.service');
+    const items = [{ lineM: 10, taxM: 0 }, { lineM: 10, taxM: 0 }, { lineM: 10, taxM: 0 }];
+    allocateTax(items, 2, 30);
+    expect(items.map((i) => i.taxM).reduce((a, b) => a + b, 0)).toBe(2);
+    const odd = [{ lineM: 333, taxM: 0 }, { lineM: 333, taxM: 0 }, { lineM: 334, taxM: 0 }];
+    allocateTax(odd, 100, 1000);
+    expect(odd.map((i) => i.taxM).reduce((a, b) => a + b, 0)).toBe(100);
+    const none = [{ lineM: 10, taxM: 5 }];
+    allocateTax(none, 0, 10);
+    expect(none[0].taxM).toBe(0);
+  });
+});

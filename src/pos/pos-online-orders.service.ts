@@ -8,7 +8,17 @@ import { PosAuthorizer } from './pos-authorizer.service';
 import { AVAILABLE_STOCK_EXPR } from '../common/stock-availability.util';
 import { restoreLocationStock } from '../common/location-stock.util';
 import { reserveRefundCapacity } from '../common/refund-cap.util';
-import { fromMinor, toMinor } from './pos-money.util';
+import { computeTotals, fromMinor, toMinor } from './pos-money.util';
+
+/** Largest-remainder split of the order's tax over its lines (by line value), so the lines add up to the order tax exactly. */
+export function allocateTax(items: Array<{ lineM: number; taxM: number }>, taxM: number, subtotalM: number): void {
+  if (!(subtotalM > 0) || !(taxM > 0)) { for (const i of items) i.taxM = 0; return; }
+  const exact = items.map((i) => (i.lineM * taxM) / subtotalM);
+  items.forEach((i, k) => { i.taxM = Math.floor(exact[k]); });
+  let left = taxM - items.reduce((s, i) => s + i.taxM, 0);
+  const order = exact.map((e, k) => ({ k, frac: e - Math.floor(e) })).sort((a, b) => b.frac - a.frac || a.k - b.k);
+  for (let n = 0; left > 0 && n < order.length; n++, left--) items[order[n].k].taxM += 1;
+}
 
 /**
  * L3 — the till's view of the store's ONLINE orders, and the till creating them. It is a thin layer over the existing order machine
@@ -288,12 +298,14 @@ export class PosOnlineOrdersService {
       if (!v || !p) throw err(400, 'ITEM_NOT_FOUND', 'An item is not sold by this store');
       if (p.type !== 'physical') throw err(400, 'ITEM_NOT_PHYSICAL', `${p.name} cannot be picked up or delivered`);
       const unit = Number(v.price) || 0;
-      const lineM = toMinor(unit * l.qty, exp);
-      const taxM = Math.round(lineM * (money.taxRate || 0));
-      items.push({ v, p, qty: l.qty, unit, lineM, taxM });
+      items.push({ v, p, qty: l.qty, unit, lineM: toMinor(unit * l.qty, exp), taxM: 0 });
     }
-    const subtotalM = items.reduce((s, i) => s + i.lineM, 0);
-    const taxM = items.reduce((s, i) => s + i.taxM, 0);
+    // Tax: the SAME rule as a POS sale (computeTotals) and a storefront checkout (one tax figure for the store's taxable subtotal): ONE rounding for
+    // the whole order, never one per line. The per-item share is only for the order record and is allocated so the items add up to the order's tax.
+    const totalsM = computeTotals(items.map((i) => ({ price: i.unit, qty: i.qty })), { exp, taxRate: money.taxRate || 0 });
+    const subtotalM = totalsM.minor.subtotal;
+    const taxM = totalsM.minor.tax;
+    allocateTax(items, taxM, subtotalM);
     const feeM = type === 'pickup' ? 0 : toMinor(Math.max(0, Number(body.deliveryFee) || 0), exp);
     const totalM = subtotalM + taxM + feeM;
 

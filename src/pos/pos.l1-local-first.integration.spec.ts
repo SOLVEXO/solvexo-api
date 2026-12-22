@@ -207,6 +207,19 @@ describe('POST sales/batch', () => {
     expect(await h.repos.saleModel.countDocuments({ storeId: s.storeId })).toBe(1);
   });
 
+  it('a sale naming another store than the first one is refused (the entitlement guard judged only the first store) and nothing is written for it', async () => {
+    const svc = makeService();
+    const s = await seedStore(h, { stock: 10, price: 100 });
+    const sid = await open(svc, s);
+    const ctl = controllerOver(svc);
+    const mine: any = lf(s, sid, { idempotencyKey: 'm-1', amountTendered: 100 });
+    const other: any = { ...lf(s, sid, { idempotencyKey: 'm-2', amountTendered: 100 }), storeId: '0'.repeat(24) };
+    const res: any = await ctl.createSalesBatch({ user: { userId: s.sellerId } }, { sales: [{ sale: mine }, { sale: other }] } as any);
+    expect(res.data.results.map((x: any) => x.ok)).toEqual([true, false]);
+    expect(res.data.results[1]).toMatchObject({ code: 'BATCH_STORE_MISMATCH', retryable: false });
+    expect(await h.repos.saleModel.countDocuments({ storeId: s.storeId })).toBe(1);
+  });
+
   it('rejects an empty batch and one over 25', async () => {
     const ctl = controllerOver(makeService());
     await expect(ctl.createSalesBatch({ user: { userId: 'x' } }, { sales: [] } as any)).rejects.toThrow(/1 to 25/);

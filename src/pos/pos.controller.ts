@@ -440,8 +440,14 @@ export class PosController {
     const items = body?.sales ?? [];
     if (!items.length || items.length > 25) throw new BadRequestException({ statusCode: 400, code: 'BATCH_SIZE', message: 'A batch holds 1 to 25 sales' });
     const results: any[] = [];
+    const batchStoreId = String(items[0]?.sale?.storeId ?? '');
     for (const it of items) {
-      const key = it.sale.idempotencyKey ?? null;
+      const key = it.sale?.idempotencyKey ?? null;
+      // the entitlement guard judged the store of the FIRST sale: no sale of another store may ride along
+      if (String(it.sale?.storeId ?? '') !== batchStoreId) {
+        results.push({ idempotencyKey: key, ok: false, status: 400, code: 'BATCH_STORE_MISMATCH', message: 'All sales of one batch must belong to the same store', retryable: false });
+        continue;
+      }
       try {
         const res: any = await this.posService.createSale(req.user.userId, it.sale, it.employeeToken);
         await this.fiscal?.afterSaleResponse(it.sale.storeId, res);
