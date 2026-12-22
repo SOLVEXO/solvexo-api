@@ -85,7 +85,7 @@ describe('capabilities only ADD', () => {
     expect(POS_CAPABILITIES.release).toBe(2);
     const now = [...POS_CAPABILITIES.features] as string[];
     for (const f of PROD_FEATURES) expect(now).toContain(f);
-    expect(now.filter((f) => !PROD_FEATURES.includes(f)).sort()).toEqual(['deltaSync', 'localFirstSales', 'priceDifferences', 'pricingSync', 'salesBatch']);
+    expect(now.filter((f) => !PROD_FEATURES.includes(f)).sort()).toEqual(['deltaSync', 'exchanges', 'localFirstSales', 'priceDifferences', 'pricingSync', 'salesBatch']);
   });
 });
 

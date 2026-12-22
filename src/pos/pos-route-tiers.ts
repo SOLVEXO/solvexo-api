@@ -150,6 +150,7 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PATCH /api/pos/sales/:saleId/items': 'cashier',
   'POST /api/pos/sales/:saleId/receipt-link/revoke': 'manager-with-limit',
   'POST /api/pos/sales/:saleId/refund': 'cashier',
+  'POST /api/pos/sales/:saleId/exchange': 'cashier', // L2: same rules as a return (cashier only when the store allows cashier returns, a manager above the limits / window)
   'POST /api/pos/sales/:saleId/resolve-review': 'manager-with-limit',
   'POST /api/pos/sales/:saleId/void': 'manager-with-limit',
   'POST /api/pos/sales/quote': 'cashier',

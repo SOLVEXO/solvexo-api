@@ -40,6 +40,7 @@ import { QuoteSaleDto } from './dto/quote-sale.dto';
 import { CompleteSaleDto } from './dto/complete-sale.dto';
 import { CashAdjustmentDto } from './dto/cash-adjustment.dto';
 import { RefundSaleDto } from './dto/refund-sale.dto';
+import { ExchangeSaleDto } from './dto/exchange-sale.dto';
 import { PosCatalogService } from './pos-catalog.service';
 import { PosAuthorizer } from './pos-authorizer.service';
 import { PosFiscalService } from './pos-fiscal.service';
@@ -551,6 +552,18 @@ export class PosController {
   async refundSale(@Req() req: any, @Param('saleId') saleId: string, @Body() dto: RefundSaleDto, @Headers('x-pos-employee-token') employeeToken?: string, @Headers('idempotency-key') idempotencyKey?: string) {
     const res: any = await this.posService.refundSale(req.user.userId, saleId, dto, employeeToken, idempotencyKey);
     await this.fiscaliseCreditNoteOf(res); // G5.5
+    return res;
+  }
+
+  /** L2: an exchange — the returned items and the new sale in one idempotent call, linked by an exchange id (see PosService.exchangeSale). */
+  @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard)
+  @Roles('seller')
+  @UseInterceptors(IdempotencyInterceptor)
+  @Post('sales/:saleId/exchange')
+  async exchangeSale(@Req() req: any, @Param('saleId') saleId: string, @Body() dto: ExchangeSaleDto, @Headers('x-pos-employee-token') employeeToken?: string, @Headers('idempotency-key') idempotencyKey?: string) {
+    const res: any = await this.posService.exchangeSale(req.user.userId, saleId, dto, employeeToken, idempotencyKey);
+    await this.fiscal?.afterSaleResponse(dto.sale.storeId, { data: res?.data?.sale });
+    await this.fiscaliseCreditNoteOf({ data: res?.data?.returned });
     return res;
   }
 

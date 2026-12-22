@@ -48,6 +48,7 @@ import { CreateSaleDto } from './dto/create-sale.dto';
 import { CompleteSaleDto } from './dto/complete-sale.dto';
 import { CashAdjustmentDto } from './dto/cash-adjustment.dto';
 import { RefundSaleDto } from './dto/refund-sale.dto';
+import { ExchangeSaleDto } from './dto/exchange-sale.dto';
 import { ForceCloseSessionDto } from './dto/force-close-session.dto';
 
 function requireJwtSecret(): string {
@@ -1694,7 +1695,7 @@ export class PosService {
     };
   }
 
-  async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string) {
+  async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string, opts: { exchangeId?: string; preflight?: boolean } = {}) {
     const sale = await this.r.saleModel.findById(saleId);
     if (!sale) throw new NotFoundException('Sale not found');
 
@@ -1824,6 +1825,8 @@ export class PosService {
       this.customers.requireLedger();
       if (!refundCust) throw moneyError('CUSTOMER_REQUIRED_FOR_CREDIT', 'Store credit needs a customer on the sale — attach the customer first');
     }
+    // L2: an exchange asks first — every check above (status, quantities, return window, approval, store-credit limits) has passed, nothing is written yet
+    if (opts.preflight) return { success: true, preflight: true, data: { refundAmount, amountMinor: toMinor(refundAmount, exp), needs, currency, currencyExponent: exp, willBeManagerApproved: isManager && needs.length > 0 } } as any;
     const reason = normalizeReason('refund', dto?.reasonCode, dto?.reason);
     const refundId = new Types.ObjectId();
     const refundSeq = ((sale as any).refunds ?? []).length;
@@ -1886,12 +1889,13 @@ export class PosService {
         status: tenders.every((t: any) => t.method === 'cash') ? 'confirmed' : 'recorded_unverified', confirmationSource: null,
         storeId: (sale as any).storeId, ...refundCtx, deviceId: this.callerDeviceId(), employeeId: actor.employeeId,
         saleSessionId: (sale as any).sessionId ?? null, saleEmployeeId: (sale as any).employeeId ?? null,
+        ...(opts.exchangeId ? { exchangeId: opts.exchangeId } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
       }], tx ? { session: tx } : undefined);
       const creditNote = await this.createCreditNote(tx, {
         sale: sale as any, kind: 'return', scope: completesSale ? 'full' : 'partial', refundId: String(refundId), reason, exp, currency,
         lines: credit.map((c2) => ({ idx: c2.idx, qty: c2.qty, a: c2.a, restock: c2.restock, restockReason: c2.restockReason })),
-        tenders: this.tendersMinor(tenders, exp), actorId: actor.employeeId, approvedBy, approvalReasons: needs, ctx: refundCtx,
+        tenders: this.tendersMinor(tenders, exp), actorId: actor.employeeId, approvedBy, approvalReasons: needs, ctx: refundCtx, exchangeId: opts.exchangeId ?? null,
       });
       createdCreditNote = creditNote;
       // G3.3: store credit goes back (a refund AS credit, or a sale that was PAID with credit), and the points move — in this transaction
@@ -1908,7 +1912,7 @@ export class PosService {
         lines: itemUpdates.filter((u) => !!u.variantId && u.restock).flatMap((u) => { const it = saleItems.find((x: any) => String(x._id) === u.saleItemId); return this.movementLines({ ...(it?.toObject?.() ?? it ?? {}), variantId: u.variantId, isCustom: false }, u.saleItemId, u.qtyToRestore, returnPartsFor(it?.lots ?? [], it?.refundedQty || 0, u.qtyToRestore)); }) });
       await this.writeAuditLog({
         storeId: (sale as any).storeId, employeeId: actor.employeeId, action: refundAuditAction, targetId: saleId, targetType: 'sale', ...refundCtx,
-        metadata: { refundAmount, tenders, currency, items: dto?.items, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, reason: reason.note, reasonCode: reason.code, creditNote: creditNote.number, approvedBy, approvalReasons: needs },
+        metadata: { refundAmount, tenders, currency, items: dto?.items, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, reason: reason.note, reasonCode: reason.code, creditNote: creditNote.number, approvedBy, approvalReasons: needs, ...(opts.exchangeId ? { exchangeId: opts.exchangeId } : {}) },
       }, tx);
       return c;
     });
@@ -1948,6 +1952,86 @@ export class PosService {
 
     if (!isPartial) return { success: true, message: 'Sale fully refunded and stock restored', data: { ...(digitalRefunds ? { digitalRefunds } : {}), refundedAmount: refundAmount, newStatus, tenders, currency, currencyExponent: exp, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, creditNote: createdCreditNote ? { id: String(createdCreditNote._id), number: createdCreditNote.number, totalMinor: createdCreditNote.totalMinor } : null } };
     return { success: true, message: `Partial refund of ${refundAmount.toFixed(exp)} processed`, data: { ...(digitalRefunds ? { digitalRefunds } : {}), refundedAmount: refundAmount, newStatus, tenders, currency, currencyExponent: exp, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, creditNote: createdCreditNote ? { id: String(createdCreditNote._id), number: createdCreditNote.number, totalMinor: createdCreditNote.totalMinor } : null } };
+  }
+
+  /**
+   * L2: an EXCHANGE — the items coming back and the new items, in one idempotent call.
+   *
+   * It is two ordinary documents made by the same code as every other sale and return, linked by an exchange id:
+   *   • the NEW SALE (POST sales): paid by whatever the customer pays for the new items, and
+   *   • a RETURN (POST sales/:id/refund): a credit note + refund for the items that came back, valued at what was paid (discounts pro-rated).
+   * Both keep their real tenders, so later returns of either document behave exactly like any other return. The exchange only adds the link
+   * (`sale.exchange`, `creditNote.exchangeId`, `refund.exchangeId`) and the NET (what the customer pays, or what the store gives back).
+   *
+   * Order and atomicity: the return is first CHECKED without writing (status, quantities, return window, manager approval, store-credit limits,
+   * open shift for a cash refund); then the new sale is made; then the return is made. Both legs carry derived idempotency keys
+   * (`<key>:sale`, `<key>:return`), so a retry of the same request after a crash between the two simply finishes the missing leg and
+   * returns the same result — there is never a second sale or a second refund.
+   */
+  async exchangeSale(sellerId: string, saleId: string, dto: ExchangeSaleDto, employeeToken: string | undefined, idempotencyKey?: string) {
+    const original: any = await this.r.saleModel.findById(saleId);
+    if (!original) throw new NotFoundException('Sale not found');
+    const storeId = String(original.storeId);
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const key = (idempotencyKey ?? dto.sale?.idempotencyKey ?? '').trim();
+    if (!key) throw moneyError('EXCHANGE_KEY_REQUIRED', 'An exchange needs an Idempotency-Key so a retry can never double it');
+    if (String(dto.sale?.storeId) !== storeId) throw new BadRequestException('The new sale must be for the same store as the original sale');
+    if (!dto.return?.items?.length) throw moneyError('EXCHANGE_NEEDS_ITEMS', 'Pick the items that are coming back');
+    if (!dto.sale?.items?.length) throw moneyError('EXCHANGE_NEEDS_NEW_ITEMS', 'Add the new items — to only return items, use a return');
+    if ((dto.sale as any).status === 'held') throw moneyError('EXCHANGE_SALE_CANNOT_BE_HELD', 'An exchange cannot be put on hold');
+    const saleKey = `${key}:sale`;
+    const returnKey = `${key}:return`;
+
+    const priorSale: any = await this.r.saleModel.findOne({ storeId, idempotencyKey: saleKey }).lean();
+    const priorRefund: any = await this.r.posRefundModel.findOne({ saleId, idempotencyKey: returnKey }).lean();
+    if (!priorSale && !priorRefund) {
+      // nothing written yet: ask the return leg first (throws RETURN_NEEDS_MANAGER, the window, bad quantities … before anything is made)
+      await this.refundSale(sellerId, saleId, dto.return, employeeToken, returnKey, { preflight: true });
+    }
+
+    // 1) the new sale (idempotent on its own key; a replay returns the first one)
+    const saleRes: any = await this.createSale(sellerId, { ...dto.sale, idempotencyKey: saleKey } as CreateSaleDto, employeeToken);
+    const newSale: any = saleRes.data;
+    if (!newSale || newSale.status === 'held') throw moneyError('EXCHANGE_SALE_FAILED', 'The new sale could not be completed');
+    const exchangeId = String(newSale._id);
+
+    // 2) the return, linked to it
+    const retRes: any = await this.refundSale(sellerId, saleId, { ...dto.return, receiptPresented: dto.return.receiptPresented }, employeeToken, returnKey, { exchangeId }).catch((err) => {
+      // the new sale exists; say so — repeating the SAME request finishes the return
+      const body: any = typeof err?.getResponse === 'function' ? err.getResponse() : null;
+      throw new ConflictException({ statusCode: 409, code: 'EXCHANGE_INCOMPLETE', exchangeId, newSaleId: exchangeId, message: 'The new sale was made but the return could not be completed — repeat the same request to finish it', cause: body?.code ?? body?.message ?? String(err?.message ?? err) });
+    });
+    const rd: any = retRes.data;
+    if (rd?.replayed && !rd.creditNote) { // a replayed return does not carry its credit note: read it back
+      const cn: any = await this.r.posCreditNoteModel.findOne({ refundId: String(rd.refundId) }).select('number totalMinor').lean();
+      if (cn) rd.creditNote = { id: String(cn._id), number: cn.number, totalMinor: cn.totalMinor };
+    }
+
+    const { exp } = await this.docMoney(original);
+    const returnedMinor = toMinor(rd.refundedAmount, exp);
+    const newMinor = toMinor(newSale.total, exp);
+    const netMinor = newMinor - returnedMinor;
+    const direction: 'customer_pays' | 'store_refunds' | 'even' = netMinor > 0 ? 'customer_pays' : netMinor < 0 ? 'store_refunds' : 'even';
+    const exchange = {
+      id: exchangeId, returnedSaleId: saleId, returnedSaleNumber: original.saleNumber ?? null, refundId: rd.refundId ?? null,
+      creditNoteNumber: rd.creditNote?.number ?? null, returnedMinor, newMinor, netMinor, direction,
+    };
+    if (!newSale.exchange) { await this.r.saleModel.updateOne({ _id: newSale._id }, { $set: { exchange } }); newSale.exchange = exchange; }
+    if (!priorRefund) {
+      await this.writeAuditLog({
+        storeId, employeeId: (await this.verifyEmployeeToken(employeeToken, storeId))?.employeeId ?? null, action: 'sale_exchanged', targetId: saleId, targetType: 'sale',
+        metadata: { exchangeId, newSaleId: exchangeId, newSaleNumber: newSale.saleNumber ?? null, creditNote: rd.creditNote?.number ?? null, refundId: rd.refundId ?? null, returnedMinor, newMinor, netMinor, direction },
+      } as any).catch(() => undefined);
+    }
+    return {
+      success: true, message: priorRefund && priorSale ? 'Exchange already processed — returning the original result' : 'Exchange completed',
+      data: {
+        exchangeId, direction, returnedMinor, newMinor, netMinor, currency: rd.currency, currencyExponent: exp,
+        sale: newSale, returned: { ...rd, creditNote: rd.creditNote ?? null },
+        // what the till does with the net: the customer pays it (their tender is on the new sale), or the store gave it back through the return
+        customerPaysMinor: Math.max(0, netMinor), storeRefundsMinor: Math.max(0, -netMinor),
+      },
+    };
   }
 
   /**
@@ -2736,7 +2820,7 @@ export class PosService {
     sale: any; kind: 'return' | 'void'; scope: 'partial' | 'full'; refundId: string | null; reason: { note: string | null; code: string | null }; exp: number; currency: string;
     lines: Array<{ idx: number; qty: number; a: { grossMinor: number; discountMinor: number; netMinor: number; taxMinor: number; totalMinor: number }; restock: boolean; restockReason: string | null }>;
     tenders: Array<{ method: string; amountMinor?: number; amount?: number }>; actorId: string; approvedBy: string | null; approvalReasons: string[];
-    ctx: { sessionId: string | null; registerId: string | null; shiftId?: string | null };
+    ctx: { sessionId: string | null; registerId: string | null; shiftId?: string | null }; exchangeId?: string | null;
   }) {
     const n = await this.nextDocNumber(String(a.sale.storeId), 'creditNote', tx);
     const lines = a.lines.map((l) => {
@@ -2761,7 +2845,7 @@ export class PosService {
       // the REFUNDING till / shift (whose drawer paid) …
       registerId: a.ctx.registerId ?? null, sessionId: a.ctx.sessionId ?? null,
       // … and the ORIGINAL sale's till / shift — both are kept (G3.0)
-      saleRegisterId: a.sale.registerId ?? null, saleSessionId: a.sale.sessionId ?? null,
+      saleRegisterId: a.sale.registerId ?? null, saleSessionId: a.sale.sessionId ?? null, exchangeId: a.exchangeId ?? null,
     }], tx ? { session: tx } : undefined);
     return doc as any;
   }

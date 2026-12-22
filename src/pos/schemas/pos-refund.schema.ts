@@ -47,6 +47,9 @@ export class PosRefund {
   @Prop({ type: String, default: null }) saleSessionId: string | null;
   @Prop({ type: String, default: null }) saleEmployeeId: string | null;
 
+  /** L2: the exchange this return belongs to. Null for ordinary returns. */
+  @Prop({ type: String, default: null }) exchangeId: string | null;
+
   /** The request's Idempotency-Key, when sent. Unique per sale. */
   @Prop({ type: String }) idempotencyKey?: string | null;
   @Prop({ type: Boolean }) backfilled?: boolean;

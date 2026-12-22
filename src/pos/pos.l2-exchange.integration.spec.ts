@@ -1,0 +1,166 @@
+/* eslint-disable prettier/prettier */
+import * as jwt from 'jsonwebtoken';
+import { Types } from 'mongoose';
+import { PosService } from './pos.service';
+import { POS_CAPABILITIES } from './pos-capabilities.controller';
+import { MongoHarness, seedStore, startMongoHarness, stockOf } from './testing/mongo-harness';
+
+/**
+ * L2 — exchanges. One call = the new sale + the return, linked by an exchange id, idempotent, resumable.
+ * Tea (price 100, tax 10 %): returning 1 = 110 back; the new item "Coffee" costs 200 (+10 % = 220) or 50 (+10 % = 55).
+ */
+jest.setTimeout(120_000);
+let h: MongoHarness;
+beforeAll(async () => { process.env.JWT_SECRET = 'test-secret'; h = await startMongoHarness(); });
+afterAll(async () => { await h?.stop(); });
+beforeEach(async () => { await h.reset(); });
+
+const svc = () => new PosService({ repositories: h.repos } as any, { log: jest.fn().mockResolvedValue(undefined) } as any, {} as any, { recordSale: jest.fn(), recordRefund: jest.fn() } as any);
+type Seed = Awaited<ReturnType<typeof seedStore>>;
+const tok = (s: Seed, who: 'manager' | 'cashier') => jwt.sign({ employeeId: who === 'manager' ? s.managerId : s.cashierId, storeId: s.storeId, role: who, type: 'pos_employee' }, 'test-secret', { expiresIn: '1h' });
+const code = async (p: Promise<any>) => { try { await p; return null; } catch (e: any) { return e?.response?.code ?? e?.message ?? 'error'; } };
+
+async function world() {
+  const s = await seedStore(h, { stock: 10, price: 100, taxRate: 0.1 });
+  const sv = svc();
+  // a second product: Coffee, priced per test
+  const coffeeProduct = new Types.ObjectId(); const coffee = new Types.ObjectId();
+  await h.repos.productModel.collection.insertOne({ _id: coffeeProduct, storeId: s.storeId, sellerId: s.sellerId, name: 'Coffee', slug: 'coffee', type: 'physical', isDelete: false, status: 'active', gallery: [] });
+  await h.repos.productVariantModel.collection.insertOne({ _id: coffee, productId: String(coffeeProduct), storeId: s.storeId, sku: 'COF-1', price: 200, stock: 10, committedStock: 0, damagedStock: 0, inTransitStock: 0, unlimitedStock: false, isDelete: false, status: 'active', options: [], isDefault: true });
+  const sess: any = await sv.openSession(s.sellerId, { storeId: s.storeId, registerId: s.registerId, employeeId: s.cashierId, openingCash: 0 } as any);
+  const sessionId = String(sess.data._id);
+  const sellDto = (items: any[], over: any = {}) => ({ storeId: s.storeId, sessionId, registerId: s.registerId, employeeId: s.cashierId, items, paymentMethod: 'cash', ...over });
+  const original: any = (await sv.createSale(s.sellerId, sellDto([{ productId: s.productId, variantId: s.variantId, qty: 2 }], { amountTendered: 220, idempotencyKey: 'orig-1' }) as any, undefined)).data;
+  const returnItem = (qty = 1) => ({ items: [{ saleItemId: String(original.items[0]._id), qty }], reasonCode: 'wrong_item', registerId: s.registerId });
+  const newCoffee = (over: any = {}) => sellDto([{ productId: String(coffeeProduct), variantId: String(coffee), qty: 1 }], { amountTendered: 1000, ...over });
+  const ex = (dto: any, key: string, who: 'manager' | 'cashier' = 'manager') => sv.exchangeSale(s.sellerId, String(original._id), dto, tok(s, who), key);
+  return { s, sv, original, coffee: String(coffee), sessionId, returnItem, newCoffee, ex, sellDto };
+}
+
+describe('L2 exchange', () => {
+  it('capabilities advertise exchanges', () => { expect(POS_CAPABILITIES.features).toContain('exchanges'); });
+
+  it('CUSTOMER PAYS: returns 1 Tea (110), buys Coffee (220) → net 110, linked documents, stock moves both ways', async () => {
+    const w = await world();
+    const res: any = await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) }, 'ex-1');
+    expect(res.success).toBe(true);
+    expect(res.data).toMatchObject({ direction: 'customer_pays', returnedMinor: 11000, newMinor: 22000, netMinor: 11000, customerPaysMinor: 11000, storeRefundsMinor: 0 });
+    const id = String(res.data.sale._id);
+    expect(res.data.exchangeId).toBe(id);
+    const newSale: any = await h.repos.saleModel.findById(id).lean();
+    expect(newSale.exchange).toMatchObject({ id, returnedSaleId: String(w.original._id), netMinor: 11000, direction: 'customer_pays' });
+    const cn: any = await h.repos.posCreditNoteModel.findOne({ exchangeId: id }).lean();
+    expect(cn.totalMinor).toBe(11000);
+    expect(newSale.exchange.creditNoteNumber).toBe(cn.number);
+    const refund: any = await h.repos.posRefundModel.findOne({ exchangeId: id }).lean();
+    expect(refund.amountMinor).toBe(11000);
+    expect(await stockOf(h, w.s.variantId)).toBe(9);          // 10 − 2 sold + 1 back
+    expect(await stockOf(h, w.coffee)).toBe(9);               // 1 coffee out
+    const orig: any = await h.repos.saleModel.findById(w.original._id).lean();
+    expect(orig.status).toBe('partially_refunded');
+    expect((await h.repos.posAuditLogModel.find({ storeId: w.s.storeId, action: 'sale_exchanged' }).lean()).length).toBe(1);
+  });
+
+  it('STORE REFUNDS: returns 2 Tea (220), buys Coffee at 55 → net −165 goes back through the return (original method)', async () => {
+    const w = await world();
+    await h.repos.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.coffee) }, { $set: { price: 50 } });
+    const res: any = await w.ex({ return: w.returnItem(2), sale: w.newCoffee({ amountTendered: 55 }) }, 'ex-2');
+    expect(res.data).toMatchObject({ direction: 'store_refunds', returnedMinor: 22000, newMinor: 5500, netMinor: -16500, storeRefundsMinor: 16500 });
+    expect(res.data.returned.tenders).toEqual([{ method: 'cash', amount: 220 }]);
+  });
+
+  it('EVEN: 1 Tea back (110) for a 110 item → net 0', async () => {
+    const w = await world();
+    await h.repos.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.coffee) }, { $set: { price: 100 } });
+    const res: any = await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 110 }) }, 'ex-3');
+    expect(res.data).toMatchObject({ direction: 'even', netMinor: 0 });
+  });
+
+  it('DUPLICATE KEY: the same request twice → the first result, one sale, one credit note, stock moved once', async () => {
+    const w = await world();
+    const dto = { return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) };
+    const a: any = await w.ex(dto, 'ex-dup');
+    const b: any = await w.ex(dto, 'ex-dup');
+    expect(b.message).toMatch(/already processed/);
+    expect(b.data.exchangeId).toBe(a.data.exchangeId);
+    expect(b.data.returned.creditNote.number).toBe(a.data.returned.creditNote.number);
+    expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(2);
+    expect(await h.repos.posCreditNoteModel.countDocuments({ storeId: w.s.storeId })).toBe(1);
+    expect(await stockOf(h, w.coffee)).toBe(9);
+    expect(await stockOf(h, w.s.variantId)).toBe(9);
+  });
+
+  it('APPROVAL: a cashier is refused by default (nothing written); allowed when the store allows cashier returns', async () => {
+    const w = await world();
+    const dto = { return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) };
+    expect(await code(w.ex(dto, 'ex-a', 'cashier'))).toBe('RETURN_NEEDS_MANAGER');
+    expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(1);   // no new sale, no stock change
+    expect(await stockOf(h, w.coffee)).toBe(10);
+    await w.sv.updatePosSettings(w.s.sellerId, w.s.storeId, { cashierReturnsEnabled: true } as any);
+    const ok: any = await w.ex(dto, 'ex-a2', 'cashier');
+    expect(ok.success).toBe(true);
+  });
+
+  it('RETURN WINDOW: past the store window a cashier needs a manager — checked BEFORE the new sale is made', async () => {
+    const w = await world();
+    await w.sv.updatePosSettings(w.s.sellerId, w.s.storeId, { cashierReturnsEnabled: true, returnApprovalAfterDays: 7 } as any);
+    await h.repos.saleModel.collection.updateOne({ _id: new Types.ObjectId(String(w.original._id)) }, { $set: { createdAt: new Date(Date.now() - 30 * 86_400_000) } });
+    const dto = { return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) };
+    expect(await code(w.ex(dto, 'ex-w', 'cashier'))).toBe('RETURN_NEEDS_MANAGER');
+    expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(1);
+    expect((await w.ex(dto, 'ex-w2', 'manager') as any).success).toBe(true);
+  });
+
+  it('RETURN QUANTITY too high / bad request shapes are refused before anything is written', async () => {
+    const w = await world();
+    expect(await code(w.ex({ return: w.returnItem(5), sale: w.newCoffee() }, 'ex-q'))).toMatch(/only 2 unreturned/);
+    expect(await code(w.ex({ return: { items: [] }, sale: w.newCoffee() } as any, 'ex-e'))).toBe('EXCHANGE_NEEDS_ITEMS');
+    expect(await code(w.sv.exchangeSale(w.s.sellerId, String(w.original._id), { return: w.returnItem(1), sale: w.newCoffee() } as any, tok(w.s, 'manager'), undefined))).toBe('EXCHANGE_KEY_REQUIRED');
+    expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(1);
+    expect(await stockOf(h, w.coffee)).toBe(10);
+  });
+
+  it('RESUMABLE: if the return fails after the new sale was made, the same request finishes it (no second sale)', async () => {
+    const w = await world();
+    const dto = { return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) };
+    const real = (w.sv as any).refundSale.bind(w.sv);
+    let calls = 0;
+    jest.spyOn(w.sv as any, 'refundSale').mockImplementation(async (...a: any[]) => { calls++; if (a[5]?.exchangeId) throw new Error('boom'); return real(...a); });
+    expect(await code(w.ex(dto, 'ex-r'))).toBe('EXCHANGE_INCOMPLETE');
+    expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(2);
+    expect(await h.repos.posCreditNoteModel.countDocuments({ storeId: w.s.storeId })).toBe(0);
+    jest.restoreAllMocks();
+    const done: any = await w.ex(dto, 'ex-r');
+    expect(done.success).toBe(true);
+    expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(2);
+    expect(await h.repos.posCreditNoteModel.countDocuments({ storeId: w.s.storeId })).toBe(1);
+    expect(await stockOf(h, w.coffee)).toBe(9);
+    expect(calls).toBeGreaterThan(0);
+  });
+
+  it('OFFLINE replay: a cash exchange made offline (sale leg carries its offline timestamp + number) syncs and is idempotent', async () => {
+    const w = await world();
+    const at = new Date(Date.now() - 1000).toISOString();
+    const sale = w.newCoffee({ amountTendered: 220, offline: true, clientCreatedAt: at, provisionalNumber: 'OFF-R1A-000007' });
+    const dto = { return: w.returnItem(1), sale, clientCreatedAt: at };
+    const a: any = await w.ex(dto, 'ex-off');
+    expect(a.data.sale.provisionalNumber).toBe('OFF-R1A-000007');
+    expect(a.data.direction).toBe('customer_pays');
+    const b: any = await w.ex(dto, 'ex-off');
+    expect(b.data.exchangeId).toBe(a.data.exchangeId);
+    expect(await h.repos.posCreditNoteModel.countDocuments({ storeId: w.s.storeId })).toBe(1);
+  });
+
+  it('REPORTS: the shift counts the new sale and the return once each (net sales = new − returned), tax = invoice − credit note', async () => {
+    const w = await world();
+    await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) }, 'ex-rep');
+    const sess: any = await h.repos.registerSessionModel.findById(w.sessionId).lean();
+    // original 220 + coffee 220 − refund 110
+    expect(sess.totalSales).toBe(330);
+    expect(sess.totalRefunds).toBe(110);
+    const sales: any[] = await h.repos.saleModel.find({ storeId: w.s.storeId }).lean();
+    const taxIn = sales.reduce((t, x) => t + (x.invoice ? (x.tax ?? 0) : 0), 0);
+    const cn: any[] = await h.repos.posCreditNoteModel.find({ storeId: w.s.storeId }).lean();
+    expect(Math.round((taxIn - cn.reduce((t, c) => t + c.taxMinor / 100, 0)) * 100) / 100).toBe(30); // 20 + 20 − 10
+  });
+});

@@ -80,6 +80,8 @@ export class PosCreditNote {
   /** the ORIGINAL sale's till and shift (G3.0) — can differ from the refunding ones */
   @Prop({ type: String, default: null }) saleRegisterId: string | null;
   @Prop({ type: String, default: null }) saleSessionId: string | null;
+  /** L2: the exchange this credit note belongs to (the id of the exchange's new sale). Null for ordinary returns. */
+  @Prop({ type: String, default: null }) exchangeId: string | null;
   /** set only on a note created by the one-off backfill of pre-G2.5 refunds / voids (series `CN-B…`, negative `seq`) */
   @Prop({ type: Object, default: null }) backfill: { backfilledAt: Date; originalType: 'refund' | 'void'; originalId: string; batchId: string; amountDeltaMinor?: number } | null;
 

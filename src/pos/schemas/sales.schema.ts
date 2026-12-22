@@ -436,6 +436,10 @@ export class Sale {
   @Prop({ type: String })
   idempotencyKey?: string | null;
 
+  /** L2: set on the NEW sale of an exchange — links it to the credit note of the items that came back (no default, so ordinary sales carry no field). */
+  @Prop({ type: Object })
+  exchange?: { id: string; returnedSaleId: string; returnedSaleNumber: string | null; refundId: string | null; creditNoteNumber: string | null; returnedMinor: number; newMinor: number; netMinor: number; direction: 'customer_pays' | 'store_refunds' | 'even' };
+
   @Prop({ type: Date, default: null })
   voidedAt: Date | null;
 
