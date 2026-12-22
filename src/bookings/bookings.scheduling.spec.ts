@@ -7,7 +7,14 @@ import { signBookingManageToken, verifyBookingManageToken } from '../common/book
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 
 const mondayRule = { weeklyRules: [{ dayOfWeek: 1, startTime: '09:00', endTime: '12:00' }] };
-const monday = new Date('2026-12-14T00:00:00.000Z'); // a Monday
+// A Monday at least a week ahead, so "the past is never offered" never hides the slots under test.
+const monday = (() => {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + 7);
+  while (d.getUTCDay() !== 1) d.setUTCDate(d.getUTCDate() + 1);
+  return d;
+})();
 
 describe('slots with a gap after each appointment', () => {
   it('without a gap the slots are back to back', () => {
