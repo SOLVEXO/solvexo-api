@@ -14,7 +14,14 @@ export class SeoAuditProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ storeId: string }>): Promise<void> {
-    await this.auditService.run(job.data.storeId);
+    try {
+      await this.auditService.run(job.data.storeId);
+    } catch (err) {
+      // Only after the last attempt: leave a visible "failed" record (it used to disappear into the log).
+      const attempts = job.opts?.attempts ?? 1;
+      if (job.attemptsMade + 1 >= attempts) await this.auditService.recordFailure(job.data.storeId, err).catch(() => undefined);
+      throw err;
+    }
   }
 
   @OnWorkerEvent('failed')

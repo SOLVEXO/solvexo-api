@@ -35,6 +35,13 @@ export class SellerSeoAuditController {
   }
 
   @RequirePermission('seo.view', 'seo.manage')
+  @Get('status')
+  async getStatus(@Req() req: any, @Param('storeId') storeId: string) {
+    await verifyStoreOwnershipStrict(this.db.repositories.storeModel, storeId, actingSellerId(req.user));
+    return this.audit.getStatus(storeId);
+  }
+
+  @RequirePermission('seo.view', 'seo.manage')
   @Get('latest')
   async getLatest(@Req() req: any, @Param('storeId') storeId: string) {
     await verifyStoreOwnershipStrict(this.db.repositories.storeModel, storeId, actingSellerId(req.user));

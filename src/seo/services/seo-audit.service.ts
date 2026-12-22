@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { DatabaseService } from '@/database/databaseservice';
@@ -57,8 +58,26 @@ export class SeoAuditService {
     return { queued };
   }
 
+  /** Is a run waiting or running for this store, and did the last attempt fail (and was not followed by a good run)? */
+  async getStatus(storeId: string): Promise<{ state: 'idle' | 'running' | 'failed'; failedAt?: Date; error?: string | null; lastRunAt?: Date | null }> {
+    const jobs: any[] = await this.auditQueue.getJobs(['waiting', 'active', 'delayed', 'prioritized'], 0, 200).catch(() => [] as any[]);
+    const lastGood = await this.db.repositories.seoAuditResultModel.findOne({ storeId, status: { $ne: 'failed' } }).sort({ runAt: -1 }).select('runAt').lean() as any;
+    if (jobs.some((j) => j?.data?.storeId === storeId)) return { state: 'running', lastRunAt: lastGood?.runAt ?? null };
+    const lastFailed = await this.db.repositories.seoAuditResultModel.findOne({ storeId, status: 'failed' }).sort({ runAt: -1 }).select('runAt error').lean() as any;
+    if (lastFailed && (!lastGood || new Date(lastFailed.runAt) > new Date(lastGood.runAt))) {
+      return { state: 'failed', failedAt: lastFailed.runAt, error: lastFailed.error ?? null, lastRunAt: lastGood?.runAt ?? null };
+    }
+    return { state: 'idle', lastRunAt: lastGood?.runAt ?? null };
+  }
+
+  /** Called by the processor when a run has used all its attempts, so a crash is visible to the seller instead of silent. */
+  async recordFailure(storeId: string, err: unknown): Promise<void> {
+    const message = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    await this.db.repositories.seoAuditResultModel.create({ storeId, score: 0, issues: [], checklistCompletionPercent: 0, runAt: new Date(), status: 'failed', error: message });
+  }
+
   async getLatest(storeId: string) {
-    const latest = await this.db.repositories.seoAuditResultModel.findOne({ storeId }).sort({ runAt: -1 }).lean();
+    const latest = await this.db.repositories.seoAuditResultModel.findOne({ storeId, status: { $ne: 'failed' } }).sort({ runAt: -1 }).lean();
     if (!latest) throw new NotFoundException('No audit has been run for this store yet — run one first.');
     return latest;
   }
@@ -66,7 +85,7 @@ export class SeoAuditService {
   async getHistory(storeId: string, query: { page?: number; limit?: number }) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(query.limit) || 10));
-    const filter = { storeId };
+    const filter = { storeId, status: { $ne: 'failed' } };
 
     const [items, total] = await Promise.all([
       this.db.repositories.seoAuditResultModel.find(filter).select('score runAt checklistCompletionPercent').sort({ runAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -100,7 +119,8 @@ export class SeoAuditService {
     // template -> "Name – Store" (see SeoResolutionService). The audit judges the title/description a visitor and Google actually
     // get, so a page that is fine on the automatic text is not reported as "missing".
     const storeSeo0 = (store as any).seo ?? {};
-    const categoryIds = [...new Set((products as any[]).map((p) => p.categoryId).filter(Boolean).map(String))];
+    // Some old products hold a category NAME instead of an id: asking the database for it as an id throws and used to kill the whole audit.
+    const categoryIds = [...new Set((products as any[]).map((p) => p.categoryId).filter(Boolean).map(String).filter((id) => Types.ObjectId.isValid(id)))];
     const categories: any[] = categoryIds.length
       ? await this.db.repositories.categoryModel.find({ _id: { $in: categoryIds } }).select('seo').lean()
       : [];
