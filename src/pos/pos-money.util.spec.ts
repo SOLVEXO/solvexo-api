@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import {
   allocateRefund, assertClientTotal, byTender, computeTotals, effectivePayments, exponentOf, fromMinor,
-  partialRefundAmount, roundMoney, settlePayments, tenderNets, toMinor, PaymentLine,
+  partialRefundAmount, roundMoney, settlePayments, tenderNets, toMinor, PaymentLine, exchangeCreditExpand, proRata,
 } from './pos-money.util';
 
 const code = (fn: () => unknown) => { try { fn(); } catch (e: any) { return e.getResponse?.().code ?? e.message; } return 'NO_ERROR'; };
@@ -203,21 +203,21 @@ describe('refund allocation against split tender (documented order: non-cash fir
 describe('tenderNets — what the reports and the drawer count', () => {
   const sale = (over: any) => ({ payments: [{ method: 'cash', amount: 40 }, { method: 'card', amount: 60 }], total: 100, status: 'completed', refundedAmount: 0, ...over });
   it('un-refunded: the full amount per tender', () => {
-    expect(tenderNets(sale({}), 2)).toEqual({ cash: 40, card: 60, other: 0, raast_qr: 0, store_credit: 0 });
+    expect(tenderNets(sale({}), 2)).toEqual({ cash: 40, card: 60, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
   });
   it('a partial refund reduces the right tender (card first), leaving cash untouched until card is gone', () => {
-    expect(tenderNets(sale({ status: 'partially_refunded', refundedAmount: 25 }), 2)).toEqual({ cash: 40, card: 35, other: 0, raast_qr: 0, store_credit: 0 });
-    expect(tenderNets(sale({ status: 'partially_refunded', refundedAmount: 70 }), 2)).toEqual({ cash: 30, card: 0, other: 0, raast_qr: 0, store_credit: 0 });
+    expect(tenderNets(sale({ status: 'partially_refunded', refundedAmount: 25 }), 2)).toEqual({ cash: 40, card: 35, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
+    expect(tenderNets(sale({ status: 'partially_refunded', refundedAmount: 70 }), 2)).toEqual({ cash: 30, card: 0, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
   });
   it('a CASH-only partial refund lowers the cash the drawer should hold (expected-cash fix)', () => {
-    expect(tenderNets({ paymentMethod: 'cash', total: 50, status: 'partially_refunded', refundedAmount: 12.5 }, 2)).toEqual({ cash: 37.5, card: 0, other: 0, raast_qr: 0, store_credit: 0 });
+    expect(tenderNets({ paymentMethod: 'cash', total: 50, status: 'partially_refunded', refundedAmount: 12.5 }, 2)).toEqual({ cash: 37.5, card: 0, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
   });
   it('voided / fully refunded sales net to zero', () => {
-    expect(tenderNets(sale({ status: 'voided' }), 2)).toEqual({ cash: 0, card: 0, other: 0, raast_qr: 0, store_credit: 0 });
-    expect(tenderNets(sale({ status: 'refunded', refundedAmount: 100 }), 2)).toEqual({ cash: 0, card: 0, other: 0, raast_qr: 0, store_credit: 0 });
+    expect(tenderNets(sale({ status: 'voided' }), 2)).toEqual({ cash: 0, card: 0, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
+    expect(tenderNets(sale({ status: 'refunded', refundedAmount: 100 }), 2)).toEqual({ cash: 0, card: 0, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
   });
   it('byTender folds a breakdown into a record', () => {
-    expect(byTender([{ method: 'card', amount: 5 }, { method: 'card', amount: 2 }, { method: 'cash', amount: 1 }])).toEqual({ cash: 1, card: 7, other: 0, raast_qr: 0, store_credit: 0 });
+    expect(byTender([{ method: 'card', amount: 5 }, { method: 'card', amount: 2 }, { method: 'cash', amount: 1 }])).toEqual({ cash: 1, card: 7, other: 0, raast_qr: 0, store_credit: 0, exchange_credit: 0 });
   });
 });
 
@@ -260,5 +260,26 @@ describe('settlePayments allowShort (offline sales only)', () => {
   });
   it('card/other can still never exceed the total, even offline', () => {
     expect(code(() => settlePayments(toMinor(10, 2), 2, { payments: [{ method: 'card', amount: 11 }] }, { allowShort: true }))).toBe('PAYMENT_EXCEEDS_TOTAL');
+  });
+});
+
+describe('L2.1 exchange_credit helpers', () => {
+  it('exchangeCreditExpand replaces the line by its source tenders (sums exactly); other lines are untouched', () => {
+    const out = exchangeCreditExpand([
+      { method: 'exchange_credit', amount: 10, source: [{ method: 'card', amount: 6.67 }, { method: 'cash', amount: 3.33 }] },
+      { method: 'cash', amount: 5 },
+    ], 2);
+    expect(out.map((l) => [l.method, l.amount])).toEqual([['card', 6.67], ['cash', 3.33], ['cash', 5]]);
+  });
+  it('proRata splits a target over parts by weight, largest remainder, adding up exactly', () => {
+    const r = proRata([{ method: 'card', amount: 100 }, { method: 'cash', amount: 50 }, { method: 'other', amount: 50 }], 1000, 2); // 10.00 over 200.00
+    expect(r.reduce((n, x) => n + Math.round(x.amount * 100), 0)).toBe(1000);
+    expect(r.map((x) => x.amount)).toEqual([5, 2.5, 2.5]);
+    expect(proRata([{ amount: 1 }, { amount: 1 }, { amount: 1 }], 100, 2).reduce((n, x) => n + Math.round(x.amount * 100), 0)).toBe(100);
+  });
+  it('settlePayments: the credit line pays first, cash change is on the difference only', () => {
+    const r = settlePayments(22000, 2, { payments: [{ method: 'exchange_credit', amount: 110 }, { method: 'cash', amount: 120 }] });
+    expect(r.lines.map((l) => [l.method, l.amount])).toEqual([['exchange_credit', 110], ['cash', 110]]);
+    expect(r.change).toBe(10);
   });
 });

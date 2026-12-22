@@ -42,8 +42,14 @@ describe('L2 exchange', () => {
 
   it('CUSTOMER PAYS: returns 1 Tea (110), buys Coffee (220) → net 110, linked documents, stock moves both ways', async () => {
     const w = await world();
-    const res: any = await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) }, 'ex-1');
+    const res: any = await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 120 }) }, 'ex-1');
     expect(res.success).toBe(true);
+    // the returned 110 pays for the coffee first; the customer pays only the 110 difference in cash and gets change on THAT (120 − 110)
+    expect(res.data.sale.payments.map((p: any) => [p.method, p.amount])).toEqual([['exchange_credit', 110], ['cash', 110]]);
+    expect(res.data.sale.payments[1].tendered).toBe(120);
+    expect(res.data.sale.changeGivenMinor).toBe(1000);
+    expect(res.data).toMatchObject({ exchangeCreditMinor: 11000, paidMinor: 11000, refundedMinor: 0 });
+    expect(res.data.returned.tenders.map((t: any) => [t.method, t.amount])).toEqual([['exchange_credit', 110]]); // applied to the exchange: no money out
     expect(res.data).toMatchObject({ direction: 'customer_pays', returnedMinor: 11000, newMinor: 22000, netMinor: 11000, customerPaysMinor: 11000, storeRefundsMinor: 0 });
     const id = String(res.data.sale._id);
     expect(res.data.exchangeId).toBe(id);
@@ -66,14 +72,19 @@ describe('L2 exchange', () => {
     await h.repos.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.coffee) }, { $set: { price: 50 } });
     const res: any = await w.ex({ return: w.returnItem(2), sale: w.newCoffee({ amountTendered: 55 }) }, 'ex-2');
     expect(res.data).toMatchObject({ direction: 'store_refunds', returnedMinor: 22000, newMinor: 5500, netMinor: -16500, storeRefundsMinor: 16500 });
-    expect(res.data.returned.tenders).toEqual([{ method: 'cash', amount: 220 }]);
+    // 55 of the 220 returned pays for the coffee (exchange credit); only the 165 left is paid back, to the original method (cash)
+    expect(res.data.sale.payments.map((p: any) => [p.method, p.amount])).toEqual([['exchange_credit', 55]]);
+    expect(res.data.returned.tenders.map((t: any) => [t.method, t.amount])).toEqual([['exchange_credit', 55], ['cash', 165]]);
+    expect(res.data).toMatchObject({ exchangeCreditMinor: 5500, paidMinor: 0, refundedMinor: 16500 });
   });
 
   it('EVEN: 1 Tea back (110) for a 110 item → net 0', async () => {
     const w = await world();
     await h.repos.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.coffee) }, { $set: { price: 100 } });
     const res: any = await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 110 }) }, 'ex-3');
-    expect(res.data).toMatchObject({ direction: 'even', netMinor: 0 });
+    expect(res.data).toMatchObject({ direction: 'even', netMinor: 0, paidMinor: 0, refundedMinor: 0 });
+    expect(res.data.sale.payments.map((p: any) => p.method)).toEqual(['exchange_credit']);
+    expect(res.data.sale.paymentMethod).toBe('exchange_credit');
   });
 
   it('DUPLICATE KEY: the same request twice → the first result, one sale, one credit note, stock moved once', async () => {
@@ -125,7 +136,7 @@ describe('L2 exchange', () => {
     const dto = { return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 220 }) };
     const real = (w.sv as any).refundSale.bind(w.sv);
     let calls = 0;
-    jest.spyOn(w.sv as any, 'refundSale').mockImplementation(async (...a: any[]) => { calls++; if (a[5]?.exchangeId) throw new Error('boom'); return real(...a); });
+    jest.spyOn(w.sv as any, 'refundSale').mockImplementation(async (...a: any[]) => { calls++; if (a[5]?.exchangeId && !a[5]?.preflight) throw new Error('boom'); return real(...a); });
     expect(await code(w.ex(dto, 'ex-r'))).toBe('EXCHANGE_INCOMPLETE');
     expect(await h.repos.saleModel.countDocuments({ storeId: w.s.storeId })).toBe(2);
     expect(await h.repos.posCreditNoteModel.countDocuments({ storeId: w.s.storeId })).toBe(0);
@@ -162,5 +173,62 @@ describe('L2 exchange', () => {
     const taxIn = sales.reduce((t, x) => t + (x.invoice ? (x.tax ?? 0) : 0), 0);
     const cn: any[] = await h.repos.posCreditNoteModel.find({ storeId: w.s.storeId }).lean();
     expect(Math.round((taxIn - cn.reduce((t, c) => t + c.taxMinor / 100, 0)) * 100) / 100).toBe(30); // 20 + 20 − 10
+  });
+
+  it('FORGERY: exchange_credit cannot be sent in an ordinary sale', async () => {
+    const w = await world();
+    expect(await code(w.sv.createSale(w.s.sellerId, w.sellDto([{ productId: w.s.productId, variantId: w.s.variantId, qty: 1 }], { payments: [{ method: 'exchange_credit', amount: 110 }] }) as any, undefined))).toBe('INVALID_PAYMENT_METHOD');
+  });
+
+  it('CARD ORIGINAL → exchange → return of the NEW item goes back to CARD (not cash); bank stays bank; only the real-money part follows the new sale\'s tenders', async () => {
+    const w = await world();
+    // a second original, paid by card (approval code on the slip)
+    const cardSale: any = (await w.sv.createSale(w.s.sellerId, w.sellDto([{ productId: w.s.productId, variantId: w.s.variantId, qty: 2 }], { paymentMethod: undefined, payments: [{ method: 'card', amount: 220, approvalCode: 'AP123', last4: '4242' }], idempotencyKey: 'orig-card' }) as any, undefined)).data;
+    const card = (qty: number) => ({ items: [{ saleItemId: String(cardSale.items[0]._id), qty }], reasonCode: 'wrong_item', registerId: w.s.registerId });
+    // exchange 1 Tea (110, paid by card) for a 220 coffee; the customer pays the 110 difference in cash
+    const res: any = await w.sv.exchangeSale(w.s.sellerId, String(cardSale._id), { return: card(1), sale: w.newCoffee({ amountTendered: 110 }) } as any, tok(w.s, 'manager'), 'ex-card');
+    expect(res.data.sale.payments.map((p: any) => [p.method, p.amount])).toEqual([['exchange_credit', 110], ['cash', 110]]);
+    expect(res.data.sale.payments[0].source).toMatchObject([{ method: 'card', amount: 110 }]);
+    expect(res.data.returned.tenders.map((t: any) => [t.method, t.amount])).toEqual([['exchange_credit', 110]]);
+    // now the customer brings the COFFEE back: 220 = 110 exchange credit (→ the original CARD) + 110 cash they paid (→ cash)
+    const coffeeSale: any = res.data.sale;
+    const back: any = await w.sv.refundSale(w.s.sellerId, String(coffeeSale._id), { items: [{ saleItemId: String(coffeeSale.items[0]._id), qty: 1 }], reasonCode: 'wrong_item', registerId: w.s.registerId } as any, tok(w.s, 'manager'), 'back-1');
+    const byMethod = Object.fromEntries(back.data.tenders.map((t: any) => [t.method, t.amount]));
+    expect(byMethod).toEqual({ card: 110, cash: 110 });
+    expect(back.data.tenders.find((t: any) => t.method === 'card').approvalCodeRef).toBe('AP123');
+  });
+
+  it('REFUND TO CASH is an exchange-only choice; in an exchange it pays the real part from the drawer', async () => {
+    const w = await world();
+    await h.repos.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.coffee) }, { $set: { price: 50 } });
+    expect(await code(w.sv.refundSale(w.s.sellerId, String(w.original._id), { items: w.returnItem(1).items, refundTo: 'cash' } as any, tok(w.s, 'manager'), 'rc-1'))).toBe('REFUND_TO_CASH_ONLY_IN_EXCHANGE');
+    const res: any = await w.ex({ return: { ...w.returnItem(2), refundTo: 'cash' }, sale: w.newCoffee({ amountTendered: 55 }) }, 'ex-cash');
+    expect(res.data.returned.tenders.map((t: any) => [t.method, t.amount])).toEqual([['exchange_credit', 55], ['cash', 165]]);
+  });
+
+  it('VOID of an exchange sale is refused (use a return)', async () => {
+    const w = await world();
+    const res: any = await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 110 }) }, 'ex-v');
+    expect(await code(w.sv.voidSale(w.s.sellerId, String(res.data.sale._id), {} as any, tok(w.s, 'manager')))).toBe('VOID_EXCHANGE_SALE_USE_RETURN');
+  });
+
+  it('PAYMENT MIX and the DAYBOOK: no fake cash — exchange credit is its own line that nets to zero; cash moves only by the difference', async () => {
+    const w = await world();
+    // original cash sale 220 (cash +220). Exchange: 1 Tea back (110) for coffee 220 → customer pays 110 cash. Net cash in the drawer: 220 + 110.
+    await w.ex({ return: w.returnItem(1), sale: w.newCoffee({ amountTendered: 110 }) }, 'ex-mix');
+    const sess: any = await h.repos.registerSessionModel.findById(w.sessionId).lean();
+    expect(sess.cashSales).toBe(330);                       // 220 + 110 — NOT 440 (no cash-in of the 110 value) and no cash refund
+    const report: any = await w.sv.getSessionReport(w.s.sellerId, w.sessionId);
+    const mix = report.data.summary.byPaymentMethod;
+    expect((mix as any).exchange_credit).toBeUndefined();     // not a tender in the mix: the money is counted under the original tenders
+    expect((mix as any).cash.total).toBe(330);                // = the drawer (220 + the 110 difference)
+    expect(report.data.summary.exchangeCredit).toEqual({ count: 1, totalMinor: 11000 });
+    // refunds table: the credit note's only tender is exchange_credit — no cash refund row
+    const refund: any = await h.repos.posRefundModel.findOne({ storeId: w.s.storeId }).lean();
+    expect(refund.tenders.map((t: any) => t.method)).toEqual(['exchange_credit']);
+    // payment records: the exchange-credit row is confirmed and separate from the cash row
+    const rows: any[] = await h.repos.posPaymentModel.find({ storeId: w.s.storeId }).lean();
+    expect(rows.filter((r) => r.tender === 'cash').reduce((n, r) => n + r.amountMinor, 0)).toBe(33000);
+    expect(rows.find((r) => r.tender === 'exchange_credit')).toMatchObject({ amountMinor: 11000, status: 'confirmed' });
   });
 });

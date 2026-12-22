@@ -30,8 +30,8 @@ import { resolveLimits } from './pos-permissions.config';
 import { searchStoreCustomers } from '@/common/store-customer-search.util';
 import { PaymentsCoreService } from '@/payments-core/payments-core.service';
 import {
-  allocateRefund, assertClientTotal, byTender, computeTotals, digitalRefundPlan, DiscountType, effectivePayments, exponentOf, fromMinor, isDigitalTender,
-  moneyError, partialRefundAmount, roundMoney, settlePayments, tenderNets, toMinor, Totals,
+  allocateRefund, assertClientTotal, byTender, computeTotals, digitalRefundPlan, DiscountType, effectivePayments, exchangeCreditExpand, exponentOf, fromMinor, isDigitalTender,
+  moneyError, partialRefundAmount, proRata, roundMoney, settlePayments, tenderNets, toMinor, Totals,
 } from './pos-money.util';
 import { buildPriceDifference, resolvePriceDifferenceSettings, type PriceDifferenceRecord } from './pos-price-difference.util';
 import { CLOCK_SKEW_MS, offlineWindowMs, parseOffline } from './pos-offline.util';
@@ -905,10 +905,10 @@ export class PosService {
     };
     let splitSales = 0;
     for (const sale of sales) {
-      const nets = tenderNets(sale as any, exp);
-      const used = effectivePayments(sale as any);
+      const nets = tenderNets(sale as any, exp, { expandExchange: true });
+      const used = exchangeCreditExpand(effectivePayments(sale as any), exp);
       if (new Set(used.map((l) => l.method)).size > 1) splitSales++;
-      for (const method of ['cash', 'card', 'other', 'raast_qr', 'store_credit'] as const) {
+      for (const method of ['cash', 'card', 'other', 'raast_qr', 'store_credit', 'exchange_credit'] as const) {
         if (used.some((l) => l.method === method)) {
           byPayment[method] ??= { count: 0, total: 0 }; // raast_qr appears only for stores that sell with it
           byPayment[method].count++;
@@ -940,6 +940,8 @@ export class PosService {
           // G1b minor twins (from the shift's own integer counters when present, else derived from the decimals)
           totalSalesMinor: (session as any).totalSalesMinor ?? toMinor((session as any).totalSales || 0, exp),
           refundsTotalMinor: toMinor(refundsTotal, exp),
+          // L2.1: the value of returned items applied to new sales in this shift — informational; the money itself is counted under the original tenders
+          exchangeCredit: (() => { const ls = sales.flatMap((s: any) => (s.payments ?? []).filter((q: any) => q.method === 'exchange_credit')); return { count: ls.length, totalMinor: ls.reduce((n: number, q: any) => n + (q.amountMinor ?? toMinor(q.amount ?? 0, exp)), 0) }; })(),
           byPaymentMethod: Object.fromEntries(Object.entries(byPayment).map(([k, v]) => [k, { ...v, totalMinor: toMinor(v.total, exp) }])), // G1b minor twin per tender
           // G5.4 (additive): card payments taken on a separate bank terminal, as their own line for the close (also inside byPaymentMethod.card)
           cardExternalTerminal: (() => {
@@ -1043,8 +1045,12 @@ export class PosService {
     return rows.some((r) => same(Number(r.price), charged));
   }
 
-  async createSale(sellerId: string, dto: CreateSaleDto, employeeToken: string | undefined, opts: { expiredApproval?: { employeeId: string; role: string } } = {}) {
+  async createSale(sellerId: string, dto: CreateSaleDto, employeeToken: string | undefined, opts: { expiredApproval?: { employeeId: string; role: string }; exchange?: { creditMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } } = {}) {
     await this.verifyStoreOwnership(dto.storeId, sellerId);
+    // exchange_credit is written only by the exchange service, never accepted from a request body (or a queued payload)
+    if (!opts.exchange && ((dto.payments ?? []) as any[]).some((p) => p?.method === 'exchange_credit') || (!opts.exchange && String(dto.paymentMethod) === 'exchange_credit')) {
+      throw moneyError('INVALID_PAYMENT_METHOD', 'Unknown payment method "exchange_credit"');
+    }
 
     if (dto.idempotencyKey) {
       const existing = await this.r.saleModel.findOne({ idempotencyKey: dto.idempotencyKey, storeId: dto.storeId }).lean();
@@ -1232,9 +1238,23 @@ export class PosService {
     // Tender lines — validated against the server's total (a held sale has none yet; it is paid when completed).
     if (!isHeld && !(dto.payments?.length) && isDigitalTender(String(dto.paymentMethod))) throw moneyError('QR_REQUIRES_PAYMENT_LINES', 'A Raast QR sale must send its payment as a payment line carrying the confirmed payment (payments[].intentId)');
     if (isHeld && (dto.payments ?? []).some((p) => isDigitalTender(p.method))) throw moneyError('DIGITAL_PAYMENT_ON_HELD_SALE', 'A held sale has no payments yet; pay it when it is completed');
+    let payInput: { payments?: any[]; paymentMethod?: string; amountTendered?: number | null; reference?: string | null } = { payments: dto.payments, paymentMethod: dto.paymentMethod, amountTendered: dto.amountTendered, reference: dto.paymentReference };
+    if (opts.exchange && !isHeld) {
+      // L2.1: the value of the returned items pays for the new items first (never more than the new total); the customer pays only the DIFFERENCE —
+      // in any tender, split included — and cash change is worked out on that difference alone.
+      const x = Math.min(opts.exchange.creditMinor, totals.minor.total);
+      const diffM = totals.minor.total - x;
+      const creditLine = x > 0 ? { method: 'exchange_credit', amount: fromMinor(x, money.exp), source: proRata(opts.exchange.source, x, money.exp).filter((s2) => s2.amount > 0) } : null;
+      let real: any[] = (dto.payments ?? []) as any[];
+      if (!real.length && diffM > 0) {
+        const m = String(dto.paymentMethod ?? 'cash');
+        real = [{ method: m, amount: m === 'cash' && dto.amountTendered != null ? dto.amountTendered : fromMinor(diffM, money.exp), reference: dto.paymentReference ?? null }];
+      }
+      payInput = { payments: [...(creditLine ? [creditLine] : []), ...real] };
+    }
     let settled = isHeld
       ? null
-      : settlePayments(totals.minor.total, money.exp, { payments: dto.payments, paymentMethod: dto.paymentMethod, amountTendered: dto.amountTendered, reference: dto.paymentReference }, { allowShort: off.isOffline });
+      : settlePayments(totals.minor.total, money.exp, payInput as any, { allowShort: off.isOffline });
     // G5.4: "card (external terminal)" on → every card line needs the approval code from the bank terminal's slip (live sales; an offline replay is flagged, never refused)
     if (settled) await this.assertCardApprovals(dto.storeId, settled.lines, off.isOffline);
     // G2.3: every digital (QR) line must point at a CONFIRMED, unused payment of this shift for exactly its amount — before stock is touched
@@ -1695,7 +1715,7 @@ export class PosService {
     };
   }
 
-  async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string, opts: { exchangeId?: string; preflight?: boolean } = {}) {
+  async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string, opts: { exchangeId?: string; preflight?: boolean; exchange?: { offsetMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } } = {}) {
     const sale = await this.r.saleModel.findById(saleId);
     if (!sale) throw new NotFoundException('Sale not found');
 
@@ -1725,8 +1745,10 @@ export class PosService {
     const isPartial = !!(dto?.items && dto.items.length > 0);
     const locationId: string | null = (sale as any).locationId ?? null;
     const { currency, exp } = await this.docMoney(sale);
-    const lines = effectivePayments(sale as any);
+    // L2.1: the exchange-credit part of a sale goes back through the ORIGINAL sale's tenders (card stays card, bank stays bank, cash stays cash)
+    const lines = exchangeCreditExpand(effectivePayments(sale as any), exp);
     const alreadyRefunded = (sale as any).refundedAmount || 0;
+    if (dto?.refundTo === 'cash' && !opts.exchangeId) throw moneyError('REFUND_TO_CASH_ONLY_IN_EXCHANGE', 'Refund to cash is only available inside an exchange');
 
     // Optimistic-concurrency claim: the sale document is updated only if it is still exactly in
     // the state we just read (same status + same cumulative refundedAmount). Two concurrent
@@ -1800,7 +1822,25 @@ export class PosService {
     const refundToCredit = dto?.refundTo === 'store_credit';
     const refundCust = this.customers && (sale as any).customerId ? await this.customers.resolve(String((sale as any).storeId), String((sale as any).customerId)) : null;
     const limitsNow = resolveLimits(settingsDoc?.approvalLimits ?? null, exp);
-    const preTenders = allocateRefund(lines, alreadyRefunded, refundAmount, exp);
+    const allocated = allocateRefund(lines, alreadyRefunded, refundAmount, exp);
+    // L2.1 exchange: the value applied to the new sale (`offsetMinor`) moves no money — it is recorded as an exchange_credit tender; only the rest
+    // (when the returned items are worth more than the new ones) is paid back, to the original method / cash / store credit.
+    let exchangeSource: Array<{ method: string; amount: number; approvalCodeRef?: string }> = [];
+    let preTenders = allocated;
+    if (opts.exchange) {
+      const x = Math.min(opts.exchange.offsetMinor, toMinor(refundAmount, exp));
+      const byMethod = new Map<string, number>();
+      for (const s2 of opts.exchange.source) byMethod.set(s2.method, (byMethod.get(s2.method) ?? 0) + toMinor(s2.amount, exp));
+      exchangeSource = opts.exchange.source;
+      void x;
+      preTenders = allocated
+        .map((t: any) => ({ method: t.method, amount: fromMinor(Math.max(0, toMinor(t.amount, exp) - (byMethod.get(t.method) ?? 0)), exp) }))
+        .filter((t: any) => t.amount > 0);
+      if (dto?.refundTo === 'cash' && preTenders.length) {
+        const sum = preTenders.reduce((a2: number, t: any) => a2 + toMinor(t.amount, exp), 0);
+        preTenders = [{ method: 'cash', amount: fromMinor(sum, exp) }];
+      }
+    }
     const convertMinor = refundToCredit ? preTenders.filter((t: any) => t.method === 'cash' || t.method === 'card' || t.method === 'other').reduce((s2: number, t: any) => s2 + toMinor(t.amount, exp), 0) : 0;
     if (refundToCredit && convertMinor > limitsNow.storeCreditRefundMinor) needs.push('store_credit_refund_above_limit');
     const isManager = who.role === 'manager';
@@ -1819,6 +1859,9 @@ export class PosService {
     // G5.4: a card refund goes back as "card (external terminal)" referencing the original slip's approval code(s)
     const cardCodes = ((sale as any).payments ?? []).filter((p: any) => p.method === 'card' && p.terminal?.approvalCode).map((p: any) => p.terminal.approvalCode as string);
     if (cardCodes.length) tenders = tenders.map((t: any) => (t.method === 'card' ? { ...t, approvalCodeRef: cardCodes.join(', '), externalTerminal: true } : t));
+    const cardCodesFromLines = lines.filter((l: any) => l.method === 'card' && l.terminal?.approvalCode).map((l: any) => l.terminal.approvalCode as string);
+    if (!cardCodes.length && cardCodesFromLines.length) tenders = tenders.map((t: any) => (t.method === 'card' ? { ...t, approvalCodeRef: cardCodesFromLines.join(', '), externalTerminal: true } : t));
+    if (opts.exchange && opts.exchange.offsetMinor > 0) tenders = [{ method: 'exchange_credit', amount: fromMinor(Math.min(opts.exchange.offsetMinor, toMinor(refundAmount, exp)), exp), source: exchangeSource } as any, ...tenders];
     const creditBackMinor = tenders.filter((t: any) => t.method === 'store_credit').reduce((s2: number, t: any) => s2 + toMinor(t.amount, exp), 0);
     if (creditBackMinor > 0) {
       if (!this.customers) throw businessConflict('STORE_CREDIT_NOT_ENABLED', 'Store credit is not switched on');
@@ -1826,7 +1869,7 @@ export class PosService {
       if (!refundCust) throw moneyError('CUSTOMER_REQUIRED_FOR_CREDIT', 'Store credit needs a customer on the sale — attach the customer first');
     }
     // L2: an exchange asks first — every check above (status, quantities, return window, approval, store-credit limits) has passed, nothing is written yet
-    if (opts.preflight) return { success: true, preflight: true, data: { refundAmount, amountMinor: toMinor(refundAmount, exp), needs, currency, currencyExponent: exp, willBeManagerApproved: isManager && needs.length > 0 } } as any;
+    if (opts.preflight) return { success: true, preflight: true, data: { refundAmount, amountMinor: toMinor(refundAmount, exp), preTenders: allocated, hasRaast: lines.some((l: any) => isDigitalTender(l.method)), needs, currency, currencyExponent: exp, willBeManagerApproved: isManager && needs.length > 0 } } as any;
     const reason = normalizeReason('refund', dto?.reasonCode, dto?.reason);
     const refundId = new Types.ObjectId();
     const refundSeq = ((sale as any).refunds ?? []).length;
@@ -1886,7 +1929,7 @@ export class PosService {
         _id: refundId, saleId, saleNumber: (sale as any).saleNumber ?? null, seq: refundSeq, reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`,
         kind: isPartial ? 'partial' : 'full', amount: refundAmount, amountMinor: toMinor(refundAmount, exp), currency, currencyExponent: exp, tenders: this.tendersMinor(tenders, exp),
         items: refundRecord.items, reason: reason.note, reasonCode: reason.code,
-        status: tenders.every((t: any) => t.method === 'cash') ? 'confirmed' : 'recorded_unverified', confirmationSource: null,
+        status: tenders.every((t: any) => t.method === 'cash' || t.method === 'exchange_credit') ? 'confirmed' : 'recorded_unverified', confirmationSource: null,
         storeId: (sale as any).storeId, ...refundCtx, deviceId: this.callerDeviceId(), employeeId: actor.employeeId,
         saleSessionId: (sale as any).sessionId ?? null, saleEmployeeId: (sale as any).employeeId ?? null,
         ...(opts.exchangeId ? { exchangeId: opts.exchangeId } : {}),
@@ -1984,19 +2027,30 @@ export class PosService {
 
     const priorSale: any = await this.r.saleModel.findOne({ storeId, idempotencyKey: saleKey }).lean();
     const priorRefund: any = await this.r.posRefundModel.findOne({ saleId, idempotencyKey: returnKey }).lean();
+    let credit: { creditMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } | undefined;
     if (!priorSale && !priorRefund) {
       // nothing written yet: ask the return leg first (throws RETURN_NEEDS_MANAGER, the window, bad quantities … before anything is made)
-      await this.refundSale(sellerId, saleId, dto.return, employeeToken, returnKey, { preflight: true });
+      const pre: any = await this.refundSale(sellerId, saleId, dto.return, employeeToken, returnKey, { preflight: true, exchangeId: 'preflight' });
+      if (pre.data.hasRaast) throw moneyError('EXCHANGE_RAAST_NOT_SUPPORTED', 'A sale paid with Raast cannot be exchanged yet — make a return and a new sale');
+      const codes = ((original.payments ?? []) as any[]).filter((p) => p.method === 'card' && p.terminal?.approvalCode).map((p) => String(p.terminal.approvalCode));
+      credit = {
+        creditMinor: pre.data.amountMinor,
+        source: (pre.data.preTenders as Array<{ method: string; amount: number }>).map((t) => ({ method: t.method, amount: t.amount, ...(t.method === 'card' && codes.length ? { approvalCodeRef: codes.join(', ') } : {}) })),
+      };
     }
 
-    // 1) the new sale (idempotent on its own key; a replay returns the first one)
-    const saleRes: any = await this.createSale(sellerId, { ...dto.sale, idempotencyKey: saleKey } as CreateSaleDto, employeeToken);
+    // 1) the new sale (idempotent on its own key; a replay returns the first one). The returned value pays for it first (exchange_credit);
+    //    the customer pays only the difference.
+    const saleRes: any = await this.createSale(sellerId, { ...dto.sale, idempotencyKey: saleKey } as CreateSaleDto, employeeToken, credit ? { exchange: credit } : {});
     const newSale: any = saleRes.data;
     if (!newSale || newSale.status === 'held') throw moneyError('EXCHANGE_SALE_FAILED', 'The new sale could not be completed');
     const exchangeId = String(newSale._id);
+    const creditLine: any = ((newSale.payments ?? []) as any[]).find((p) => p.method === 'exchange_credit') ?? null;
+    const offsetMinor = creditLine ? toMinor(creditLine.amount, (newSale.currencyExponent ?? 2)) : 0;
+    const creditSource = ((creditLine?.source ?? []) as any[]).map((s2) => ({ method: s2.method, amount: s2.amount, ...(s2.approvalCodeRef ? { approvalCodeRef: s2.approvalCodeRef } : {}) }));
 
     // 2) the return, linked to it
-    const retRes: any = await this.refundSale(sellerId, saleId, { ...dto.return, receiptPresented: dto.return.receiptPresented }, employeeToken, returnKey, { exchangeId }).catch((err) => {
+    const retRes: any = await this.refundSale(sellerId, saleId, { ...dto.return, receiptPresented: dto.return.receiptPresented }, employeeToken, returnKey, { exchangeId, exchange: { offsetMinor, source: creditSource } }).catch((err) => {
       // the new sale exists; say so — repeating the SAME request finishes the return
       const body: any = typeof err?.getResponse === 'function' ? err.getResponse() : null;
       throw new ConflictException({ statusCode: 409, code: 'EXCHANGE_INCOMPLETE', exchangeId, newSaleId: exchangeId, message: 'The new sale was made but the return could not be completed — repeat the same request to finish it', cause: body?.code ?? body?.message ?? String(err?.message ?? err) });
@@ -2014,7 +2068,7 @@ export class PosService {
     const direction: 'customer_pays' | 'store_refunds' | 'even' = netMinor > 0 ? 'customer_pays' : netMinor < 0 ? 'store_refunds' : 'even';
     const exchange = {
       id: exchangeId, returnedSaleId: saleId, returnedSaleNumber: original.saleNumber ?? null, refundId: rd.refundId ?? null,
-      creditNoteNumber: rd.creditNote?.number ?? null, returnedMinor, newMinor, netMinor, direction,
+      creditNoteNumber: rd.creditNote?.number ?? null, returnedMinor, newMinor, netMinor, direction, exchangeCreditMinor: offsetMinor, paidMinor: newMinor - offsetMinor, refundedMinor: returnedMinor - offsetMinor,
     };
     if (!newSale.exchange) { await this.r.saleModel.updateOne({ _id: newSale._id }, { $set: { exchange } }); newSale.exchange = exchange; }
     if (!priorRefund) {
@@ -2026,7 +2080,7 @@ export class PosService {
     return {
       success: true, message: priorRefund && priorSale ? 'Exchange already processed — returning the original result' : 'Exchange completed',
       data: {
-        exchangeId, direction, returnedMinor, newMinor, netMinor, currency: rd.currency, currencyExponent: exp,
+        exchangeId, direction, returnedMinor, newMinor, netMinor, exchangeCreditMinor: offsetMinor, paidMinor: newMinor - offsetMinor, refundedMinor: returnedMinor - offsetMinor, currency: rd.currency, currencyExponent: exp,
         sale: newSale, returned: { ...rd, creditNote: rd.creditNote ?? null },
         // what the till does with the net: the customer pays it (their tender is on the new sale), or the store gave it back through the return
         customerPaysMinor: Math.max(0, netMinor), storeRefundsMinor: Math.max(0, -netMinor),
@@ -2332,8 +2386,8 @@ export class PosService {
     const partialRefunds = sum(sales.map((x) => x.refundedAmount || 0));
     const byPayment: Record<string, { count: number; total: number }> = { cash: { count: 0, total: 0 }, card: { count: 0, total: 0 }, other: { count: 0, total: 0 } };
     for (const sale of sales) {
-      const nets = tenderNets(sale, exp);
-      const used = effectivePayments(sale);
+      const nets = tenderNets(sale, exp, { expandExchange: true });
+      const used = exchangeCreditExpand(effectivePayments(sale), exp);
       for (const m of ['cash', 'card', 'other', 'raast_qr', 'store_credit'] as const) {
         if (used.some((l) => l.method === m)) { byPayment[m] ??= { count: 0, total: 0 }; byPayment[m].count++; byPayment[m].total = roundMoney(byPayment[m].total + nets[m], exp); }
       }
@@ -2526,13 +2580,14 @@ export class PosService {
   }
 
   /** `$inc` for the register session from a sale's tender nets (cash net of change; refunds already deducted). */
-  private tenderInc(nets: Record<'cash' | 'card' | 'other' | 'raast_qr' | 'store_credit', number>, sign: 1 | -1): Record<string, number> {
+  private tenderInc(nets: Record<'cash' | 'card' | 'other' | 'raast_qr' | 'store_credit' | 'exchange_credit', number>, sign: 1 | -1): Record<string, number> {
     const inc: Record<string, number> = {};
     if (nets.cash) inc.cashSales = sign * nets.cash;
     if (nets.card) inc.cardSales = sign * nets.card;
     // store credit is not drawer money: it is counted with 'other' in the shift totals (the payment line itself keeps its own method)
     if (nets.other || nets.store_credit) inc.otherSales = sign * ((nets.other || 0) + (nets.store_credit || 0));
     if (nets.raast_qr) inc.digitalSales = sign * nets.raast_qr;
+    // exchange_credit (L2.1) is the value of returned items applied to a new sale: not drawer, card or bank money — no shift tender counter moves
     return inc;
   }
 
@@ -3020,7 +3075,7 @@ export class PosService {
 
   /** card / other are only RECORDED by the cashier today (no terminal integration); cash the cashier physically took is confirmed. */
   private paymentStatus(tender: string): 'confirmed' | 'recorded_unverified' {
-    return tender === 'cash' || isDigitalTender(tender) ? 'confirmed' : 'recorded_unverified'; // a digital payment is only ever attached once CONFIRMED
+    return tender === 'cash' || tender === 'exchange_credit' || isDigitalTender(tender) ? 'confirmed' : 'recorded_unverified'; // a digital payment is only ever attached once CONFIRMED
   }
 
   /**
@@ -3342,6 +3397,10 @@ export class PosService {
     }
 
     await this.verifyStoreOwnership((sale as any).storeId, sellerId);
+    // L2.1: a sale paid (even in part) with exchange credit is undone with a RETURN, which sends that part back through the original sale's tenders
+    if (((sale as any).payments ?? []).some((p: any) => p.method === 'exchange_credit')) {
+      throw moneyError('VOID_EXCHANGE_SALE_USE_RETURN', 'This sale was part of an exchange — return its items instead of voiding it');
+    }
 
     const actor = await this.requireManagerEmployee(employeeToken, (sale as any).storeId, 'void sales');
 
