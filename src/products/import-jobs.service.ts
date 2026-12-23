@@ -7,6 +7,7 @@ import { verifyStoreOwnershipStrict } from '../common/store-ownership.util';
 import { ProductsService } from './products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { QUEUE_NAMES, PRODUCT_IMPORT_JOB } from '../queues/queue.constants';
+import { PRODUCT_IMPORT_MAX_BYTES } from './product-bulk-import';
 
 export interface CreateImportJobInput {
   storeId: string;
@@ -65,8 +66,8 @@ export class ImportJobsService {
 
     const csvText = String(input.csvText ?? '');
     if (!csvText.trim()) throw new BadRequestException('The file is empty. Add at least one product row.');
-    if (Buffer.byteLength(csvText, 'utf8') > 5 * 1024 * 1024) {
-      throw new BadRequestException('The file is too large (max 5 MB).');
+    if (Buffer.byteLength(csvText, 'utf8') > PRODUCT_IMPORT_MAX_BYTES) {
+      throw new BadRequestException('The file is too large (max 10 MB).');
     }
 
     // Idempotent: the same client key always maps to the same job.
@@ -155,7 +156,7 @@ export class ImportJobsService {
 
   /** Run by `ProductImportProcessor`. Safe to run twice: existing SKUs are updated, not duplicated. */
   async processJob(jobId: string): Promise<void> {
-    const job: any = await this.jobs.findById(jobId).select('+csv storeId sellerId updateVariant addVariant status').lean();
+    const job: any = await this.jobs.findById(jobId).select('+csv storeId sellerId createdBy updateVariant addVariant status').lean();
     if (!job) return; // TTL expired — nothing to do
     const csvText = job.csv || '';
     if (!csvText.trim()) {
@@ -171,7 +172,8 @@ export class ImportJobsService {
         csvText,
         (s, productId, variantId, dto) => this.variants.updateVariant(s, productId, variantId, dto),
         (s, productId, dto) => this.variants.addVariant(s, productId, dto),
-        {},
+        // Cost per item is margin data: only the owner's own jobs may set it (a staff member's permission is not stored on the job).
+        { canEditCost: String(job.createdBy ?? '') === String(job.sellerId) },
       );
 
       // `importProductsCsv` returns the shared engine's envelope `{ success, message, data }`.

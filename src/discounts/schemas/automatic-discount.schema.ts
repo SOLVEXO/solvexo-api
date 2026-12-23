@@ -84,6 +84,11 @@ export class AutomaticDiscount {
   @Prop({ type: String, default: null })
   customerSegmentId: string | null;
 
+  // L5 — till-only promotion rules (see PROMOTIONS_ADMIN_API.md): { kind: 'quantity_tier'|'bundle_price'|'time_window'|'standard', tiers, bundle*, days, fromTime, toTime,
+  // exclusive, onlyPos }. null for every pre-existing discount. `onlyPos:true` hides it from the storefront checkout.
+  @Prop({ type: Object, default: null })
+  pos: Record<string, any> | null;
+
   @Prop({ type: Boolean, default: true })
   isActive: boolean;
 

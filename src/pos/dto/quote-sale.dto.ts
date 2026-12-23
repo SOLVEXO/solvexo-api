@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsBoolean, IsArray, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { SaleItemDto } from './create-sale.dto';
 
@@ -9,6 +9,10 @@ export class QuoteSaleDto {
   @ApiProperty({ required: false, description: 'Price the cart with this POS coupon (validated like a sale)' })
   @IsOptional() @IsString() @MaxLength(40)
   couponCode?: string;
+
+  @ApiProperty({ required: false, description: 'L5: include the store\'s automatic promotions in the price (ignored when a manual discount is asked for)' })
+  @IsOptional() @IsBoolean()
+  applyPromotions?: boolean;
 
   @ApiProperty() @IsString() @IsNotEmpty() storeId: string;
 

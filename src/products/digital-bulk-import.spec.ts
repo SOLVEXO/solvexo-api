@@ -66,7 +66,9 @@ describe('digital products import', () => {
     expect(res.data.updated).toBe(1);
     expect(res.data.changedRows[0].changes.join(' | ')).toContain('price: 5 → 9');
     expect(edits.some((e) => e[0] === 'product' && e[1].description === 'new text')).toBe(true);
-    expect(edits.some((e) => e[0] === 'variant' && e[1].price === 9)).toBe(true);
+    // a digital product's price goes through the product edit (the variant route refuses non-physical products)
+    expect(edits.some((e) => e[0] === 'product' && e[1].price === 9 && e[1].description === 'new text')).toBe(true);
+    expect(edits.some((e) => e[0] === 'variant')).toBe(false);
   });
 
   it('a preview of an update changes nothing', async () => {

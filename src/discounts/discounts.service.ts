@@ -53,6 +53,20 @@ export class DiscountsService {
     }
   }
 
+  /** Keep only the known till-promotion keys, with sane types. */
+  private cleanPos(p: Record<string, any>) {
+    const kind = ['quantity_tier', 'bundle_price', 'time_window', 'standard'].includes(p.kind) ? p.kind : 'standard';
+    const num = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    const hhmm = (v: any) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v ?? '')) ? String(v) : null);
+    return {
+      kind, onlyPos: !!p.onlyPos, exclusive: !!p.exclusive,
+      tiers: (Array.isArray(p.tiers) ? p.tiers : []).map((t: any) => ({ minQty: Math.max(1, Math.floor(Number(t?.minQty) || 0)), percent: Math.min(100, Math.max(0, Number(t?.percent) || 0)) })).filter((t: any) => t.minQty >= 1 && t.percent > 0),
+      bundleQty: num(p.bundleQty), bundlePrice: num(p.bundlePrice),
+      days: (Array.isArray(p.days) ? p.days : []).map((d: any) => Math.floor(Number(d))).filter((d: number) => d >= 0 && d <= 6),
+      fromTime: hhmm(p.fromTime), toTime: hhmm(p.toTime),
+    };
+  }
+
   async createDiscount(sellerId: string, storeId: string, dto: CreateAutomaticDiscountDto) {
     const store = await this.verifyStoreOwnership(storeId, sellerId);
     this.validateTargeting(dto);
@@ -78,6 +92,7 @@ export class DiscountsService {
       minOrderAmount: dto.minOrderAmount ?? null,
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
       endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+      pos: dto.pos ? this.cleanPos(dto.pos) : null,
     });
 
     this.activityLogService.log({
@@ -150,6 +165,7 @@ export class DiscountsService {
     }
     if (dto.startsAt !== undefined) patch.startsAt = dto.startsAt ? new Date(dto.startsAt) : null;
     if (dto.endsAt !== undefined) patch.endsAt = dto.endsAt ? new Date(dto.endsAt) : null;
+    if ((dto as any).pos !== undefined) patch.pos = (dto as any).pos ? this.cleanPos((dto as any).pos) : null;
 
     const before = await this.r.automaticDiscountModel.findOne({ _id: discountId, storeId, isDelete: false }).lean();
     const discount = await this.r.automaticDiscountModel.findOneAndUpdate(
@@ -202,6 +218,7 @@ export class DiscountsService {
         storeId: { $in: uniqueIds },
         isActive: true,
         isDelete: false,
+        'pos.onlyPos': { $ne: true }, // till-only promotions never reach the storefront checkout
         $and: [
           { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
           { $or: [{ endsAt: null }, { endsAt: { $gte: now } }] },

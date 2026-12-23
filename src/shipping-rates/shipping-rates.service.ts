@@ -247,11 +247,14 @@ export class ShippingRatesService {
    *  estimate rather than blocking checkout. */
   private parseWeight(raw: string | null | undefined): { value: number; unit: 'kg' | 'lb' } {
     if (!raw) return { value: 0.5, unit: 'kg' };
-    const match = /^\s*([\d.]+)\s*(kg|kilograms?|lb|lbs|pounds?)?\s*$/i.exec(raw);
+    const match = /^\s*([\d.]+)\s*(kg|kilograms?|g|grams?|lb|lbs|pounds?|oz|ounces?)?\s*$/i.exec(raw);
     if (!match) return { value: 0.5, unit: 'kg' };
     const value = parseFloat(match[1]);
     if (!Number.isFinite(value) || value <= 0) return { value: 0.5, unit: 'kg' };
     const unitRaw = (match[2] ?? 'kg').toLowerCase();
+    // Grams and ounces are converted to the two units the parcel uses (before: "500 g" silently became the 0.5 kg default).
+    if (unitRaw === 'g' || unitRaw.startsWith('gram')) return { value: value / 1000, unit: 'kg' };
+    if (unitRaw === 'oz' || unitRaw.startsWith('ounce')) return { value: value / 16, unit: 'lb' };
     const unit: 'kg' | 'lb' = unitRaw.startsWith('lb') || unitRaw.startsWith('pound') ? 'lb' : 'kg';
     return { value, unit };
   }

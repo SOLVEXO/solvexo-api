@@ -64,13 +64,22 @@ import { UploadModule } from '@/upload/upload.module';
 import { PosSupplyController } from './pos-supply.controller';
 import { PosOnlineOrdersService } from './pos-online-orders.service';
 import { PosOnlineOrdersController } from './pos-online-orders.controller';
+import { MongooseModule } from '@nestjs/mongoose';
+import { PosReleaseNote, PosReleaseNoteSchema } from './schemas/pos-release-note.schema';
+import { PosFleetService } from './pos-fleet.service';
+import { PosFleetController } from './pos-fleet.controller';
+import { PosInsightsService } from './pos-insights.service';
+import { PosInsightsController } from './pos-insights.controller';
+import { PosGiftCardsService } from './pos-gift-cards.service';
+import { PosPromotionsService } from './pos-promotions.service';
+import { PosGiftCardsController } from './pos-gift-cards.controller';
 import { OrdersModule } from '@/orders/orders.module';
 import { PurchaseOrdersModule } from '@/purchase-orders/purchase-orders.module';
 
 @Module({
-  imports: [OrdersModule, AuthModule, RedisModule, MessagingChannelsModule, AdminConfigModule, FinanceModule, InventoryModule, PurchaseOrdersModule, UploadModule, ProductsModule, ProductVariantsModule, CategoriesModule, StockCountsModule, PosPlansModule, KybModule, forwardRef(() => PaymentsCoreModule)],
-  controllers: [PosOnlineOrdersController, PosController, PosWebController, PosWebOpsController, PublicReceiptController, PosInventoryController, PosCustomersController, PosSupplyController, PosCashController, PosTeamController, PosReportsController, PosStoreController, PosStoreSettingsController, PosPermissionsStoreController, PosAuditController, PosCatalogAdminController, PosProductEditController, PosReceiptDeliveryController, PosConnectorsController, PosFiscalController, PosCapabilitiesController, PosApiKeysController, PosExtController, PosReprintController],
-  providers: [PosOnlineOrdersService, PosService, StoreLocationService, PosDeviceService, PosTokenRevocationService, PosReceiptService, PosCatalogService, PosAuthorizer, PosInventoryService, PosCustomerCore, PosCustomersService, PosSupplyService, PosCashService, PosTeamService, PosReportsService, PosPermissionsStoreService, PosAuditSealService, PosStoreSettingsService, PosCatalogAdminService, PosProductEditService, PosReceiptDeliveryService, PosFiscalService, PosConnectorsService, PosApiKeysService, PosApiKeyGuard, PosApiKeyAuditInterceptor, EmailService, PosReprintService,
+  imports: [MongooseModule.forFeature([{ name: PosReleaseNote.name, schema: PosReleaseNoteSchema }]), OrdersModule, AuthModule, RedisModule, MessagingChannelsModule, AdminConfigModule, FinanceModule, InventoryModule, PurchaseOrdersModule, UploadModule, ProductsModule, ProductVariantsModule, CategoriesModule, StockCountsModule, PosPlansModule, KybModule, forwardRef(() => PaymentsCoreModule)],
+  controllers: [PosFleetController, PosInsightsController, PosGiftCardsController, PosOnlineOrdersController, PosController, PosWebController, PosWebOpsController, PublicReceiptController, PosInventoryController, PosCustomersController, PosSupplyController, PosCashController, PosTeamController, PosReportsController, PosStoreController, PosStoreSettingsController, PosPermissionsStoreController, PosAuditController, PosCatalogAdminController, PosProductEditController, PosReceiptDeliveryController, PosConnectorsController, PosFiscalController, PosCapabilitiesController, PosApiKeysController, PosExtController, PosReprintController],
+  providers: [PosFleetService, PosInsightsService, PosGiftCardsService, PosPromotionsService, PosOnlineOrdersService, PosService, StoreLocationService, PosDeviceService, PosTokenRevocationService, PosReceiptService, PosCatalogService, PosAuthorizer, PosInventoryService, PosCustomerCore, PosCustomersService, PosSupplyService, PosCashService, PosTeamService, PosReportsService, PosPermissionsStoreService, PosAuditSealService, PosStoreSettingsService, PosCatalogAdminService, PosProductEditService, PosReceiptDeliveryService, PosFiscalService, PosConnectorsService, PosApiKeysService, PosApiKeyGuard, PosApiKeyAuditInterceptor, EmailService, PosReprintService,
     // G4.8: "hide costs from managers" for every POS response, in one place
     { provide: APP_INTERCEPTOR, useClass: CostVisibilityInterceptor }],
   exports: [PosService, PosAuthorizer, PosCashService, PosReportsService, PosSupplyService],

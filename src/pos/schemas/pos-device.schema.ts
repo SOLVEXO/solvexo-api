@@ -25,6 +25,17 @@ export class PosDevice {
   /** FCM registration token of THIS till (null = no push). Cleared on revoke / sign-out / explicit clear; never returned by list(). */
   @Prop({ type: String, default: null, select: false }) pushToken: string | null;
   @Prop({ type: Date, default: null }) pushTokenAt: Date | null;
+  // L12 fleet: what the till last reported about itself (POST fleet/heartbeat). Coarse location only (rounded to ~1 km), and only if the till sent it.
+  @Prop({ type: String, default: null }) appVersion: string | null;
+  @Prop({ type: String, default: null }) appBuild: string | null;
+  @Prop({ type: String, default: null }) osVersion: string | null;
+  @Prop({ type: Number, default: null }) queueSize: number | null;
+  @Prop({ type: String, default: null }) lastEmployeeName: string | null;
+  @Prop({ type: Number, default: null }) geoLat: number | null;
+  @Prop({ type: Number, default: null }) geoLng: number | null;
+  @Prop({ type: Date, default: null }) heartbeatAt: Date | null;
+  /** Set by the owner's "remote sign-out"; the till's next heartbeat answer says so (and clears it). */
+  @Prop({ type: Date, default: null }) forceLogoutAt: Date | null;
 }
 
 export const PosDeviceSchema = SchemaFactory.createForClass(PosDevice);

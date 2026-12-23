@@ -203,8 +203,9 @@ export function normalizeDigital(input: any, existing?: any): any {
     });
   }
   const accessLinks = normalizeAccessLinks(input.accessLinks, existing?.accessLinks);
-  // A product needs something to deliver: a file or an access link.
-  if ((rawFiles !== null || input.accessLinks !== undefined) && !files.some((f) => !f.archived) && !accessLinks.length) throw new BadRequestException('At least one file or access link is required');
+  // A product needs something to deliver: a file, an access link, or (key stock) the keys themselves.
+  const soldFromKeyStock = input.keyStock === undefined ? !!existing?.keyStock?.enabled : !!input.keyStock?.enabled;
+  if ((rawFiles !== null || input.accessLinks !== undefined) && !soldFromKeyStock && !files.some((f) => !f.archived) && !accessLinks.length) throw new BadRequestException('At least one file or access link is required');
 
   // Preview: only the flag + source index come from the client
   const prev = input.preview ?? existing?.preview ?? {};

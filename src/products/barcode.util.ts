@@ -47,9 +47,17 @@ export function validateBarcode(raw: unknown): BarcodeCheck {
   return { ok: true, value, kind };
 }
 
-/** `2` + 11 random digits + check digit → prefix 20–29. [rand] is injectable for tests; the default is cryptographically random. */
+/** Prefixes 21 / 22 / 23 are RESERVED for weighing-scale barcodes (price- / weight-embedded, L7): our generator never produces them. */
+export const SCALE_RESERVED_PREFIXES = ['21', '22', '23'];
+export function isScaleReservedPrefix(code: string): boolean {
+  return SCALE_RESERVED_PREFIXES.includes(String(code).slice(0, 2));
+}
+
+/** `2` + 11 random digits + check digit → prefix 20 or 24–29 (21–23 are reserved for scales). [rand] is injectable for tests; the default is cryptographically random. */
 export function generateInStoreEan13(rand: (maxExclusive: number) => number = (m) => randomInt(0, m)): string {
-  const body = '2' + String(rand(100_000_000_000)).padStart(11, '0');
+  const digits = String(rand(100_000_000_000)).padStart(11, '0');
+  const second = '123'.includes(digits[0]) ? String(Number(digits[0]) + 3) : digits[0]; // 1→4, 2→5, 3→6
+  const body = '2' + second + digits.slice(1);
   return body + gs1CheckDigit(body);
 }
 

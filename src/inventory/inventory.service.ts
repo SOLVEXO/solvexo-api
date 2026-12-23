@@ -273,12 +273,17 @@ export class InventoryService {
    *  through the real `applyStockAdjustment` path (reason 'correction'). */
   async importStockCsv(sellerId: string, storeId: string, csvText: string) {
     if (!storeId) throw new BadRequestException('storeId is required');
-    const { storeModel, productModel, productVariantModel } = this.databaseService.repositories;
+    const { storeModel, productModel, productVariantModel, storeLocationModel, variantLocationStockModel } = this.databaseService.repositories;
     return importStockCsvRows(
       {
-        repos: { storeModel, productModel, productVariantModel },
-        adjust: (variantId, delta, reason, note) =>
-          this.applyStockAdjustment(sellerId, storeId, variantId, delta, reason, note),
+        repos: { storeModel, productModel, productVariantModel, storeLocationModel },
+        adjust: (variantId, delta, reason, note, locationId) =>
+          this.applyStockAdjustment(sellerId, storeId, variantId, delta, reason, note, locationId),
+        locationStock: async (variantId, locationId, variant) => {
+          await this.ensureLocationStockSeeded(storeId, variantId, variant);
+          const row: any = await variantLocationStockModel.findOne({ variantId, locationId }).lean();
+          return row?.stock ?? 0;
+        },
       },
       sellerId,
       storeId,

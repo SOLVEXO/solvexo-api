@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsEnum, IsNumber, IsOptional, IsDateString, IsArray, Min } from 'class-validator';
+import { IsString, IsNotEmpty, IsEnum, IsNumber, IsOptional, IsDateString, IsArray, IsObject, Min } from 'class-validator';
 import { IsMongoId } from 'class-validator';
 
 export class CreateAutomaticDiscountDto {
@@ -72,4 +72,9 @@ export class CreateAutomaticDiscountDto {
   @IsOptional()
   @IsMongoId()
   customerSegmentId?: string | null;
+
+  @ApiProperty({ required: false, description: 'Till-only promotion rules (kind quantity_tier / bundle_price / time_window, exclusive, onlyPos) — see PROMOTIONS_ADMIN_API.md' })
+  @IsOptional()
+  @IsObject()
+  pos?: Record<string, any> | null;
 }

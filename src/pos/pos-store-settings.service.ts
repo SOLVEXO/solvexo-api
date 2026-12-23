@@ -104,6 +104,103 @@ export class PosStoreSettingsService {
     };
   }
 
+  // ── L6: smart home grid ───────────────────────────────────────────────────────────────────────────────────
+  /** One tile: a product, a category, or a till action. Anything else is dropped; text is trimmed and bounded. */
+  static cleanTile(x: any, i: number): Record<string, any> {
+    const type = ['product', 'category', 'action'].includes(x?.type) ? x.type : null;
+    if (!type) throw bad('HOME_TILE_INVALID', `Tile ${i + 1}: type must be product, category or action.`);
+    const refId = String(x?.refId ?? '').trim().slice(0, 80);
+    if (!refId) throw bad('HOME_TILE_INVALID', `Tile ${i + 1}: pick what it opens.`);
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(x?.color ?? '')) ? String(x.color) : null;
+    return { id: typeof x?.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(x.id) ? x.id : `t${Date.now().toString(36)}${i}`, type, refId, label: String(x?.label ?? '').trim().slice(0, 40) || null, color };
+  }
+
+  private cleanTiles(list: any, what: string) {
+    if (!Array.isArray(list) || list.length > 60) throw bad('HOME_GRID_INVALID', `${what}: send a list of at most 60 tiles.`);
+    const seen = new Set<string>();
+    return list.map((x, i) => PosStoreSettingsService.cleanTile(x, i)).map((t) => { if (seen.has(t.id)) t.id = `${t.id}-${seen.size}`; seen.add(t.id); return t; });
+  }
+
+  async getHomeGrid(req: Req, storeId: string) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('homeGrid homeGridUpdatedAt').lean();
+    return { success: true, data: { tiles: s?.homeGrid?.tiles ?? [], registers: s?.homeGrid?.registers ?? {}, updatedAt: s?.homeGridUpdatedAt ? new Date(s.homeGridUpdatedAt).toISOString() : null } };
+  }
+
+  /** Replaces the store's tiles (store-wide `tiles`, and per-register `registers[registerId]`). Managers and the owner (`catalog.edit`); audited. */
+  async putHomeGrid(req: Req, storeId: string, body: any, t: Tokens) {
+    const a = await this.auth.authorize(req, { storeId, action: 'catalog.edit', employeeToken: t.employee });
+    const tiles = this.cleanTiles(body?.tiles ?? [], 'Store tiles');
+    const registers: Record<string, any[]> = {};
+    const reg = body?.registers ?? {};
+    if (typeof reg !== 'object' || Array.isArray(reg) || Object.keys(reg).length > 30) throw bad('HOME_GRID_INVALID', 'registers must be an object of at most 30 registers.');
+    for (const [id, list] of Object.entries(reg)) { if (/^[A-Za-z0-9_-]{1,40}$/.test(id)) registers[id] = this.cleanTiles(list, `Register ${id}`); }
+    const now = new Date();
+    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { homeGrid: { tiles, registers }, homeGridUpdatedAt: now }, $setOnInsert: { storeId } }, { upsert: true });
+    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'home_grid_updated', targetId: null, targetType: 'settings', metadata: { tiles: tiles.length, registers: Object.keys(registers).length } }]);
+    return { success: true, data: { tiles, registers, updatedAt: now.toISOString() } };
+  }
+
+  /** Best sellers of the last 30 days that are not pinned yet — a SUGGESTION list only; nothing is ever added to the grid automatically. */
+  async homeGridSuggestions(req: Req, storeId: string, limit = 12) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('homeGrid').lean();
+    const pinned = new Set<string>([...(s?.homeGrid?.tiles ?? []), ...Object.values(s?.homeGrid?.registers ?? {}).flat()].filter((t: any) => t?.type === 'product').map((t: any) => String(t.refId)));
+    const since = new Date(Date.now() - 30 * 86_400_000);
+    const rows: any[] = await this.r.saleModel.aggregate([
+      { $match: { storeId, createdAt: { $gte: since }, status: { $in: ['completed', 'partially_refunded'] } } },
+      { $project: { items: 1 } }, { $unwind: '$items' },
+      { $group: { _id: '$items.productId', name: { $first: '$items.name' }, qty: { $sum: '$items.qty' }, sales: { $sum: 1 } } },
+      { $sort: { qty: -1 } }, { $limit: 60 },
+    ]);
+    const items = rows.filter((x) => x._id && !pinned.has(String(x._id))).slice(0, Math.min(30, Math.max(1, limit))).map((x) => ({ type: 'product', refId: String(x._id), label: x.name ?? null, qty: x.qty, sales: x.sales }));
+    return { success: true, data: { items, basedOnDays: 30 } };
+  }
+
+  // ── L8: restaurant mode (a per-store setting: floor plan + kitchen stations) ────────────────────────────────
+  private static id(v: any, fallback: string) { return typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : fallback; }
+  private static text(v: any, max: number, what: string) { const t = String(v ?? '').trim().slice(0, max); if (!t) throw bad('RESTAURANT_INVALID', `${what} needs a name.`); return t; }
+
+  /** Validates and normalises the restaurant setup. Duplicate ids get a suffix; a station may only list categories once across stations. */
+  static cleanRestaurant(b: any) {
+    const floorsIn = Array.isArray(b?.floors) ? b.floors : [];
+    const stationsIn = Array.isArray(b?.stations) ? b.stations : [];
+    if (floorsIn.length > 10 || stationsIn.length > 12) throw bad('RESTAURANT_INVALID', 'At most 10 floors and 12 kitchen stations.');
+    const seen = new Set<string>(); const uniq = (id: string) => { let x = id, n = 1; while (seen.has(x)) x = `${id}-${n++}`; seen.add(x); return x; };
+    let tableCount = 0;
+    const floors = floorsIn.map((f: any, i: number) => ({
+      id: uniq(PosStoreSettingsService.id(f?.id, `f${i + 1}`)), name: PosStoreSettingsService.text(f?.name, 40, `Floor ${i + 1}`),
+      tables: (Array.isArray(f?.tables) ? f.tables : []).map((t: any, k: number) => {
+        if (++tableCount > 200) throw bad('RESTAURANT_INVALID', 'At most 200 tables.');
+        const n = (v: any, lo: number, hi: number, d: number) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
+        return { id: uniq(PosStoreSettingsService.id(t?.id, `t${i + 1}-${k + 1}`)), name: PosStoreSettingsService.text(t?.name, 20, `Table ${k + 1}`), seats: Math.round(n(t?.seats, 1, 50, 4)), x: n(t?.x, 0, 1, 0), y: n(t?.y, 0, 1, 0) };
+      }),
+    }));
+    const used = new Set<string>();
+    const stations = stationsIn.map((s: any, i: number) => ({
+      id: uniq(PosStoreSettingsService.id(s?.id, `k${i + 1}`)), name: PosStoreSettingsService.text(s?.name, 30, `Station ${i + 1}`),
+      categoryIds: (Array.isArray(s?.categoryIds) ? s.categoryIds : []).map((c: any) => String(c).slice(0, 80)).filter((c: string) => { if (!c || used.has(c)) return false; used.add(c); return true; }),
+      printerId: typeof s?.printerId === 'string' ? s.printerId.slice(0, 80) : null,
+    }));
+    return { enabled: b?.enabled === true, floors, stations, courses: (Array.isArray(b?.courses) ? b.courses : ['Starter', 'Main', 'Dessert']).map((c: any) => String(c).trim().slice(0, 20)).filter(Boolean).slice(0, 6) };
+  }
+
+  async getRestaurant(req: Req, storeId: string) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('restaurant restaurantUpdatedAt').lean();
+    return { success: true, data: { ...(s?.restaurant ?? { enabled: false, floors: [], stations: [], courses: ['Starter', 'Main', 'Dessert'] }), updatedAt: s?.restaurantUpdatedAt ? new Date(s.restaurantUpdatedAt).toISOString() : null } };
+  }
+
+  /** Owner only (it changes how the whole store sells). Audited. */
+  async putRestaurant(req: Req, storeId: string, body: any, t: Tokens) {
+    const a = await this.auth.authorize(req, { storeId, action: 'settings.store.edit', employeeToken: t.employee });
+    const cleaned = PosStoreSettingsService.cleanRestaurant(body);
+    const now = new Date();
+    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { restaurant: cleaned, restaurantUpdatedAt: now }, $setOnInsert: { storeId } }, { upsert: true });
+    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'restaurant_setup_updated', targetId: null, targetType: 'settings', metadata: { enabled: cleaned.enabled, floors: cleaned.floors.length, stations: cleaned.stations.length } }]);
+    return { success: true, data: { ...cleaned, updatedAt: now.toISOString() } };
+  }
+
   async getLabelTemplates(req: Req, storeId: string) {
     await this.pos.verifyStoreOwnership(storeId, req.user.userId);
     const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('labelTemplates labelTemplatesUpdatedAt labelSizes').lean();

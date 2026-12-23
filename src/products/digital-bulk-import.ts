@@ -9,7 +9,8 @@ import {
   runBulkImport,
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
-import { normalizeShortDescription } from './product-input.util';
+import { normalizeShortDescription, IMAGE_ALT_MAX } from './product-input.util';
+import { SEO_LIMITS } from '../seo/seo-limits';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { zonedLocalToUtc } from '../bookings/utils/zoned-time.util';
 import { MAX_BUNDLE_PRODUCTS, MAX_COPIES_LIMIT } from './digital-input.util';
@@ -26,10 +27,13 @@ export const DIGITAL_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Short Description', description: 'One or two lines shown under the price (max 500 characters).', example: 'Instant download.' },
   { key: 'Vendor', description: 'Brand / author name shown on the product (max 100 characters).', example: 'Studio North' },
   { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them.', example: 'Summer Sale; New Arrivals' },
-  { key: 'Category', description: "Name of one of your store's categories. Blank = your store's default category.", example: 'Design' },
+  { key: 'Category', aliases: ['Product Category'], description: "Name of one of your store's categories. Blank = your store's default category.", example: 'Design' },
   { key: 'Tags', description: 'Separate tags with a semicolon (;).', example: 'brushes; design' },
   { key: 'Status', description: 'active, draft or archived. Blank = draft.', example: 'active' },
   { key: 'Image Src', aliases: ['Image URL'], description: 'https product photo link(s); separate several with a semicolon (;).', example: 'https://example.com/cover.jpg' },
+  { key: 'Image Alt Text', description: `Description of each photo for screen readers and Google, in the SAME order as Image Src, separated by | (max ${IMAGE_ALT_MAX} characters each).`, example: 'Cover of the brush pack | Brush samples' },
+  { key: 'SEO Title', description: `Title shown in Google for this product (max ${SEO_LIMITS.title.max} characters). Blank = automatic.`, example: 'Photoshop Brush Pack | Studio North' },
+  { key: 'SEO Description', description: `Description shown in Google (max ${SEO_LIMITS.description.max} characters).`, example: '120 hand-made brushes, instant download.' },
   { key: 'File URL', description: 'Public https link(s) to the file(s) buyers download, separated by a semicolon (;). Each file is downloaded now and stored privately (max 100 MB each; for bigger files use the product form). The link must end with a file name, e.g. .pdf, .zip, .epub, .mp3, .mp4.', example: 'https://example.com/files/brushes.zip' },
   { key: 'Access Links', description: 'Links buyers get instead of / besides files (Drive, Notion, Zoom). Separate with ;. Optional label: Label|https://link. Max 10.', example: 'Course group|https://chat.example.com/join/abc' },
   { key: 'Download Limit', description: 'unlimited, 1, 3 or 5 downloads per buyer. Blank = unlimited.', example: 'unlimited' },
@@ -53,6 +57,8 @@ export interface DigitalImportDeps {
   editProduct?: (sellerId: string, body: any) => Promise<any>;
   updateVariant?: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>;
   upload: { uploadPrivateFile: (file: any, folder?: string) => Promise<any> };
+  /** Called after a product's SEO text was written, so caches follow. */
+  afterSeoWrite?: (productId: string) => void;
   /** Throws when the store's plan does not include the feature. */
   assertFeature: (storeId: string, feature: string, label: string) => Promise<void>;
 }
@@ -85,13 +91,25 @@ export async function importDigitalProductsCsvRows(
   const dryRun = !!opts.dryRun;
   const { storeModel, categoryModel, productModel, productVariantModel, collectionModel } = deps.repos;
   const collectionIdByName = new Map<string, string>();
+  /** Collection id -> ids of the products already in it, so a file that repeats what is saved is not a change. */
+  const collectionMembers = new Map<string, Set<string>>();
+  const newCollectionsFor = (productId: string, ids: string[]) => ids.filter((id) => !collectionMembers.get(id)?.has(productId));
   if (collectionModel) {
-    const cols: any[] = await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('_id title name').lean();
-    for (const c of cols) { const n = String(c.title ?? c.name ?? '').trim().toLowerCase(); if (n) collectionIdByName.set(n, String(c._id)); }
+    const cols: any[] = await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('_id title name productIds').lean();
+    for (const c of cols) { const n = String(c.title ?? c.name ?? '').trim().toLowerCase(); if (n) { collectionIdByName.set(n, String(c._id)); collectionMembers.set(String(c._id), new Set((c.productIds ?? []).map(String))); } }
   }
   const addToCollections = async (productId: string, ids: string[]) => {
-    if (!ids.length || !collectionModel) return;
-    await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+    const add = newCollectionsFor(productId, ids);
+    if (!add.length || !collectionModel) return;
+    await collectionModel.updateMany({ _id: { $in: add }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+    for (const id of add) collectionMembers.get(id)?.add(productId);
+  };
+  const applySeo = async (productId: string, seo: Record<string, string>) => {
+    if (dryRun || !Object.keys(seo).length) return;
+    const set: Record<string, unknown> = { 'seo.updatedAt': new Date(), 'seo.aiGenerated': false };
+    for (const [k, val] of Object.entries(seo)) set[`seo.${k}`] = val;
+    await productModel.updateOne({ _id: productId, storeId, isDelete: false }, { $set: set });
+    deps.afterSeoWrite?.(productId);
   };
   const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
   const store: any = await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
@@ -140,7 +158,17 @@ export async function importDigitalProductsCsvRows(
       if (!collectionIds.includes(id)) collectionIds.push(id);
     }
 
-    const dup = await productModel.findOne({ storeId, isDelete: false, $or: [{ name: new RegExp(`^${esc(title)}$`, 'i') }, ...(handle ? [{ slug: handle }] : [])] }).select('_id description shortDescription tags status vendor').lean();
+    const seoTitle = (r['SEO Title'] ?? '').trim();
+    const seoDescription = (r['SEO Description'] ?? '').trim();
+    if (seoTitle.length > SEO_LIMITS.title.max) throw new BulkRowError(`SEO Title must be ${SEO_LIMITS.title.max} characters or less`);
+    if (seoDescription.length > SEO_LIMITS.description.max) throw new BulkRowError(`SEO Description must be ${SEO_LIMITS.description.max} characters or less`);
+    const altImages = parseListCell(r['Image Src'] ?? '');
+    const altCells = (r['Image Alt Text'] ?? '').split('|').map((x) => x.replace(/\s+/g, ' ').trim());
+    if (altCells.some((a) => a) && altCells.length > altImages.length) throw new BulkRowError('Image Alt Text has more entries than Image Src — one description per photo, in the same order, separated by |');
+    if (altCells.some((a) => a.length > IMAGE_ALT_MAX)) throw new BulkRowError(`An Image Alt Text entry must be ${IMAGE_ALT_MAX} characters or less`);
+    const imageAlts = altImages.map((url, i) => ({ url, alt: altCells[i] ?? '' })).filter((x) => x.alt);
+
+    const dup = await productModel.findOne({ storeId, isDelete: false, $or: [{ name: new RegExp(`^${esc(title)}$`, 'i') }, ...(handle ? [{ slug: handle }] : [])] }).select('_id description shortDescription tags status vendor images imageAlts seo').lean();
     if (dup) {
       // Existing product: update from the non-blank cells (never touches files, links, keys or licence settings).
       const patch: Record<string, unknown> = {};
@@ -159,11 +187,26 @@ export async function importDigitalProductsCsvRows(
       const variantPatch: Record<string, unknown> = {};
       if (variant && Number(variant.price) !== price) { variantPatch.price = price; note('price', variant.price, price); }
       if (variant && compareAt !== undefined && Number(variant.compareAtPrice ?? 0) !== compareAt) { variantPatch.compareAtPrice = compareAt; note('compare-at price', variant.compareAtPrice, compareAt); }
-      if (collectionIds.length) note('collections', '', `+${collectionIds.length}`);
+      const seoSet: Record<string, string> = {};
+      if (seoTitle && seoTitle !== (dup.seo?.metaTitle ?? '')) { seoSet.metaTitle = seoTitle; note('SEO title', dup.seo?.metaTitle, seoTitle); }
+      if (seoDescription && seoDescription !== (dup.seo?.metaDescription ?? '')) { seoSet.metaDescription = seoDescription; note('SEO description', dup.seo?.metaDescription, seoDescription); }
+      if (imageAlts.length) {
+        const have: { url: string; alt: string }[] = dup.imageAlts ?? [];
+        const merged = [...have.filter((a) => !imageAlts.some((n) => n.url === a.url)), ...imageAlts];
+        const key = (l: { url: string; alt: string }[]) => JSON.stringify([...l].map((a) => [a.url, a.alt]).sort());
+        if (key(merged) !== key(have)) { patch.imageAlts = merged; note('image descriptions', '', 'updated'); }
+      }
+      const addedCollections = newCollectionsFor(String(dup._id), collectionIds);
+      if (addedCollections.length) note('collections', '', `+${addedCollections.length}`);
       if (!changes.length) return { outcome: 'skipped' as const, note: `No changes ("${title}")` };
       if (!dryRun) {
-        if (Object.keys(patch).length && deps.editProduct) await deps.editProduct(sellerId, { productId: String(dup._id), ...patch });
-        if (Object.keys(variantPatch).length && variant && deps.updateVariant) await deps.updateVariant(sellerId, String(dup._id), String(variant._id), variantPatch);
+        // A digital product has one default variant and no variant routes: its price goes through the product edit
+        // (the variant route refuses non-physical products, so a price change used to fail on every re-import).
+        const hasVariantPatch = Object.keys(variantPatch).length > 0 && !!variant;
+        if ((Object.keys(patch).length || hasVariantPatch) && deps.editProduct) {
+          await deps.editProduct(sellerId, { productId: String(dup._id), ...patch, ...(hasVariantPatch ? variantPatch : {}) });
+        }
+        await applySeo(String(dup._id), seoSet);
         await addToCollections(String(dup._id), collectionIds);
       }
       return { outcome: 'updated' as const, changes };
@@ -215,6 +258,7 @@ export async function importDigitalProductsCsvRows(
       tags: parseListCell(r['Tags'] ?? ''),
       status: status === 'archived' ? 'inactive' : status ?? 'draft',
       images,
+      imageAlts,
       payWhatYouWant: { enabled: pwyw, minPrice: minPrice ?? 0 },
       digital: {
         downloadLimit: limit,
@@ -230,7 +274,10 @@ export async function importDigitalProductsCsvRows(
       },
     });
     const newId = made?.data?.product?._id ?? made?.data?.created?.product?._id;
-    if (newId) await addToCollections(String(newId), collectionIds);
+    if (newId) {
+      await applySeo(String(newId), { ...(seoTitle ? { metaTitle: seoTitle } : {}), ...(seoDescription ? { metaDescription: seoDescription } : {}) });
+      await addToCollections(String(newId), collectionIds);
+    }
     return { outcome: 'created' as const };
   };
 
