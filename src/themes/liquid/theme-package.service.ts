@@ -1274,7 +1274,8 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
         if (!/^[a-z0-9_-]+$/i.test(type)) return;
         const path = 'blocks/' + type + '.liquid';
         if (!Object.prototype.hasOwnProperty.call(textTemplates, path)) return;
-        const html = yield engine.render(parseTemplate(path), { ...ctx.getAll(), section, block: child, closest, __content_for_depth: depth + 1 });
+        const childScope = { ...ctx.getAll(), section, block: child, closest, __content_for_depth: depth + 1 };
+        const html = yield engine.render(parseTemplate(path), childScope, { globals: childScope });
         emitter.write(html);
       };
       if (kind === 'blocks') {
@@ -1308,9 +1309,9 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
   engine.registerFilter('money_without_currency', (value: unknown) => formatMoneyAmount(value));
   engine.registerFilter('money_without_trailing_zeros', (value: unknown) => formatMoney(value, moneyCurrency, true));
   engine.registerFilter('image_url', (value: any) => resolveThemeImageUrl(value, themeAssetUrl));
-  engine.registerFilter('image_tag', (url: string, alt = '') => `<img src="${escapeAttribute(resolveThemeImageUrl(url, themeAssetUrl))}" alt="${escapeAttribute(alt)}">`);
+  engine.registerFilter('image_tag', (url: any, ...args: any[]) => buildImageTag(url, args, themeAssetUrl));
   engine.registerFilter('img_url', (value: any) => resolveThemeImageUrl(value, themeAssetUrl));
-  engine.registerFilter('img_tag', (url: string, alt = '') => `<img src="${escapeAttribute(resolveThemeImageUrl(url, themeAssetUrl))}" alt="${escapeAttribute(alt)}">`);
+  engine.registerFilter('img_tag', (url: any, ...args: any[]) => buildImageTag(url, args, themeAssetUrl));
   engine.registerFilter('video_tag', (value: any) => {
     const src = typeof value === 'string' && value.startsWith('assets/') ? themeAssetUrl(value) : String(value?.sources?.[0]?.url ?? value?.url ?? value ?? '');
     return src ? `<video controls><source src="${escapeAttribute(src)}"></video>` : '';
@@ -1341,7 +1342,11 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
   const renderLiquid = async (source: string, scope: Record<string, any> = {}) => {
     const productId = scope.product?.id ?? context.product?.id;
     const productType = scope.product?.type ?? context.product?.type;
-    return engine.parseAndRender(preprocessShopifyTags(source, productId, productType), { ...context, ...scope });
+    // `render` gives a snippet a clean scope, but Shopify still shows it the global objects (settings, shop, request, product...)
+    // and the `section` / `block` it is rendered from (Dawn's media gallery reads section.id and product.media without being passed them).
+    // liquidjs keeps `globals` visible through render, so the same names are handed over there.
+    const visible = { ...context, ...scope };
+    return engine.parseAndRender(preprocessShopifyTags(source, productId, productType), visible, { globals: visible });
   };
   const renderSection = async (key: string, section: any, group?: string) => {
     const type = String(section?.type ?? '');
@@ -1748,6 +1753,41 @@ function resolveThemeImageUrl(value: any, themeAssetUrl: (name: string) => strin
   if (/^\/?assets\//i.test(source)) return themeAssetUrl(source) || source;
   return source;
 }
+/** The same picture at another width where the host can resize it (Cloudinary, Pexels); null elsewhere (then no srcset is written). */
+function imageAtWidth(src: string, width: number): string | null {
+  if (/^https:\/\/images\.pexels\.com\//.test(src) && /[?&]w=\d+/.test(src)) return src.replace(/([?&]w=)\d+/, `$1${width}`);
+  const m = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)((?:[a-z]{1,3}_[^/]*\/)*)(.+)$/.exec(src);
+  if (m && !/(^|,)w_\d+/.test(m[2])) return `${m[1]}w_${width},c_limit,q_auto,f_auto/${m[3]}`;
+  return null;
+}
+
+/**
+ * Shopify's image_tag: `<img>` with the attributes given as named arguments (class, width, height, sizes, loading, fetchpriority,
+ * data-*, ...) and a srcset built from `widths`. liquidjs hands named arguments to a filter as [name, value] pairs, so the first
+ * plain argument is the alt text (the old img_tag form) and every pair becomes an attribute. Attribute names are checked and
+ * event handlers refused, because a theme (or a value it prints) must not be able to inject script through this tag.
+ */
+function buildImageTag(value: any, args: any[], themeAssetUrl: (name: string) => string): string {
+  const attrs: Record<string, unknown> = {};
+  args.forEach((a, i) => {
+    if (Array.isArray(a) && a.length === 2 && typeof a[0] === 'string') attrs[a[0]] = a[1];
+    else if (i === 0 && a != null && typeof a !== 'object') attrs.alt = a;
+  });
+  const src = resolveThemeImageUrl(value, themeAssetUrl);
+  const alt = attrs.alt ?? (typeof value === 'object' && value ? value.alt : '') ?? '';
+  const widths = String(attrs.widths ?? '').split(',').map((w) => Number(w.trim())).filter((w) => Number.isFinite(w) && w > 0 && w < 6000).slice(0, 12);
+  const srcset = widths.map((w) => { const u = imageAtWidth(src, w); return u ? `${escapeAttribute(u)} ${w}w` : ''; }).filter(Boolean).join(', ');
+  const SKIP = new Set(['alt', 'widths', 'src', 'srcset', 'preload']);
+  let out = `<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}"`;
+  if (srcset) out += ` srcset="${srcset}"`;
+  for (const [k, v] of Object.entries(attrs)) {
+    if (SKIP.has(k) || v == null || v === false || v === '') continue;
+    if (!/^[a-z][a-z0-9_:-]*$/i.test(k) || /^on/i.test(k)) continue;
+    out += v === true ? ` ${k}` : ` ${k}="${escapeAttribute(v)}"`;
+  }
+  return out + '>';
+}
+
 /** What Shopify's content_for_header gives theme JavaScript: the `Shopify` global and a few analytics stubs, so theme scripts do not crash. */
 function shopifyGlobalsScript(context: Record<string, any>): string {
   const shop = context.shop ?? {};

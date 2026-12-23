@@ -112,3 +112,44 @@ describe('what real theme JavaScript and templates rely on', () => {
     expect(html).toContain("if((m.type==='solvexo:cart-ajax-reply'||m.type==='solvexo:store-ajax-reply')&&cartAjaxPending[m.id])");
   });
 });
+
+describe('Shopify image_tag and snippet visibility', () => {
+  const LAYOUT2 = '<html><body>{{ content_for_layout }}</body></html>';
+  it('image_tag writes class, loading, width and a srcset from named arguments (they used to become the alt text)', async () => {
+    const files = [
+      f('layout/theme.liquid', LAYOUT2),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'main' } }, order: ['m'] })),
+      f('sections/main.liquid', "{{ 'https://images.pexels.com/photos/1/p.jpeg?w=1200' | image_tag: class: 'hero', loading: 'lazy', width: 600, widths: '300, 600', alt: 'A hero' }}"),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).toContain('alt="A hero"');
+    expect(html).toContain('class="hero"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('width="600"');
+    expect(html).toContain('srcset="https://images.pexels.com/photos/1/p.jpeg?w=300 300w, https://images.pexels.com/photos/1/p.jpeg?w=600 600w"');
+    expect(html).not.toContain('alt="loading,lazy"');
+  });
+
+  it('refuses event-handler attributes and odd attribute names in image_tag', async () => {
+    const files = [
+      f('layout/theme.liquid', LAYOUT2),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'main' } }, order: ['m'] })),
+      f('sections/main.liquid', "{{ 'https://x.test/a.jpg' | image_tag: onerror: 'alert(1)', 'bad name': 'x', data-id: 'ok' }}"),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).not.toMatch(/onerror/i);
+    expect(html).toContain('data-id="ok"');
+  });
+
+  it('a snippet rendered from a section can read section.id and settings without being passed them (as in Shopify)', async () => {
+    const files = [
+      f('layout/theme.liquid', LAYOUT2),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'main' } }, order: ['m'] })),
+      f('sections/main.liquid', "{% render 'inner' %}"),
+      f('snippets/inner.liquid', 'ID=[{{ section.id }}] SHOP=[{{ shop.name }}]'),
+    ];
+    const html = await renderThemePreview(files, { shop: { name: 'Atelier' } });
+    expect(html).toContain('ID=[m]');
+    expect(html).toContain('SHOP=[Atelier]');
+  });
+});
