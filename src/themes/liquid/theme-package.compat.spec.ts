@@ -181,3 +181,21 @@ describe('static blocks and repeated inline assets', () => {
     expect(out.split('application/json').length - 1).toBe(2);
   });
 });
+
+describe('content_for block arguments', () => {
+  it('passes extra named arguments to the block as variables and works out closest.* settings per use', async () => {
+    const template = { sections: { m: { type: 'main', blocks: { card: { type: 'card', settings: {}, blocks: { t: { type: 'txt', settings: { text: 'Item: {{ closest.thing }}' } } }, block_order: ['t'] } }, block_order: [] } }, order: ['m'] };
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/index.json', JSON.stringify(template)),
+      f('sections/main.liquid', "{% assign things = 'A,B' | split: ',' %}{% for x in things %}{% content_for 'block', type: 'card', id: 'card', label: x, closest.thing: x %}{% endfor %}"),
+      f('blocks/card.liquid', '<p>label=[{{ label }}]</p>{% content_for "blocks" %}'),
+      f('blocks/txt.liquid', '<i>{{ block.settings.text }}</i>'),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).toContain('label=[A]');
+    expect(html).toContain('label=[B]');
+    expect(html).toContain('Item: A');
+    expect(html).toContain('Item: B');
+  });
+});

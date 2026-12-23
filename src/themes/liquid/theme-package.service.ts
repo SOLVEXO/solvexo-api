@@ -1269,12 +1269,27 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
       const parentBlock = ctx.get(['block']);
       const closest: Record<string, any> = { ...(ctx.get(['closest']) ?? {}) };
       for (const [key, value] of Object.entries(params)) if (key.startsWith('closest.')) closest[key.slice(8)] = value;
+      // Any other named argument ({% content_for 'block', id: 'heading', type: '_heading', text: article.title %}) is a variable the block can read.
+      const extraVars: Record<string, any> = {};
+      for (const [key, value] of Object.entries(params)) if (/^[a-z_][a-z0-9_]*$/i.test(key) && key !== 'id' && key !== 'type') extraVars[key] = value;
       const renderBlock = function* (child: any) {
         const type = String(child?.type ?? '');
         if (!/^[a-z0-9_-]+$/i.test(type)) return;
         const path = 'blocks/' + type + '.liquid';
         if (!Object.prototype.hasOwnProperty.call(textTemplates, path)) return;
-        const childScope = { ...ctx.getAll(), section, block: child, closest, __content_for_depth: depth + 1 };
+        // A setting that reads `closest.*` (a text block saying "{{ closest.article.title }}") can only be worked out here, where the
+        // card's own product / article / collection is known; evaluating it earlier, for the whole section, printed nothing.
+        let own = child;
+        if (child?.settings && Object.values(child.settings).some((v) => typeof v === 'string' && v.includes('closest.') && /\{[{%]/.test(v))) {
+          const settings: Record<string, any> = { ...child.settings };
+          for (const [k, v] of Object.entries(settings)) {
+            if (typeof v === 'string' && v.includes('closest.') && /\{[{%]/.test(v)) {
+              try { settings[k] = yield engine.parseAndRender(v, { ...ctx.getAll(), section, block: child, closest }); } catch { /* keep the raw text */ }
+            }
+          }
+          own = { ...child, settings };
+        }
+        const childScope = { ...ctx.getAll(), ...extraVars, section, block: own, closest, __content_for_depth: depth + 1 };
         const html = yield engine.render(parseTemplate(path), childScope, { globals: childScope });
         emitter.write(html);
       };
@@ -1370,7 +1385,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     const evalSettings = async (settings: Record<string, any> | undefined, scope: Record<string, any>) => {
       for (const settingKey of Object.keys(settings ?? {})) {
         const value = settings![settingKey];
-        if (typeof value === 'string' && (value.includes('{{') || value.includes('{%'))) {
+        if (typeof value === 'string' && (value.includes('{{') || value.includes('{%')) && !value.includes('closest.')) {
           try { settings![settingKey] = await renderLiquid(value, scope); } catch { /* keep the raw text rather than failing the page */ }
         }
       }
