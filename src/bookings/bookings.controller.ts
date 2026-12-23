@@ -1010,6 +1010,7 @@ export class BookingsController {
   @Get(':storeId/bookings/:id/job')
   async jobView(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.sellerView(storeId, id);
   }
 
@@ -1020,6 +1021,7 @@ export class BookingsController {
   @Patch(':storeId/bookings/:id/job-status')
   async jobStatus(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { status?: string }) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.setStatus(storeId, id, String(body?.status ?? ''), String(req.user.userId));
   }
 
@@ -1032,6 +1034,7 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   async jobPhoto(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { kind?: string }, @UploadedFile() file?: Express.Multer.File) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.addPhoto(storeId, id, file, String(body?.kind ?? 'other'), String(req.user.userId));
   }
 
@@ -1042,6 +1045,7 @@ export class BookingsController {
   @Delete(':storeId/bookings/:id/job-photos/:photoId')
   async jobPhotoRemove(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('photoId') photoId: string) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.removePhoto(storeId, id, photoId);
   }
 
