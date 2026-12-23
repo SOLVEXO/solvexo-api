@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 /**
  * AES-256-GCM encrypt/decrypt for OAuth refresh tokens and API credentials
@@ -20,8 +21,9 @@ const IV_LENGTH = 12; // recommended IV length for GCM
 function deriveKey(): Buffer {
   const secret = process.env.SEO_TOKEN_ENCRYPTION_KEY;
   if (!secret) {
-    throw new Error(
-      'SEO_TOKEN_ENCRYPTION_KEY is not set — refusing to encrypt/decrypt SEO integration credentials without a real key.',
+    // A readable answer (not a bare "Internal server error") so a missing setting is found in minutes, not hours.
+    throw new ServiceUnavailableException(
+      'Server setup is incomplete: SEO_TOKEN_ENCRYPTION_KEY is not set, so Google credentials cannot be stored safely. The platform owner must add it in the server settings.',
     );
   }
   // Static salt is acceptable here: the secret itself is the actual entropy
