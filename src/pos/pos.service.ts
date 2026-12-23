@@ -1024,6 +1024,8 @@ export class PosService {
     const adjustments = (session as any).cashAdjustments || [];
     const cashIn = adjustments.filter((a: any) => a.type === 'cash_in').reduce((s: number, a: any) => s + a.amount, 0);
     const cashOut = adjustments.filter((a: any) => a.type === 'cash_out').reduce((s: number, a: any) => s + a.amount, 0);
+    const openLive = (session as any).status === 'open';
+    const liveExpected = roundMoney(((session as any).openingCash || 0) + ((session as any).cashSales || 0) + cashIn - cashOut, exp);
     const refundsTotal = roundMoney(refunded.reduce((s: number, r: any) => s + r.total, 0) + sales.reduce((s: number, r: any) => s + (r.refundedAmount || 0), 0), exp);
 
     return {
@@ -1058,14 +1060,17 @@ export class PosService {
             cashSales: (session as any).cashSales,
             cashIn,
             cashOut,
-            expectedCash: (session as any).expectedCash,
+            // While the shift is open the stored figure does not exist yet (it is saved at close): show the live one — the SAME arithmetic the close uses
+            // (opening float + cash sales − cash out + cash in; cash sales already net of cash refunds, exchange credit is never cash).
+            expectedCash: openLive ? liveExpected : (session as any).expectedCash,
+            expectedCashLive: openLive,
             closingCash: (session as any).closingCash ?? null,
             cashDifference: (session as any).cashDifference,
             openingCashMinor: (session as any).openingCashMinor ?? toMinor((session as any).openingCash || 0, exp),
             cashSalesMinor: (session as any).cashSalesMinor ?? toMinor((session as any).cashSales || 0, exp),
             cashInMinor: toMinor(cashIn, exp),
             cashOutMinor: toMinor(cashOut, exp),
-            expectedCashMinor: (session as any).expectedCashMinor ?? toMinor((session as any).expectedCash || 0, exp),
+            expectedCashMinor: openLive ? toMinor(liveExpected, exp) : ((session as any).expectedCashMinor ?? toMinor((session as any).expectedCash || 0, exp)),
             closingCashMinor: (session as any).closingCash === null || (session as any).closingCash === undefined ? null : ((session as any).closingCashMinor ?? toMinor((session as any).closingCash, exp)),
             cashDifferenceMinor: (session as any).cashDifferenceMinor ?? toMinor((session as any).cashDifference || 0, exp),
           },
