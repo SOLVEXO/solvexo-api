@@ -69,6 +69,12 @@ export class LiquidThemeController {
     return this.themePackageService.installCatalogLiquid(storeId, actingSellerId(req.user), definitionId);
   }
 
+  // Bring a theme-store theme up to the catalog's newest version as a new, unpublished revision (the seller's own changes are kept).
+  @Post(':storeId/installed/:installedThemeId/catalog-update')
+  updateCatalogTheme(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string) {
+    return this.themePackageService.updateCatalogLiquid(storeId, actingSellerId(req.user), installedThemeId);
+  }
+
   @Post(':storeId/installed/:installedThemeId/package/preview')
   previewThemePackage(@Req() req: any, @Param('storeId') storeId: string, @Param('installedThemeId') installedThemeId: string, @Body('version') version?: number, @Body('path') path?: string, @Body('draft') draft?: { path: string; content: string }) {
     return this.themePackageService.preview(storeId, actingSellerId(req.user), installedThemeId, version, path, draft);

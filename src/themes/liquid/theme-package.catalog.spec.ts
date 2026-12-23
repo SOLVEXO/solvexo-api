@@ -173,3 +173,34 @@ describe('install a catalog Liquid theme (seller)', () => {
     expect(ctx.themes.rows).toHaveLength(0);
   });
 });
+
+import { mergeThemeUpdate } from './theme-package.service';
+
+describe('mergeThemeUpdate (updating a theme-store theme without losing the seller\'s changes)', () => {
+  const file = (path: string, sha: string) => ({ path, encoding: 'utf8' as const, content: sha, size: 1, sha256: sha });
+  it('takes new code for untouched files, keeps files the seller edited, adds new files, drops removed untouched ones', () => {
+    const oldV = [file('sections/a.liquid', 'a1'), file('config/settings_data.json', 's1'), file('sections/gone.liquid', 'g1'), file('templates/index.json', 't1')];
+    const newV = [file('sections/a.liquid', 'a2'), file('config/settings_data.json', 's2'), file('sections/new.liquid', 'n1'), file('templates/index.json', 't2')];
+    const mine = [file('sections/a.liquid', 'a1'), file('config/settings_data.json', 'seller'), file('sections/gone.liquid', 'g1'), file('templates/index.json', 't1'), file('sections/mine.liquid', 'm1')];
+    const r = mergeThemeUpdate(oldV, newV, mine);
+    const by = new Map(r.files.map((f) => [f.path, f.sha256]));
+    expect(by.get('sections/a.liquid')).toBe('a2');
+    expect(by.get('templates/index.json')).toBe('t2');
+    expect(by.get('config/settings_data.json')).toBe('seller');
+    expect(by.get('sections/new.liquid')).toBe('n1');
+    expect(by.get('sections/mine.liquid')).toBe('m1');
+    expect(by.has('sections/gone.liquid')).toBe(false);
+    expect(r.keptEdited).toEqual(['config/settings_data.json']);
+    expect(r.added).toEqual(['sections/new.liquid']);
+    expect(r.removed).toEqual(['sections/gone.liquid']);
+  });
+
+  it('keeps a file the seller deleted deleted, and treats every changed file as the seller\'s when the old version is unknown', () => {
+    const newV = [file('sections/a.liquid', 'a2'), file('sections/b.liquid', 'b2')];
+    const gone = mergeThemeUpdate([file('sections/a.liquid', 'a1'), file('sections/b.liquid', 'b1')], newV, [file('sections/a.liquid', 'a1')]);
+    expect(gone.files.map((f) => f.path)).toEqual(['sections/a.liquid']);
+    const unknown = mergeThemeUpdate([], newV, [file('sections/a.liquid', 'mine')]);
+    expect(unknown.files.find((f) => f.path === 'sections/a.liquid')?.sha256).toBe('mine');
+    expect(unknown.added).toEqual(['sections/b.liquid']);
+  });
+});

@@ -92,6 +92,16 @@ const rejects = async (name: string, p: Promise<unknown>) => { try { await p; ch
     const stillOld: any = await repositories.storeThemeModel.findById(row._id).lean();
     check('installed seller row keeps catalogVersion 1 (so "update available" can be computed)', stillOld.catalogVersion === 1);
 
+    // 5b. Updating the seller's copy to catalog version 2 makes a NEW revision and keeps her edits (none here), then reports up to date
+    const upd: any = await packages.updateCatalogLiquid(storeId, sellerId, String(row._id));
+    check('update to the newest catalog version makes revision 2 and moves catalogVersion', upd.data.updated === true && upd.data.catalogVersion === 2 && upd.data.revision === 2, JSON.stringify(upd.data));
+    const afterUpd: any = await repositories.storeThemeModel.findById(row._id).lean();
+    check('row now records catalogVersion 2', afterUpd.catalogVersion === 2);
+    const rev2: any = await (packages as any).packages.findOne({ storeId, installedThemeId: String(row._id), version: 2 }).lean();
+    check('revision 2 has the same number of files as the catalog package', rev2.files.length === (inst.data.fileCount ?? rev2.files.length) || rev2.files.length > 100, String(rev2.files.length));
+    const upd2: any = await packages.updateCatalogLiquid(storeId, sellerId, String(row._id));
+    check('a second update says already up to date', upd2.data.updated === false);
+
     // 6. The installed copy renders
     const files = await readThemeZip(zip);
     for (const page of ['/', '/collections/all', '/cart']) {

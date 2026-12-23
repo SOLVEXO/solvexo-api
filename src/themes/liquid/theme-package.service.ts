@@ -978,6 +978,44 @@ export class ThemePackageService {
     return { success: true, message: 'Theme installed. Preview it and publish when you are ready.', data: created };
   }
 
+  /**
+   * Brings an installed catalog theme up to the catalog's newest version WITHOUT losing what the seller did. The new files become a NEW
+   * revision (nothing goes live until the seller previews and publishes it; the old revision stays for rollback). A file the seller
+   * never touched takes the new version; a file the seller edited (settings_data.json, their templates, Edit code changes) stays theirs.
+   */
+  async updateCatalogLiquid(storeId: string, sellerId: string, installedThemeId: string) {
+    await verifyStoreOwnershipStrict(this.stores, storeId, sellerId);
+    const row: any = await this.themes.findOne({ _id: installedThemeId, storeId }).lean();
+    if (!row?.catalogDefinitionId) throw new NotFoundException('This theme did not come from the theme store');
+    const definition: any = await this.db.repositories.themeDefinitionModel.findOne({ _id: row.catalogDefinitionId, status: 'published', kind: 'liquid' }).select('liquid').lean();
+    const newest = definition?.liquid?.packageVersion;
+    if (!newest) throw new NotFoundException('This theme is no longer available in the theme store');
+    const current = Number(row.catalogVersion ?? 0);
+    if (newest <= current) return { success: true, message: 'Already up to date', data: { updated: false, catalogVersion: current } };
+    const [newSource, oldSource, mine]: any[] = await Promise.all([
+      this.packages.findOne({ storeId: CATALOG_NAMESPACE, installedThemeId: String(row.catalogDefinitionId), version: newest }).lean(),
+      this.packages.findOne({ storeId: CATALOG_NAMESPACE, installedThemeId: String(row.catalogDefinitionId), version: current }).lean(),
+      this.packages.findOne({ storeId, installedThemeId }).sort({ version: -1 }).lean(),
+    ]);
+    if (!newSource || !mine) throw new NotFoundException('The theme files are not available. Please tell the platform team.');
+    const toFiles = (list: any[]): PackageFile[] => list.map((f: any) => ({ path: f.path, encoding: f.encoding, content: f.content ?? '', size: f.size, sha256: f.sha256, ...(f.external ? { external: true } : {}) }));
+    const merged = mergeThemeUpdate(toFiles(oldSource?.files ?? []), toFiles(newSource.files), toFiles(mine.files));
+    const hydrated = (await this.hydrateAssets(storeId, merged.files)) as PackageFile[];
+    // Files taken from the catalog still point at catalog-namespace assets; re-store them under this store.
+    const fromCatalog = new Set(merged.taken);
+    const catalogFiles = (await this.hydrateAssets(CATALOG_NAMESPACE, toFiles(newSource.files))) as PackageFile[];
+    const catalogByPath = new Map(catalogFiles.map((f) => [f.path, f]));
+    const finalFiles = hydrated.map((f) => (fromCatalog.has(f.path) && catalogByPath.has(f.path) ? catalogByPath.get(f.path)! : f)).map((f) => ({ ...f, external: undefined }));
+    const result = await this.createRevision(storeId, installedThemeId, sellerId, finalFiles, 'upload');
+    await this.themes.updateOne({ _id: installedThemeId, storeId }, { $set: { catalogVersion: newest } });
+    if (newSource.compatibility) await this.packages.updateOne({ storeId, installedThemeId, version: (result as any).data?.version }, { $set: { compatibility: newSource.compatibility } });
+    return {
+      success: true,
+      message: 'The theme was updated to the newest version as a new revision. Your own changes were kept. Preview it and publish when you are ready (the previous revision stays available to restore).',
+      data: { updated: true, catalogVersion: newest, revision: (result as any).data?.version, keptEdited: merged.keptEdited, added: merged.added, removed: merged.removed, updatedFiles: merged.taken.length },
+    };
+  }
+
   private async assertInstalledTheme(storeId: string, installedThemeId: string) {
     const theme = await this.themes.findOne({ _id: installedThemeId, storeId }).select('_id').lean();
     if (!theme) throw new NotFoundException('Installed theme not found');
@@ -1053,6 +1091,43 @@ export class ThemePackageService {
     await this.assets.deleteMany({ storeId, sha256: { $nin: used } });
     return { success: true, message: changeType === 'rollback' ? `Theme source restored as revision ${version}` : `Theme source saved as revision ${version}`, data: { version: doc.version, changeType: doc.changeType, restoredFromVersion: doc.restoredFromVersion, files: doc.files.map(({ path, size, sha256 }: any) => ({ path, size, sha256 })) } };
   }
+}
+
+/**
+ * File-level three-way merge for a theme update. `oldCatalog` = the version the seller installed, `newCatalog` = the version being
+ * installed, `mine` = the seller's current files. Same sha as the old catalog file = untouched = take the new one; different = the
+ * seller edited it = keep it. New files are added; files the catalog dropped go away only when the seller never touched them.
+ */
+export function mergeThemeUpdate(oldCatalog: PackageFile[], newCatalog: PackageFile[], mine: PackageFile[]) {
+  const oldBy = new Map(oldCatalog.map((f) => [f.path, f]));
+  const newBy = new Map(newCatalog.map((f) => [f.path, f]));
+  const mineBy = new Map(mine.map((f) => [f.path, f]));
+  const files: PackageFile[] = [];
+  const taken: string[] = [];
+  const keptEdited: string[] = [];
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const [path, next] of newBy) {
+    const own = mineBy.get(path);
+    const old = oldBy.get(path);
+    if (!own) {
+      if (old) continue; // the seller deleted it: stays deleted
+      files.push(next); taken.push(path); added.push(path);
+    } else if (old && own.sha256 === old.sha256) {
+      files.push(next); if (next.sha256 !== own.sha256) taken.push(path);
+    } else if (!old && own.sha256 === next.sha256) {
+      files.push(own);
+    } else {
+      files.push(own); if (own.sha256 !== next.sha256) keptEdited.push(path);
+    }
+  }
+  for (const [path, own] of mineBy) {
+    if (newBy.has(path)) continue;
+    const old = oldBy.get(path);
+    if (old && own.sha256 === old.sha256) { removed.push(path); continue; } // dropped upstream, never touched
+    files.push(own); // the seller's own file
+  }
+  return { files, taken, keptEdited, added, removed };
 }
 
 /** A Mongo Binary (lean) or a Buffer, as exactly the bytes that were stored. */
