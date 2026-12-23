@@ -182,6 +182,53 @@ function defaultsOf(settings: any): Record<string, unknown> {
   return out;
 }
 
+const SERIF_HINT = /serif|georgia|garamond|playfair|merriweather|lora|cormorant|baskerville|times|bodoni|didot|caslon|crimson|libre (baskerville|caslon)|noto serif|pt serif|source serif/i;
+
+/** A Shopify font handle ("assistant_n4", "playfair_display_i7") as the font object themes read (`.family`, `.weight`, `.style`, `.fallback_families`). */
+export function shopifyFontObject(handle: unknown): Record<string, unknown> | null {
+  if (handle && typeof handle === 'object') return handle as Record<string, unknown>;
+  if (typeof handle !== 'string' || !handle) return null;
+  const m = /^(.+)_([ni])([1-9])$/.exec(handle);
+  const name = (m ? m[1] : handle).split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  if (!name) return null;
+  const weight = m ? Number(m[3]) * 100 : 400;
+  const style = m && m[2] === 'i' ? 'italic' : 'normal';
+  const fallback = SERIF_HINT.test(name) ? 'serif' : 'sans-serif';
+  return { family: name, fallback_families: fallback, weight, style, variants: [], system: false, baseline_ratio: 0.2, selected_variant: { weight, style } };
+}
+
+function fontSettingIds(settings: any): string[] {
+  return Array.isArray(settings) ? settings.filter((s) => s && s.type === 'font_picker' && typeof s.id === 'string').map((s) => s.id) : [];
+}
+
+function withFontObjects(settings: Record<string, any>, ids: string[]): Record<string, any> {
+  if (!ids.length) return settings;
+  const out = { ...settings };
+  for (const id of ids) { const f = shopifyFontObject(out[id]); if (f) out[id] = f; }
+  return out;
+}
+
+/** Google Fonts stylesheet URL for the font families a theme's settings use (Shopify hosts its own copies; we load the same families from Google Fonts). */
+export function googleFontsHref(settingsObjects: Record<string, any>[]): string | null {
+  const wanted = new Map<string, Set<number>>();
+  for (const s of settingsObjects) {
+    for (const v of Object.values(s ?? {})) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && typeof (v as any).family === 'string' && (v as any).system !== true) {
+        const fam = String((v as any).family).trim();
+        if (!fam || fam.length > 60 || !/^[A-Za-z0-9 ]+$/.test(fam)) continue;
+        const set = wanted.get(fam) ?? new Set<number>();
+        set.add(400); set.add(700);
+        const w = Number((v as any).weight);
+        if (w >= 100 && w <= 900) set.add(w);
+        wanted.set(fam, set);
+      }
+    }
+  }
+  if (!wanted.size) return null;
+  const parts = [...wanted.entries()].slice(0, 6).map(([fam, ws]) => `family=${fam.replace(/ /g, '+')}:wght@${[...ws].sort((a, b) => a - b).join(';')}`);
+  return `https://fonts.googleapis.com/css2?${parts.join('&')}&display=swap`;
+}
+
 /** Fills theme-wide settings the merchant never touched with their `settings_schema.json` defaults. */
 export function applyThemeSettingDefaults(files: PackageFileLike[], settings: Record<string, any>): Record<string, any> {
   const file = files.find((f) => f.path === 'config/settings_schema.json' && f.encoding === 'utf8');
@@ -189,15 +236,16 @@ export function applyThemeSettingDefaults(files: PackageFileLike[], settings: Re
   let groups: any;
   try { groups = parseThemeJson(file.content); } catch { return settings; }
   const defaults: Record<string, unknown> = {};
-  for (const group of Array.isArray(groups) ? groups : []) Object.assign(defaults, defaultsOf(group?.settings));
-  return { ...defaults, ...settings };
+  const fontIds: string[] = [];
+  for (const group of Array.isArray(groups) ? groups : []) { Object.assign(defaults, defaultsOf(group?.settings)); fontIds.push(...fontSettingIds(group?.settings)); }
+  return withFontObjects({ ...defaults, ...settings }, fontIds);
 }
 
 /** Section + block setting defaults from the section's own `{% schema %}`. */
 export function applySectionSettingDefaults(fileContent: string, section: { settings?: Record<string, any>; blocks?: Record<string, any> }) {
   const schema = readSchema(fileContent);
   if (!schema) return { settings: section.settings ?? {}, blocks: section.blocks ?? {} };
-  const settings = { ...defaultsOf(schema.settings), ...(section.settings ?? {}) };
+  const settings = withFontObjects({ ...defaultsOf(schema.settings), ...(section.settings ?? {}) }, fontSettingIds(schema.settings));
   const blockDefaults: Record<string, Record<string, unknown>> = {};
   for (const b of Array.isArray(schema.blocks) ? schema.blocks : []) if (b?.type) blockDefaults[b.type] = defaultsOf(b.settings);
   const blocks = Object.fromEntries(Object.entries(section.blocks ?? {}).map(([id, block]: [string, any]) => [
