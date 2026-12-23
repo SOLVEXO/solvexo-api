@@ -55,6 +55,23 @@ function productJsonLd(p: any): Record<string, any> {
 export function registerExtraShopifyFilters(engine: any, { files, assetUrl }: Options) {
   const f = (name: string, fn: (this: any, ...args: any[]) => any) => engine.registerFilter(name, fn);
 
+  // ── money, gift cards, analytics, disclosures ──
+  // The amount without a currency symbol ("25.00"), as the cent value Shopify prices are stored in.
+  f('money_amount', (value: any) => { const n = Number(value ?? 0) / 100; return Number.isFinite(n) ? n.toFixed(2) : '0.00'; });
+  // A gift card code written in groups of four: "ABCD EFGH IJKL MNOP".
+  f('format_code', (value: any) => String(value ?? '').replace(/[^a-z0-9]/gi, '').replace(/(.{4})(?=.)/g, '$1 ').toUpperCase());
+  // "$5.00 / 100 ml": a price per reference unit (the measurement is { reference_value, reference_unit }).
+  f('unit_price_with_measurement', (price: any, measurement: any) => {
+    const money = typeof engine.filters?.money === 'function' ? engine.filters.money(price) : String(Number(price ?? 0) / 100);
+    const unit = String(measurement?.reference_unit ?? '');
+    const amount = Number(measurement?.reference_value ?? 1);
+    return unit ? `${money} / ${amount !== 1 ? amount + ' ' : ''}${unit}` : money;
+  });
+  // Analytics payloads (the theme escapes and prints them for its own scripts): a small honest object, not Shopify's private event format.
+  f('standard_event_data', (object: any, action?: any) => JSON.stringify({ action: typeof action === 'string' ? action : 'view', id: object?.id ?? null, title: object?.title ?? object?.name ?? null }));
+  // Legal disclosures attached to a product (Shopify metafield); none are stored here.
+  f('applicable_disclosures', () => []);
+
   // ── collection / cart ──
   f('item_count_for_variant', (cart: any, variantId: any) => (cart?.items ?? []).filter((i: any) => String(i.variant_id ?? i.id) === String(variantId)).reduce((n: number, i: any) => n + Number(i.quantity ?? 0), 0));
   f('line_items_for', (cart: any, object: any) => (cart?.items ?? []).filter((i: any) => String(i.product_id) === String(object?.id) || String(i.variant_id ?? i.id) === String(object?.id)));

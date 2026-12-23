@@ -213,3 +213,25 @@ describe('collection list page', () => {
     expect(html).toContain('ALL=All products');
   });
 });
+
+describe('block / partial tags and newer Shopify filters', () => {
+  it('{% block %} renders blocks/<name>.liquid with its arguments and the enclosed markup as content; {% partial %} prints its body', async () => {
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/index.liquid', "{% block 'box', tag: 'div', tips: ['a', 'b'] %}Inside {% partial 'p' %}[partial]{% endpartial %}{% endblock %}"),
+      f('blocks/box.liquid', '<{{ tag }} class="box" data-n="{{ tips.size }}">{{ content }}</{{ tag }}>'),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).toContain('<div class="box" data-n="2">Inside [partial]</div>');
+  });
+
+  it('format_code, money_amount and unit_price_with_measurement', async () => {
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/index.liquid', "{{ 'abcd1234efgh5678' | format_code }}|{{ 2500 | money_amount }}|{{ 500 | unit_price_with_measurement: m }}"),
+    ];
+    const html = await renderThemePreview(files, { m: { reference_value: 100, reference_unit: 'ml' } });
+    expect(html).toContain('ABCD 1234 EFGH 5678|25.00|');
+    expect(html).toMatch(/\/ 100 ml/);
+  });
+});

@@ -1310,6 +1310,54 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
       }
     },
   } as any);
+  // Newer Shopify themes (Skeleton) compose pages with {% block 'name', arg: value %} ... {% endblock %}: the block file blocks/<name>.liquid is
+  // rendered with the arguments as variables and the enclosed markup as `content`. (liquidjs has its own layout `block` tag; this replaces it.)
+  engine.registerTag('block', {
+    parse(token: any, remainTokens: any) {
+      this.rawArgs = String(token.args ?? '').trim();
+      this.templates = [] as any[];
+      const stream = this.liquid.parser.parseStream(remainTokens)
+        .on('tag:endblock', () => stream.stop())
+        .on('template', (tpl: any) => this.templates.push(tpl))
+        .on('end', () => { throw new Error('tag "block" is not closed'); });
+      stream.start();
+    },
+    *render(ctx: any, emitter: any) {
+      const raw: string = this.rawArgs;
+      const nameMatch = /^(['"])([^'"]+)\1/.exec(raw);
+      const name = nameMatch?.[2] ?? '';
+      if (!/^[a-z0-9_-]+$/i.test(name)) return;
+      const path = 'blocks/' + name + '.liquid';
+      if (!Object.prototype.hasOwnProperty.call(textTemplates, path)) return;
+      const depth = Number(ctx.get(['__content_for_depth']) ?? 0);
+      if (depth > 8) return;
+      const params: Record<string, any> = {};
+      const rest = raw.slice(nameMatch![0].length).replace(/^\s*,/, '');
+      // Values can be quoted text, a variable, or an array literal such as ['a', 'b'].
+      for (const m of rest.matchAll(/([\w-]+)\s*:\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|[^,\s]+)/g)) {
+        const expr = m[2];
+        if (expr.startsWith('[')) params[m[1]] = [...expr.slice(1, -1).matchAll(/'([^']*)'|"([^"]*)"/g)].map((x) => x[1] ?? x[2]);
+        else params[m[1]] = /^(['"]).*\1$/.test(expr) ? expr.slice(1, -1) : yield engine.evalValue(expr, ctx);
+      }
+      const content = yield this.liquid.renderer.renderTemplates(this.templates, ctx);
+      const file = byPath.get(path);
+      const settings = file ? applySectionSettingDefaults(file.content, { settings: {}, blocks: {} }).settings : {};
+      const scope = { ...ctx.getAll(), ...params, content, block: { id: name, type: name, settings, blocks: [], shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(name) + '"' }, __content_for_depth: depth + 1 };
+      emitter.write(yield engine.render(parseTemplate(path), scope, { globals: scope }));
+    },
+  } as any);
+  // {% partial 'name' %} ... {% endpartial %} marks a region a theme can re-fetch on its own; a normal page render just prints its body.
+  engine.registerTag('partial', {
+    parse(_token: any, remainTokens: any) {
+      this.templates = [] as any[];
+      const stream = this.liquid.parser.parseStream(remainTokens)
+        .on('tag:endpartial', () => stream.stop())
+        .on('template', (tpl: any) => this.templates.push(tpl))
+        .on('end', () => { throw new Error('tag "partial" is not closed'); });
+      stream.start();
+    },
+    *render(ctx: any, emitter: any) { emitter.write(yield this.liquid.renderer.renderTemplates(this.templates, ctx)); },
+  } as any);
   const themeAssetUrl = (name: string) => {
     const assetName = String(name ?? '').replace(/^\/?assets\//i, '').replace(/^\//, '');
     const file = byPath.get(`assets/${assetName}`);

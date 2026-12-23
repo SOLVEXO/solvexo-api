@@ -42,7 +42,7 @@ export function findUnsupportedLiquid(files: ThemeFile[], knownFilters: Set<stri
   const filters = new Set<string>();
   const tags = new Set<string>();
   // Handled before the engine runs (text rewriting in preprocessShopifyTags / the layout renderer).
-  const handledTags = new Set(['style', 'endstyle', 'stylesheet', 'endstylesheet', 'javascript', 'endjavascript', 'schema', 'endschema', 'form', 'endform', 'paginate', 'endpaginate', 'section', 'sections', 'doc', 'enddoc', 'else', 'elsif', 'when', 'endif', 'endfor', 'endcase', 'endunless', 'endcapture', 'endcomment', 'endraw', 'endtablerow', 'endliquid', 'ifchanged', 'endifchanged', 'content_for_header', 'content_for_layout']);
+  const handledTags = new Set(['block', 'endblock', 'partial', 'endpartial', 'style', 'endstyle', 'stylesheet', 'endstylesheet', 'javascript', 'endjavascript', 'schema', 'endschema', 'form', 'endform', 'paginate', 'endpaginate', 'section', 'sections', 'doc', 'enddoc', 'else', 'elsif', 'when', 'endif', 'endfor', 'endcase', 'endunless', 'endcapture', 'endcomment', 'endraw', 'endtablerow', 'endliquid', 'ifchanged', 'endifchanged', 'content_for_header', 'content_for_layout']);
   for (const file of files) {
     if (file.encoding !== 'utf8' || !/\.liquid$/.test(file.path)) continue;
     const source = file.content
