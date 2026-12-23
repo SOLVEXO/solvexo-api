@@ -32,6 +32,7 @@ import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
 import { CommissionRulesService } from '../commission-rules/commission-rules.service';
+import { BookingAgentsService } from './booking-agents.service';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { computeAvailableSlots } from './utils/slot-calculator.util';
 import { BookAppointmentDto } from './dto/book-appointment.dto';
@@ -65,6 +66,7 @@ export class BookingsService {
     @Optional() private readonly bookingSettings?: BookingSettingsService,
     @Optional() private readonly upload?: UploadService,
     @Optional() private readonly departures?: BookingDeparturesService,
+    @Optional() private readonly agents?: BookingAgentsService,
   ) {}
 
   /**
@@ -408,9 +410,12 @@ export class BookingsService {
     }
     const holdUntil = advance ? holdExpiryFrom(new Date(), (service as any).advanceHoldHours) : null;
 
+    // An agent code typed by the customer: a wrong code stops the booking before anything is saved.
+    const agent = await this.agents?.resolveCode(String(service.storeId), dto.agentCode);
     let booking: any;
     try {
       booking = await this.bookingModel.create({
+        ...(agent ?? {}),
         serviceId: dto.serviceId,
         packagePurchaseId: dto.packagePurchaseId ?? null,
         sellerId: service.sellerId,
@@ -1173,9 +1178,11 @@ export class BookingsService {
     if (!buyerId) buyerId = `walkin:${randomBytes(6).toString('hex')}`;
     const clientKey = BookingClientsService.keyOf({ buyerId, customerEmail: email, customerPhone: phone });
 
+    const sellerAgent = await this.agents?.resolveCode(storeId, (dto as any).agentCode);
     let booking: any;
     try {
       booking = await this.bookingModel.create({
+        ...(sellerAgent ?? {}),
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,

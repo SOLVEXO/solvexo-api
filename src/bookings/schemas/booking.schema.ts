@@ -131,6 +131,13 @@ export class Booking {
   /** The optional "thank you + book again" mail was handled for this booking (sent or switched off). */
   @Prop({ type: Date, default: null }) followUpSentAt: Date | null;
 
+  /** The partner who brought this booking (typed code), with the commission rate of that moment. */
+  @Prop({ type: String, default: null }) agentId: string | null;
+  @Prop({ type: String, default: null }) agentCode: string | null;
+  @Prop({ type: Number, default: 0 }) agentCommissionPercent: number;
+  /** Set when the seller has paid the agent the commission for this completed booking. */
+  @Prop({ type: Date, default: null }) agentPaidAt: Date | null;
+
   /** What the customer shows at the door (BK-XXXX-XXXX). Made on first save; older bookings get one the first time they are opened. */
   @Prop({ type: String, default: null }) checkInCode: string | null;
   /** Set once, atomically, when the door staff admit the customer. */
@@ -156,6 +163,7 @@ BookingSchema.index(
 BookingSchema.index({ storeId: 1, date: 1, status: 1 });
 BookingSchema.index({ storeId: 1, clientKey: 1 });
 BookingSchema.index({ seriesId: 1 });
+BookingSchema.index({ storeId: 1, agentId: 1, date: 1 }, { partialFilterExpression: { agentId: { $type: 'string' } } });
 BookingSchema.index({ serviceId: 1, date: 1, status: 1 });
 // The job that releases seats whose advance never arrived, and the seller's "to review" queue.
 BookingSchema.index({ holdExpiresAt: 1 }, { partialFilterExpression: { status: 'pending_payment' } });

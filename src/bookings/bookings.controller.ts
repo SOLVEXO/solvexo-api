@@ -28,6 +28,8 @@ import { RescheduleBookingDto } from './dto/reschedule-booking.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
+import { BookingAgentsService } from './booking-agents.service';
+import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingGoogleCalendarService } from './booking-google-calendar.service';
 import { sellerAppUrl } from '../common/app-urls.util';
@@ -55,6 +57,7 @@ export class BookingsController {
     private readonly servicesService: BookableServicesService,
     private readonly bookingsService: BookingsService,
     private readonly providersService: BookingProvidersService,
+    private readonly agentsService: BookingAgentsService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -894,6 +897,64 @@ export class BookingsController {
   async removeResource(@Req() req: any, @Param('storeId') storeId: string, @Param('resourceId') resourceId: string) {
     await this.ownerArea(req, storeId);
     return this.resourcesService.remove(actingSellerId(req.user), storeId, resourceId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/agents')
+  listAgents(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.agentsService.list(actingSellerId(req.user), storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Get(':storeId/agents-report')
+  agentsReport(@Req() req: any, @Param('storeId') storeId: string, @Query() query: { from?: string; to?: string }) {
+    return this.agentsService.report(actingSellerId(req.user), storeId, query);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/agents')
+  async createAgent(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: AgentInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.create(actingSellerId(req.user), storeId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/agents/:agentId')
+  async updateAgent(@Req() req: any, @Param('storeId') storeId: string, @Param('agentId') agentId: string, @Body() dto: AgentInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.update(actingSellerId(req.user), storeId, agentId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/agents/:agentId/mark-paid')
+  async markAgentPaid(@Req() req: any, @Param('storeId') storeId: string, @Param('agentId') agentId: string, @Body() body: { to?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.markPaid(actingSellerId(req.user), storeId, agentId, body ?? {});
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/agents/:agentId')
+  async removeAgent(@Req() req: any, @Param('storeId') storeId: string, @Param('agentId') agentId: string) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.remove(actingSellerId(req.user), storeId, agentId);
   }
 
   @ApiBearerAuth()

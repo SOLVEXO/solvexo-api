@@ -1,10 +1,11 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { BookingSettings, BookingSettingsDocument, GUEST_FIELD_RULES, GuestFieldRule } from './schemas/booking-settings.schema';
+import { BookingAgent, BookingAgentDocument } from './schemas/booking-agent.schema';
 
 export interface EffectiveBookingSettings {
   allowGuest: boolean;
@@ -26,6 +27,7 @@ export class BookingSettingsService {
   constructor(
     private readonly db: DatabaseService,
     @InjectModel(BookingSettings.name) private readonly model: Model<BookingSettingsDocument>,
+    @Optional() @InjectModel(BookingAgent.name) private readonly agentModel?: Model<BookingAgentDocument>,
   ) {}
 
   async get(storeId: string): Promise<EffectiveBookingSettings> {
@@ -50,6 +52,8 @@ export class BookingSettingsService {
       allowGuest: s.allowGuest,
       fields: { name: s.guestName, phone: s.guestPhone, email: s.guestEmail, note: s.guestNote },
       closedDays: s.closedDays.map((d) => d.date).filter((d) => d >= today),
+      // The booking page only shows the "agent code" box when the store really has agents.
+      hasAgents: !!(await this.agentModel?.exists({ storeId: String(storeId), isDelete: false, status: 'active' })),
     };
   }
 

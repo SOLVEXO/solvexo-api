@@ -106,6 +106,12 @@ export class BookAppointmentDto {
   @IsString({ each: true })
   extraServiceIds?: string[];
 
+  @ApiProperty({ required: false, description: 'Code of the agent who brought this booking' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  agentCode?: string;
+
   @ApiProperty({ required: false, minimum: 2, maximum: 12, description: 'Repeat every week for this many weeks (pay-at-appointment services only)' })
   @IsOptional()
   @IsInt()
