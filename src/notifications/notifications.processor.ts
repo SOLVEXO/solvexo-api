@@ -6,7 +6,7 @@ import { FirebaseAdminService } from '@/firebase/firebase.config';
 import { EmailService } from '@/otp/services/email.service';
 import { WhatsAppSenderService } from '@/integrations/whatsapp-sender.service';
 import { NotificationsService } from './notifications.service';
-import { QUEUE_NAMES, NOTIFICATION_PUSH_JOB, NOTIFICATION_EMAIL_JOB, NOTIFICATION_WHATSAPP_JOB } from '@/queues/queue.constants';
+import { QUEUE_NAMES, NOTIFICATION_PUSH_JOB, NOTIFICATION_EMAIL_JOB, NOTIFICATION_WHATSAPP_JOB, NOTIFICATION_POS_TILL_JOB } from '@/queues/queue.constants';
 
 /**
  * Dispatches queued push/email/WhatsApp jobs raised by
@@ -35,6 +35,9 @@ export class NotificationsProcessor extends WorkerHost {
           body: job.data.body,
           data: job.data.data,
         });
+        return;
+      case NOTIFICATION_POS_TILL_JOB:
+        await this.firebaseAdminService.sendToPosTills(job.data.storeId, { title: job.data.title, body: job.data.body, data: job.data.data });
         return;
       case NOTIFICATION_EMAIL_JOB:
         {

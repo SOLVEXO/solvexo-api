@@ -87,6 +87,7 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'GET /api/pos/dashboard/:storeId': 'cashier',
   'POST /api/pos/devices': 'owner',
   'POST /api/pos/devices/:storeId/:deviceId/revoke': 'owner',
+  'POST /api/pos/devices/me/push-token': 'public',
   'POST /api/pos/devices/me/sign-out': 'public',
   'POST /api/pos/employees': 'owner',
   'DELETE /api/pos/employees/:employeeId': 'owner',

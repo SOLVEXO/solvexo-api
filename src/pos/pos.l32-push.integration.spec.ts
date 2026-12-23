@@ -1,0 +1,90 @@
+/* eslint-disable prettier/prettier */
+import { PosDeviceService } from './pos-device.service';
+import { FirebaseAdminService } from '../firebase/firebase.config';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NOTIFICATION_POS_TILL_JOB } from '../queues/queue.constants';
+import { MongoHarness, seedStore, startMongoHarness } from './testing/mongo-harness';
+
+/** L3.2 — till push tokens: registry, cleanup on revoke / sign-out, and the "New online order" fan-out (real Mongo, fake FCM). */
+jest.setTimeout(120_000);
+let h: MongoHarness; let devices: PosDeviceService;
+beforeAll(async () => { process.env.JWT_SECRET = 'test-secret'; h = await startMongoHarness(); });
+afterAll(async () => { await h?.stop(); });
+beforeEach(async () => { await h.reset(); devices = new PosDeviceService({ repositories: h.repos } as any); });
+const reg = async (s: any, name: string) => (await devices.register(s.sellerId, { storeId: s.storeId, registerId: s.registerId, name }, '1.1.1.1')).data;
+const row = (id: string) => h.repos.posDeviceModel.findById(id).select('+pushToken').lean() as any;
+
+describe('till push tokens', () => {
+  it('saves a token, never exposes it in list(), moves it when another till claims it, clears on empty', async () => {
+    const s = await seedStore(h); const a = await reg(s, 'A'); const b = await reg(s, 'B');
+    await devices.setPushToken(a.deviceId, s.storeId, 'tok-1');
+    expect((await row(a.deviceId)).pushToken).toBe('tok-1');
+    expect(JSON.stringify((await devices.list(s.sellerId, s.storeId)).data)).not.toContain('tok-1');
+    await devices.setPushToken(b.deviceId, s.storeId, 'tok-1');
+    expect((await row(a.deviceId)).pushToken).toBeNull();
+    expect((await row(b.deviceId)).pushToken).toBe('tok-1');
+    await devices.setPushToken(b.deviceId, s.storeId, null);
+    expect((await row(b.deviceId)).pushToken).toBeNull();
+  });
+  it('is removed when the owner revokes the till and when the till signs itself out', async () => {
+    const s = await seedStore(h); const a = await reg(s, 'A'); const b = await reg(s, 'B');
+    await devices.setPushToken(a.deviceId, s.storeId, 'ta'); await devices.setPushToken(b.deviceId, s.storeId, 'tb');
+    await devices.revoke(s.sellerId, s.storeId, a.deviceId);
+    await devices.signOutSelf(b.deviceId, s.storeId);
+    expect((await row(a.deviceId)).pushToken).toBeNull();
+    expect((await row(b.deviceId)).pushToken).toBeNull();
+  });
+  it('a revoked till cannot register a token', async () => {
+    const s = await seedStore(h); const a = await reg(s, 'A');
+    await devices.revoke(s.sellerId, s.storeId, a.deviceId);
+    await devices.setPushToken(a.deviceId, s.storeId, 'late');
+    expect((await row(a.deviceId)).pushToken).toBeNull();
+  });
+});
+
+describe('sendToPosTills', () => {
+  const make = (send: jest.Mock) => {
+    const svc: any = Object.create(FirebaseAdminService.prototype);
+    svc.databaseService = { repositories: h.repos }; svc.logger = { error: jest.fn() };
+    svc.messaging = { sendEachForMulticast: send };
+    return svc as FirebaseAdminService;
+  };
+  it('sends only to ACTIVE tills of THIS store with a token; prunes dead tokens; payload has no customer data', async () => {
+    const s = await seedStore(h); const other = await seedStore(h);
+    const a = await reg(s, 'A'); const b = await reg(s, 'B'); const c = await reg(s, 'C'); const o = await reg(other, 'O');
+    await devices.setPushToken(a.deviceId, s.storeId, 'ta'); await devices.setPushToken(b.deviceId, s.storeId, 'tb');
+    await devices.setPushToken(c.deviceId, s.storeId, 'tc'); await devices.setPushToken(o.deviceId, other.storeId, 'to');
+    await h.repos.posDeviceModel.updateOne({ _id: c.deviceId }, { $set: { status: 'revoked' } }); // revoked by other means: still not sent to
+    const send = jest.fn(async (m: any) => ({ successCount: 1, failureCount: 1, responses: m.tokens.map((t: string) => t === 'tb' ? { success: false, error: { code: 'messaging/registration-token-not-registered' } } : { success: true }) }));
+    const n = await make(send as any).sendToPosTills(s.storeId, { title: 'New online order #1234', body: 'x', data: { type: 'pos_online_order', orderId: 'o1' } });
+    expect(n).toBe(1);
+    const msg: any = send.mock.calls[0][0];
+    expect(msg.tokens.sort()).toEqual(['ta', 'tb']);
+    expect(msg.notification.title).toBe('New online order #1234');
+    expect((await row(b.deviceId)).pushToken).toBeNull();
+    expect((await row(a.deviceId)).pushToken).toBe('ta');
+  });
+  it('no tokens → no FCM call; FCM not configured → 0', async () => {
+    const s = await seedStore(h); await reg(s, 'A');
+    const send = jest.fn();
+    expect(await make(send as any).sendToPosTills(s.storeId, { title: 't', body: 'b' })).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+    const off: any = make(send as any); off.messaging = null;
+    expect(await off.sendToPosTills(s.storeId, { title: 't', body: 'b' })).toBe(0);
+  });
+});
+
+describe('notifyPosTillsNewOnlineOrder', () => {
+  it('queues a till job with title/ids only, and falls back inline when the queue is down; never throws', async () => {
+    const add = jest.fn().mockResolvedValue(undefined);
+    const svc: any = Object.create(NotificationsService.prototype);
+    svc.queue = { add }; svc.logger = { warn: jest.fn() };
+    await svc.notifyPosTillsNewOnlineOrder('st1', 'ord1', 1234);
+    expect(add).toHaveBeenCalledWith(NOTIFICATION_POS_TILL_JOB, expect.objectContaining({ storeId: 'st1', title: 'New online order #1234', data: { type: 'pos_online_order', storeId: 'st1', orderId: 'ord1', orderNumber: '1234' } }));
+    expect(JSON.stringify(add.mock.calls[0][1])).not.toMatch(/email|phone|address|name"/i);
+    const inline = jest.fn().mockResolvedValue(0);
+    svc.queue = { add: jest.fn().mockRejectedValue(new Error('redis down')) }; svc.firebaseAdminService = { sendToPosTills: inline };
+    await expect(svc.notifyPosTillsNewOnlineOrder('st1', 'ord1', 7)).resolves.toBeUndefined();
+    expect(inline).toHaveBeenCalledWith('st1', expect.objectContaining({ title: 'New online order #7' }));
+  });
+});
