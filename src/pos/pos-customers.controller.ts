@@ -29,6 +29,9 @@ export class PosCustomersController {
   @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard) @Roles('seller') @Patch('loyalty/:storeId')
   setLoyalty(@Req() req: any, @Param('storeId') s: string, @Body() body: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.setLoyaltyConfig(req, s, body, this.t(e)); }
 
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('sync/:storeId')
+  syncDelta(@Req() req: any, @Param('storeId') s: string, @Query() q: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.syncDelta(req, s, q, this.t(e)); }
+
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('search/:storeId')
   search(@Req() req: any, @Param('storeId') s: string, @Query('q') q: string, @Headers('x-pos-employee-token') e?: string) { return this.svc.search(req, s, q, this.t(e)); }
 

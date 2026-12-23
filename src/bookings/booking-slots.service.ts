@@ -10,6 +10,7 @@ import { ServiceProvider, ServiceProviderDocument } from './schemas/service-prov
 import { BookingSettingsService } from './booking-settings.service';
 import { BookingGoogleCalendarService } from './booking-google-calendar.service';
 
+import { pickLeastBusy } from './utils/staff-assign.util';
 export type SlotWithProviders = AvailableSlot & { providerIds: string[]; resourceIds?: string[] };
 
 const toMin = (t: string) => { const [h, m] = String(t).split(':').map((n) => parseInt(n, 10)); return h * 60 + m; };
@@ -83,7 +84,7 @@ export class BookingSlotsService {
 
     const filter: any = { serviceId: String(service._id), date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } };
     if (opts.excludeBookingId) filter._id = { $ne: opts.excludeBookingId };
-    const existing: any[] = await this.bookingModel.find(filter).select('startTime providerId partySize').lean();
+    const existing: any[] = await this.bookingModel.find(filter).select('startTime providerId providerIds partySize').lean();
 
     const merged = new Map<string, SlotWithProviders>();
     const providers = await this.providersOf(service);
@@ -93,7 +94,7 @@ export class BookingSlotsService {
     } else {
       const chosen = opts.providerId ? providers.filter((p: any) => String(p._id) === String(opts.providerId)) : providers;
       for (const p of chosen) {
-        const mine = existing.filter((b) => String(b.providerId ?? '') === String(p._id));
+        const mine = existing.filter((b) => String(b.providerId ?? '') === String(p._id) || (b.providerIds ?? []).map(String).includes(String(p._id)));
         const found = computeAvailableSlots({ weeklyRules: p.weeklyRules ?? [], exceptions: p.exceptions ?? [] }, duration, capacity, dayStart, mine, buffer);
         for (const s of found.filter((x) => x.spotsLeft >= party)) {
           const cur = merged.get(s.startTime);
@@ -113,14 +114,15 @@ export class BookingSlotsService {
     if (hasStaff || resourceIds.length) {
       const dayFilter: any = { storeId: String(service.storeId), date: { $gte: dayStart, $lte: dayEnd }, status: { $in: ['pending_payment', 'confirmed'] } };
       if (opts.excludeBookingId) dayFilter._id = { $ne: opts.excludeBookingId };
-      const day: any[] = await this.bookingModel.find(dayFilter).select('serviceId startTime endTime providerId resourceId').lean();
+      const day: any[] = await this.bookingModel.find(dayFilter).select('serviceId startTime endTime providerId providerIds resourceId').lean();
       const sid = String(service._id);
       const clash = (b: any, s: AvailableSlot, sameServiceShares: boolean) => timesOverlap(b.startTime, b.endTime, s.startTime, s.endTime) && !(sameServiceShares && String(b.serviceId) === sid && b.startTime === s.startTime);
       list = list.flatMap((s) => {
         let providerIds = s.providerIds;
         if (hasStaff) {
-          providerIds = providerIds.filter((pid) => !day.some((b) => String(b.providerId ?? '') === pid && String(b.serviceId) !== sid && clash(b, s, false)));
-          if (!providerIds.length) return [];
+          providerIds = providerIds.filter((pid) => !day.some((b) => (String(b.providerId ?? '') === pid || (b.providerIds ?? []).map(String).includes(pid)) && String(b.serviceId) !== sid && clash(b, s, false)));
+          // A service that needs several people at once is only offered when enough of them are free.
+          if (providerIds.length < Math.max(1, Number(service.providersPerBooking) || 1)) return [];
         }
         if (resourceIds.length) {
           const free = resourceIds.filter((rid) => !day.some((b) => String(b.resourceId ?? '') === rid && clash(b, s, capacity > 1)));
@@ -157,11 +159,23 @@ export class BookingSlotsService {
     return list;
   }
 
+  /** Of these free people, the one with the fewest upcoming bookings (ties: the one whose last booking was longest ago). */
+  private async leastBusy(ids: string[], storeId: string): Promise<string> {
+    const from = new Date();
+    const rows: any[] = await this.bookingModel.find({ storeId, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: from, $lte: new Date(from.getTime() + 60 * 86_400_000) }, $or: [{ providerId: { $in: ids } }, { providerIds: { $in: ids } }] }).select('providerId providerIds createdAt').limit(5000).lean();
+    return pickLeastBusy(ids, rows);
+  }
+
   /** The slot starting at `startTime`, with the staff member who will take it (the preferred one when free, else the first free). */
   async findSlot(service: any, date: Date, startTime: string, opts: SlotOptions & { preferProviderId?: string | null } = {}): Promise<(SlotWithProviders & { providerId: string | null; resourceId?: string | null }) | null> {
     const slot = (await this.slots(service, date, opts)).find((s) => s.startTime === startTime);
     if (!slot) return null;
     const prefer = opts.preferProviderId && slot.providerIds.includes(String(opts.preferProviderId)) ? String(opts.preferProviderId) : null;
-    return { ...slot, providerId: slot.providerIds.length ? (prefer ?? slot.providerIds[0]) : null, resourceId: slot.resourceIds?.length ? slot.resourceIds[0] : null } as any;
+    const need = Math.max(1, Number(service.providersPerBooking) || 1);
+    // Who takes it: the preferred person when free; with round robin the least busy one; else the first free. A crew takes the next free people too.
+    let first: string | null = null;
+    if (slot.providerIds.length) first = prefer ?? (service.assignment === 'round_robin' && slot.providerIds.length > 1 ? await this.leastBusy(slot.providerIds, String(service.storeId)) : slot.providerIds[0]);
+    const crew = first ? [first, ...slot.providerIds.filter((id) => id !== first)].slice(0, need) : [];
+    return { ...slot, providerId: first, providerIdsChosen: need > 1 ? crew : [], resourceId: slot.resourceIds?.length ? slot.resourceIds[0] : null } as any;
   }
 }

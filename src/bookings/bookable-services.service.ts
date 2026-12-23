@@ -15,6 +15,10 @@ import { normalizePriceRules } from './utils/pricing.util';
 import { normalizeBulletList, normalizeItinerary } from './utils/tour-content.util';
 import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
+import { sanitizeRoomTypes } from './utils/room-types.util';
+import { cleanMeetingUrl } from './utils/staff-assign.util';
+import { normalizeServiceAreas } from './utils/field-service.util';
+import { normalizeRentalInput } from './utils/rental.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -129,6 +133,11 @@ export class BookableServicesService {
       paymentMode,
       reminderHours: dto.reminderHours ?? 24,
       bufferMinutes: dto.bufferMinutes ?? 0,
+      serviceAreas: normalizeServiceAreas((dto as any).serviceAreas),
+      arrivalWindowMinutes: Math.min(480, Math.max(0, Math.floor(Number((dto as any).arrivalWindowMinutes) || 0))),
+      assignment: (dto as any).assignment === 'round_robin' ? 'round_robin' : 'first',
+      providersPerBooking: Math.min(4, Math.max(1, Math.floor(Number((dto as any).providersPerBooking) || 1))),
+      meetingUrl: cleanMeetingUrl((dto as any).meetingUrl),
       travelMinutes: dto.travelMinutes ?? 0,
       resourceIds: await this.cleanResourceIds(storeId, dto.resourceIds),
       minNoticeHours: dto.minNoticeHours ?? 0,
@@ -143,8 +152,10 @@ export class BookableServicesService {
       excluded: normalizeBulletList(dto.excluded),
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
-      bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
+      bookingMode: dto.bookingMode === 'departures' ? 'departures' : dto.bookingMode === 'rental' ? 'rental' : 'slots',
+      ...(dto.bookingMode === 'rental' ? normalizeRentalInput(dto as any) : {}),
       priceOptions: sanitizePriceOptions(dto.priceOptions),
+      roomTypes: sanitizeRoomTypes((dto as any).roomTypes),
       personQuestions: sanitizePersonQuestions(dto.personQuestions),
       cancellationPolicy: (dto.cancellationPolicy ?? '').trim(),
       lateCancelPolicy: dto.lateCancelPolicy ?? 'block',
@@ -198,6 +209,11 @@ export class BookableServicesService {
     if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
     if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
     if (dto.bufferMinutes !== undefined) service.bufferMinutes = dto.bufferMinutes;
+    if ((dto as any).serviceAreas !== undefined) (service as any).serviceAreas = normalizeServiceAreas((dto as any).serviceAreas);
+    if ((dto as any).arrivalWindowMinutes !== undefined) (service as any).arrivalWindowMinutes = Math.min(480, Math.max(0, Math.floor(Number((dto as any).arrivalWindowMinutes) || 0)));
+    if ((dto as any).assignment !== undefined) (service as any).assignment = (dto as any).assignment === 'round_robin' ? 'round_robin' : 'first';
+    if ((dto as any).providersPerBooking !== undefined) (service as any).providersPerBooking = Math.min(4, Math.max(1, Math.floor(Number((dto as any).providersPerBooking) || 1)));
+    if ((dto as any).meetingUrl !== undefined) (service as any).meetingUrl = cleanMeetingUrl((dto as any).meetingUrl);
     if (dto.travelMinutes !== undefined) service.travelMinutes = dto.travelMinutes;
     if (dto.resourceIds !== undefined) service.resourceIds = await this.cleanResourceIds(String(service.storeId), dto.resourceIds);
     if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;
@@ -212,8 +228,12 @@ export class BookableServicesService {
     if (dto.excluded !== undefined) (service as any).excluded = normalizeBulletList(dto.excluded);
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
-    if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';
+    if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : dto.bookingMode === 'rental' ? 'rental' : 'slots';
+    if (service.bookingMode === 'rental' && (dto.bookingMode !== undefined || (dto as any).rentalUnits !== undefined || (dto as any).rentalMinDays !== undefined || (dto as any).rentalMaxDays !== undefined || (dto as any).rentalDeposit !== undefined)) {
+      Object.assign(service, normalizeRentalInput({ rentalUnits: (dto as any).rentalUnits ?? (service as any).rentalUnits, rentalMinDays: (dto as any).rentalMinDays ?? (service as any).rentalMinDays, rentalMaxDays: (dto as any).rentalMaxDays ?? (service as any).rentalMaxDays, rentalDeposit: (dto as any).rentalDeposit ?? (service as any).rentalDeposit }));
+    }
     if (dto.priceOptions !== undefined) service.priceOptions = sanitizePriceOptions(dto.priceOptions);
+    if ((dto as any).roomTypes !== undefined) (service as any).roomTypes = sanitizeRoomTypes((dto as any).roomTypes);
     if (dto.personQuestions !== undefined) service.personQuestions = sanitizePersonQuestions(dto.personQuestions);
     if (dto.cancellationPolicy !== undefined) service.cancellationPolicy = dto.cancellationPolicy.trim();
     if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;

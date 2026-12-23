@@ -4,7 +4,7 @@
  * Pure helpers for the advance / balance payments a customer makes to the seller by transfer (no card, no platform money).
  * Nothing here touches the database.
  */
-export type PaymentKind = 'advance' | 'balance';
+export type PaymentKind = 'advance' | 'balance' | 'share';
 export type PaymentStatus = 'awaiting' | 'submitted' | 'paid' | 'rejected' | 'void';
 
 export const DEFAULT_HOLD_HOURS = 24;
@@ -89,6 +89,7 @@ export function publicPayments(payments: any[] | null | undefined) {
     rejectionReason: p.status === 'rejected' ? (p.rejectionReason ?? null) : null,
     hasProof: !!p.proof,
     paidAt: p.paidAt ?? null,
+    ...(p.kind === 'share' ? { payerName: p.payerName ?? null, shareToken: p.shareToken ?? null } : {}),
   }));
 }
 
@@ -148,6 +149,7 @@ export function sellerPayments(payments: any[] | undefined | null) {
     status: p.status,
     reference: p.reference ?? null,
     senderName: p.senderName ?? null,
+    payerName: p.kind === 'share' ? p.payerName ?? null : undefined,
     submissionCount: p.submissionCount ?? 0,
     rejectionReason: p.rejectionReason ?? null,
     hasProof: !!p.proof,

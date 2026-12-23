@@ -83,7 +83,10 @@ export class PosEntitlementGuard implements CanActivate {
   }
 
   private async resolveStoreId(req: any): Promise<string | null> {
-    const direct = req.params?.storeId ?? req.body?.storeId ?? req.query?.storeId;
+    // POST sales/batch carries { sales: [{ sale: { storeId, … } }] } — no top-level storeId (device check 2026-12-22: the whole batch was refused with
+    // 400 "storeId is required"). The batch route itself refuses any item that names another store.
+    const batchStore = Array.isArray(req.body?.sales) ? req.body.sales[0]?.sale?.storeId : undefined;
+    const direct = req.params?.storeId ?? req.body?.storeId ?? req.query?.storeId ?? batchStore;
     if (direct !== undefined && direct !== null) return this.asObjectId(direct);
 
     const r = this.db.repositories;

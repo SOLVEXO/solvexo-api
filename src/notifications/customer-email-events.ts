@@ -45,6 +45,7 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'booking_reminder',
   'booking_waitlist_open',
   'booking_followup',
+  'booking_quote_sent',
   'booking_cancelled',
   'booking_advance_requested',
   'booking_advance_rejected',
@@ -417,6 +418,15 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
     defaultBody:
       'Hi {{customerName}},\n\nThe remaining {{paymentAmount}} for your {{serviceName}} booking on {{bookingDate}} at {{bookingTime}} is due by {{paymentDeadline}}.\n\nSend it to {{storeName}}:\n{{paymentInstructions}}\n\nThen upload your receipt here:\n{{bookingUrl}}',
     variables: ['storeName', 'customerName', 'serviceName', 'bookingDate', 'bookingTime', 'paymentAmount', 'paymentDeadline', 'paymentInstructions', 'bookingUrl'],
+    resendable: false,
+  },
+  booking_quote_sent: {
+    group: 'bookings',
+    label: 'Price sent',
+    description: 'Sent when you answer a price request. The customer opens a private page to accept or decline.',
+    defaultSubject: 'Your price from {{storeName}}: {{quoteTotal}}',
+    defaultBody: 'Hi {{customerName}},\n\nHere is our price for {{serviceName}}: {{quoteTotal}}. It is open until {{quoteValidUntil}}.\n\nSee the details and accept or decline here:\n{{quoteUrl}}',
+    variables: ['storeName', 'customerName', 'serviceName', 'quoteTotal', 'quoteValidUntil', 'quoteUrl'],
     resendable: false,
   },
   booking_followup: {

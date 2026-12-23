@@ -10,7 +10,7 @@ import { EmailService } from '@/otp/services/email.service';
 import { WhatsAppSenderService } from '@/integrations/whatsapp-sender.service';
 import type { WhatsAppEvent, WhatsAppEventVars } from '@/integrations/whatsapp-events';
 import { NotificationsGateway } from './notifications.gateway';
-import { QUEUE_NAMES, NOTIFICATION_PUSH_JOB, NOTIFICATION_EMAIL_JOB, NOTIFICATION_WHATSAPP_JOB } from '@/queues/queue.constants';
+import { QUEUE_NAMES, NOTIFICATION_PUSH_JOB, NOTIFICATION_EMAIL_JOB, NOTIFICATION_WHATSAPP_JOB, NOTIFICATION_POS_TILL_JOB } from '@/queues/queue.constants';
 import { NOTIFICATION_CATEGORY, NOTIFICATION_TYPES, SELLER_EMAIL_TYPES } from './notification.types';
 import { notificationEmailShell } from './templates/notification-email.template';
 import { escapeHtml } from '@/newsletter/marketing-email.util';
@@ -426,13 +426,32 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * L3.2 — "New online order #1234" on the store's active tills. No customer data in the payload (title/body/ids only). Never throws:
+   * a push problem must not touch the order that raised it.
+   */
+  async notifyPosTillsNewOnlineOrder(storeId: string, orderId: string, orderNumber: string | number): Promise<void> {
+    try {
+      await this.enqueue(NOTIFICATION_POS_TILL_JOB, {
+        storeId,
+        title: `New online order #${orderNumber}`,
+        body: 'Open the Online orders tab to start preparing it.',
+        data: { type: 'pos_online_order', storeId, orderId, orderNumber: String(orderNumber) },
+      });
+    } catch (err: any) {
+      this.logger.warn(`POS till push not sent: ${err?.message}`);
+    }
+  }
+
   private async enqueue(jobName: string, data: Record<string, any>) {
     try {
       await this.queue.add(jobName, data);
     } catch (err: any) {
       // Redis/BullMQ unavailable — fall back to sending inline rather than silently dropping it.
       this.logger.warn(`Notifications queue unavailable (${err?.message}) — dispatching "${jobName}" inline`);
-      if (jobName === NOTIFICATION_PUSH_JOB) {
+      if (jobName === NOTIFICATION_POS_TILL_JOB) {
+        await this.firebaseAdminService.sendToPosTills(data.storeId, { title: data.title, body: data.body, data: data.data });
+      } else if (jobName === NOTIFICATION_PUSH_JOB) {
         await this.firebaseAdminService.sendToUser(data.userId, { title: data.title, body: data.body, data: data.data });
       } else if (jobName === NOTIFICATION_EMAIL_JOB) {
         const ok = await this.emailService.sendMail(data.to, data.subject, data.html, data.replyTo ?? null, undefined, undefined, data.fromName ?? null, data.storeId ?? data.timeline?.storeId ?? null);

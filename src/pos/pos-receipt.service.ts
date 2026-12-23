@@ -10,7 +10,7 @@ const esc = (v: unknown): string => String(v ?? '').replace(/[&<>"']/g, (c) => (
 import { CLIENT_KEY, CLIENT_LINK_WINDOW_MS, PUBLIC_SLUG } from './pos-receipt-link.util';
 import { receiptLinkDays } from './pos-store-settings.service';
 export { SYNCING_PAGE } from './pos-receipt-link.util';
-const METHOD_LABEL: Record<string, string> = { cash: 'Cash', card: 'Card', other: 'Bank / other', raast_qr: 'Raast' };
+const METHOD_LABEL: Record<string, string> = { cash: 'Cash', card: 'Card', other: 'Bank / other', raast_qr: 'Raast', store_credit: 'Store credit', exchange_credit: 'Exchange credit' };
 
 /**
  * G2.4 digital receipt. A sale gets an unguessable token (192 random bits) the first time its link is asked for; the PUBLIC page

@@ -22,6 +22,9 @@ export class PosDevice {
   @Prop({ type: String, default: null }) lastIp: string | null;
   @Prop({ type: Date, default: null }) revokedAt: Date | null;
   @Prop({ type: String, default: null }) revokedBy: string | null;
+  /** FCM registration token of THIS till (null = no push). Cleared on revoke / sign-out / explicit clear; never returned by list(). */
+  @Prop({ type: String, default: null, select: false }) pushToken: string | null;
+  @Prop({ type: Date, default: null }) pushTokenAt: Date | null;
 }
 
 export const PosDeviceSchema = SchemaFactory.createForClass(PosDevice);

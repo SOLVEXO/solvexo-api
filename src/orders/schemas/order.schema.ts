@@ -22,6 +22,10 @@ export const ReturnLabelSchema = SchemaFactory.createForClass(ReturnLabel);
 
 @Schema({ _id: true })
 export class OrderItem {
+  /** L3: units of this line returned at a till (cross-channel return). Additive; storefront code never reads it. */
+  @Prop({ type: Number, default: 0 })
+  posReturnedQty: number;
+
   @Prop({ type: String, required: true })
   productId: string;
 
@@ -548,6 +552,26 @@ export class Order {
   // Local delivery by the store itself (Shopify "Local delivery" order tag) + the promised window.
   @Prop({ type: Boolean, default: false })
   localDelivery: boolean;
+
+  /** L3: where the order was created. null/absent = the storefront (unchanged); 'pos' = created at a till. Additive. */
+  @Prop({ type: String, default: null })
+  channel: string | null;
+
+  /**
+   * L3: the POS fulfilment record. Additive and optional — storefront orders have none until a till touches them.
+   * `{ stage, locationId, requestId?, createdBy?, payment?, deliveryFee?, log:[{stage, at, employeeId, requestId}] }`.
+   * `stage`: new | preparing | ready | out_for_delivery | handed_over | delivered | cancelled (the underlying seller-order status keeps its own words).
+   */
+  /**
+   * L3.1: the store location this order is fulfilled from / picked up at (a StoreLocation id). Stock leaves THAT location when the order is
+   * fulfilled, never another one. Set by the till for till-created orders (`posFulfillment.locationId`); a storefront checkout may set it too.
+   * Absent = the old behaviour (pickupLocation name is matched to a location; otherwise the location with the most stock).
+   */
+  @Prop({ type: String, default: null })
+  fulfilmentLocationId: string | null;
+
+  @Prop({ type: Object, default: null })
+  posFulfillment: Record<string, any> | null;
 
   @Prop({ type: String, default: null, maxlength: 120 })
   localDeliveryEta: string | null;

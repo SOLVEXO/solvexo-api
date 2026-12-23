@@ -8,6 +8,7 @@ import { verifyBookingManageToken } from '../common/booking-manage-token.util';
 import { assertPaymentProofFile } from '../common/payment-proof-file.util';
 import { BookingMailerService } from './booking-mailer.service';
 import { BookingsService } from './bookings.service';
+import { isShareToken } from './utils/share-split.util';
 import { balanceDueInstant, balanceReminderDue, buildPaymentRequest, canApprove, canReject, canSubmitProof, publicPayments } from './utils/payment-request.util';
 
 const PROOF_URL_SECONDS = 300;
@@ -50,6 +51,15 @@ export class BookingPaymentsService {
     const booking = await this.bookingModel.findOne({ _id: bookingId, buyerId, ...(storeId ? { storeId } : {}) });
     if (!booking) throw new NotFoundException('Booking not found');
     return this.submitProof(booking, paymentId, file, body, buyerId);
+  }
+
+  /** A companion sends a receipt for their own part through the link the group leader gave them. */
+  async submitProofByShareToken(shareToken: string, file: any, body: { reference?: string; senderName?: string }) {
+    if (!isShareToken(shareToken)) throw new NotFoundException('This link is not valid any more.');
+    const booking = await this.bookingModel.findOne({ 'payments.shareToken': shareToken });
+    if (!booking) throw new NotFoundException('This link is not valid any more.');
+    const payment = (booking.payments as any[]).find((p: any) => p.shareToken === shareToken);
+    return this.submitProof(booking, String(payment._id), file, body, 'share-link');
   }
 
   /** A guest (or anyone with the e-mailed manage link) sends a receipt for the one booking the link belongs to. */
@@ -114,7 +124,7 @@ export class BookingPaymentsService {
         await this.notifications?.notify({
           recipientId: booking.sellerId, recipientRole: 'seller', storeId: String(booking.storeId),
           type: NOTIFICATION_TYPES.BOOKING_PAYMENT_SUBMITTED,
-          title: payment.kind === 'advance' ? 'Advance receipt to review' : 'Balance receipt to review',
+          title: payment.kind === 'advance' ? 'Advance receipt to review' : payment.kind === 'share' ? 'Group member receipt to review' : 'Balance receipt to review',
           body: `${booking.customerName || 'A customer'} sent a receipt for ${service?.name ?? 'an appointment'} on ${new Date(booking.date).toDateString()} at ${booking.startTime}.`,
           data: { bookingId: String(booking._id), storeId: String(booking.storeId) },
         });
@@ -167,7 +177,7 @@ export class BookingPaymentsService {
     if (!p.proof) throw new NotFoundException('No receipt uploaded');
     if (!this.upload) throw new BadRequestException('Uploads are not available right now.');
     const type = String(p.proof.mimeType ?? '').startsWith('image/') ? 'image' : 'raw';
-    return { success: true, data: { url: this.upload.generateSignedUrl(p.proof.publicId, type, PROOF_URL_SECONDS, p.proof.fileName), expiresInSeconds: PROOF_URL_SECONDS } };
+    return { success: true, data: { url: this.upload.generateExpiringPrivateUrl(p.proof.publicId, type, PROOF_URL_SECONDS, { fileName: p.proof.fileName }), expiresInSeconds: PROOF_URL_SECONDS } };
   }
 
   /**
@@ -208,7 +218,7 @@ export class BookingPaymentsService {
     // The part still owed after an advance: scheduled when the seller wants it paid before the start.
     if (isAdvance) await this.scheduleBalance(updated, payment).catch((e: any) => this.logger.warn(`Balance schedule failed for booking ${updated._id}: ${e?.message}`));
 
-    await this.bookings.recordDirectBookingSale(updated, amount, isAdvance ? 'paid' : 'balance', false);
+    await this.bookings.recordDirectBookingSale(updated, amount, isAdvance ? 'paid' : 'balance', false, payment.kind === 'share' ? `${updated._id}:share:${payment._id}` : undefined);
     if (isAdvance) this.announceConfirmed(updated);
     return { success: true, message: isAdvance ? 'Advance received, booking confirmed' : 'Payment received', data: updated };
   }

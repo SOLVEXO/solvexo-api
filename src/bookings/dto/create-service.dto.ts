@@ -106,6 +106,34 @@ export class CreateServiceDto {
   @Max(120)
   bufferMinutes?: number;
 
+  @ApiProperty({ required: false, description: 'Areas the team travels to: [{ name, places, travelFee }]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  serviceAreas?: any[];
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 480 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(480)
+  arrivalWindowMinutes?: number;
+
+  @ApiProperty({ required: false, enum: ['first', 'round_robin'] })
+  @IsOptional()
+  assignment?: string;
+
+  @ApiProperty({ required: false, minimum: 1, maximum: 4 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(4)
+  providersPerBooking?: number;
+
+  @ApiProperty({ required: false, description: 'A fixed https video-call link for online bookings' })
+  @IsOptional()
+  meetingUrl?: string;
+
   @ApiProperty({ required: false, minimum: 0, maximum: 180, description: 'Travel minutes added after each visit at the customer address' })
   @IsOptional()
   @IsInt()
@@ -203,16 +231,27 @@ export class CreateServiceDto {
   @ArrayMaxSize(8)
   personQuestions?: any[];
 
-@ApiProperty({ required: false, enum: ['slots', 'departures'], description: 'slots = customer picks a free time; departures = customer books seats on a fixed date the seller added' })
+@ApiProperty({ required: false, enum: ['slots', 'departures', 'rental'], description: 'slots = customer picks a free time; departures = customer books seats on a fixed date the seller added; rental = customer takes an item for several days' })
   @IsOptional()
-  @IsIn(['slots', 'departures'])
+  @IsIn(['slots', 'departures', 'rental'])
   bookingMode?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() rentalUnits?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalMinDays?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalMaxDays?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalDeposit?: number;
 
   @ApiProperty({ required: false, description: 'Named prices the customer picks a quantity of, e.g. Adult / Child (max 8)' })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(8)
   priceOptions?: any[];
+
+  @ApiProperty({ required: false, description: 'Room types: [{ name, capacity, extra }]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  roomTypes?: any[];
 
   @ApiProperty({ required: false })
   @IsOptional()

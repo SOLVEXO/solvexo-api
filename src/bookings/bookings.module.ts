@@ -25,6 +25,17 @@ import { BookingFollowUpService } from './booking-followup.service';
 import { BookingReviewsService } from './booking-reviews.service';
 import { BookingPaymentsService } from './booking-payments.service';
 import { BookingRunsService } from './booking-runs.service';
+import { BookingAgentsService } from './booking-agents.service';
+import { BookingSharesService } from './booking-shares.service';
+import { BookingRetentionService } from './booking-retention.service';
+import { BookingCouponsService } from './booking-coupons.service';
+import { BookingJobsService } from './booking-jobs.service';
+import { BookingQuotesService } from './booking-quotes.service';
+import { BookingRentalsService } from './booking-rentals.service';
+import { MerchantApiModule } from '../merchant-api/merchant-api.module';
+import { BookingQuote, BookingQuoteSchema } from './schemas/booking-quote.schema';
+import { BookingCoupon, BookingCouponSchema } from './schemas/booking-coupon.schema';
+import { BookingAgent, BookingAgentSchema } from './schemas/booking-agent.schema';
 import { BookingReview, BookingReviewSchema } from './schemas/booking-review.schema';
 import { BookingSettings, BookingSettingsSchema } from './schemas/booking-settings.schema';
 import { AuthModule } from '../auth/auth.module';
@@ -37,11 +48,11 @@ import { StripeConnectModule } from '../stripe-connect/stripe-connect.module';
 // or guarded routes 500 at runtime. PaymentGatewayService is injected
 // straight from the @Global() SubscriptionsModule (no import needed here).
 @Module({
-  imports: [AuthModule, RedisModule, UploadModule, FinanceModule, StripeConnectModule, MongooseModule.forFeature([{ name: ServiceProvider.name, schema: ServiceProviderSchema }, { name: ServiceResource.name, schema: ServiceResourceSchema }, { name: ClientNote.name, schema: ClientNoteSchema }, { name: WaitlistEntry.name, schema: WaitlistEntrySchema }, { name: BookingSettings.name, schema: BookingSettingsSchema }, { name: BookingReview.name, schema: BookingReviewSchema }, { name: BookingCalendarConnection.name, schema: BookingCalendarConnectionSchema }, { name: ServiceDeparture.name, schema: ServiceDepartureSchema }])],
+  imports: [AuthModule, RedisModule, UploadModule, MerchantApiModule, FinanceModule, StripeConnectModule, MongooseModule.forFeature([{ name: ServiceProvider.name, schema: ServiceProviderSchema }, { name: ServiceResource.name, schema: ServiceResourceSchema }, { name: ClientNote.name, schema: ClientNoteSchema }, { name: WaitlistEntry.name, schema: WaitlistEntrySchema }, { name: BookingSettings.name, schema: BookingSettingsSchema }, { name: BookingReview.name, schema: BookingReviewSchema }, { name: BookingCalendarConnection.name, schema: BookingCalendarConnectionSchema }, { name: ServiceDeparture.name, schema: ServiceDepartureSchema }, { name: BookingAgent.name, schema: BookingAgentSchema }, { name: BookingCoupon.name, schema: BookingCouponSchema }, { name: BookingQuote.name, schema: BookingQuoteSchema }])],
   controllers: [BookingsController],
-  providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService, BookingResourcesService, BookingClientsService, BookingWaitlistService, BookingReportsService, BookingSettingsService, BookingStartersService, BookingFollowUpService, BookingReviewsService, BookingGoogleCalendarService, BookingDeparturesService, BookingPaymentsService, BookingRunsService],
+  providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService, BookingResourcesService, BookingClientsService, BookingWaitlistService, BookingReportsService, BookingSettingsService, BookingStartersService, BookingFollowUpService, BookingReviewsService, BookingGoogleCalendarService, BookingDeparturesService, BookingPaymentsService, BookingRunsService, BookingAgentsService, BookingSharesService, BookingRetentionService, BookingCouponsService, BookingJobsService, BookingQuotesService, BookingRentalsService],
   // Exported so SchedulerModule can inject BookingsService for the
   // completePastBookings/expirePackagePurchases/sendBookingReminders cron jobs.
-  exports: [BookingsService, BookingFollowUpService, BookingPaymentsService, BookingRunsService, BookableServicesService, BookingProvidersService, BookingSettingsService, BookingReviewsService],
+  exports: [BookingsService, BookingFollowUpService, BookingPaymentsService, BookingRunsService, BookingRetentionService, BookableServicesService, BookingProvidersService, BookingSettingsService, BookingReviewsService],
 })
 export class BookingsModule {}

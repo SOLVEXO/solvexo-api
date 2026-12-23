@@ -37,6 +37,7 @@ import { BookingsService } from '@/bookings/bookings.service';
 import { BookingFollowUpService } from '@/bookings/booking-followup.service';
 import { BookingPaymentsService } from '@/bookings/booking-payments.service';
 import { BookingRunsService } from '@/bookings/booking-runs.service';
+import { BookingRetentionService } from '@/bookings/booking-retention.service';
 import { WhatsAppCloudProvider } from '@/integrations/providers/whatsapp-cloud.provider';
 import { StuckGatewayPaymentsService } from '@/integrations/stuck-gateway-payments.service';
 import { decryptCredential } from '@/common/credential-encryption.util';
@@ -84,6 +85,7 @@ export class SchedulerService {
     private readonly bookingFollowUps: BookingFollowUpService,
     private readonly bookingPayments: BookingPaymentsService,
     private readonly bookingRuns: BookingRunsService,
+    private readonly bookingRetention: BookingRetentionService,
     private readonly whatsAppProvider: WhatsAppCloudProvider,
     private readonly abandonedCartService: AbandonedCartService,
     private readonly emailCampaignsService: EmailCampaignsService,
@@ -802,6 +804,15 @@ export class SchedulerService {
     await this.runLocked('bookings-decide-runs', 10 * 60_000, async () => {
       const r = await this.bookingRuns.decideDue();
       if (r.confirmed + r.cancelled > 0) this.logger.log(`Bookings: ${r.confirmed} trip(s) confirmed, ${r.cancelled} cancelled for too few travellers`);
+    });
+  }
+
+  // Daily: ID numbers asked with a private question are deleted a few days after the booking ends (the store sets how many).
+  @Cron('40 3 * * *')
+  async eraseFinishedBookingPrivateData() {
+    await this.runLocked('bookings-erase-private', 20 * 60_000, async () => {
+      const r = await this.bookingRetention.eraseDue();
+      if (r.erased > 0) this.logger.log(`Bookings: private answers erased on ${r.erased} finished booking(s)`);
     });
   }
 

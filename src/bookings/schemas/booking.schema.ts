@@ -13,7 +13,11 @@ export type BookingDocument = Booking & Document;
  */
 @Schema({ _id: true })
 export class PaymentRequest {
-  @Prop({ type: String, enum: ['advance', 'balance'], required: true }) kind: string;
+  @Prop({ type: String, enum: ['advance', 'balance', 'share'], required: true }) kind: string;
+  /** For a `share`: one companion's part of a group booking, paid by that person through their own link. */
+  @Prop({ type: String, default: null }) payerName: string | null;
+  @Prop({ type: String, default: null }) payerEmail: string | null;
+  @Prop({ type: String, default: null }) shareToken: string | null;
   @Prop({ type: Number, required: true, min: 0 }) amount: number;
   @Prop({ type: Date, default: null }) dueAt: Date | null;
   @Prop({ type: String, enum: ['awaiting', 'submitted', 'paid', 'rejected', 'void'], default: 'awaiting' }) status: string;
@@ -66,6 +70,8 @@ export class Booking {
 
   // The staff member (ServiceProvider) who takes this appointment; null when the service has no staff list.
   @Prop({ type: String, default: null }) providerId: string | null;
+  /** Everyone the booking needs when the service takes several staff at once (providerId is the first of them). */
+  @Prop({ type: [String], default: [] }) providerIds: string[];
   // The room / equipment this appointment occupies (when the service needs one).
   @Prop({ type: String, default: null }) resourceId: string | null;
   // A tip the customer gave the staff member (recorded by the seller when the visit is done; money never passes through Solvexo).
@@ -88,6 +94,27 @@ export class Booking {
   /** What the price rules added or took off the subtotal when this was booked (kept so the price can be explained later). */
   @Prop({ type: [Object], default: [] }) priceAdjustments: { id: string; label: string; amount: number }[];
   @Prop({ type: [Object], default: [] }) priceLines: { optionId: string; name: string; price: number; qty: number }[];
+  /** Visits to the customer's address: the area it fell in, the travel fee that was added, and the end of the arrival window. */
+  @Prop({ type: String, default: null }) areaName: string | null;
+  /** Rentals: the day it comes back, the number of days, how many items, and the refundable deposit (due > held > returned / kept). */
+  @Prop({ type: Date, default: null }) rentalEnd: Date | null;
+  @Prop({ type: Number, default: 0 }) rentalDays: number;
+  @Prop({ type: Number, default: 0 }) rentalUnits: number;
+  @Prop({ type: Number, default: 0 }) deposit: number;
+  @Prop({ type: String, enum: ['none', 'due', 'held', 'returned', 'kept'], default: 'none' }) depositStatus: string;
+  @Prop({ type: Number, default: 0 }) travelFee: number;
+  @Prop({ type: String, default: null }) arrivalWindowEnd: string | null;
+  /** The job tracker: scheduled > on_the_way > arrived > in_progress > done, who moved it when, before / after photos, the customer's sign-off. */
+  @Prop({ type: String, default: null }) jobStatus: string | null;
+  @Prop({ type: [Object], default: [] }) jobLog: { status: string; at: Date; by: string }[];
+  @Prop({ type: [Object], default: [] }) jobPhotos: { id: string; publicId: string; kind: string; at: Date; by: string }[];
+  @Prop({ type: Object, default: null }) signOff: { name: string; at: Date } | null;
+  /** The discount code or gift certificate used, and how much it took off (given back when the booking is cancelled). */
+  @Prop({ type: String, default: null }) couponId: string | null;
+  @Prop({ type: String, default: null }) couponCode: string | null;
+  @Prop({ type: Number, default: 0 }) couponDiscount: number;
+  /** Rooms the customer took (room type, how many, the extra each added to the price). */
+  @Prop({ type: [Object], default: [] }) rooms: { roomTypeId: string; name: string; capacity: number; extra: number; qty: number }[];
   @Prop({ type: Number, default: 1, min: 1 }) partySize: number;
   @Prop({ type: Date, default: null }) policyAcceptedAt: Date | null;
   @Prop({ type: String, default: null }) seriesId: string | null;
@@ -131,6 +158,16 @@ export class Booking {
   /** The optional "thank you + book again" mail was handled for this booking (sent or switched off). */
   @Prop({ type: Date, default: null }) followUpSentAt: Date | null;
 
+  /** True while the booking holds private answers (ID numbers); they are erased after the trip and `sensitiveErasedAt` is set. */
+  @Prop({ type: Boolean, default: false }) hasSensitive: boolean;
+  @Prop({ type: Date, default: null }) sensitiveErasedAt: Date | null;
+  /** The partner who brought this booking (typed code), with the commission rate of that moment. */
+  @Prop({ type: String, default: null }) agentId: string | null;
+  @Prop({ type: String, default: null }) agentCode: string | null;
+  @Prop({ type: Number, default: 0 }) agentCommissionPercent: number;
+  /** Set when the seller has paid the agent the commission for this completed booking. */
+  @Prop({ type: Date, default: null }) agentPaidAt: Date | null;
+
   /** What the customer shows at the door (BK-XXXX-XXXX). Made on first save; older bookings get one the first time they are opened. */
   @Prop({ type: String, default: null }) checkInCode: string | null;
   /** Set once, atomically, when the door staff admit the customer. */
@@ -156,7 +193,10 @@ BookingSchema.index(
 BookingSchema.index({ storeId: 1, date: 1, status: 1 });
 BookingSchema.index({ storeId: 1, clientKey: 1 });
 BookingSchema.index({ seriesId: 1 });
+BookingSchema.index({ date: 1 }, { partialFilterExpression: { hasSensitive: true } });
+BookingSchema.index({ storeId: 1, agentId: 1, date: 1 }, { partialFilterExpression: { agentId: { $type: 'string' } } });
 BookingSchema.index({ serviceId: 1, date: 1, status: 1 });
 // The job that releases seats whose advance never arrived, and the seller's "to review" queue.
 BookingSchema.index({ holdExpiresAt: 1 }, { partialFilterExpression: { status: 'pending_payment' } });
 BookingSchema.index({ storeId: 1, 'payments.status': 1 });
+BookingSchema.index({ 'payments.shareToken': 1 }, { partialFilterExpression: { 'payments.shareToken': { $type: 'string' } } });
