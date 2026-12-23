@@ -215,7 +215,7 @@ export class StorefrontSeoController {
       const seo = page.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/${encodeURIComponent(page.slug)}`;
       const title = composeSeoTitle(seo.metaTitle, page.title, (store as any).name);
-      const description = truncate(plainText(seo.metaDescription || seo.metaDesc || descriptionFromSections(page.sections) || `${page.title} – ${(store as any).name}`), 160);
+      const description = truncate(plainText(seo.metaDescription || seo.metaDesc || descriptionFromSections(page.sections) || plainText((store as any).description || '') || `${page.title} – ${(store as any).name}`), 160);
       const pageType = /^(about|about-us)$/i.test(page.slug) ? 'AboutPage' : /^(contact|contact-us)$/i.test(page.slug) ? 'ContactPage' : 'WebPage';
       return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: publicHttps(seo.ogImage), noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: pageType, name: page.title, description, url, storeName: (store as any).name }), this.crumbs(store, { name: page.title, url })], _translations: page.translations };
     }
