@@ -67,7 +67,10 @@ export async function importWooProducts(deps: WooImporterDeps, since: Date | nul
       const images = (await Promise.all(m.imageUrls.map(host))).filter(Boolean) as string[];
       for (const v of m.variants) {
         const img = await host(v.imageUrl);
+        // A simple product's hidden default variant keeps no photos; a real variant's photo is also a product photo.
+        if (!v.input.options?.length) { v.input.images = []; continue; }
         v.input.images = img ? [img] : images.slice(0, 1);
+        if (img && !images.includes(img)) images.push(img);
       }
       const category = await deps.categories.resolve(m.categoryNames);
       if (!existingId) {
