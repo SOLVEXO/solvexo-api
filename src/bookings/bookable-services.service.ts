@@ -18,6 +18,7 @@ import { snapshotPaymentInstructions } from '../common/payment-instructions.util
 import { sanitizeRoomTypes } from './utils/room-types.util';
 import { cleanMeetingUrl } from './utils/staff-assign.util';
 import { normalizeServiceAreas } from './utils/field-service.util';
+import { normalizeRentalInput } from './utils/rental.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -151,7 +152,8 @@ export class BookableServicesService {
       excluded: normalizeBulletList(dto.excluded),
       questions: sanitizeQuestions(dto.questions),
       addons: sanitizeAddons(dto.addons),
-      bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
+      bookingMode: dto.bookingMode === 'departures' ? 'departures' : dto.bookingMode === 'rental' ? 'rental' : 'slots',
+      ...(dto.bookingMode === 'rental' ? normalizeRentalInput(dto as any) : {}),
       priceOptions: sanitizePriceOptions(dto.priceOptions),
       roomTypes: sanitizeRoomTypes((dto as any).roomTypes),
       personQuestions: sanitizePersonQuestions(dto.personQuestions),
@@ -226,7 +228,10 @@ export class BookableServicesService {
     if (dto.excluded !== undefined) (service as any).excluded = normalizeBulletList(dto.excluded);
     if (dto.questions !== undefined) service.questions = sanitizeQuestions(dto.questions);
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
-    if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';
+    if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : dto.bookingMode === 'rental' ? 'rental' : 'slots';
+    if (service.bookingMode === 'rental' && (dto.bookingMode !== undefined || (dto as any).rentalUnits !== undefined || (dto as any).rentalMinDays !== undefined || (dto as any).rentalMaxDays !== undefined || (dto as any).rentalDeposit !== undefined)) {
+      Object.assign(service, normalizeRentalInput({ rentalUnits: (dto as any).rentalUnits ?? (service as any).rentalUnits, rentalMinDays: (dto as any).rentalMinDays ?? (service as any).rentalMinDays, rentalMaxDays: (dto as any).rentalMaxDays ?? (service as any).rentalMaxDays, rentalDeposit: (dto as any).rentalDeposit ?? (service as any).rentalDeposit }));
+    }
     if (dto.priceOptions !== undefined) service.priceOptions = sanitizePriceOptions(dto.priceOptions);
     if ((dto as any).roomTypes !== undefined) (service as any).roomTypes = sanitizeRoomTypes((dto as any).roomTypes);
     if (dto.personQuestions !== undefined) service.personQuestions = sanitizePersonQuestions(dto.personQuestions);

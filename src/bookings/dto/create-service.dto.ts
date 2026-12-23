@@ -231,10 +231,15 @@ export class CreateServiceDto {
   @ArrayMaxSize(8)
   personQuestions?: any[];
 
-@ApiProperty({ required: false, enum: ['slots', 'departures'], description: 'slots = customer picks a free time; departures = customer books seats on a fixed date the seller added' })
+@ApiProperty({ required: false, enum: ['slots', 'departures', 'rental'], description: 'slots = customer picks a free time; departures = customer books seats on a fixed date the seller added; rental = customer takes an item for several days' })
   @IsOptional()
-  @IsIn(['slots', 'departures'])
+  @IsIn(['slots', 'departures', 'rental'])
   bookingMode?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() rentalUnits?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalMinDays?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalMaxDays?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalDeposit?: number;
 
   @ApiProperty({ required: false, description: 'Named prices the customer picks a quantity of, e.g. Adult / Child (max 8)' })
   @IsOptional()

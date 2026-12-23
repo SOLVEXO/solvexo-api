@@ -228,6 +228,11 @@ export class UpdateServiceDto {
   @IsIn(['slots', 'departures'])
   bookingMode?: string;
 
+  @ApiProperty({ required: false }) @IsOptional() rentalUnits?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalMinDays?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalMaxDays?: number;
+  @ApiProperty({ required: false }) @IsOptional() rentalDeposit?: number;
+
   @ApiProperty({ required: false, description: 'Named prices the customer picks a quantity of (max 8)' })
   @IsOptional()
   @IsArray()

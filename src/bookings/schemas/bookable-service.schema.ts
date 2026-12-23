@@ -54,7 +54,12 @@ export class BookableService {
   // appointment happens, so it works for stores in any country. No money passes through the platform either way.
   @Prop({ type: String, enum: ['online', 'pay_later'], default: 'online' }) paymentMode: string;
   /** slots = the customer picks a free time (weekly hours). departures = the customer books seats on a fixed date the seller added. */
-  @Prop({ type: String, enum: ['slots', 'departures'], default: 'slots' }) bookingMode: string;
+  @Prop({ type: String, enum: ['slots', 'departures', 'rental'], default: 'slots' }) bookingMode: string;
+  /** Rentals: items the seller owns, shortest and longest rental in days, refundable deposit per item. The service price is the price per day. */
+  @Prop({ type: Number, default: 1, min: 1 }) rentalUnits: number;
+  @Prop({ type: Number, default: 1, min: 1 }) rentalMinDays: number;
+  @Prop({ type: Number, default: 30, min: 1 }) rentalMaxDays: number;
+  @Prop({ type: Number, default: 0, min: 0 }) rentalDeposit: number;
 
   // Hours before the appointment the customer is reminded (in-app + email). 0 = no reminder.
   @Prop({ type: Number, default: 24, min: 0, max: 72 }) reminderHours: number;

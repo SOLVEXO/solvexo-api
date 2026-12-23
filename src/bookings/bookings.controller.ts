@@ -34,6 +34,7 @@ import { BookingSharesService } from './booking-shares.service';
 import { BookingCouponsService } from './booking-coupons.service';
 import { BookingJobsService } from './booking-jobs.service';
 import { BookingQuotesService } from './booking-quotes.service';
+import { BookingRentalsService } from './booking-rentals.service';
 import { CouponInputDto } from './dto/coupon.dto';
 import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
@@ -68,6 +69,7 @@ export class BookingsController {
     private readonly couponsService: BookingCouponsService,
     private readonly jobsService: BookingJobsService,
     private readonly quotesService: BookingQuotesService,
+    private readonly rentalsService: BookingRentalsService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -250,6 +252,25 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   manageSubmitProof(@Param('token') token: string, @Param('paymentId') paymentId: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
     return this.paymentsService.submitProofByToken(token, paymentId, file, body ?? {});
+  }
+
+  // Rentals: free items per day, a price check, and the booking itself.
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('public/:storeId/services/:serviceId/rental-availability')
+  rentalAvailability(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Query('from') from: string, @Query('to') to: string) {
+    return this.rentalsService.availability(storeId, serviceId, String(from ?? ''), String(to ?? ''));
+  }
+
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('public/:storeId/services/:serviceId/rental-quote')
+  rentalQuote(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Query('from') from: string, @Query('to') to: string, @Query('quantity') quantity?: string) {
+    return this.rentalsService.quote(storeId, serviceId, String(from ?? ''), String(to ?? ''), Number(quantity) || 1);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('public/:storeId/services/:serviceId/rent')
+  rent(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Body() body: any) {
+    return this.rentalsService.book(storeId, serviceId, body);
   }
 
   // Price requests (quotes): a customer asks, the store answers, the customer accepts from a private link.
@@ -1053,6 +1074,16 @@ export class BookingsController {
   async markQuoteLine(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: { paid?: boolean }) {
     await this.ownerArea(req, storeId);
     return this.quotesService.markLine(actingSellerId(req.user), storeId, id, lineId, body?.paid === true);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/deposit')
+  async rentalDeposit(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { status?: string }) {
+    await this.ownBooking(req, storeId, id);
+    return this.rentalsService.setDeposit(actingSellerId(req.user), storeId, id, String(body?.status ?? ''));
   }
 
   @ApiBearerAuth()

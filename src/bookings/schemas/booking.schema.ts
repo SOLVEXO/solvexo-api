@@ -96,6 +96,12 @@ export class Booking {
   @Prop({ type: [Object], default: [] }) priceLines: { optionId: string; name: string; price: number; qty: number }[];
   /** Visits to the customer's address: the area it fell in, the travel fee that was added, and the end of the arrival window. */
   @Prop({ type: String, default: null }) areaName: string | null;
+  /** Rentals: the day it comes back, the number of days, how many items, and the refundable deposit (due > held > returned / kept). */
+  @Prop({ type: Date, default: null }) rentalEnd: Date | null;
+  @Prop({ type: Number, default: 0 }) rentalDays: number;
+  @Prop({ type: Number, default: 0 }) rentalUnits: number;
+  @Prop({ type: Number, default: 0 }) deposit: number;
+  @Prop({ type: String, enum: ['none', 'due', 'held', 'returned', 'kept'], default: 'none' }) depositStatus: string;
   @Prop({ type: Number, default: 0 }) travelFee: number;
   @Prop({ type: String, default: null }) arrivalWindowEnd: string | null;
   /** The job tracker: scheduled > on_the_way > arrived > in_progress > done, who moved it when, before / after photos, the customer's sign-off. */
