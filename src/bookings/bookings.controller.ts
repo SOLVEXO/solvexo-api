@@ -33,6 +33,7 @@ import { canSeeSensitive } from './utils/sensitive-data.util';
 import { BookingSharesService } from './booking-shares.service';
 import { BookingCouponsService } from './booking-coupons.service';
 import { BookingJobsService } from './booking-jobs.service';
+import { BookingQuotesService } from './booking-quotes.service';
 import { CouponInputDto } from './dto/coupon.dto';
 import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
@@ -66,6 +67,7 @@ export class BookingsController {
     private readonly sharesService: BookingSharesService,
     private readonly couponsService: BookingCouponsService,
     private readonly jobsService: BookingJobsService,
+    private readonly quotesService: BookingQuotesService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -248,6 +250,31 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   manageSubmitProof(@Param('token') token: string, @Param('paymentId') paymentId: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
     return this.paymentsService.submitProofByToken(token, paymentId, file, body ?? {});
+  }
+
+  // Price requests (quotes): a customer asks, the store answers, the customer accepts from a private link.
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
+  @Post('public/:storeId/quotes')
+  requestQuote(@Param('storeId') storeId: string, @Body() body: any) {
+    return this.quotesService.request(storeId, null, body);
+  }
+
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('quotes/view/:token')
+  viewQuote(@Param('token') token: string) {
+    return this.quotesService.view(token);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('quotes/view/:token/accept')
+  acceptQuote(@Param('token') token: string) {
+    return this.quotesService.accept(token);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('quotes/view/:token/decline')
+  declineQuote(@Param('token') token: string, @Body() body: { reason?: string }) {
+    return this.quotesService.decline(token, String(body?.reason ?? ''));
   }
 
   // The job tracker for a visit: the customer follows it from the booking link and signs off at the end.
@@ -995,6 +1022,57 @@ export class BookingsController {
   async jobPhotoRemove(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('photoId') photoId: string) {
     await this.ownBooking(req, storeId, id);
     return this.jobsService.removePhoto(storeId, id, photoId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/quotes')
+  async listQuotes(@Req() req: any, @Param('storeId') storeId: string, @Query('status') status?: string) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.list(actingSellerId(req.user), storeId, status);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post(':storeId/quotes/:id/send')
+  async sendQuote(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: any) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.send(actingSellerId(req.user), storeId, id, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/quotes/:id/lines/:lineId')
+  async markQuoteLine(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: { paid?: boolean }) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.markLine(actingSellerId(req.user), storeId, id, lineId, body?.paid === true);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/quotes/:id/close')
+  async closeQuote(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.close(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/quotes/:id/booking')
+  async linkQuoteBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { bookingId?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.linkBooking(actingSellerId(req.user), storeId, id, String(body?.bookingId ?? ''));
   }
 
   @ApiBearerAuth()
