@@ -122,6 +122,12 @@ export class MerchantApiV1Controller {
   @Get('customers/:id') @NeedsApiScope('read_customers')
   customer(@Req() req: any, @Param('id') id: string) { return this.reads.customer(req.apiToken.storeId, id); }
 
+  @Get('services') @NeedsApiScope('read_customers')
+  bookableServices(@Req() req: any, @Query() q: any) { return this.reads.bookableServices(req.apiToken.storeId, q); }
+
+  @Get('bookings') @NeedsApiScope('read_customers')
+  bookings(@Req() req: any, @Query() q: any) { return this.reads.bookings(req.apiToken.storeId, q); }
+
   /** Webhooks this token made for itself (REST hooks for Zapier/Make). Each event needs its read permission (checked per event). */
   @Get('webhooks')
   webhooks(@Req() req: any) { return this.hooks.listForToken(req.apiToken); }
