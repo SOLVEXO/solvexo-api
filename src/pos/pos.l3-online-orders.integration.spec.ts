@@ -348,3 +348,73 @@ describe('L3.1 tax on till-created orders follows the POS-sale / storefront rule
     expect(none[0].taxM).toBe(0);
   });
 });
+
+describe('L3.4 courier (ship) orders at the till', () => {
+  /** a storefront-style courier order: no till record, shipping address, reserved stock */
+  async function courier(w: Awaited<ReturnType<typeof world>>, over: any = {}) {
+    const o: any = (await w.create({ requestId: `ship-${Math.random()}`, type: 'ship', address: { line1: '5 Main', city: 'Lahore' }, paid: { method: 'other' }, ...over })).data;
+    await h.repos.orderModel.updateOne({ _id: o.id }, { $set: { posFulfillment: null, channel: 'online' } });
+    return o;
+  }
+  const loc = async (w: any) => ({ a: (await h.repos.variantLocationStockModel.collection.findOne({ variantId: w.s.variantId, locationId: w.loc1 }) as any).stock, b: (await h.repos.variantLocationStockModel.collection.findOne({ variantId: w.s.variantId, locationId: w.loc2 }) as any).stock });
+
+  it('scope=all lists every storefront order (courier included, filterable by type); the old selection is unchanged without it', async () => {
+    const w = await world();
+    const pick: any = (await w.create({ requestId: 'k-1' })).data;
+    const ship: any = await courier(w);
+    const old: any = await w.svc.list(req(w.s), w.s.storeId, {}, w.T);
+    expect(old.data.items.map((x: any) => x.orderNumber)).toEqual([pick.orderNumber]);
+    const all: any = await w.svc.list(req(w.s), w.s.storeId, { scope: 'all' }, w.T);
+    expect(all.data.items.map((x: any) => [x.orderNumber, x.type]).sort()).toEqual([[pick.orderNumber, 'pickup'], [ship.orderNumber, 'ship']].sort());
+    expect(all.data.newCount).toBe(2);
+    const onlyShip: any = await w.svc.list(req(w.s), w.s.storeId, { scope: 'all', type: 'ship' }, w.T);
+    expect(onlyShip.data.items.map((x: any) => x.type)).toEqual(['ship']);
+    const onlyPick: any = await w.svc.list(req(w.s), w.s.storeId, { scope: 'all', type: 'pickup' }, w.T);
+    expect(onlyPick.data.items.map((x: any) => x.type)).toEqual(['pickup']);
+  });
+
+  it('new → packing → ready to ship → shipped (courier + tracking) → delivered: underlying statuses, location pinned, stock leaves ONE location at "shipped"', async () => {
+    const w = await world();
+    const o = await courier(w);
+    const so = async () => (await h.repos.orderModel.findById(o.id).lean() as any);
+    expect((await w.stage(o.id, 'preparing', 'c1')).data.stage).toBe('preparing');
+    expect((await so()).sellerOrders[0].status).toBe('processing');
+    expect((await so()).posFulfillment.locationId).toBe(w.loc1); // the store's default location, pinned
+    const ready: any = await w.stage(o.id, 'ready', 'c2');
+    expect(ready.data.stage).toBe('ready');
+    expect((await so()).sellerOrders[0].status).toBe('processing'); // nothing left the shelf yet
+    expect(await loc(w)).toEqual({ a: 6, b: 4 });
+    const shipped: any = await w.stage(o.id, 'out_for_delivery', 'c3', { tracking: { carrier: ' TCS ', trackingNumber: 'TRK-77' } });
+    expect(shipped.data.stage).toBe('out_for_delivery');
+    const d = await so();
+    expect(d.sellerOrders[0].status).toBe('shipped');
+    expect(JSON.stringify(d.sellerOrders[0])).toContain('TRK-77');
+    expect(JSON.stringify(d.sellerOrders[0])).toContain('TCS');
+    expect(await loc(w)).toEqual({ a: 4, b: 4 }); // only the pinned location moved
+    expect((await w.variant()).committedStock).toBe(0);
+    const done: any = await w.stage(o.id, 'delivered', 'c4');
+    expect(done.data.stage).toBe('delivered');
+    expect((await so()).sellerOrders[0].status).toBe('delivered');
+  });
+
+  it('tracking is optional (courier / number default), a chosen location is used, an unknown one refused, cancelling a courier order releases the reservation', async () => {
+    const w = await world();
+    const a = await courier(w);
+    const s1: any = await w.stage(a.id, 'out_for_delivery', 'd1', { locationId: w.loc2 });
+    expect(s1.data.stage).toBe('out_for_delivery');
+    expect(await loc(w)).toEqual({ a: 6, b: 2 }); // the till chose the warehouse
+    const b = await courier(w, { paid: null });
+    expect(await code(w.stage(b.id, 'preparing', 'd2', { locationId: String(new Types.ObjectId()) }))).toBe('LOCATION_INVALID');
+    const reserved = (await w.variant()).committedStock;
+    await w.stage(b.id, 'cancelled', 'd3', { reason: 'customer asked' }, w.M);
+    expect((await w.variant()).committedStock).toBe(reserved - 2);
+  });
+
+  it('an old order that already has a till record keeps working; stage order is enforced for courier (no packing after shipped)', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'e-1', type: 'ship', address: { line1: 'x', city: 'y' }, paid: { method: 'cash' } })).data;
+    await w.stage(o.id, 'out_for_delivery', 'e2');
+    expect(await code(w.stage(o.id, 'preparing', 'e3'))).toBe('STAGE_BACKWARDS');
+    expect((await w.stage(o.id, 'delivered', 'e4')).data.stage).toBe('delivered');
+  });
+});
