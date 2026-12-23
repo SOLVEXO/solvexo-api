@@ -156,7 +156,7 @@ export class ImportJobsService {
 
   /** Run by `ProductImportProcessor`. Safe to run twice: existing SKUs are updated, not duplicated. */
   async processJob(jobId: string): Promise<void> {
-    const job: any = await this.jobs.findById(jobId).select('+csv storeId sellerId updateVariant addVariant status').lean();
+    const job: any = await this.jobs.findById(jobId).select('+csv storeId sellerId createdBy updateVariant addVariant status').lean();
     if (!job) return; // TTL expired — nothing to do
     const csvText = job.csv || '';
     if (!csvText.trim()) {
