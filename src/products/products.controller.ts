@@ -29,7 +29,9 @@ import { ProductVariantsService } from '../product-variants/product-variants.ser
 import { buildTemplatePayload, readUploadedCsv } from '../common/bulk-import/bulk-import.util';
 import { buildXlsxTemplatePayload, readUploadedTable } from '../common/bulk-import/bulk-xlsx.util';
 import { DIGITAL_IMPORT_COLUMNS } from './digital-bulk-import';
-import { PRODUCT_IMPORT_COLUMNS, SIMPLE_PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
+import { PRODUCT_IMPORT_COLUMNS, SIMPLE_PRODUCT_IMPORT_COLUMNS, PRODUCT_IMPORT_MAX_BYTES, PRODUCT_IMPORT_SYNC_MAX_ROWS } from './product-bulk-import';
+import { ImportJobsService } from './import-jobs.service';
+import { detectDelimiter, parseCsv } from '../analytics/utils/csv.util';
 import { VARIANT_IMPORT_COLUMNS } from '../product-variants/variant-bulk-import';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
@@ -48,6 +50,7 @@ export class productController {
     private readonly ProductsService: ProductsService,
     private readonly productVariantsService: ProductVariantsService,
     private readonly digitalAccess: DigitalAccessService,
+    private readonly importJobs: ImportJobsService,
   ) {}
 
   @UseGuards(OptionalJwtAuthGuard)
@@ -278,9 +281,20 @@ export class productController {
   @RequirePermission('products.export')
   @Get('store-products/:storeId/export')
   async exportProductsCsv(@Req() req: any, @Res() res: Response, @Param('storeId') storeId: string) {
-    const csv = await this.ProductsService.exportProductsCsv(actingSellerId(req.user), storeId);
+    const csv = await this.ProductsService.exportProductsCsv(actingSellerId(req.user), storeId, { includeCost: canViewProductCost(req.user) });
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="products.csv"');
+    res.send(csv);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('products.export')
+  @Get('store-products/:storeId/digital-export')
+  async exportDigitalProductsCsv(@Req() req: any, @Res() res: Response, @Param('storeId') storeId: string) {
+    const csv = await this.ProductsService.exportDigitalProductsCsv(actingSellerId(req.user), storeId);
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename="digital-products.csv"');
     res.send(csv);
   }
 
@@ -291,7 +305,7 @@ export class productController {
   @AuditStoreWrites('product', 'products')
   @Post('store-products/:storeId/import')
   @UseInterceptors(
-    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }),
+    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PRODUCT_IMPORT_MAX_BYTES } }),
   )
   async importProductsCsv(
     @Req() req: any,
@@ -300,13 +314,25 @@ export class productController {
     @Body('dryRun') dryRun?: string,
   ) {
     const sellerId = actingSellerId(req.user);
+    const text = await readUploadedTable(file, PRODUCT_IMPORT_MAX_BYTES);
+    // A real import of more than ~500 rows would outlast a web request: it runs as a background job the dialog polls.
+    if (!(dryRun === 'true' || dryRun === '1')) {
+      const rows = parseCsv(text, detectDelimiter(text)).length;
+      if (rows > PRODUCT_IMPORT_SYNC_MAX_ROWS) {
+        const job = await this.importJobs.createJob({ storeId, sellerId, createdBy: String(req.user?.userId || sellerId), csvText: text, fileName: file?.originalname, updateVariant: true, addVariant: true });
+        return { success: true, message: `${rows} rows are being imported in the background`, data: { queued: true, jobId: job.data.jobId, total: rows } };
+      }
+    }
     return this.ProductsService.importProductsCsv(
       sellerId,
       storeId,
-      await readUploadedTable(file),
+      text,
       (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto),
       (s, productId, dto) => this.productVariantsService.addVariant(s, productId, dto),
-      { dryRun: dryRun === 'true' || dryRun === '1' },
+      {
+        dryRun: dryRun === 'true' || dryRun === '1',
+        canEditCost: req.user?.role !== 'staff' || (Array.isArray(req.user?.permissions) && req.user.permissions.includes('products.edit_cost')),
+      },
     );
   }
 

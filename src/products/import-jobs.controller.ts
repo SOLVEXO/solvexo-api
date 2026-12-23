@@ -23,6 +23,7 @@ import { RequirePermission } from '../auth/decorators/require-permission.decorat
 import { actingSellerId } from '../common/acting-seller-id.util';
 import { BillingAccessGuard } from '../platform-plans/guards/billing-access.guard';
 import { RequireActiveBilling } from '../platform-plans/decorators/require-active-billing.decorator';
+import { PRODUCT_IMPORT_MAX_BYTES } from './product-bulk-import';
 
 /**
  * Background product imports for the Visual Bulk Editor. Same guards/permission
@@ -40,7 +41,7 @@ export class ImportJobsController {
   /** Start a background import. Returns immediately with a jobId. */
   @Post()
   @UseInterceptors(
-    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }),
+    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PRODUCT_IMPORT_MAX_BYTES } }),
   )
   async create(
     @Req() req: any,
@@ -55,7 +56,7 @@ export class ImportJobsController {
       storeId,
       sellerId,
       createdBy: String(req.user?.userId || sellerId),
-      csvText: readUploadedCsv(file),
+      csvText: readUploadedCsv(file, PRODUCT_IMPORT_MAX_BYTES),
       fileName: file?.originalname,
       idempotencyKey: idempotencyKey || null,
       updateVariant: updateVariant === 'true' || updateVariant === '1',

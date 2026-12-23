@@ -38,7 +38,10 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { MarketingService } from '@/marketing/marketing.service';
 import { EducationLevel } from './schemas/product.schema';
 import { toCsv } from '@/analytics/utils/csv.util';
-import { importProductsCsv as importProductsCsvRows, PRODUCT_SPEC_PAIRS } from './product-bulk-import';
+import { buildProductExport } from './product-bulk-export';
+import { buildDigitalExport } from './digital-bulk-export';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
+import { importProductsCsv as importProductsCsvRows } from './product-bulk-import';
 import { importDigitalProductsCsvRows } from './digital-bulk-import';
 import { EducationLevelService } from './education-level.service';
 import { UploadService } from '@/upload/upload.service';
@@ -2024,90 +2027,102 @@ export class ProductsService {
    *  bulk CSV *import* is a real, separate, larger feature (needs per-row
    *  validation, category resolution, and a clear partial-failure story)
    *  and isn't safe to rush in alongside this. */
-  async exportProductsCsv(sellerId: string, storeId: string): Promise<string> {
-    const { productModel, productVariantModel, storeModel, categoryModel } = this.databaseService.repositories;
+  /** GET store-products/:storeId/export — the SAME columns the product import reads, one row per variant
+   *  (physical products only), so an exported file can be edited and imported again. See `product-bulk-export.ts`. */
+  async exportProductsCsv(sellerId: string, storeId: string, opts: { includeCost?: boolean } = {}): Promise<string> {
+    const { productModel, productVariantModel, storeModel, categoryModel, collectionModel, supplierModel, shippingProfileModel, metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
     const store = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false });
     if (!store) throw new UnauthorizedException('Store not found or unauthorized');
 
-    const products = await productModel
-      .find({ storeId, sellerId, isDelete: false })
-      .sort({ createdAt: -1 })
-      .lean();
-    const productIds = products.map((p: any) => p._id.toString());
-    const variants = await productVariantModel
-      .find({ productId: { $in: productIds }, isDelete: false })
-      .lean();
-    const variantsByProduct: Record<string, any[]> = {};
+    const products: any[] = await productModel.find({ storeId, sellerId, isDelete: false, type: 'physical' }).sort({ createdAt: -1 }).lean();
+    const productIds = products.map((p) => String(p._id));
+    const variants: any[] = await productVariantModel.find({ productId: { $in: productIds }, isDelete: false }).lean();
+    const variantsByProduct = new Map<string, any[]>();
     for (const v of variants) {
-      if (!variantsByProduct[v.productId]) variantsByProduct[v.productId] = [];
-      variantsByProduct[v.productId].push(v);
+      const list = variantsByProduct.get(String(v.productId)) ?? [];
+      list.push(v);
+      variantsByProduct.set(String(v.productId), list);
     }
-    const categoryIds = [...new Set((products as any[]).map((p) => p.categoryId).filter((id) => /^[a-f0-9]{24}$/i.test(String(id ?? ''))))];
-    const categories = await categoryModel.find({ _id: { $in: categoryIds } }).lean();
-    const categoryNameById: Record<string, string> = {};
-    for (const c of categories as any[]) categoryNameById[c._id.toString()] = c.name;
 
-    // Specs: the first 10 filled custom fields of each product (Spec N Name / Spec N Value), in field order.
-    const { metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
+    // id -> name for categories (and subcategories), suppliers and shipping profiles of this store.
+    const nameById = new Map<string, string>();
+    const isId = (x: unknown) => /^[a-f0-9]{24}$/i.test(String(x ?? ''));
+    const catIds = [...new Set(products.flatMap((p) => [p.categoryId, p.subCategoryId]).filter(isId).map(String))];
+    if (catIds.length) for (const c of (await categoryModel.find({ _id: { $in: catIds } }).select('_id name').lean()) as any[]) nameById.set(String(c._id), String(c.name));
+    const supIds = [...new Set(products.map((p) => p.supplierId).filter(isId).map(String))];
+    if (supIds.length && supplierModel) for (const s of (await supplierModel.find({ _id: { $in: supIds } }).select('_id name').lean()) as any[]) nameById.set(String(s._id), String(s.name));
+    const profIds = [...new Set(products.map((p) => p.shippingProfileId).filter(isId).map(String))];
+    if (profIds.length && shippingProfileModel) for (const s of (await shippingProfileModel.find({ _id: { $in: profIds } }).select('_id name').lean()) as any[]) nameById.set(String(s._id), String(s.name));
+
+    // Manual collections only (the import cannot add a product to an automatic one).
+    const collectionsByProduct = new Map<string, string[]>();
+    if (collectionModel) {
+      const cols: any[] = await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('title name productIds').lean();
+      for (const c of cols) {
+        const title = String(c.title ?? c.name ?? '').trim();
+        if (!title) continue;
+        for (const pid of c.productIds ?? []) {
+          const list = collectionsByProduct.get(String(pid)) ?? [];
+          list.push(title);
+          collectionsByProduct.set(String(pid), list);
+        }
+      }
+    }
+
+    // Specs: the first 10 filled custom fields of each product, in field order.
     const [specDefs, specValues] = await Promise.all([
       metafieldDefinitionModel.find({ storeId, ownerResource: 'product' }).sort({ createdAt: 1 }).lean(),
       metafieldValueModel.find({ storeId, ownerResource: 'product', ownerId: { $in: productIds } }).lean(),
     ]);
-    const specValueByProduct = new Map<string, Map<string, string>>();
+    const valueByProduct = new Map<string, Map<string, string>>();
     for (const v of specValues as any[]) {
-      const m = specValueByProduct.get(String(v.ownerId)) ?? new Map<string, string>();
+      const m = valueByProduct.get(String(v.ownerId)) ?? new Map<string, string>();
       m.set(`${v.namespace}:${v.key}`, String(v.value ?? ''));
-      specValueByProduct.set(String(v.ownerId), m);
+      valueByProduct.set(String(v.ownerId), m);
     }
-    const specCells = (productId: string): string[] => {
-      const m = specValueByProduct.get(productId);
-      const filled = (specDefs as any[]).map((d) => ({ name: String(d.name), value: m?.get(`${d.namespace}:${d.key}`) ?? '' })).filter((x) => x.value.trim() !== '').slice(0, PRODUCT_SPEC_PAIRS);
-      const cells: string[] = [];
-      for (let i = 0; i < PRODUCT_SPEC_PAIRS; i++) cells.push(filled[i]?.name ?? '', filled[i]?.value ?? '');
-      return cells;
-    };
-
-    const rows: (string | number)[][] = [];
-    for (const product of products as any[]) {
-      const pVariants = variantsByProduct[product._id.toString()] || [];
-      const defaultVariant = pVariants.find((v: any) => v.isDefault) || pVariants[0];
-      const totalStock = pVariants.reduce((sum: number, v: any) => sum + (v.unlimitedStock ? 0 : v.stock || 0), 0);
-      rows.push([
-        product.name,
-        defaultVariant?.sku ?? '',
-        product.type,
-        product.productType,
-        product.status,
-        defaultVariant?.price ?? 0,
-        defaultVariant?.compareAtPrice ?? '',
-        pVariants.some((v: any) => v.unlimitedStock) ? 'Unlimited' : totalStock,
-        pVariants.length,
-        (product.tags ?? []).join('; '),
-        product.purchaseCount || 0,
-        categoryNameById[product.categoryId] ?? '',
-        defaultVariant?.length ?? '',
-        defaultVariant?.width ?? '',
-        defaultVariant?.height ?? '',
-        defaultVariant?.countryOfOrigin ?? '',
-        defaultVariant?.hsCode ?? '',
-        defaultVariant?.customsDescription ?? '',
-        defaultVariant && defaultVariant.taxable === false ? 'no' : 'yes',
-        defaultVariant?.images?.[0] ?? product.images?.[0] ?? '',
-        product.videoUrl ?? '',
-        (product.moreVideos ?? []).join(' | '),
-        product.shortDescription ?? '',
-        product.tabs?.[0]?.title ?? '',
-        product.tabs?.[0]?.content ?? '',
-        product.tabs?.[1]?.title ?? '',
-        product.tabs?.[1]?.content ?? '',
-        ...specCells(product._id.toString()),
-      ]);
+    const specsByProduct = new Map<string, { name: string; value: string }[]>();
+    for (const pid of productIds) {
+      const m = valueByProduct.get(pid);
+      const filled = (specDefs as any[]).map((d) => ({ name: String(d.name), value: m?.get(`${d.namespace}:${d.key}`) ?? '' })).filter((x) => x.value.trim() !== '');
+      if (filled.length) specsByProduct.set(pid, filled);
     }
 
-    return toCsv(
-      ['Name', 'SKU', 'Type', 'Product Type', 'Status', 'Price', 'Compare-at Price', 'Stock', 'Variant Count', 'Tags', 'All-Time Sales', 'Category', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'Country of Origin', 'HS Code', 'Customs Description', 'Charge Tax', 'Image URL', 'Video URL', 'More Video URLs', 'Short Description', 'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', ...Array.from({ length: PRODUCT_SPEC_PAIRS }, (_, i) => [`Spec ${i + 1} Name`, `Spec ${i + 1} Value`]).flat()],
-      rows,
-    );
+    const { headers, rows } = buildProductExport({ products, variantsByProduct, nameById, collectionsByProduct, specsByProduct, includeCost: opts.includeCost === true });
+    return toCsv(headers, rows);
+  }
+
+  /** GET store-products/:storeId/digital-export — the SAME columns the digital import reads, one row per product.
+   *  File links stay empty (files are private); an exported file re-imported updates the products, it never touches their files. */
+  async exportDigitalProductsCsv(sellerId: string, storeId: string): Promise<string> {
+    const { productModel, productVariantModel, storeModel, categoryModel, collectionModel } = this.databaseService.repositories;
+    const store: any = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false });
+    if (!store) throw new UnauthorizedException('Store not found or unauthorized');
+    const products: any[] = await productModel.find({ storeId, sellerId, isDelete: false, type: 'digital' }).sort({ createdAt: -1 }).lean();
+    const productIds = products.map((p) => String(p._id));
+    const variants: any[] = await productVariantModel.find({ productId: { $in: productIds }, isDelete: false }).lean();
+    const variantByProduct = new Map<string, any>();
+    for (const v of variants) {
+      const cur = variantByProduct.get(String(v.productId));
+      if (!cur || (v.isDefault && !cur.isDefault)) variantByProduct.set(String(v.productId), v);
+    }
+    const isId = (x: unknown) => /^[a-f0-9]{24}$/i.test(String(x ?? ''));
+    const categoryNameById = new Map<string, string>();
+    const catIds = [...new Set(products.map((p) => p.categoryId).filter(isId).map(String))];
+    if (catIds.length) for (const c of (await categoryModel.find({ _id: { $in: catIds } }).select('_id name').lean()) as any[]) categoryNameById.set(String(c._id), String(c.name));
+    const collectionsByProduct = new Map<string, string[]>();
+    if (collectionModel) {
+      for (const c of (await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('title name productIds').lean()) as any[]) {
+        const title = String(c.title ?? c.name ?? '').trim();
+        if (!title) continue;
+        for (const pid of c.productIds ?? []) collectionsByProduct.set(String(pid), [...(collectionsByProduct.get(String(pid)) ?? []), title]);
+      }
+    }
+    const bundleIds = [...new Set(products.flatMap((p) => p.digital?.bundleProductIds ?? []).filter(isId).map(String))];
+    const productNameById = new Map<string, string>(products.map((p) => [String(p._id), String(p.name)]));
+    const missing = bundleIds.filter((id) => !productNameById.has(id));
+    if (missing.length) for (const p of (await productModel.find({ _id: { $in: missing } }).select('_id name').lean()) as any[]) productNameById.set(String(p._id), String(p.name));
+    const { headers, rows } = buildDigitalExport({ products, variantByProduct, categoryNameById, collectionsByProduct, productNameById, timeZone: resolveStoreTimeZone(store) });
+    return toCsv(headers, rows);
   }
 
   /** POST api/products/store-products/:storeId/import — shared bulk-import
@@ -2120,7 +2135,7 @@ export class ProductsService {
     csvText: string,
     updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
     addVariant: (sellerId: string, productId: string, dto: any) => Promise<any>,
-    opts: { dryRun?: boolean } = {},
+    opts: { dryRun?: boolean; canEditCost?: boolean } = {},
   ) {
     const { storeModel, categoryModel, productModel, productVariantModel, metafieldDefinitionModel, metafieldValueModel, collectionModel, supplierModel, shippingProfileModel } = this.databaseService.repositories;
     return importProductsCsvRows(
@@ -2130,6 +2145,10 @@ export class ProductsService {
         editProduct: (s, body) => this.editProduct(s, body),
         updateVariant,
         addVariant,
+        afterSeoWrite: (pid) => {
+          void this.redisService.del(`seo:meta:product:${pid}`).catch(() => undefined);
+          StorefrontCachePurgeService.purge(storeId);
+        },
       },
       sellerId,
       storeId,
@@ -2154,6 +2173,10 @@ export class ProductsService {
         editProduct: (s, body) => this.editProduct(s, body),
         updateVariant,
         upload: this.uploadService,
+        afterSeoWrite: (pid) => {
+          void this.redisService.del(`seo:meta:product:${pid}`).catch(() => undefined);
+          StorefrontCachePurgeService.purge(storeId);
+        },
         assertFeature: (sid, feature, label) => this.entitlementsService.assertFeatureAllowed(sid, feature as any, label),
       },
       sellerId,

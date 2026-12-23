@@ -19,9 +19,10 @@ function cellText(v: unknown): string {
 }
 
 /** Same as `readUploadedCsv`, but also accepts an Excel .xlsx file (first sheet) and returns it as CSV text. */
-export async function readUploadedTable(file: { buffer?: Buffer; originalname?: string; size?: number } | undefined): Promise<string> {
+export async function readUploadedTable(file: { buffer?: Buffer; originalname?: string; size?: number } | undefined, maxBytes?: number): Promise<string> {
   const name = (file?.originalname ?? '').toLowerCase();
-  if (!file?.buffer || !name.endsWith('.xlsx')) return readUploadedCsv(file);
+  if (!file?.buffer || !name.endsWith('.xlsx')) return maxBytes ? readUploadedCsv(file, maxBytes) : readUploadedCsv(file);
+  if (maxBytes && file.buffer.length > maxBytes) throw new BadRequestException(`The file is larger than ${Math.round(maxBytes / 1048576)} MB — split it into smaller files.`);
   if (file.buffer.length < 4 || file.buffer[0] !== 0x50 || file.buffer[1] !== 0x4b) {
     throw new BadRequestException('This is not a valid Excel (.xlsx) file.');
   }

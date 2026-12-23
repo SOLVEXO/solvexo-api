@@ -10,7 +10,8 @@ import {
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { parseCustomsInput } from '../shipping-rates/customs.util';
-import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
+import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos, normalizeBarcode, IMAGE_ALT_MAX } from './product-input.util';
+import { SEO_LIMITS } from '../seo/seo-limits';
 import { assertValueMatchesType } from '../metafields/metafields.service';
 
 /**
@@ -27,7 +28,10 @@ import { assertValueMatchesType } from '../metafields/metafields.service';
  * Stock, Weight, Charge Tax, Length (cm) …) are accepted as aliases, and a row without a Handle is its own product.
  */
 
-export const PRODUCT_IMPORT_MAX_ROWS = 500;
+/** One import file: up to 5000 rows / 10 MB. Files above the sync size run as a background job (see the import controller). */
+export const PRODUCT_IMPORT_MAX_ROWS = 5000;
+export const PRODUCT_IMPORT_SYNC_MAX_ROWS = 500;
+export const PRODUCT_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 export const PRODUCT_SPEC_PAIRS = 10;
 export const MAX_VARIANTS_PER_PRODUCT = 100;
 
@@ -67,12 +71,17 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Image Src', aliases: ['Image URL'], description: 'https link(s) to product photos; separate several with a semicolon (;). The first one is also the photo of this row\'s variant unless Variant Image is set.', example: 'https://example.com/photo1.jpg' },
   { key: 'Variant Video', description: "Video shown when this variant is chosen (YouTube, Vimeo or an https link). Blank = the product's own video.", example: 'https://www.youtube.com/watch?v=abc123' },
   { key: 'Variant Image', description: 'https link(s) to the photos shown when this variant is chosen; separate several with a semicolon (;). They are also added to the product gallery.', example: 'https://example.com/red-1.jpg; https://example.com/red-2.jpg' },
+  { key: 'Variant Barcode', aliases: ['Barcode'], description: 'Barcode (ISBN, UPC, GTIN...) of this variant. Unique per store. In Excel format the column as Text, or long numbers turn into 9.79E+12.', example: '9780201379624' },
+  { key: 'Variant Cost per item', aliases: ['Cost per item'], description: 'What the item costs you (never shown to buyers). Needs the cost permission. Blank = unchanged.', example: '14.50' },
   { key: 'Subcategory', description: "Name of a subcategory inside the chosen Product Category (optional).", example: 'T-Shirts' },
   { key: 'Collections', description: 'Names of your manual collections; separate several with a semicolon (;). The product is added to them. Put a minus in front (-Summer Sale) to take it out of that collection.', example: 'Summer Sale; New Arrivals' },
   { key: 'Vendor', description: 'Brand / vendor name shown on the product (max 100 characters).', example: 'Ecostar' },
   { key: 'Supplier', description: 'Name of one of your suppliers (Inventory > Suppliers).', example: 'Acme Wholesale' },
   { key: 'Shipping Profile', description: 'Name of one of your shipping profiles.', example: 'Heavy items' },
   { key: 'Short Description', description: 'One or two lines shown under the price (max 500 characters).', example: 'Soft everyday tee in organic cotton' },
+  { key: 'SEO Title', description: `Title shown in Google for this product (max ${SEO_LIMITS.title.max} characters). Blank = automatic "Name – Store".`, example: 'Classic Cotton T-Shirt | Ecostar' },
+  { key: 'SEO Description', description: `Description shown in Google (max ${SEO_LIMITS.description.max} characters). Blank = the product description.`, example: 'Soft organic cotton tee, free delivery over 3000.' },
+  { key: 'Image Alt Text', description: `Description of each photo for screen readers and Google, in the SAME order as Image Src, separated by | (leave a gap for a photo without one). Max ${IMAGE_ALT_MAX} characters each.`, example: 'Red tee on a hanger | Blue tee folded' },
   { key: 'Tab 1 Title', description: 'Title of an extra tab next to Description (max 40 characters).', example: 'Size guide' },
   { key: 'Tab 1 Content', description: 'Text of that tab (plain text or simple HTML).', example: 'S fits 36, M fits 38' },
   { key: 'Tab 2 Title', description: 'Title of a second extra tab.', example: 'Delivery' },
@@ -126,6 +135,8 @@ export interface ProductImportDeps {
   /** Adds a variant to an existing product (the 2nd+ row of a handle). */
   addVariant?: (sellerId: string, productId: string, dto: any) => Promise<any>;
   editProduct: (sellerId: string, body: any) => Promise<any>;
+  /** Called after a product's SEO text was written, so caches follow. */
+  afterSeoWrite?: (productId: string) => void;
   updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>;
 }
 
@@ -144,9 +155,10 @@ export async function importProductsCsv(
   sellerId: string,
   storeId: string,
   text: string,
-  opts: { dryRun?: boolean } = {},
+  opts: { dryRun?: boolean; canEditCost?: boolean } = {},
 ) {
   const dryRun = !!opts.dryRun;
+  const canEditCost = opts.canEditCost !== false;
   // In a dry-run (preview) nothing is written: the mutating deps become no-ops that
   // return synthetic ids, so the same handler logic produces accurate
   // created/updated/skipped/failed counts without touching the database.
@@ -389,6 +401,23 @@ export async function importProductsCsv(
     const customs = parseCustomsInput(customsBody);
     if (customs.error) throw new BulkRowError(customs.error);
 
+    const barcodeRaw = (r['Variant Barcode'] ?? '').trim();
+    let barcode: string | undefined;
+    if (barcodeRaw) {
+      if (/^\d(\.\d+)?e\+?\d+$/i.test(barcodeRaw)) throw new BulkRowError(`Variant Barcode "${barcodeRaw}" looks like Excel turned a long number into scientific notation — format the column as Text and type it again`);
+      try { barcode = normalizeBarcode(barcodeRaw) ?? undefined; } catch (e: any) { throw new BulkRowError(`Variant Barcode: ${e?.message ?? 'invalid'}`); }
+    }
+    const cost = parseNumberCell(r['Variant Cost per item'] ?? '', 'Variant Cost per item', { min: 0 });
+    if (cost !== undefined && !canEditCost) throw new BulkRowError('Variant Cost per item needs the permission to edit cost — leave the cell blank or ask the store owner');
+    const seoTitle = (r['SEO Title'] ?? '').trim();
+    const seoDescription = (r['SEO Description'] ?? '').trim();
+    if (seoTitle.length > SEO_LIMITS.title.max) throw new BulkRowError(`SEO Title must be ${SEO_LIMITS.title.max} characters or less`);
+    if (seoDescription.length > SEO_LIMITS.description.max) throw new BulkRowError(`SEO Description must be ${SEO_LIMITS.description.max} characters or less`);
+    const altCells = (r['Image Alt Text'] ?? '').split('|').map((x) => x.replace(/\s+/g, ' ').trim());
+    if (altCells.some((a) => a) && altCells.length > images.length) throw new BulkRowError('Image Alt Text has more entries than Image Src — one description per photo, in the same order, separated by |');
+    if (altCells.some((a) => a.length > IMAGE_ALT_MAX)) throw new BulkRowError(`An Image Alt Text entry must be ${IMAGE_ALT_MAX} characters or less`);
+    const imageAlts = images.map((url, i) => ({ url, alt: altCells[i] ?? '' })).filter((x) => x.alt);
+
     const options: { name: string; value: string }[] = [];
     for (const n of [1, 2, 3, 4, 5, 6]) {
       const name = (r[`Option${n} Name`] ?? '').trim();
@@ -402,6 +431,7 @@ export async function importProductsCsv(
     return {
       handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId, subCategoryId,
       collectionIds, removeCollectionIds, vendor, supplierId, shippingProfileId,
+      barcode, cost, seoTitle, seoDescription, imageAlts,
       images, variantImages, variantVideo, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
@@ -412,6 +442,7 @@ export async function importProductsCsv(
     price: row.price,
     compareAtPrice: row.compareAt ?? null,
     sku: row.sku || undefined,
+    barcode: row.barcode,
     options: row.options,
     stock: row.stock ?? 0,
     allowBackorder: row.policy === 'continue',
@@ -442,6 +473,8 @@ export async function importProductsCsv(
     const photos = row.variantImages.length ? row.variantImages : row.images.slice(0, 1);
     if (photos.length && JSON.stringify(photos) !== JSON.stringify(v.images ?? [])) patch.images = photos;
     if (row.variantVideo && row.variantVideo !== (v.videoUrl ?? '')) patch.videoUrl = row.variantVideo;
+    if (row.barcode && row.barcode !== (v.barcode ?? '')) patch.barcode = row.barcode;
+    if (row.cost !== undefined && row.cost !== v.costPrice) patch.costPrice = row.cost;
     return patch;
   };
 
@@ -466,8 +499,34 @@ export async function importProductsCsv(
     if (row.videoUrl && row.videoUrl !== (p.videoUrl ?? '')) patch.videoUrl = row.videoUrl;
     if (row.moreVideos.length && JSON.stringify(row.moreVideos) !== JSON.stringify(p.moreVideos ?? [])) patch.moreVideos = row.moreVideos;
     if (row.shortDescription && row.shortDescription !== (p.shortDescription ?? '')) patch.shortDescription = row.shortDescription;
-    if (row.tabs.length) patch.tabs = row.tabs;
+    if (row.imageAlts.length) {
+      const have: { url: string; alt: string }[] = p.imageAlts ?? [];
+      const merged = [...have.filter((a) => !row.imageAlts.some((n) => n.url === a.url)), ...row.imageAlts];
+      const key = (l: { url: string; alt: string }[]) => JSON.stringify([...l].map((a) => [a.url, a.alt]).sort());
+      if (key(merged) !== key(have)) patch.imageAlts = merged;
+    }
+    if (row.tabs.length && JSON.stringify(row.tabs.map((t) => [t.title, t.content])) !== JSON.stringify((p.tabs ?? []).map((t: any) => [t?.title, t?.content]))) patch.tabs = row.tabs;
     return patch;
+  };
+
+  /** Google title / description from the SEO columns (non-blank cells that differ from what is saved). */
+  const seoPatchFor = (row: Row, p: any): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (row.seoTitle && row.seoTitle !== (p?.seo?.metaTitle ?? '')) out.metaTitle = row.seoTitle;
+    if (row.seoDescription && row.seoDescription !== (p?.seo?.metaDescription ?? '')) out.metaDescription = row.seoDescription;
+    return out;
+  };
+  const applySeo = async (productId: string, seo: Record<string, string>) => {
+    if (dryRun || !Object.keys(seo).length) return;
+    const set: Record<string, unknown> = { 'seo.updatedAt': new Date(), 'seo.aiGenerated': false };
+    for (const [k, val] of Object.entries(seo)) set[`seo.${k}`] = val;
+    await productModel.updateOne({ _id: productId, storeId, isDelete: false }, { $set: set });
+    deps.afterSeoWrite?.(productId);
+  };
+  /** Cost per item goes through the variant update (a new variant is created first, then its cost is set). */
+  const applyCost = async (productId: string, variantId: string | undefined, row: Row) => {
+    if (row.cost === undefined || !variantId) return;
+    await d.updateVariant(sellerId, productId, variantId, { costPrice: row.cost });
   };
 
   const loadProduct = async (productId: string) => {
@@ -527,17 +586,19 @@ export async function importProductsCsv(
       const v: any = await productVariantModel.findOne({ _id: existing.id, productId: existing.productId, isDelete: false }).lean();
       if (!v) throw new BulkRowError(`SKU ${row.sku} could not be loaded`);
       const productPatch = carriesProduct ? productPatchFor(row, p) : {};
+      const seoPatch = carriesProduct ? seoPatchFor(row, p) : {};
       const variantPatch = variantPatchFor(row, v);
       if (row.options.length && optionKey(row.options) !== optionKey(v.options ?? [])) variantPatch.options = row.options;
       if (row.handle) { handlesSeen.add(row.handle); productIdByHandle.set(row.handle, existing.productId); }
       const specs = carriesProduct ? row.specs : [];
-      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !specs.length && !(carriesProduct && (row.collectionIds.length || row.removeCollectionIds.length))) {
+      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !Object.keys(seoPatch).length && !specs.length && !(carriesProduct && (row.collectionIds.length || row.removeCollectionIds.length))) {
         return { outcome: 'skipped' as const, note: `No changes (SKU ${row.sku})` };
       }
       const changes = describeChanges(productPatch, p, variantPatch, v);
       if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: existing.productId, ...productPatch });
       if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, existing.productId, existing.id, variantPatch);
       await applySpecs(existing.productId, specs);
+      await applySeo(existing.productId, seoPatch);
       await ensureGallery(existing.productId, row.variantImages);
       if (carriesProduct) await applyCollections(existing.productId, row.collectionIds, row.removeCollectionIds);
       return { outcome: 'updated' as const, changes };
@@ -549,15 +610,17 @@ export async function importProductsCsv(
       const variants: any[] = await productVariantModel.find({ productId: handleProductId, isDelete: false }).lean();
       const productPatch = carriesProduct ? productPatchFor(row, p) : {};
       const specs = carriesProduct ? row.specs : [];
+      const seoPatch = carriesProduct ? seoPatchFor(row, p) : {};
       handlesSeen.add(row.handle);
       productIdByHandle.set(row.handle, handleProductId);
       const match = variants.find((v) => optionKey(v.options ?? []) === optionKey(row.options));
       if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: handleProductId, ...productPatch });
       await applySpecs(handleProductId, specs);
+      await applySeo(handleProductId, seoPatch);
       if (carriesProduct) await applyCollections(handleProductId, row.collectionIds, row.removeCollectionIds);
       if (match) {
         const variantPatch = variantPatchFor(row, match);
-        if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !specs.length) {
+        if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !Object.keys(seoPatch).length && !specs.length) {
           return { outcome: 'skipped' as const, note: `No changes (${row.handle} ${row.options.map((o) => o.value).join(' / ') || 'default variant'})` };
         }
         if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, handleProductId, String(match._id), variantPatch);
@@ -570,6 +633,7 @@ export async function importProductsCsv(
       if (!d.addVariant) throw new BulkRowError('Adding variants is not available here');
       const res = await d.addVariant(sellerId, handleProductId, newVariantInput(row, false));
       const created = res?.data?.variant ?? res?.data ?? res;
+      await applyCost(handleProductId, created?._id ? String(created._id) : undefined, row);
       await ensureGallery(handleProductId, row.variantImages);
       if (created?._id && (created.sku || row.sku)) variantBySku.set(String(created.sku || row.sku).toLowerCase(), { id: String(created._id), productId: handleProductId });
       return { outcome: 'created' as const };
@@ -593,6 +657,7 @@ export async function importProductsCsv(
       supplierId: row.supplierId,
       shippingProfileId: row.shippingProfileId,
       images: [...new Set([...row.images, ...row.variantImages])],
+      imageAlts: row.imageAlts,
       videoUrl: row.videoUrl,
       moreVideos: row.moreVideos,
       shortDescription: row.shortDescription,
@@ -609,6 +674,8 @@ export async function importProductsCsv(
       if (row.handle) { productIdByHandle.set(row.handle, productId); handlesSeen.add(row.handle); }
       if (row.sku && variant) variantBySku.set(row.sku.toLowerCase(), { id: String(variant._id), productId });
       await applySpecs(productId, row.specs);
+      await applySeo(productId, seoPatchFor(row, null));
+      await applyCost(productId, variant ? String(variant._id) : undefined, row);
       await applyCollections(productId, row.collectionIds, row.removeCollectionIds);
     }
     return { outcome: 'created' as const };
