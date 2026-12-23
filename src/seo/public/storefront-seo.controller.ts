@@ -12,6 +12,7 @@ import { SeoCanonicalService } from '../services/seo-canonical.service';
 import { availableStock } from '@/common/stock-availability.util';
 import { CATALOG_JSON_LIMIT } from '@/storefront/public-throttle';
 import { textDirection } from '../text-direction.util';
+import { descriptionFromSections } from '../services/page-text.util';
 
 const PLATFORM_ROOT = 'solvexo.store';
 const MAX_URLS_PER_SITEMAP = 45_000;
@@ -122,6 +123,15 @@ export class StorefrontSeoController {
       return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: null, noindex: false, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: 'Collections', description, url, storeName: (store as any).name }), this.crumbs(store, { name: 'Collections', url })] };
     }
 
+    // The shop-all page (`/search`): same title/description the page itself sets in the browser. It stays out of search results
+    // (robots.txt blocks /search like Shopify's does, and a ?q= result page is never indexable).
+    if (routePath === '/search') {
+      const url = `${getCanonicalOrigin(store)}/search`;
+      const title = composeSeoTitle(null, 'All products', (store as any).name);
+      const description = `Browse every product at ${(store as any).name}.`;
+      return { title, description, canonicalUrl: url, url, ogTitle: title, ogDescription: description, ogImage: null, noindex: true, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: 'All products', description, url, storeName: (store as any).name }), this.crumbs(store, { name: 'All products', url })] };
+    }
+
     const productMatch = routePath.match(/^\/product\/([^/]+)$/);
     if (productMatch) {
       const slug = productMatch[1];
@@ -192,7 +202,7 @@ export class StorefrontSeoController {
 
     const pageSlug = routePath.slice(1);
     if (!pageSlug.includes('/') && !BUILT_IN_STOREFRONT_PATHS.has(pageSlug)) {
-      const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations requiresPlan').lean() as any;
+      const page = await this.db.repositories.storePageModel.findOne({ storeId, type: 'custom', slug: pageSlug, status: 'published', isDelete: false }).select('title seo slug translations requiresPlan sections').lean() as any;
       if (!page && pageSlug === 'faqs') {
         const faqUrl = `${getCanonicalOrigin(store)}/faqs`;
         const faqTitle = composeSeoTitle(null, 'FAQs', (store as any).name);
@@ -205,7 +215,7 @@ export class StorefrontSeoController {
       const seo = page.seo ?? {};
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/${encodeURIComponent(page.slug)}`;
       const title = composeSeoTitle(seo.metaTitle, page.title, (store as any).name);
-      const description = truncate(plainText(seo.metaDescription || seo.metaDesc || `${page.title} – ${(store as any).name}`), 160);
+      const description = truncate(plainText(seo.metaDescription || seo.metaDesc || descriptionFromSections(page.sections) || `${page.title} – ${(store as any).name}`), 160);
       const pageType = /^(about|about-us)$/i.test(page.slug) ? 'AboutPage' : /^(contact|contact-us)$/i.test(page.slug) ? 'ContactPage' : 'WebPage';
       return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: publicHttps(seo.ogImage), noindex: !!seo.noindex || !!page.requiresPlan, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: pageType, name: page.title, description, url, storeName: (store as any).name }), this.crumbs(store, { name: page.title, url })], _translations: page.translations };
     }
