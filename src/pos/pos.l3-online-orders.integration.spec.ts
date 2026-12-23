@@ -418,3 +418,80 @@ describe('L3.4 courier (ship) orders at the till', () => {
     expect((await w.stage(o.id, 'delivered', 'e4')).data.stage).toBe('delivered');
   });
 });
+
+describe('L3.5 cancelling PAID orders from the till', () => {
+  const session = async (w: any) => (await h.repos.registerSessionModel.findById(w.sessionId).lean() as any);
+  const cashOuts = async (w: any) => ((await session(w)).cashAdjustments ?? []).filter((c: any) => c.type === 'cash_out');
+  const cancel = (w: any, id: string, rid: string, extra: any = {}) => w.stage(id, 'cancelled', rid, { reason: 'customer asked', ...extra }, w.M);
+
+  it('the exact failing case: a PAID courier order (online, no till record) is cancelled — no "modified by someone else", stock released', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'f-1', type: 'ship', address: { line1: '5 Main', city: 'Lahore' }, paid: { method: 'cash' } })).data;
+    await h.repos.orderModel.updateOne({ _id: o.id }, { $set: { posFulfillment: null, channel: 'online', 'sellerOrders.0.items.0.refundedAmount': 0 } });
+    const reserved = (await w.variant()).committedStock;
+    const r: any = await cancel(w, o.id, 'f-2');
+    expect(r.data.stage).toBe('cancelled');
+    expect((await w.variant()).committedStock).toBe(reserved - 2);
+  });
+
+  it('paid in CASH at the till → the refund is paid out of the open shift (cash-out), approval needed, reservation released', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'g-1', paid: { method: 'cash' } })).data;
+    expect(await code(w.stage(o.id, 'cancelled', 'g-0', { reason: 'x' }))).toBe('POS_APPROVAL_REQUIRED'); // a cashier needs a manager
+    const r: any = await cancel(w, o.id, 'g-2');
+    expect(r.data.stage).toBe('cancelled');
+    expect(r.data.refund).toMatchObject({ mode: 'cash', amount: 200 });
+    const out = await cashOuts(w);
+    expect(out).toHaveLength(1);
+    expect(out[0].amount).toBe(200);
+    expect((await w.variant()).committedStock).toBe(0);
+    expect((await cancel(w, o.id, 'g-2')).data.unchanged).toBe(true); // a retry does not pay twice
+    expect(await cashOuts(w)).toHaveLength(1);
+  });
+
+  it('paid in cash but no open shift → refused before anything changes', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'h-1', paid: { method: 'cash' } })).data;
+    await h.repos.registerSessionModel.updateOne({ _id: w.sessionId }, { $set: { status: 'closed' } });
+    expect(await code(cancel(w, o.id, 'h-2'))).toBe('NO_OPEN_SHIFT');
+    const d: any = await h.repos.orderModel.findById(o.id).lean();
+    expect([d.sellerOrders[0].status, (await w.variant()).committedStock]).toEqual(['pending', 2]);
+  });
+
+  it('paid online (gateway) → refund goes to the original payment with a clear note, NO cash out', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'i-1', type: 'ship', address: { line1: '1', city: 'x' }, paid: { method: 'other' } })).data;
+    await h.repos.orderModel.updateOne({ _id: o.id }, { $set: { posFulfillment: null, channel: 'online', paymentType: 'stripe' } });
+    (h.repos as any).paymentTransactionModel = { findOne: async () => null, collection: { deleteMany: async () => undefined } }; // no real Stripe in the harness: the gateway call is skipped, the till's answer is what is under test
+    const r: any = await cancel(w, o.id, 'i-2');
+    expect(r.data.stage).toBe('cancelled');
+    expect(r.data.refund.mode).toBe('gateway');
+    expect(r.data.refund.note).toMatch(/original payment/i);
+    expect(await cashOuts(w)).toHaveLength(0);
+    expect((await w.variant()).committedStock).toBe(0);
+    delete (h.repos as any).paymentTransactionModel;
+  });
+
+  it('card paid at the till → manual refund note, nothing from the drawer; unpaid (COD) → plain cancel', async () => {
+    const w = await world();
+    const c: any = (await w.create({ requestId: 'j-1', paid: { method: 'card' } })).data;
+    const rc: any = await cancel(w, c.id, 'j-2');
+    expect(rc.data.refund.mode).toBe('manual');
+    const u: any = (await w.create({ requestId: 'j-3', paid: null })).data;
+    const ru: any = await cancel(w, u.id, 'j-4');
+    expect(ru.data.refund.mode).toBe('none');
+    expect(await cashOuts(w)).toHaveLength(0);
+    expect((await w.variant()).committedStock).toBe(0);
+  });
+
+  it('shipping details: courier, number, shipped time and who shipped are on the row', async () => {
+    const w = await world();
+    const o: any = (await w.create({ requestId: 'k-1', type: 'ship', address: { line1: '5 Main', city: 'Lahore' }, paid: { method: 'other' } })).data;
+    expect(o.shipping).toBeNull();
+    const s: any = await w.stage(o.id, 'out_for_delivery', 'k-2', { tracking: { carrier: 'TCS', trackingNumber: 'T-9' } });
+    expect(s.data.shipping).toMatchObject({ carrier: 'TCS', trackingNumber: 'T-9', shippedById: w.s.cashierId });
+    expect(s.data.shipping.shippedAt).toBeTruthy();
+    const list: any = await w.svc.list(req(w.s), w.s.storeId, { scope: 'all' }, w.T);
+    expect(list.data.items[0].shipping.trackingNumber).toBe('T-9');
+  });
+});
