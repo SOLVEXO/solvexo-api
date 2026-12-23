@@ -33,8 +33,10 @@ export class BookingRentalsService {
     return s;
   }
 
-  private busyBookings(serviceId: string, start: Date, end: Date) {
-    return this.db.repositories.bookingModel.find({ serviceId, status: { $in: LIVE }, date: { $lt: end }, rentalEnd: { $gt: start } }).select('date rentalEnd rentalUnits').lean();
+  private busyBookings(serviceId: string, start: Date, end: Date, olderThan?: any) {
+    const q: any = { serviceId, status: { $in: LIVE }, date: { $lt: end }, rentalEnd: { $gt: start } };
+    if (olderThan) q._id = { $lte: olderThan };
+    return this.db.repositories.bookingModel.find(q).select('date rentalEnd rentalUnits').lean();
   }
 
   /** Free items per day for the calendar the customer sees (up to 120 days). */
@@ -91,7 +93,8 @@ export class BookingRentalsService {
       amountPaid: 0, balanceDue: p.subtotal, hasSensitive: false,
     });
     // Two customers booking the last item at the same moment: the later one is undone (the booking is only kept if the period is still within capacity).
-    const used = peakUsed(await this.busyBookings(serviceId, start, end), start, end);
+    // Only bookings made before this one (smaller id, itself included) count, so of two racing bookings just the later one is undone.
+    const used = peakUsed(await this.busyBookings(serviceId, start, end, booking._id), start, end);
     if (used > set.units) { await this.db.repositories.bookingModel.deleteOne({ _id: booking._id }); throw new ConflictException('Someone just took the last item. Try other days.'); }
     void this.mailer?.send('booking_confirmed', booking, s);
     void this.tellSeller(s, booking, name);

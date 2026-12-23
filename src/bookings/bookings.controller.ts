@@ -1104,6 +1104,25 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('bookings.manage')
+  @Post(':storeId/quotes/:id/create-booking')
+  async createQuoteBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { date?: string; startTime?: string }) {
+    await this.ownerArea(req, storeId);
+    const sellerId = actingSellerId(req.user);
+    const q: any = await this.quotesService.acceptedForBooking(sellerId, storeId, id);
+    const created: any = await this.bookingsService.sellerCreateBooking(sellerId, storeId, {
+      serviceId: q.serviceId, date: String(body?.date ?? ''), startTime: String(body?.startTime ?? ''),
+      customerName: q.customerName, customerEmail: q.customerEmail || undefined, customerPhone: q.customerPhone || undefined,
+      note: ('Quote: ' + (q.details || '')).slice(0, 500),
+    } as any);
+    const bookingId = String(created?.data?._id ?? created?.data?.id ?? '');
+    if (bookingId) await this.quotesService.attachCreatedBooking(storeId, id, bookingId);
+    return created;
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
   @Patch(':storeId/quotes/:id/booking')
   async linkQuoteBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { bookingId?: string }) {
     await this.ownerArea(req, storeId);
