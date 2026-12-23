@@ -12,7 +12,7 @@ import { DatabaseService } from '../../database/databaseservice';
 import { verifyStoreOwnershipStrict } from '../../common/store-ownership.util';
 import { QUEUE_NAMES, THEME_IMPORT_JOB } from '../../queues/queue.constants';
 import { readThemePackageStructure, parseThemeJson } from './theme-package-schema.util';
-import { registerShopifyFilters, applyThemeSettingDefaults, applySectionSettingDefaults } from './liquid-shopify-filters.util';
+import { registerShopifyFilters, applyThemeSettingDefaults, applySectionSettingDefaults, googleFontsHref } from './liquid-shopify-filters.util';
 import type { LiquidRenderCartItemDto } from './dto/render-liquid-theme.dto';
 import { API_PUBLIC_ORIGIN } from '../../common/api-origin';
 import { checkThemeCompatibility } from './theme-compat.util';
@@ -1562,6 +1562,8 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     let rendered = await renderLiquid(layout);
     rendered = rendered.replace('<!-- SHOPIFY_CONTENT_FOR_LAYOUT -->', content);
     if (!/<html[\s>]/i.test(rendered)) rendered = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${rendered}</body></html>`;
+    const fontsHref = googleFontsHref([settings]);
+    if (fontsHref) rendered = rendered.replace(/<\/head>/i, () => `<link rel="stylesheet" href="${fontsHref}"></head>`);
     rendered = applyPreviewCsp(appendStorefrontBridge(rendered, String(context.__storefrontOrigin ?? '')));
     return dedupeInlineAssets(rendered);
   }
@@ -1999,7 +2001,7 @@ function extractSectionFragment(html: string, sectionId: string): string {
 function applyPreviewCsp(html: string): string {
   // Theme assets (css/js/fonts/images) are served from the API origin, so that origin must be allowed for them (and only for them).
   const assetOrigin = API_PUBLIC_ORIGIN;
-  const policy = `default-src 'none'; img-src data: blob: https: ${assetOrigin}; style-src 'unsafe-inline' data: ${assetOrigin}; font-src data: ${assetOrigin}; script-src 'unsafe-inline' data: ${assetOrigin}; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri https:`;
+  const policy = `default-src 'none'; img-src data: blob: https: ${assetOrigin}; style-src 'unsafe-inline' data: ${assetOrigin} https://fonts.googleapis.com; font-src data: ${assetOrigin} https://fonts.gstatic.com; script-src 'unsafe-inline' data: ${assetOrigin}; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri https:`;
   const tag = `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
   return /<head(?:\s[^>]*)?>/i.test(html) ? html.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${tag}`) : html;
 }
