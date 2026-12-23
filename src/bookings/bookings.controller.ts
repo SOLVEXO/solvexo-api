@@ -28,6 +28,15 @@ import { RescheduleBookingDto } from './dto/reschedule-booking.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
+import { BookingAgentsService } from './booking-agents.service';
+import { canSeeSensitive } from './utils/sensitive-data.util';
+import { BookingSharesService } from './booking-shares.service';
+import { BookingCouponsService } from './booking-coupons.service';
+import { BookingJobsService } from './booking-jobs.service';
+import { BookingQuotesService } from './booking-quotes.service';
+import { BookingRentalsService } from './booking-rentals.service';
+import { CouponInputDto } from './dto/coupon.dto';
+import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingGoogleCalendarService } from './booking-google-calendar.service';
 import { sellerAppUrl } from '../common/app-urls.util';
@@ -55,6 +64,12 @@ export class BookingsController {
     private readonly servicesService: BookableServicesService,
     private readonly bookingsService: BookingsService,
     private readonly providersService: BookingProvidersService,
+    private readonly agentsService: BookingAgentsService,
+    private readonly sharesService: BookingSharesService,
+    private readonly couponsService: BookingCouponsService,
+    private readonly jobsService: BookingJobsService,
+    private readonly quotesService: BookingQuotesService,
+    private readonly rentalsService: BookingRentalsService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -109,7 +124,7 @@ export class BookingsController {
     return this.bookingsService.quote(storeId, serviceId, {
       date: typeof body?.date === 'string' ? body.date : undefined, startTime: typeof body?.startTime === 'string' ? body.startTime : undefined,
       options: body?.options, partySize: Number(body?.partySize) || 1, addonIds: Array.isArray(body?.addonIds) ? body.addonIds.map(String) : undefined,
-      departureId: body?.departureId ? String(body.departureId) : undefined,
+      departureId: body?.departureId ? String(body.departureId) : undefined, rooms: body?.rooms, locationType: typeof body?.locationType === 'string' ? body.locationType : undefined, serviceAddress: body?.serviceAddress && typeof body.serviceAddress === 'object' ? { addressLine1: String(body.serviceAddress.addressLine1 ?? ''), city: String(body.serviceAddress.city ?? '') } : undefined, couponCode: typeof body?.couponCode === 'string' ? body.couponCode : undefined,
     });
   }
 
@@ -237,6 +252,98 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   manageSubmitProof(@Param('token') token: string, @Param('paymentId') paymentId: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
     return this.paymentsService.submitProofByToken(token, paymentId, file, body ?? {});
+  }
+
+  // Rentals: free items per day, a price check, and the booking itself.
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('public/:storeId/services/:serviceId/rental-availability')
+  rentalAvailability(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Query('from') from: string, @Query('to') to: string) {
+    return this.rentalsService.availability(storeId, serviceId, String(from ?? ''), String(to ?? ''));
+  }
+
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('public/:storeId/services/:serviceId/rental-quote')
+  rentalQuote(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Query('from') from: string, @Query('to') to: string, @Query('quantity') quantity?: string) {
+    return this.rentalsService.quote(storeId, serviceId, String(from ?? ''), String(to ?? ''), Number(quantity) || 1);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('public/:storeId/services/:serviceId/rent')
+  rent(@Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Body() body: any) {
+    return this.rentalsService.book(storeId, serviceId, body);
+  }
+
+  // Price requests (quotes): a customer asks, the store answers, the customer accepts from a private link.
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
+  @Post('public/:storeId/quotes')
+  requestQuote(@Param('storeId') storeId: string, @Body() body: any) {
+    return this.quotesService.request(storeId, null, body);
+  }
+
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('quotes/view/:token')
+  viewQuote(@Param('token') token: string) {
+    return this.quotesService.view(token);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('quotes/view/:token/accept')
+  acceptQuote(@Param('token') token: string) {
+    return this.quotesService.accept(token);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('quotes/view/:token/decline')
+  declineQuote(@Param('token') token: string, @Body() body: { reason?: string }) {
+    return this.quotesService.decline(token, String(body?.reason ?? ''));
+  }
+
+  // The job tracker for a visit: the customer follows it from the booking link and signs off at the end.
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('manage/:token/job')
+  manageJob(@Param('token') token: string) {
+    return this.jobsService.customerView(token);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
+  @Post('manage/:token/sign-off')
+  manageSignOff(@Param('token') token: string, @Body() body: { name?: string }) {
+    return this.jobsService.signOff(token, String(body?.name ?? ''));
+  }
+
+  // Group booking: the leader asks the other people to pay their own part, each through their own link.
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('manage/:token/shares')
+  createShares(@Param('token') token: string, @Body() body: { shares: { name?: string; email?: string; amount?: number }[] }) {
+    return this.sharesService.createByToken(token, body?.shares ?? []);
+  }
+
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Delete('manage/:token/shares/:paymentId')
+  voidShare(@Param('token') token: string, @Param('paymentId') paymentId: string) {
+    return this.sharesService.voidByToken(token, paymentId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('my/:id/shares')
+  myCreateShares(@Req() req: any, @Param('id') id: string, @Body() body: { storeId?: string; shares: { name?: string; email?: string; amount?: number }[] }) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, body?.storeId);
+    return this.sharesService.createForBuyer(req.user.userId, id, body?.shares ?? [], storeId as string);
+  }
+
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('share/:shareToken')
+  viewShare(@Param('shareToken') shareToken: string) {
+    return this.sharesService.viewShare(shareToken);
+  }
+
+  @Throttle({ default: { limit: 6, ttl: 600_000 } })
+  @Post('share/:shareToken/proof')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  shareSubmitProof(@Param('shareToken') shareToken: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
+    return this.paymentsService.submitProofByShareToken(shareToken, file, body ?? {});
   }
 
   @ApiBearerAuth()
@@ -372,7 +479,7 @@ export class BookingsController {
   @Get(':storeId/services/:serviceId/departures/:departureId/manifest')
   async departureManifest(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Param('departureId') departureId: string) {
     await this.ownerArea(req, storeId);
-    return this.departuresService.manifest(actingSellerId(req.user), storeId, serviceId, departureId);
+    return this.departuresService.manifest(actingSellerId(req.user), storeId, serviceId, departureId, canSeeSensitive(req.user));
   }
 
   @ApiBearerAuth()
@@ -529,7 +636,7 @@ export class BookingsController {
   @Get(':storeId/bookings')
   async listSellerBookings(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
     const own = await this.ownProvider(req, storeId);
-    return this.bookingsService.listSellerBookings(actingSellerId(req.user), storeId, own ? { ...query, providerId: own } : query);
+    return this.bookingsService.listSellerBookings(actingSellerId(req.user), storeId, own ? { ...query, providerId: own } : query, canSeeSensitive(req.user));
   }
 
   @ApiBearerAuth()
@@ -539,7 +646,7 @@ export class BookingsController {
   @Get(':storeId/bookings/:id')
   async getSellerBookingById(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
-    return this.bookingsService.getSellerBookingById(actingSellerId(req.user), storeId, id);
+    return this.bookingsService.getSellerBookingById(actingSellerId(req.user), storeId, id, canSeeSensitive(req.user));
   }
 
   @ApiBearerAuth()
@@ -894,6 +1001,206 @@ export class BookingsController {
   async removeResource(@Req() req: any, @Param('storeId') storeId: string, @Param('resourceId') resourceId: string) {
     await this.ownerArea(req, storeId);
     return this.resourcesService.remove(actingSellerId(req.user), storeId, resourceId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/bookings/:id/job')
+  async jobView(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.sellerView(storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/job-status')
+  async jobStatus(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { status?: string }) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.setStatus(storeId, id, String(body?.status ?? ''), String(req.user.userId));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post(':storeId/bookings/:id/job-photos')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  async jobPhoto(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { kind?: string }, @UploadedFile() file?: Express.Multer.File) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.addPhoto(storeId, id, file, String(body?.kind ?? 'other'), String(req.user.userId));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/bookings/:id/job-photos/:photoId')
+  async jobPhotoRemove(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('photoId') photoId: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.removePhoto(storeId, id, photoId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/quotes')
+  async listQuotes(@Req() req: any, @Param('storeId') storeId: string, @Query('status') status?: string) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.list(actingSellerId(req.user), storeId, status);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post(':storeId/quotes/:id/send')
+  async sendQuote(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: any) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.send(actingSellerId(req.user), storeId, id, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/quotes/:id/lines/:lineId')
+  async markQuoteLine(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: { paid?: boolean }) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.markLine(actingSellerId(req.user), storeId, id, lineId, body?.paid === true);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/deposit')
+  async rentalDeposit(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { status?: string }) {
+    await this.ownBooking(req, storeId, id);
+    return this.rentalsService.setDeposit(actingSellerId(req.user), storeId, id, String(body?.status ?? ''));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/quotes/:id/close')
+  async closeQuote(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.close(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/quotes/:id/booking')
+  async linkQuoteBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { bookingId?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.quotesService.linkBooking(actingSellerId(req.user), storeId, id, String(body?.bookingId ?? ''));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/coupons')
+  listCoupons(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.couponsService.list(actingSellerId(req.user), storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/coupons')
+  async createCoupon(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: CouponInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.couponsService.create(actingSellerId(req.user), storeId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/coupons/:couponId')
+  async updateCoupon(@Req() req: any, @Param('storeId') storeId: string, @Param('couponId') couponId: string, @Body() dto: CouponInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.couponsService.update(actingSellerId(req.user), storeId, couponId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/coupons/:couponId')
+  async removeCoupon(@Req() req: any, @Param('storeId') storeId: string, @Param('couponId') couponId: string) {
+    await this.ownerArea(req, storeId);
+    return this.couponsService.remove(actingSellerId(req.user), storeId, couponId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/agents')
+  listAgents(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.agentsService.list(actingSellerId(req.user), storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Get(':storeId/agents-report')
+  agentsReport(@Req() req: any, @Param('storeId') storeId: string, @Query() query: { from?: string; to?: string }) {
+    return this.agentsService.report(actingSellerId(req.user), storeId, query);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/agents')
+  async createAgent(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: AgentInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.create(actingSellerId(req.user), storeId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/agents/:agentId')
+  async updateAgent(@Req() req: any, @Param('storeId') storeId: string, @Param('agentId') agentId: string, @Body() dto: AgentInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.update(actingSellerId(req.user), storeId, agentId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/agents/:agentId/mark-paid')
+  async markAgentPaid(@Req() req: any, @Param('storeId') storeId: string, @Param('agentId') agentId: string, @Body() body: { to?: string }) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.markPaid(actingSellerId(req.user), storeId, agentId, body ?? {});
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/agents/:agentId')
+  async removeAgent(@Req() req: any, @Param('storeId') storeId: string, @Param('agentId') agentId: string) {
+    await this.ownerArea(req, storeId);
+    return this.agentsService.remove(actingSellerId(req.user), storeId, agentId);
   }
 
   @ApiBearerAuth()

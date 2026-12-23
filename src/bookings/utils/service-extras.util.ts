@@ -4,11 +4,11 @@ import { randomBytes } from 'crypto';
 import { normalizeIntakeAnswer } from './intake-file.util';
 
 /** Questions a customer answers while booking (patient age, hair length, what is wrong...). */
-export interface ServiceQuestion { id: string; label: string; type: 'text' | 'longtext' | 'choice' | 'yesno' | 'consent' | 'file'; required: boolean; options: string[] }
+export interface ServiceQuestion { id: string; label: string; type: 'text' | 'longtext' | 'choice' | 'yesno' | 'consent' | 'file'; required: boolean; options: string[]; /** An ID number (CNIC, passport): hidden from limited staff and deleted after the trip. */ sensitive?: boolean }
 /** A paid extra the customer can add to a booking (wash, test, express). */
 export interface ServiceAddon { id: string; name: string; price: number }
 /** `signedAt` is set for a consent question: the customer typed their full name as a signature. */
-export interface BookingAnswer { questionId: string; label: string; answer: string; signedAt?: string }
+export interface BookingAnswer { questionId: string; label: string; answer: string; signedAt?: string; sensitive?: boolean; erased?: boolean }
 
 const TYPES = ['text', 'longtext', 'choice', 'yesno', 'consent', 'file'];
 const newId = () => randomBytes(5).toString('hex');
@@ -23,7 +23,7 @@ export function sanitizeQuestions(raw: unknown): ServiceQuestion[] {
     const type = TYPES.includes(q?.type) ? q.type : 'text';
     const options = type === 'choice' ? (Array.isArray(q?.options) ? q.options : []).map((o: unknown) => clip(o, 60)).filter(Boolean).slice(0, 10) : [];
     if (type === 'choice' && options.length < 2) throw new BadRequestException(`The question "${label}" needs at least 2 choices.`);
-    out.push({ id: /^[a-f0-9]{6,12}$/.test(String(q?.id ?? '')) ? String(q.id) : newId(), label, type: type as ServiceQuestion['type'], required: type === 'consent' ? true : q?.required === true, options });
+    out.push({ id: /^[a-f0-9]{6,12}$/.test(String(q?.id ?? '')) ? String(q.id) : newId(), label, type: type as ServiceQuestion['type'], required: type === 'consent' ? true : q?.required === true, options, ...(q?.sensitive === true && ['text', 'longtext', 'choice'].includes(type) ? { sensitive: true } : {}) });
   }
   return out;
 }
@@ -59,7 +59,7 @@ export function answersFor(questions: ServiceQuestion[] | undefined, given: Reco
     if (q.type === 'choice' && answer && !q.options.includes(answer)) throw new BadRequestException(`Please pick one of the choices for "${q.label}".`);
     if (!answer && q.required && !opts.skipRequired) throw new BadRequestException(q.type === 'consent' ? `Please type your full name to agree: ${q.label}` : `Please answer: ${q.label}`);
     if (q.type === 'consent' && answer && answer.length < 2) throw new BadRequestException(`Please type your full name to agree: ${q.label}`);
-    if (answer) { if (q.type === 'yesno') answer = answer.toLowerCase(); out.push({ questionId: q.id, label: q.label, answer, ...(q.type === 'consent' ? { signedAt: new Date().toISOString() } : {}) }); }
+    if (answer) { if (q.type === 'yesno') answer = answer.toLowerCase(); out.push({ questionId: q.id, label: q.label, answer, ...(q.type === 'consent' ? { signedAt: new Date().toISOString() } : {}), ...(q.sensitive ? { sensitive: true } : {}) }); }
   }
   return out;
 }

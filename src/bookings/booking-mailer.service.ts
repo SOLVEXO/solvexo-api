@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { storePublicUrl } from '../newsletter/marketing-email.util';
 import type { CustomerEmailEvent } from '../notifications/customer-email-events';
 import { signBookingManageToken } from '../common/booking-manage-token.util';
+import { MerchantWebhooksService } from '../merchant-api/merchant-webhooks.service';
 
 const LOCATION_LABEL: Record<string, string> = { in_person: 'At the store', virtual: 'Online (video call)', customer_address: 'At your address' };
 
@@ -16,7 +17,18 @@ const LOCATION_LABEL: Record<string, string> = { in_person: 'At the store', virt
 @Injectable()
 export class BookingMailerService {
   private readonly logger = new Logger(BookingMailerService.name);
-  constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService, @Optional() private readonly calendar?: BookingGoogleCalendarService) {}
+  constructor(private readonly db: DatabaseService, private readonly notifications: NotificationsService, @Optional() private readonly calendar?: BookingGoogleCalendarService, @Optional() private readonly webhooks?: MerchantWebhooksService) {}
+
+  /** The seller's own systems (Zapier, Make, a CRM) hear about a confirmed or cancelled booking through the store's webhooks. Never throws. */
+  private tellWebhooks(event: string, booking: any, service: { name?: string } | null, reason?: string) {
+    if (!this.webhooks || (event !== 'booking_confirmed' && event !== 'booking_cancelled')) return;
+    const name = event === 'booking_confirmed' ? 'booking.confirmed' : 'booking.cancelled';
+    void this.webhooks.emit(String(booking.storeId), name as any, {
+      booking_id: String(booking._id), service_id: String(booking.serviceId), service_name: service?.name ?? '', date: new Date(booking.date).toISOString().slice(0, 10), start_time: booking.startTime, end_time: booking.endTime,
+      status: booking.status, location: booking.locationType, price: booking.price, currency: booking.currency, customer_name: booking.customerName ?? '', customer_email: booking.customerEmail ?? '', customer_phone: booking.customerPhone ?? '',
+      ...(name === 'booking.cancelled' ? { reason: String(reason ?? '').slice(0, 300) } : {}),
+    }, name + ':' + String(booking._id) + ':' + String(booking.status)).catch(() => undefined);
+  }
 
   /** Keeps the seller's Google Calendar in step with a booking that sends no customer mail (a walk-in without an e-mail). Never throws. */
   async syncCalendar(booking: any, service: { name?: string } | null): Promise<void> {
@@ -24,6 +36,7 @@ export class BookingMailerService {
   }
 
   async send(event: Extract<CustomerEmailEvent, 'booking_confirmed' | 'booking_reminder' | 'booking_waitlist_open' | 'booking_followup' | 'booking_cancelled' | 'booking_advance_requested' | 'booking_advance_rejected' | 'booking_advance_expired' | 'booking_balance_reminder' | 'booking_run_confirmed'>, booking: any, service: { name?: string } | null, reason?: string, payment?: { amount: number; dueAt?: Date | null; instructions?: { label: string; details: string }[] } | null): Promise<void> {
+    this.tellWebhooks(event, booking, service, reason);
     try {
       if (this.calendar) {
         if (event === 'booking_cancelled') await this.calendar.removeBooking(booking);

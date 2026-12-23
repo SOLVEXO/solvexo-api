@@ -5,6 +5,7 @@ import { Model, Types } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { ServiceDeparture, ServiceDepartureDocument } from './schemas/service-departure.schema';
+import { maskSensitive } from './utils/sensitive-data.util';
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ACTIVE = ['pending_payment', 'confirmed'];
@@ -73,7 +74,7 @@ export class BookingDeparturesService {
   }
 
   /** Everyone on one date, for the guide: who, how many, how much is paid. Contains the people's details, so it is for the store only. */
-  async manifest(sellerId: string, storeId: string, serviceId: string, id: string) {
+  async manifest(sellerId: string, storeId: string, serviceId: string, id: string, canSeePrivate = false) {
     await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
     const dep: any = await this.model.findOne({ _id: id, storeId, serviceId, isDelete: false }).lean();
     if (!dep) throw new NotFoundException('Departure not found');
@@ -89,7 +90,7 @@ export class BookingDeparturesService {
         bookings: rows.map((b) => ({
           _id: String(b._id), customerName: b.customerName || byId.get(String(b.buyerId))?.name || '', customerPhone: b.customerPhone || byId.get(String(b.buyerId))?.phone || '', customerEmail: b.customerEmail || byId.get(String(b.buyerId))?.contactEmail || byId.get(String(b.buyerId))?.email || '',
           partySize: b.partySize ?? 1, status: b.status, price: b.price ?? 0, amountPaid: b.amountPaid ?? 0, balanceDue: b.balanceDue ?? 0,
-          note: b.note ?? '', people: Array.isArray(b.people) ? b.people : [], answers: b.answers ?? {},
+          note: b.note ?? '', ...(() => { const m: any = canSeePrivate ? b : maskSensitive(b); return { people: Array.isArray(m.people) ? m.people : [], answers: m.answers ?? {} }; })(),
         })),
       },
     };

@@ -54,13 +54,28 @@ export class BookableService {
   // appointment happens, so it works for stores in any country. No money passes through the platform either way.
   @Prop({ type: String, enum: ['online', 'pay_later'], default: 'online' }) paymentMode: string;
   /** slots = the customer picks a free time (weekly hours). departures = the customer books seats on a fixed date the seller added. */
-  @Prop({ type: String, enum: ['slots', 'departures'], default: 'slots' }) bookingMode: string;
+  @Prop({ type: String, enum: ['slots', 'departures', 'rental'], default: 'slots' }) bookingMode: string;
+  /** Rentals: items the seller owns, shortest and longest rental in days, refundable deposit per item. The service price is the price per day. */
+  @Prop({ type: Number, default: 1, min: 1 }) rentalUnits: number;
+  @Prop({ type: Number, default: 1, min: 1 }) rentalMinDays: number;
+  @Prop({ type: Number, default: 30, min: 1 }) rentalMaxDays: number;
+  @Prop({ type: Number, default: 0, min: 0 }) rentalDeposit: number;
 
   // Hours before the appointment the customer is reminded (in-app + email). 0 = no reminder.
   @Prop({ type: Number, default: 24, min: 0, max: 72 }) reminderHours: number;
 
   // Scheduling rules: free minutes after each appointment, earliest/latest a customer may book, and an advance paid by card.
   @Prop({ type: Number, default: 0, min: 0, max: 120 }) bufferMinutes: number;
+  /** Where the team goes for visits to the customer's address, and the travel fee for each place. Empty = anywhere, no fee. */
+  @Prop({ type: [Object], default: [] }) serviceAreas: { id: string; name: string; places: string[]; travelFee: number }[];
+  /** Minutes after the start time the technician may arrive ("between 10:00 and 12:00"). 0 = at the exact time. */
+  @Prop({ type: Number, default: 0, min: 0, max: 480 }) arrivalWindowMinutes: number;
+  /** With several staff: 'first' = the first free person, 'round_robin' = the person with the fewest upcoming bookings. */
+  @Prop({ type: String, enum: ['first', 'round_robin'], default: 'first' }) assignment: string;
+  /** How many staff members one booking needs at the same time (a panel, a two-person crew). 1 = one person. */
+  @Prop({ type: Number, default: 1, min: 1, max: 4 }) providersPerBooking: number;
+  /** A fixed video-call link (a Zoom / Meet personal room) every online booking of this service shows. */
+  @Prop({ type: String, default: null }) meetingUrl: string | null;
   // Travel time added after each visit at the customer's address (only for services that are visit-only).
   @Prop({ type: Number, default: 0, min: 0, max: 180 }) travelMinutes: number;
   // Rooms / chairs / machines this service needs: a time is only bookable while at least one of them is free.
@@ -93,6 +108,8 @@ export class BookableService {
   /** Named prices the customer picks a quantity of (Adult / Child ...). Empty = the one flat `price`. */
   /** Asked about EACH person on a booking (name, age, passport...). Empty = nothing is asked per person. */
   @Prop({ type: [Object], default: [] }) personQuestions: { id: string; label: string; type: string; required: boolean; options: string[] }[];
+  /** Room types for stays and trips (Single / Double ...): the customer picks rooms for the travellers and each room can add an extra. Empty = no rooms asked. */
+  @Prop({ type: [Object], default: [] }) roomTypes: { id: string; name: string; capacity: number; extra: number }[];
   @Prop({ type: [Object], default: [] }) priceOptions: { id: string; name: string; price: number; min: number; max: number }[];
   @Prop({ type: String, default: '' }) cancellationPolicy: string;
   // 'block' = no cancelling inside the free-cancellation window; 'allow' = allowed, but the fee below is recorded for the seller to collect.
