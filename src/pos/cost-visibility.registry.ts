@@ -20,6 +20,8 @@ export const GLOBAL_COST_KEYS: ReadonlySet<string> = new Set([
   'grossMargin', 'grossMarginMinor', 'margin', 'marginPercent', 'profit', 'grossProfit', 'grossProfitMinor',
   'afterExpenses', 'afterExpensesMinor', 'costOfGoodsSoldMinor', 'cogs', 'cogsMinor',
   'netWithCostMinor', 'netNoCostMinor', 'costUnknownNetMinor', 'costCoveragePercent',
+  // L11 insights: figures derived from cost (reorder estimate, stock at cost, margin alerts)
+  'costedNetMinor', 'estimatedCostMinor', 'stockCostMinor', 'belowCost', 'marginAlerts',
   // caught by the source scan when the registry was built; classified in G4.9 — see COST_FIELD_DECISIONS below for the trace and the reason
   'shippingCostMinor', 'taxCostMinor', 'itemUnitCostMinor',
   // payables in a report (the profit report's note on supplier payments) — found on the screenshot pass

@@ -43,6 +43,7 @@ export const POS_CAPABILITIES = {
     'giftCards', // L5 api/pos/gift-cards/:storeId balance/sell/activate/topup/redeem/reverse (online-only tender)
     'promotions', // L5 GET api/pos/sync/:storeId/promotions (automatic promotions cache: bogo, tiers, bundle, time window)
     'homeGrid', // L6 GET/PUT api/pos/store/home-grid/:storeId (+ /suggestions): custom sell-screen tiles per store / register
+    'insights', // L11 GET api/pos/insights/:storeId (+ /summary): best sellers, reorder, slow movers, dead stock, margin alerts, daily summary
     'priceDifferences', // L1 GET reports/price-differences/:storeId + settings priceDifference threshold
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],
