@@ -21,3 +21,24 @@ describe('Shopify font settings', () => {
     expect(googleFontsHref([{ a: 'plain' }])).toBeNull();
   });
 });
+
+import { liquidColor, LiquidColor } from './liquid-shopify-filters.util';
+
+describe('Shopify colour settings', () => {
+  it('a colour prints as its hex and exposes red/green/blue', () => {
+    const c = liquidColor('#121212') as LiquidColor;
+    expect(String(c)).toBe('#121212');
+    expect([c.red, c.green, c.blue]).toEqual([18, 18, 18]);
+    expect(liquidColor('')).toBe('');
+    expect(liquidColor('not a colour')).toBe('not a colour');
+  });
+
+  it('colour_scheme_group becomes a list of schemes, also reachable by id, with colour objects', () => {
+    const files = [{ path: 'config/settings_schema.json', encoding: 'utf8', content: JSON.stringify([{ name: 'Colors', settings: [{ type: 'color_scheme_group', id: 'color_schemes', definition: [{ type: 'color', id: 'background', default: '#fff' }, { type: 'color_background', id: 'background_gradient' }] }] }]) }];
+    const out = applyThemeSettingDefaults(files as never, { color_schemes: { 'scheme-1': { settings: { background: '#FFFFFF', background_gradient: '' } }, 'scheme-2': { settings: { background: '#F3F3F3' } } } });
+    const list = out.color_schemes as { id: string; settings: { background: LiquidColor } }[];
+    expect(list.map((s) => s.id)).toEqual(['scheme-1', 'scheme-2']);
+    expect(list[0].settings.background.red).toBe(255);
+    expect((list as any)['scheme-2'].settings.background.red).toBe(243);
+  });
+});

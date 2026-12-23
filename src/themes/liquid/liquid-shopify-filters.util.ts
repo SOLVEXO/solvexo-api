@@ -182,6 +182,50 @@ function defaultsOf(settings: any): Record<string, unknown> {
   return out;
 }
 
+/** A Shopify colour setting: prints as its hex text but also exposes .red .green .blue .alpha .hue .saturation .lightness like Shopify's color object. */
+export class LiquidColor {
+  readonly red: number; readonly green: number; readonly blue: number; readonly alpha: number;
+  readonly hue: number; readonly saturation: number; readonly lightness: number;
+  constructor(private readonly text: string, c: RGBA) {
+    this.red = c.r; this.green = c.g; this.blue = c.b; this.alpha = c.a;
+    const hsl = rgbToHsl(c);
+    this.hue = Math.round(hsl.h); this.saturation = Math.round(hsl.s * 100) / 100; this.lightness = Math.round(hsl.l * 100) / 100;
+  }
+  toString() { return this.text; }
+}
+
+export function liquidColor(value: unknown): unknown {
+  if (value instanceof LiquidColor || typeof value !== 'string') return value;
+  const c = parseColor(value);
+  return c ? new LiquidColor(value, c) : value;
+}
+
+function colorSettingIds(settings: any): string[] {
+  return Array.isArray(settings) ? settings.filter((s) => s && s.type === 'color' && typeof s.id === 'string').map((s) => s.id) : [];
+}
+
+/** A `color_scheme_group` setting becomes what Shopify gives themes: a list of { id, settings } (also reachable by id) whose colours are colour objects. */
+function withColorSchemes(settings: Record<string, any>, groupSettings: any): Record<string, any> {
+  if (!Array.isArray(groupSettings)) return settings;
+  const out = { ...settings };
+  for (const def of groupSettings) {
+    if (!def || def.type !== 'color_scheme_group' || typeof def.id !== 'string') continue;
+    const raw = out[def.id];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const colorIds = new Set(colorSettingIds(def.definition));
+    const list: any[] = [];
+    for (const [id, value] of Object.entries(raw as Record<string, any>)) {
+      const s: Record<string, unknown> = { ...((value as any)?.settings ?? {}) };
+      for (const k of Object.keys(s)) if (colorIds.has(k)) s[k] = liquidColor(s[k]);
+      const scheme = { id, settings: s };
+      list.push(scheme);
+      (list as any)[id] = scheme;
+    }
+    out[def.id] = list;
+  }
+  return out;
+}
+
 const SERIF_HINT = /serif|georgia|garamond|playfair|merriweather|lora|cormorant|baskerville|times|bodoni|didot|caslon|crimson|libre (baskerville|caslon)|noto serif|pt serif|source serif/i;
 
 /** A Shopify font handle ("assistant_n4", "playfair_display_i7") as the font object themes read (`.family`, `.weight`, `.style`, `.fallback_families`). */
@@ -201,10 +245,11 @@ function fontSettingIds(settings: any): string[] {
   return Array.isArray(settings) ? settings.filter((s) => s && s.type === 'font_picker' && typeof s.id === 'string').map((s) => s.id) : [];
 }
 
-function withFontObjects(settings: Record<string, any>, ids: string[]): Record<string, any> {
-  if (!ids.length) return settings;
+function withFontObjects(settings: Record<string, any>, ids: string[], colorIds: string[] = []): Record<string, any> {
+  if (!ids.length && !colorIds.length) return settings;
   const out = { ...settings };
   for (const id of ids) { const f = shopifyFontObject(out[id]); if (f) out[id] = f; }
+  for (const id of colorIds) out[id] = liquidColor(out[id]);
   return out;
 }
 
@@ -237,15 +282,20 @@ export function applyThemeSettingDefaults(files: PackageFileLike[], settings: Re
   try { groups = parseThemeJson(file.content); } catch { return settings; }
   const defaults: Record<string, unknown> = {};
   const fontIds: string[] = [];
-  for (const group of Array.isArray(groups) ? groups : []) { Object.assign(defaults, defaultsOf(group?.settings)); fontIds.push(...fontSettingIds(group?.settings)); }
-  return withFontObjects({ ...defaults, ...settings }, fontIds);
+  const colorIds: string[] = [];
+  let merged: Record<string, any> = {};
+  const all = Array.isArray(groups) ? groups : [];
+  for (const group of all) { Object.assign(defaults, defaultsOf(group?.settings)); fontIds.push(...fontSettingIds(group?.settings)); colorIds.push(...colorSettingIds(group?.settings)); }
+  merged = withFontObjects({ ...defaults, ...settings }, fontIds, colorIds);
+  for (const group of all) merged = withColorSchemes(merged, group?.settings);
+  return merged;
 }
 
 /** Section + block setting defaults from the section's own `{% schema %}`. */
 export function applySectionSettingDefaults(fileContent: string, section: { settings?: Record<string, any>; blocks?: Record<string, any> }) {
   const schema = readSchema(fileContent);
   if (!schema) return { settings: section.settings ?? {}, blocks: section.blocks ?? {} };
-  const settings = withFontObjects({ ...defaultsOf(schema.settings), ...(section.settings ?? {}) }, fontSettingIds(schema.settings));
+  const settings = withFontObjects({ ...defaultsOf(schema.settings), ...(section.settings ?? {}) }, fontSettingIds(schema.settings), colorSettingIds(schema.settings));
   const blockDefaults: Record<string, Record<string, unknown>> = {};
   for (const b of Array.isArray(schema.blocks) ? schema.blocks : []) if (b?.type) blockDefaults[b.type] = defaultsOf(b.settings);
   const blocks = Object.fromEntries(Object.entries(section.blocks ?? {}).map(([id, block]: [string, any]) => [
