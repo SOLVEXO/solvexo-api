@@ -623,7 +623,7 @@ export class StorePagesService {
     if (page) {
       const themed = await this.presentPageForTheme(page, installedThemeId);
       const { installedThemeId: _installedThemeId, ...publicPage } = themed as any;
-      return { success: true, data: stripUnpublished(publicPage) };
+      return { success: true, data: await this.withStoreSeo(storeId, stripUnpublished(publicPage)) };
     }
     // Defense-in-depth for stores created BEFORE the `ensureHomePage` fix
     // above (when new stores were seeded at status: 'draft'): rather than a
@@ -642,9 +642,26 @@ export class StorePagesService {
     if (anyHome) {
       const themed = await this.presentPageForTheme({ ...anyHome, sections: fallbackSections }, installedThemeId);
       const { installedThemeId: _installedThemeId, ...publicPage } = themed as any;
-      return { success: true, data: stripUnpublished(publicPage) };
+      return { success: true, data: await this.withStoreSeo(storeId, stripUnpublished(publicPage)) };
     }
     throw new NotFoundException('This store has no home page yet');
+  }
+
+  /** The home page's own SEO is usually empty: the seller writes it under SEO -> Store SEO. Fill the gaps from there so the browser agrees with the server-rendered head (otherwise the page script replaces the seller's title with the store name). */
+  private async withStoreSeo(storeId: string, page: any) {
+    const store: any = await this.storeModel.findOne({ _id: storeId, isDelete: false }).select('seo').lean().catch(() => null);
+    const own = page?.seo ?? {};
+    const base = store?.seo ?? {};
+    const pick = (a: any, b: any) => (typeof a === 'string' && a.trim() ? a : typeof b === 'string' && b.trim() ? b : undefined);
+    return {
+      ...page,
+      seo: {
+        ...own,
+        metaTitle: pick(own.metaTitle, base.metaTitle),
+        metaDescription: pick(own.metaDescription ?? own.metaDesc, base.metaDescription ?? base.metaDesc),
+        ogImage: pick(own.ogImage, base.ogImage),
+      },
+    };
   }
 
   async getPublicPage(storeId: string, slug: string, locale?: string, viewer?: Viewer | null) {
