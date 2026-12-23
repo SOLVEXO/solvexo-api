@@ -91,13 +91,18 @@ export async function importDigitalProductsCsvRows(
   const dryRun = !!opts.dryRun;
   const { storeModel, categoryModel, productModel, productVariantModel, collectionModel } = deps.repos;
   const collectionIdByName = new Map<string, string>();
+  /** Collection id -> ids of the products already in it, so a file that repeats what is saved is not a change. */
+  const collectionMembers = new Map<string, Set<string>>();
+  const newCollectionsFor = (productId: string, ids: string[]) => ids.filter((id) => !collectionMembers.get(id)?.has(productId));
   if (collectionModel) {
-    const cols: any[] = await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('_id title name').lean();
-    for (const c of cols) { const n = String(c.title ?? c.name ?? '').trim().toLowerCase(); if (n) collectionIdByName.set(n, String(c._id)); }
+    const cols: any[] = await collectionModel.find({ storeId, isDelete: false, type: 'manual' }).select('_id title name productIds').lean();
+    for (const c of cols) { const n = String(c.title ?? c.name ?? '').trim().toLowerCase(); if (n) { collectionIdByName.set(n, String(c._id)); collectionMembers.set(String(c._id), new Set((c.productIds ?? []).map(String))); } }
   }
   const addToCollections = async (productId: string, ids: string[]) => {
-    if (!ids.length || !collectionModel) return;
-    await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+    const add = newCollectionsFor(productId, ids);
+    if (!add.length || !collectionModel) return;
+    await collectionModel.updateMany({ _id: { $in: add }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+    for (const id of add) collectionMembers.get(id)?.add(productId);
   };
   const applySeo = async (productId: string, seo: Record<string, string>) => {
     if (dryRun || !Object.keys(seo).length) return;
@@ -191,11 +196,16 @@ export async function importDigitalProductsCsvRows(
         const key = (l: { url: string; alt: string }[]) => JSON.stringify([...l].map((a) => [a.url, a.alt]).sort());
         if (key(merged) !== key(have)) { patch.imageAlts = merged; note('image descriptions', '', 'updated'); }
       }
-      if (collectionIds.length) note('collections', '', `+${collectionIds.length}`);
+      const addedCollections = newCollectionsFor(String(dup._id), collectionIds);
+      if (addedCollections.length) note('collections', '', `+${addedCollections.length}`);
       if (!changes.length) return { outcome: 'skipped' as const, note: `No changes ("${title}")` };
       if (!dryRun) {
-        if (Object.keys(patch).length && deps.editProduct) await deps.editProduct(sellerId, { productId: String(dup._id), ...patch });
-        if (Object.keys(variantPatch).length && variant && deps.updateVariant) await deps.updateVariant(sellerId, String(dup._id), String(variant._id), variantPatch);
+        // A digital product has one default variant and no variant routes: its price goes through the product edit
+        // (the variant route refuses non-physical products, so a price change used to fail on every re-import).
+        const hasVariantPatch = Object.keys(variantPatch).length > 0 && !!variant;
+        if ((Object.keys(patch).length || hasVariantPatch) && deps.editProduct) {
+          await deps.editProduct(sellerId, { productId: String(dup._id), ...patch, ...(hasVariantPatch ? variantPatch : {}) });
+        }
         await applySeo(String(dup._id), seoSet);
         await addToCollections(String(dup._id), collectionIds);
       }
