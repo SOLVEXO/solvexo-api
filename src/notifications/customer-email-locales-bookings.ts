@@ -9,6 +9,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "{{storeName}} پر ایک وقت خالی ہو گیا", body: "سلام {{customerName}},\n\n{{bookingDate}} کے لیے {{serviceName}} کا ایک وقت ابھی خالی ہوا ہے۔\nوقت جلدی بھر جاتے ہیں، کسی اور سے پہلے یہاں بُک کریں:\n{{bookingUrl}}" },
     booking_followup: { subject: "{{storeName}} آنے کا شکریہ", body: "سلام {{customerName}},\n\n{{bookingDate}} کو آپ کی {{serviceName}} اپائنٹمنٹ کا شکریہ۔ امید ہے سب اچھا رہا۔\n\nاگلی بار کے لیے آپ یہاں بُک کر سکتے ہیں:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "{{storeName}} کے ساتھ آپ کی اپائنٹمنٹ منسوخ ہو گئی", body: "سلام {{customerName}},\n\nیہ اپائنٹمنٹ منسوخ ہو گئی:\n{{serviceName}}\n{{bookingDate}} بوقت {{bookingTime}}\n\n{{bookingNote}}\nآپ یہاں دوسرا وقت بُک کر سکتے ہیں:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "{{storeName}} کی طرف سے آپ کی قیمت: {{quoteTotal}}", body: "سلام {{customerName}},\n\n{{serviceName}} کے لیے ہماری قیمت: {{quoteTotal}}۔ یہ {{quoteValidUntil}} تک کھلی ہے۔\n\nتفصیل دیکھیں اور یہاں قبول یا رد کریں:\n{{quoteUrl}}" },
     booking_advance_requested: { subject: "اپنی {{serviceName}} بکنگ روکنے کے لیے {{paymentAmount}} بھیجیں", body: "سلام {{customerName}},\n\nآپ کا وقت {{paymentDeadline}} تک روکا گیا ہے:\n{{serviceName}}\n{{bookingDate}} کو {{bookingTime}} بجے\n\nاسے کنفرم کرنے کے لیے {{storeName}} کو {{paymentAmount}} بھیجیں:\n{{paymentInstructions}}\n\nپھر اپنی رسید یہاں اپ لوڈ کریں:\n{{bookingUrl}}\n\nاگر ایڈوانس وقت پر نہ ملا تو یہ وقت کسی اور کے لیے آزاد کر دیا جائے گا۔" },
     booking_advance_rejected: { subject: "{{storeName}} آپ کی ادائیگی کی تصدیق نہیں کر سکا", body: "سلام {{customerName}},\n\nہم {{bookingDate}} کو {{bookingTime}} بجے {{serviceName}} کے لیے آپ کی بھیجی ہوئی رسید قبول نہیں کر سکے۔\n\nوجہ: {{rejectionReason}}\n\nبراہِ کرم درست رسید یہاں بھیجیں:\n{{bookingUrl}}" },
     booking_advance_expired: { subject: "{{storeName}} پر آپ کا روکا ہوا وقت آزاد کر دیا گیا", body: "سلام {{customerName}},\n\nہمیں {{bookingDate}} کو {{bookingTime}} بجے {{serviceName}} کا ایڈوانس نہیں ملا، اس لیے وقت آزاد کر دیا گیا۔\n\nآپ دوبارہ یہاں بُک کر سکتے ہیں:\n{{bookingUrl}}" },
@@ -21,6 +22,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "توفّر موعد لدى {{storeName}}", body: "مرحبًا {{customerName}},\n\nتوفّر للتو موعد لـ {{serviceName}} في {{bookingDate}}.\nالمواعيد تنفد بسرعة، احجزه من هنا قبل غيرك:\n{{bookingUrl}}" },
     booking_followup: { subject: "شكرًا لزيارتك {{storeName}}", body: "مرحبًا {{customerName}},\n\nشكرًا لموعدك {{serviceName}} في {{bookingDate}}. نأمل أن كل شيء سار على ما يرام.\n\nعندما تكون جاهزًا للموعد التالي، يمكنك حجزه من هنا:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "تم إلغاء موعدك لدى {{storeName}}", body: "مرحبًا {{customerName}},\n\nتم إلغاء هذا الموعد:\n{{serviceName}}\n{{bookingDate}} الساعة {{bookingTime}}\n\n{{bookingNote}}\nيمكنك حجز وقت آخر من هنا:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "عرض السعر من {{storeName}}: {{quoteTotal}}", body: "مرحبًا {{customerName}},\n\nهذا سعرنا لـ {{serviceName}}: {{quoteTotal}}. العرض متاح حتى {{quoteValidUntil}}.\n\nاطّلع على التفاصيل واقبل العرض أو ارفضه من هنا:\n{{quoteUrl}}" },
   },
   de: {
     booking_confirmed: { subject: "Ihr Termin bei {{storeName}} ist bestätigt", body: "Hallo {{customerName}},\n\nIhr Termin ist bestätigt:\n{{serviceName}}\n{{bookingDate}} um {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nHier können Sie ihn ansehen, ändern oder stornieren:\n{{bookingUrl}}" },
@@ -28,6 +30,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Bei {{storeName}} wurde ein Termin frei", body: "Hallo {{customerName}},\n\nFür {{serviceName}} am {{bookingDate}} ist gerade ein Termin frei geworden.\nTermine sind schnell weg, buchen Sie hier, bevor es jemand anderes tut:\n{{bookingUrl}}" },
     booking_followup: { subject: "Danke für Ihren Besuch bei {{storeName}}", body: "Hallo {{customerName}},\n\nDanke für Ihren Termin ({{serviceName}}) am {{bookingDate}}. Wir hoffen, es hat alles gepasst.\n\nWenn Sie bereit für den nächsten sind, können Sie hier buchen:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Ihr Termin bei {{storeName}} wurde storniert", body: "Hallo {{customerName}},\n\nDieser Termin wurde storniert:\n{{serviceName}}\n{{bookingDate}} um {{bookingTime}}\n\n{{bookingNote}}\nHier können Sie einen anderen Termin buchen:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Ihr Preis von {{storeName}}: {{quoteTotal}}", body: "Hallo {{customerName}},\n\nhier ist unser Preis für {{serviceName}}: {{quoteTotal}}. Das Angebot gilt bis {{quoteValidUntil}}.\n\nDetails ansehen und hier annehmen oder ablehnen:\n{{quoteUrl}}" },
   },
   es: {
     booking_confirmed: { subject: "Tu cita en {{storeName}} está confirmada", body: "Hola {{customerName}},\n\nTu cita está confirmada:\n{{serviceName}}\n{{bookingDate}} a las {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nPuedes verla, cambiarla o cancelarla aquí:\n{{bookingUrl}}" },
@@ -35,6 +38,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Se liberó un horario en {{storeName}}", body: "Hola {{customerName}},\n\nSe acaba de liberar un horario para {{serviceName}} el {{bookingDate}}.\nLos horarios vuelan, resérvalo aquí antes de que lo haga otra persona:\n{{bookingUrl}}" },
     booking_followup: { subject: "Gracias por visitar {{storeName}}", body: "Hola {{customerName}},\n\nGracias por tu cita de {{serviceName}} el {{bookingDate}}. Esperamos que todo haya ido bien.\n\nCuando quieras la próxima, puedes reservarla aquí:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Tu cita en {{storeName}} fue cancelada", body: "Hola {{customerName}},\n\nEsta cita fue cancelada:\n{{serviceName}}\n{{bookingDate}} a las {{bookingTime}}\n\n{{bookingNote}}\nPuedes reservar otro horario aquí:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Tu precio de {{storeName}}: {{quoteTotal}}", body: "Hola {{customerName}},\n\nEste es nuestro precio para {{serviceName}}: {{quoteTotal}}. La oferta es válida hasta {{quoteValidUntil}}.\n\nVe los detalles y acepta o rechaza aquí:\n{{quoteUrl}}" },
   },
   fa: {
     booking_confirmed: { subject: "قرار ملاقات شما در {{storeName}} تأیید شد", body: "سلام {{customerName}},\n\nقرار ملاقات شما تأیید شد:\n{{serviceName}}\n{{bookingDate}} ساعت {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nمی‌توانید از اینجا آن را ببینید، تغییر دهید یا لغو کنید:\n{{bookingUrl}}" },
@@ -42,6 +46,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "یک زمان در {{storeName}} آزاد شد", body: "سلام {{customerName}},\n\nهمین الان یک زمان برای {{serviceName}} در {{bookingDate}} آزاد شد.\nزمان‌ها زود پر می‌شوند، پیش از دیگران از اینجا رزرو کنید:\n{{bookingUrl}}" },
     booking_followup: { subject: "از اینکه به {{storeName}} آمدید سپاسگزاریم", body: "سلام {{customerName}},\n\nاز قرار {{serviceName}} شما در {{bookingDate}} سپاسگزاریم. امیدواریم همه‌چیز خوب بوده باشد.\n\nوقتی برای نوبت بعدی آماده بودید، از اینجا رزرو کنید:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "قرار ملاقات شما در {{storeName}} لغو شد", body: "سلام {{customerName}},\n\nاین قرار ملاقات لغو شد:\n{{serviceName}}\n{{bookingDate}} ساعت {{bookingTime}}\n\n{{bookingNote}}\nمی‌توانید از اینجا زمان دیگری رزرو کنید:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "قیمت شما از {{storeName}}: {{quoteTotal}}", body: "سلام {{customerName}},\n\nقیمت ما برای {{serviceName}}: {{quoteTotal}}. این پیشنهاد تا {{quoteValidUntil}} معتبر است.\n\nجزئیات را ببینید و از اینجا بپذیرید یا رد کنید:\n{{quoteUrl}}" },
   },
   fr: {
     booking_confirmed: { subject: "Votre rendez-vous chez {{storeName}} est confirmé", body: "Bonjour {{customerName}},\n\nVotre rendez-vous est confirmé :\n{{serviceName}}\n{{bookingDate}} à {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nVous pouvez le consulter, le modifier ou l’annuler ici :\n{{bookingUrl}}" },
@@ -49,6 +54,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Un créneau s’est libéré chez {{storeName}}", body: "Bonjour {{customerName}},\n\nUn créneau vient de se libérer pour {{serviceName}} le {{bookingDate}}.\nLes créneaux partent vite, réservez ici avant quelqu’un d’autre :\n{{bookingUrl}}" },
     booking_followup: { subject: "Merci de votre visite chez {{storeName}}", body: "Bonjour {{customerName}},\n\nMerci pour votre rendez-vous {{serviceName}} du {{bookingDate}}. Nous espérons que tout s’est bien passé.\n\nQuand vous serez prêt pour le suivant, vous pouvez réserver ici :\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Votre rendez-vous chez {{storeName}} a été annulé", body: "Bonjour {{customerName}},\n\nCe rendez-vous a été annulé :\n{{serviceName}}\n{{bookingDate}} à {{bookingTime}}\n\n{{bookingNote}}\nVous pouvez réserver un autre créneau ici :\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Votre tarif de {{storeName}} : {{quoteTotal}}", body: "Bonjour {{customerName}},\n\nVoici notre tarif pour {{serviceName}} : {{quoteTotal}}. Il est valable jusqu'au {{quoteValidUntil}}.\n\nConsultez les détails et acceptez ou refusez ici :\n{{quoteUrl}}" },
   },
   hi: {
     booking_confirmed: { subject: "{{storeName}} पर आपकी अपॉइंटमेंट कन्फ़र्म हो गई", body: "नमस्ते {{customerName}},\n\nआपकी अपॉइंटमेंट कन्फ़र्म हो गई है:\n{{serviceName}}\n{{bookingDate}} को {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nआप इसे यहाँ देख, बदल या रद्द कर सकते हैं:\n{{bookingUrl}}" },
@@ -56,6 +62,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "{{storeName}} पर एक समय खाली हुआ", body: "नमस्ते {{customerName}},\n\n{{bookingDate}} के लिए {{serviceName}} का एक समय अभी खाली हुआ है।\nसमय जल्दी भर जाते हैं, किसी और से पहले यहाँ बुक करें:\n{{bookingUrl}}" },
     booking_followup: { subject: "{{storeName}} आने के लिए धन्यवाद", body: "नमस्ते {{customerName}},\n\n{{bookingDate}} को आपकी {{serviceName}} अपॉइंटमेंट के लिए धन्यवाद। उम्मीद है सब अच्छा रहा।\n\nअगली बार के लिए आप यहाँ बुक कर सकते हैं:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "{{storeName}} पर आपकी अपॉइंटमेंट रद्द हो गई", body: "नमस्ते {{customerName}},\n\nयह अपॉइंटमेंट रद्द हो गई:\n{{serviceName}}\n{{bookingDate}} को {{bookingTime}}\n\n{{bookingNote}}\nआप यहाँ दूसरा समय बुक कर सकते हैं:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "{{storeName}} की ओर से आपकी कीमत: {{quoteTotal}}", body: "नमस्ते {{customerName}},\n\n{{serviceName}} के लिए हमारी कीमत: {{quoteTotal}}। यह प्रस्ताव {{quoteValidUntil}} तक खुला है।\n\nविवरण देखें और यहाँ स्वीकार या अस्वीकार करें:\n{{quoteUrl}}" },
   },
   id: {
     booking_confirmed: { subject: "Janji temu Anda di {{storeName}} dikonfirmasi", body: "Halo {{customerName}},\n\nJanji temu Anda sudah dikonfirmasi:\n{{serviceName}}\n{{bookingDate}} pukul {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nAnda bisa melihat, mengubah, atau membatalkannya di sini:\n{{bookingUrl}}" },
@@ -63,6 +70,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Ada jadwal yang kosong di {{storeName}}", body: "Halo {{customerName}},\n\nBaru saja ada jadwal kosong untuk {{serviceName}} pada {{bookingDate}}.\nJadwal cepat penuh, pesan di sini sebelum orang lain:\n{{bookingUrl}}" },
     booking_followup: { subject: "Terima kasih sudah mengunjungi {{storeName}}", body: "Halo {{customerName}},\n\nTerima kasih atas janji temu {{serviceName}} Anda pada {{bookingDate}}. Semoga semuanya berjalan lancar.\n\nSaat Anda siap untuk yang berikutnya, pesan di sini:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Janji temu Anda di {{storeName}} dibatalkan", body: "Halo {{customerName}},\n\nJanji temu ini dibatalkan:\n{{serviceName}}\n{{bookingDate}} pukul {{bookingTime}}\n\n{{bookingNote}}\nAnda bisa memesan waktu lain di sini:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Penawaran harga dari {{storeName}}: {{quoteTotal}}", body: "Halo {{customerName}},\n\nIni harga kami untuk {{serviceName}}: {{quoteTotal}}. Penawaran berlaku sampai {{quoteValidUntil}}.\n\nLihat detail dan terima atau tolak di sini:\n{{quoteUrl}}" },
   },
   it: {
     booking_confirmed: { subject: "Il tuo appuntamento da {{storeName}} è confermato", body: "Ciao {{customerName}},\n\nIl tuo appuntamento è confermato:\n{{serviceName}}\n{{bookingDate}} alle {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nPuoi vederlo, modificarlo o annullarlo qui:\n{{bookingUrl}}" },
@@ -70,6 +78,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Si è liberato un orario da {{storeName}}", body: "Ciao {{customerName}},\n\nSi è appena liberato un orario per {{serviceName}} il {{bookingDate}}.\nGli orari vanno veloci, prenota qui prima che lo faccia qualcun altro:\n{{bookingUrl}}" },
     booking_followup: { subject: "Grazie per la visita da {{storeName}}", body: "Ciao {{customerName}},\n\nGrazie per il tuo appuntamento {{serviceName}} del {{bookingDate}}. Speriamo sia andato tutto bene.\n\nQuando sei pronto per il prossimo, puoi prenotare qui:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Il tuo appuntamento da {{storeName}} è stato annullato", body: "Ciao {{customerName}},\n\nQuesto appuntamento è stato annullato:\n{{serviceName}}\n{{bookingDate}} alle {{bookingTime}}\n\n{{bookingNote}}\nPuoi prenotare un altro orario qui:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Il tuo preventivo da {{storeName}}: {{quoteTotal}}", body: "Ciao {{customerName}},\n\necco il nostro prezzo per {{serviceName}}: {{quoteTotal}}. L'offerta è valida fino al {{quoteValidUntil}}.\n\nVedi i dettagli e accetta o rifiuta qui:\n{{quoteUrl}}" },
   },
   ja: {
     booking_confirmed: { subject: "{{storeName}}でのご予約が確定しました", body: "こんにちは {{customerName}},\n\nご予約が確定しました：\n{{serviceName}}\n{{bookingDate}} {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nこちらから確認・変更・キャンセルができます：\n{{bookingUrl}}" },
@@ -77,6 +86,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "{{storeName}}で空きが出ました", body: "こんにちは {{customerName}},\n\n{{bookingDate}}の{{serviceName}}に空きが出ました。\n埋まるのは早いので、お早めにこちらからご予約ください：\n{{bookingUrl}}" },
     booking_followup: { subject: "{{storeName}}にご来店ありがとうございました", body: "こんにちは {{customerName}},\n\n{{bookingDate}}の{{serviceName}}のご予約ありがとうございました。ご満足いただけたでしょうか。\n\n次回のご予約はこちらからどうぞ：\n{{bookingUrl}}" },
     booking_cancelled: { subject: "{{storeName}}でのご予約がキャンセルされました", body: "こんにちは {{customerName}},\n\nこちらのご予約はキャンセルされました：\n{{serviceName}}\n{{bookingDate}} {{bookingTime}}\n\n{{bookingNote}}\n別の日時はこちらからご予約いただけます：\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "{{storeName}}からのお見積り：{{quoteTotal}}", body: "{{customerName}} 様\n\n{{serviceName}}のお見積り金額は{{quoteTotal}}です。有効期限は{{quoteValidUntil}}までです。\n\n詳細の確認と承諾・辞退はこちらから：\n{{quoteUrl}}" },
   },
   ko: {
     booking_confirmed: { subject: "{{storeName}} 예약이 확정되었습니다", body: "안녕하세요 {{customerName}},\n\n예약이 확정되었습니다:\n{{serviceName}}\n{{bookingDate}} {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\n여기에서 확인, 변경 또는 취소할 수 있습니다:\n{{bookingUrl}}" },
@@ -84,6 +94,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "{{storeName}}에 빈 시간이 생겼습니다", body: "안녕하세요 {{customerName}},\n\n{{bookingDate}} {{serviceName}}에 방금 빈 시간이 생겼습니다.\n금방 마감되니 다른 분보다 먼저 여기에서 예약하세요:\n{{bookingUrl}}" },
     booking_followup: { subject: "{{storeName}}을 방문해 주셔서 감사합니다", body: "안녕하세요 {{customerName}},\n\n{{bookingDate}} {{serviceName}} 예약 감사합니다. 모든 것이 잘 되었기를 바랍니다.\n\n다음 예약은 여기에서 하실 수 있습니다:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "{{storeName}} 예약이 취소되었습니다", body: "안녕하세요 {{customerName}},\n\n이 예약이 취소되었습니다:\n{{serviceName}}\n{{bookingDate}} {{bookingTime}}\n\n{{bookingNote}}\n여기에서 다른 시간으로 예약하실 수 있습니다:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "{{storeName}}의 견적: {{quoteTotal}}", body: "{{customerName}}님, 안녕하세요.\n\n{{serviceName}} 견적 금액은 {{quoteTotal}}입니다. {{quoteValidUntil}}까지 유효합니다.\n\n자세한 내용을 확인하고 여기에서 수락 또는 거절해 주세요:\n{{quoteUrl}}" },
   },
   ms: {
     booking_confirmed: { subject: "Temu janji anda di {{storeName}} telah disahkan", body: "Hai {{customerName}},\n\nTemu janji anda telah disahkan:\n{{serviceName}}\n{{bookingDate}} pada {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nAnda boleh melihat, menukar atau membatalkannya di sini:\n{{bookingUrl}}" },
@@ -91,6 +102,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Satu masa kosong di {{storeName}}", body: "Hai {{customerName}},\n\nSatu masa baru sahaja kosong untuk {{serviceName}} pada {{bookingDate}}.\nMasa cepat penuh, tempah di sini sebelum orang lain:\n{{bookingUrl}}" },
     booking_followup: { subject: "Terima kasih kerana melawat {{storeName}}", body: "Hai {{customerName}},\n\nTerima kasih atas temu janji {{serviceName}} anda pada {{bookingDate}}. Kami harap semuanya berjalan lancar.\n\nApabila anda bersedia untuk yang seterusnya, tempah di sini:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Temu janji anda di {{storeName}} telah dibatalkan", body: "Hai {{customerName}},\n\nTemu janji ini telah dibatalkan:\n{{serviceName}}\n{{bookingDate}} pada {{bookingTime}}\n\n{{bookingNote}}\nAnda boleh menempah masa lain di sini:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Harga anda daripada {{storeName}}: {{quoteTotal}}", body: "Hai {{customerName}},\n\nIni harga kami untuk {{serviceName}}: {{quoteTotal}}. Tawaran ini sah sehingga {{quoteValidUntil}}.\n\nLihat butiran dan terima atau tolak di sini:\n{{quoteUrl}}" },
   },
   nl: {
     booking_confirmed: { subject: "Je afspraak bij {{storeName}} is bevestigd", body: "Hallo {{customerName}},\n\nJe afspraak is bevestigd:\n{{serviceName}}\n{{bookingDate}} om {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nJe kunt hem hier bekijken, wijzigen of annuleren:\n{{bookingUrl}}" },
@@ -98,6 +110,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Er is een tijd vrijgekomen bij {{storeName}}", body: "Hallo {{customerName}},\n\nEr is net een tijd vrijgekomen voor {{serviceName}} op {{bookingDate}}.\nTijden gaan snel, boek hier voordat iemand anders het doet:\n{{bookingUrl}}" },
     booking_followup: { subject: "Bedankt voor je bezoek aan {{storeName}}", body: "Hallo {{customerName}},\n\nBedankt voor je afspraak ({{serviceName}}) op {{bookingDate}}. We hopen dat alles goed ging.\n\nAls je klaar bent voor de volgende, kun je hier boeken:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Je afspraak bij {{storeName}} is geannuleerd", body: "Hallo {{customerName}},\n\nDeze afspraak is geannuleerd:\n{{serviceName}}\n{{bookingDate}} om {{bookingTime}}\n\n{{bookingNote}}\nJe kunt hier een andere tijd boeken:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Uw prijs van {{storeName}}: {{quoteTotal}}", body: "Hallo {{customerName}},\n\nhier is onze prijs voor {{serviceName}}: {{quoteTotal}}. De offerte is geldig tot {{quoteValidUntil}}.\n\nBekijk de details en accepteer of weiger hier:\n{{quoteUrl}}" },
   },
   pl: {
     booking_confirmed: { subject: "Twoja wizyta w {{storeName}} została potwierdzona", body: "Cześć {{customerName}},\n\nTwoja wizyta została potwierdzona:\n{{serviceName}}\n{{bookingDate}} o {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nMożesz ją zobaczyć, zmienić lub anulować tutaj:\n{{bookingUrl}}" },
@@ -105,6 +118,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Zwolnił się termin w {{storeName}}", body: "Cześć {{customerName}},\n\nWłaśnie zwolnił się termin na {{serviceName}} dnia {{bookingDate}}.\nTerminy szybko znikają, zarezerwuj tutaj, zanim zrobi to ktoś inny:\n{{bookingUrl}}" },
     booking_followup: { subject: "Dziękujemy za wizytę w {{storeName}}", body: "Cześć {{customerName}},\n\nDziękujemy za wizytę ({{serviceName}}) dnia {{bookingDate}}. Mamy nadzieję, że wszystko poszło dobrze.\n\nGdy będziesz gotowy na kolejną, zarezerwujesz ją tutaj:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Twoja wizyta w {{storeName}} została anulowana", body: "Cześć {{customerName}},\n\nTa wizyta została anulowana:\n{{serviceName}}\n{{bookingDate}} o {{bookingTime}}\n\n{{bookingNote}}\nInny termin możesz zarezerwować tutaj:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Twoja wycena od {{storeName}}: {{quoteTotal}}", body: "Cześć {{customerName}},\n\noto nasza cena za {{serviceName}}: {{quoteTotal}}. Oferta jest ważna do {{quoteValidUntil}}.\n\nZobacz szczegóły i zaakceptuj lub odrzuć tutaj:\n{{quoteUrl}}" },
   },
   pt: {
     booking_confirmed: { subject: "Seu agendamento na {{storeName}} está confirmado", body: "Olá {{customerName}},\n\nSeu agendamento está confirmado:\n{{serviceName}}\n{{bookingDate}} às {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nVocê pode vê-lo, alterá-lo ou cancelá-lo aqui:\n{{bookingUrl}}" },
@@ -112,6 +126,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Um horário vagou na {{storeName}}", body: "Olá {{customerName}},\n\nAcabou de vagar um horário para {{serviceName}} em {{bookingDate}}.\nOs horários acabam rápido, reserve aqui antes de outra pessoa:\n{{bookingUrl}}" },
     booking_followup: { subject: "Obrigado por visitar a {{storeName}}", body: "Olá {{customerName}},\n\nObrigado pelo seu agendamento de {{serviceName}} em {{bookingDate}}. Esperamos que tudo tenha corrido bem.\n\nQuando quiser o próximo, você pode reservar aqui:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Seu agendamento na {{storeName}} foi cancelado", body: "Olá {{customerName}},\n\nEste agendamento foi cancelado:\n{{serviceName}}\n{{bookingDate}} às {{bookingTime}}\n\n{{bookingNote}}\nVocê pode reservar outro horário aqui:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Seu orçamento da {{storeName}}: {{quoteTotal}}", body: "Olá {{customerName}},\n\nEste é o nosso preço para {{serviceName}}: {{quoteTotal}}. A oferta é válida até {{quoteValidUntil}}.\n\nVeja os detalhes e aceite ou recuse aqui:\n{{quoteUrl}}" },
   },
   ru: {
     booking_confirmed: { subject: "Ваша запись в {{storeName}} подтверждена", body: "Здравствуйте {{customerName}},\n\nВаша запись подтверждена:\n{{serviceName}}\n{{bookingDate}} в {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nПосмотреть, изменить или отменить её можно здесь:\n{{bookingUrl}}" },
@@ -119,6 +134,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "В {{storeName}} освободилось время", body: "Здравствуйте {{customerName}},\n\nТолько что освободилось время на {{serviceName}}, {{bookingDate}}.\nВремя быстро разбирают, запишитесь здесь, пока не заняли:\n{{bookingUrl}}" },
     booking_followup: { subject: "Спасибо, что посетили {{storeName}}", body: "Здравствуйте {{customerName}},\n\nСпасибо за визит ({{serviceName}}, {{bookingDate}}). Надеемся, всё прошло хорошо.\n\nКогда будете готовы к следующему, запишитесь здесь:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Ваша запись в {{storeName}} отменена", body: "Здравствуйте {{customerName}},\n\nЭта запись отменена:\n{{serviceName}}\n{{bookingDate}} в {{bookingTime}}\n\n{{bookingNote}}\nВыбрать другое время можно здесь:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Ваша цена от {{storeName}}: {{quoteTotal}}", body: "Здравствуйте, {{customerName}}!\n\nНаша цена за {{serviceName}}: {{quoteTotal}}. Предложение действует до {{quoteValidUntil}}.\n\nПодробности, принятие или отказ — здесь:\n{{quoteUrl}}" },
   },
   sv: {
     booking_confirmed: { subject: "Din bokning hos {{storeName}} är bekräftad", body: "Hej {{customerName}},\n\nDin bokning är bekräftad:\n{{serviceName}}\n{{bookingDate}} kl. {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nDu kan se, ändra eller avboka den här:\n{{bookingUrl}}" },
@@ -126,6 +142,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "En tid har blivit ledig hos {{storeName}}", body: "Hej {{customerName}},\n\nEn tid för {{serviceName}} den {{bookingDate}} blev just ledig.\nTiderna går fort, boka här innan någon annan gör det:\n{{bookingUrl}}" },
     booking_followup: { subject: "Tack för besöket hos {{storeName}}", body: "Hej {{customerName}},\n\nTack för din bokning av {{serviceName}} den {{bookingDate}}. Vi hoppas att allt gick bra.\n\nNär du är redo för nästa kan du boka här:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Din bokning hos {{storeName}} har avbokats", body: "Hej {{customerName}},\n\nDen här bokningen har avbokats:\n{{serviceName}}\n{{bookingDate}} kl. {{bookingTime}}\n\n{{bookingNote}}\nDu kan boka en annan tid här:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Ditt pris från {{storeName}}: {{quoteTotal}}", body: "Hej {{customerName}},\n\nhär är vårt pris för {{serviceName}}: {{quoteTotal}}. Erbjudandet gäller till {{quoteValidUntil}}.\n\nSe detaljerna och acceptera eller avböj här:\n{{quoteUrl}}" },
   },
   th: {
     booking_confirmed: { subject: "การนัดหมายของคุณที่ {{storeName}} ได้รับการยืนยันแล้ว", body: "สวัสดี {{customerName}},\n\nการนัดหมายของคุณได้รับการยืนยันแล้ว:\n{{serviceName}}\n{{bookingDate}} เวลา {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nคุณดู เปลี่ยน หรือยกเลิกได้ที่นี่:\n{{bookingUrl}}" },
@@ -133,6 +150,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "มีเวลาว่างที่ {{storeName}}", body: "สวัสดี {{customerName}},\n\nเพิ่งมีเวลาว่างสำหรับ {{serviceName}} วันที่ {{bookingDate}}\nเวลาเต็มเร็ว จองที่นี่ก่อนคนอื่น:\n{{bookingUrl}}" },
     booking_followup: { subject: "ขอบคุณที่มาใช้บริการ {{storeName}}", body: "สวัสดี {{customerName}},\n\nขอบคุณสำหรับการนัดหมาย {{serviceName}} วันที่ {{bookingDate}} หวังว่าทุกอย่างเป็นไปด้วยดี\n\nเมื่อพร้อมสำหรับครั้งถัดไป จองได้ที่นี่:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "การนัดหมายของคุณที่ {{storeName}} ถูกยกเลิกแล้ว", body: "สวัสดี {{customerName}},\n\nการนัดหมายนี้ถูกยกเลิกแล้ว:\n{{serviceName}}\n{{bookingDate}} เวลา {{bookingTime}}\n\n{{bookingNote}}\nคุณจองเวลาอื่นได้ที่นี่:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "ใบเสนอราคาจาก {{storeName}}: {{quoteTotal}}", body: "สวัสดี {{customerName}},\n\nนี่คือราคาของเราสำหรับ {{serviceName}}: {{quoteTotal}} ข้อเสนอนี้มีผลถึง {{quoteValidUntil}}\n\nดูรายละเอียดและยอมรับหรือปฏิเสธได้ที่นี่:\n{{quoteUrl}}" },
   },
   tr: {
     booking_confirmed: { subject: "{{storeName}} randevunuz onaylandı", body: "Merhaba {{customerName}},\n\nRandevunuz onaylandı:\n{{serviceName}}\n{{bookingDate}} saat {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nBuradan görüntüleyebilir, değiştirebilir veya iptal edebilirsiniz:\n{{bookingUrl}}" },
@@ -140,6 +158,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "{{storeName}} için bir saat boşaldı", body: "Merhaba {{customerName}},\n\n{{bookingDate}} tarihinde {{serviceName}} için az önce bir saat boşaldı.\nSaatler hızlı dolar, başkası almadan buradan ayırtın:\n{{bookingUrl}}" },
     booking_followup: { subject: "{{storeName}} ziyaretiniz için teşekkürler", body: "Merhaba {{customerName}},\n\n{{bookingDate}} tarihli {{serviceName}} randevunuz için teşekkürler. Umarız her şey yolunda gitmiştir.\n\nBir sonrakine hazır olduğunuzda buradan ayırtabilirsiniz:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "{{storeName}} randevunuz iptal edildi", body: "Merhaba {{customerName}},\n\nBu randevu iptal edildi:\n{{serviceName}}\n{{bookingDate}} saat {{bookingTime}}\n\n{{bookingNote}}\nBuradan başka bir saat ayırtabilirsiniz:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "{{storeName}} fiyat teklifiniz: {{quoteTotal}}", body: "Merhaba {{customerName}},\n\n{{serviceName}} için fiyatımız: {{quoteTotal}}. Teklif {{quoteValidUntil}} tarihine kadar geçerlidir.\n\nAyrıntıları görün, buradan kabul edin veya reddedin:\n{{quoteUrl}}" },
   },
   vi: {
     booking_confirmed: { subject: "Lịch hẹn của bạn tại {{storeName}} đã được xác nhận", body: "Xin chào {{customerName}},\n\nLịch hẹn của bạn đã được xác nhận:\n{{serviceName}}\n{{bookingDate}} lúc {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\nBạn có thể xem, đổi hoặc hủy tại đây:\n{{bookingUrl}}" },
@@ -147,6 +166,7 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "Có một giờ trống tại {{storeName}}", body: "Xin chào {{customerName}},\n\nVừa có một giờ trống cho {{serviceName}} ngày {{bookingDate}}.\nGiờ trống hết rất nhanh, hãy đặt tại đây trước khi người khác đặt:\n{{bookingUrl}}" },
     booking_followup: { subject: "Cảm ơn bạn đã ghé {{storeName}}", body: "Xin chào {{customerName}},\n\nCảm ơn bạn đã đặt lịch {{serviceName}} ngày {{bookingDate}}. Hy vọng mọi thứ đều suôn sẻ.\n\nKhi sẵn sàng cho lần tiếp theo, bạn có thể đặt tại đây:\n{{bookingUrl}}" },
     booking_cancelled: { subject: "Lịch hẹn của bạn tại {{storeName}} đã bị hủy", body: "Xin chào {{customerName}},\n\nLịch hẹn này đã bị hủy:\n{{serviceName}}\n{{bookingDate}} lúc {{bookingTime}}\n\n{{bookingNote}}\nBạn có thể đặt giờ khác tại đây:\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "Báo giá của bạn từ {{storeName}}: {{quoteTotal}}", body: "Xin chào {{customerName}},\n\nĐây là giá của chúng tôi cho {{serviceName}}: {{quoteTotal}}. Báo giá có hiệu lực đến {{quoteValidUntil}}.\n\nXem chi tiết và chấp nhận hoặc từ chối tại đây:\n{{quoteUrl}}" },
   },
   zh: {
     booking_confirmed: { subject: "您在{{storeName}}的预约已确认", body: "您好 {{customerName}},\n\n您的预约已确认：\n{{serviceName}}\n{{bookingDate}} {{bookingTime}}\n{{bookingLocation}}\n\n{{bookingNote}}\n您可以在这里查看、更改或取消：\n{{bookingUrl}}" },
@@ -154,5 +174,6 @@ export const BOOKING_EMAIL_TEXTS: Record<string, Partial<Record<CustomerEmailEve
     booking_waitlist_open: { subject: "{{storeName}}空出了一个时段", body: "您好 {{customerName}},\n\n{{bookingDate}} {{serviceName}} 刚刚空出一个时段。\n时段很快会被订满，请在别人之前在这里预约：\n{{bookingUrl}}" },
     booking_followup: { subject: "感谢您光临{{storeName}}", body: "您好 {{customerName}},\n\n感谢您于{{bookingDate}}预约{{serviceName}}。希望一切顺利。\n\n准备好下一次时，可以在这里预约：\n{{bookingUrl}}" },
     booking_cancelled: { subject: "您在{{storeName}}的预约已取消", body: "您好 {{customerName}},\n\n该预约已取消：\n{{serviceName}}\n{{bookingDate}} {{bookingTime}}\n\n{{bookingNote}}\n您可以在这里预约其他时间：\n{{bookingUrl}}" },
+    booking_quote_sent: { subject: "{{storeName}} 的报价：{{quoteTotal}}", body: "{{customerName}}，您好：\n\n{{serviceName}} 的报价为 {{quoteTotal}}，有效期至 {{quoteValidUntil}}。\n\n请在此查看详情并接受或拒绝：\n{{quoteUrl}}" },
   },
 };
