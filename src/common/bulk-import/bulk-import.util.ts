@@ -97,15 +97,15 @@ function detectDelimiter(text: string): string {
   return counts[0][1] > 0 ? counts[0][0] : ',';
 }
 
-/** Validates an uploaded file and returns its text (CSV only, 5 MB). */
-export function readUploadedCsv(file: { buffer?: Buffer; originalname?: string; size?: number } | undefined): string {
+/** Validates an uploaded file and returns its text (CSV only, 5 MB unless the module allows more). */
+export function readUploadedCsv(file: { buffer?: Buffer; originalname?: string; size?: number } | undefined, maxBytes: number = MAX_FILE_BYTES): string {
   if (!file || !file.buffer) throw new BadRequestException('No CSV file uploaded');
   const name = (file.originalname ?? '').toLowerCase();
   if (name && !name.endsWith('.csv')) {
     throw new BadRequestException('Only .csv files are supported. In Excel use "Save as → CSV UTF-8".');
   }
-  if (file.buffer.length > MAX_FILE_BYTES) {
-    throw new BadRequestException('The file is larger than 5 MB — split it into smaller files.');
+  if (file.buffer.length > maxBytes) {
+    throw new BadRequestException(`The file is larger than ${Math.round(maxBytes / 1048576)} MB — split it into smaller files.`);
   }
   return file.buffer.toString('utf-8');
 }
