@@ -61,6 +61,7 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Variant Inventory Qty', aliases: ['Stock'], description: 'Opening stock for NEW variants (whole number). Use the Stock import to change stock later.', example: '50' },
   { key: 'Variant Inventory Policy', description: 'deny = stop selling at zero stock, continue = allow backorders. Blank = deny for new variants.', example: 'deny' },
   { key: 'Variant Weight', aliases: ['Weight'], description: 'Shipping weight as text, e.g. "0.5 kg".', example: '0.5 kg' },
+  { key: 'Variant Weight Unit', aliases: ['Weight Unit'], description: 'kg, g, lb or oz: the unit of Variant Weight when that cell is only a number (or write the unit inside Variant Weight, e.g. "500 g").', example: 'kg' },
   { key: 'Variant Length (cm)', aliases: ['Length (cm)'], description: 'Package length in cm, for live shipping rates.', example: '30' },
   { key: 'Variant Width (cm)', aliases: ['Width (cm)'], description: 'Package width in cm.', example: '20' },
   { key: 'Variant Height (cm)', aliases: ['Height (cm)'], description: 'Package height in cm.', example: '5' },
@@ -142,6 +143,10 @@ export interface ProductImportDeps {
 
 const STATUSES = ['active', 'draft', 'archived'] as const;
 const INVENTORY_POLICIES = ['deny', 'continue'] as const;
+const WEIGHT_UNITS = ['kg', 'g', 'lb', 'oz'] as const;
+const WEIGHT_RE = /^([\d.]+)\s*(kg|kilograms?|g|grams?|lb|lbs|pounds?|oz|ounces?)?$/i;
+/** "0.5 kg", "0.5kg" and "0.5 KG" are the same weight. */
+const weightKey = (w: unknown) => String(w ?? '').toLowerCase().replace(/\s+/g, '');
 const HTTPS = /^https?:\/\/\S+$/i;
 
 const sameSet = (a: string[], b: string[]) =>
@@ -333,7 +338,14 @@ export async function importProductsCsv(
     const width = parseNumberCell(r['Variant Width (cm)'] ?? '', 'Variant Width (cm)', { min: 0 });
     const height = parseNumberCell(r['Variant Height (cm)'] ?? '', 'Variant Height (cm)', { min: 0 });
     const taxable = parseBoolCell(r['Variant Taxable'] ?? '', 'Variant Taxable');
-    const weight = (r['Variant Weight'] ?? '').trim();
+    let weight = (r['Variant Weight'] ?? '').trim();
+    const weightUnit = parseEnumCell(r['Variant Weight Unit'] ?? '', 'Variant Weight Unit', WEIGHT_UNITS);
+    if (weight) {
+      const m = WEIGHT_RE.exec(weight);
+      if (!m || !(parseFloat(m[1]) > 0)) throw new BulkRowError('Variant Weight must look like 0.5 or 0.5 kg (units: kg, g, lb, oz)');
+      if (m[2] && weightUnit) throw new BulkRowError('Give the weight unit in one place: inside Variant Weight ("0.5 kg") or in Variant Weight Unit');
+      if (!m[2] && weightUnit) weight = `${m[1]} ${weightUnit}`;
+    } else if (weightUnit) throw new BulkRowError('Variant Weight Unit needs a Variant Weight');
 
     // Status wins; Published (TRUE/FALSE) is the Shopify fallback. The API stores Archived as 'inactive'.
     const statusCell = parseEnumCell(r['Status'] ?? '', 'Status', STATUSES);
@@ -478,7 +490,7 @@ export async function importProductsCsv(
     if (row.length !== undefined && row.length !== v.length) patch.length = row.length;
     if (row.width !== undefined && row.width !== v.width) patch.width = row.width;
     if (row.height !== undefined && row.height !== v.height) patch.height = row.height;
-    if (row.weight && row.weight !== (v.shippingWeight ?? '')) patch.shippingWeight = row.weight;
+    if (row.weight && weightKey(row.weight) !== weightKey(v.shippingWeight)) patch.shippingWeight = row.weight;
     if (row.policy && (row.policy === 'continue') !== !!v.allowBackorder) patch.allowBackorder = row.policy === 'continue';
     for (const [k, val] of Object.entries(row.customs)) if (val !== undefined && val !== (v[k] ?? null)) patch[k] = val;
     if (row.taxable !== undefined && row.taxable !== (v.taxable !== false)) patch.taxable = row.taxable;

@@ -23,6 +23,16 @@ export interface ProductExportInput {
 }
 
 const slugify = (s: string) => String(s ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const UNIT_SHORT: Record<string, string> = { kg: 'kg', kilogram: 'kg', kilograms: 'kg', g: 'g', gram: 'g', grams: 'g', lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb', oz: 'oz', ounce: 'oz', ounces: 'oz' };
+/** "0.5 kg" -> number + unit cells; a value that is not in that form is kept as typed in the weight cell. */
+export function splitWeight(raw: unknown): { weight: string; unit: string } {
+  const text = String(raw ?? '').trim();
+  const m = /^([\d.]+)\s*([a-z]+)?$/i.exec(text);
+  if (!m) return { weight: text, unit: '' };
+  if (!m[2]) return { weight: m[1], unit: '' };
+  const unit = UNIT_SHORT[m[2].toLowerCase()];
+  return unit ? { weight: m[1], unit } : { weight: text, unit: '' };
+}
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? '' : String(v));
 
 export function buildProductExport(input: ProductExportInput): { headers: string[]; rows: string[][] } {
@@ -85,7 +95,9 @@ export function buildProductExport(input: ProductExportInput): { headers: string
       cells['Variant Compare At Price'] = num(v.compareAtPrice);
       cells['Variant Inventory Qty'] = v.unlimitedStock ? '' : num(v.stock);
       cells['Variant Inventory Policy'] = v._id ? (v.allowBackorder ? 'continue' : 'deny') : '';
-      cells['Variant Weight'] = String(v.shippingWeight ?? '');
+      const w = splitWeight(v.shippingWeight);
+      cells['Variant Weight'] = w.weight;
+      cells['Variant Weight Unit'] = w.unit;
       cells['Variant Length (cm)'] = num(v.length);
       cells['Variant Width (cm)'] = num(v.width);
       cells['Variant Height (cm)'] = num(v.height);
