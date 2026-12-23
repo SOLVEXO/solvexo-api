@@ -4,6 +4,7 @@ import { Model, isValidObjectId } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { SectionType } from '../common/schemas/section.schema';
+import { countBlocks } from '../common/store-content/block-tree.util';
 import { sectionAcceptsAppBlocks } from '../common/store-content/app-block.util';
 import {
   SECTION_ALLOWED_BLOCK_TYPES,
@@ -40,7 +41,7 @@ function cleanName(raw: unknown): string {
 /** Content rules shared by create and update: same checks as a section on a page, plus "no custom-field bindings" (a library entry has no product/page of its own to read them from). */
 export function assertSavedSectionContent(type: SectionType, settings: Record<string, any>, blocks: SavedSectionInput['blocks']): void {
   if (NOT_SAVEABLE.includes(type)) throw new BadRequestException('This kind of section can not be saved to the library');
-  if ((blocks?.length ?? 0) > MAX_BLOCKS_PER_SECTION) throw new BadRequestException(`A section can have at most ${MAX_BLOCKS_PER_SECTION} blocks`);
+  if (countBlocks(blocks as any[]) > MAX_BLOCKS_PER_SECTION) throw new BadRequestException(`A section can have at most ${MAX_BLOCKS_PER_SECTION} blocks`);
   validateSectionSettings(type, settings ?? {});
   validateBlocksOfType(blocks ?? [], SECTION_ALLOWED_BLOCK_TYPES[type], sectionAcceptsAppBlocks(type));
   if (collectDynamicSourceBindings([{ type, settings, blocks }]).length) {

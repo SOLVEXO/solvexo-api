@@ -4,6 +4,7 @@ import { validateContactFormSettings } from '../../store-contact/contact-form-fi
 import { validateContactCardSettings, validateContactFormLook, validateInfoItemBlock } from './contact-card.validator';
 import type { SectionType } from '../schemas/section.schema';
 import { isAppBlockType } from './app-block.util';
+import { blockDepth, countBlocks, walkBlocks } from './block-tree.util';
 import { iconPath as assertIconPath } from '../icon-path.util';
 import { assertContentItems } from './content-items.util';
 import { STORE_DOCUMENT_CATEGORIES } from '../../documents/schemas/store-document.schema';
@@ -42,6 +43,13 @@ import { SHARE_NETWORKS } from './section-settings.types';
 
 /** Shopify limits. Keep in sync with solvexo-web `features/seller/store/Dashboard/OnlineStore/builder/editorLimits.ts`. */
 export const MAX_BLOCKS_PER_SECTION = 50;
+/** Nested blocks: section > block > block > block. */
+export const MAX_BLOCK_DEPTH = 3;
+export const MAX_CHILD_BLOCKS = 20;
+/** Which block types may hold children, and which child types each accepts. Kept equal to the web table of the same name. */
+export const BLOCK_ALLOWED_CHILD_TYPES: Record<string, readonly string[]> = {
+  group: ['group', 'layout_item', 'paragraph', 'heading', 'image', 'video', 'quote', 'list', 'divider'],
+};
 export const MAX_SECTIONS_PER_PAGE = 25;
 
 /** Throws a friendly error when a page / template holds more sections than allowed. A page that already had more (saved
@@ -301,7 +309,7 @@ export function collectDynamicSourceBindings(sections: { type: string; settings?
   };
   for (const section of sections) {
     push(section.settings);
-    for (const block of section.blocks ?? []) push(block.settings);
+    walkBlocks(section.blocks as any[] | undefined, (block) => push(block.settings));
   }
   return out;
 }
@@ -1612,6 +1620,16 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       if (settings.link) assertLinkTarget(settings.link, 'link');
       break;
 
+    // Container block (nested blocks): layout only, its children are validated by validateBlockTree.
+    case 'group':
+      if (settings.direction != null) oneOf(settings.direction, ['row', 'column'] as const, 'direction');
+      if (settings.align != null) oneOf(settings.align, ['start', 'center', 'end', 'stretch'] as const, 'align');
+      if (settings.justify != null) oneOf(settings.justify, ['start', 'center', 'end', 'between'] as const, 'justify');
+      if (settings.width != null) oneOf(settings.width, ['auto', 'full', 'half', 'third', 'twothirds', 'quarter'] as const, 'width');
+      if (settings.gap != null) assertWholeNumberInRange(settings.gap, 0, 120, 'gap');
+      if (settings.wrap != null && typeof settings.wrap !== 'boolean') throw new BadRequestException('wrap must be true or false');
+      break;
+
     // layout_grid section blocks (free layout: an item sits in a column)
     case 'layout_item':
       oneOf(settings.kind, ['heading', 'text', 'button', 'image', 'video', 'badge', 'spacer', 'divider'] as const, 'kind');
@@ -2015,9 +2033,13 @@ export function validateBlocks(blocks: { type: string; settings: Record<string, 
  *  `AppsService.assertBlocksAllowed`, called from the same service right
  *  after this function — this file stays a pure, DB-free validator, same
  *  as before this feature existed. */
-export function validateBlocksOfType(blocks: { type: string; settings: Record<string, any> }[], allowedTypes: readonly string[], allowAppBlocks = false): void {
-  if (blocks.length > MAX_BLOCKS_PER_SECTION) {
+export function validateBlocksOfType(blocks: { type: string; settings: Record<string, any>; blocks?: any[] | null }[], allowedTypes: readonly string[], allowAppBlocks = false): void {
+  // The cap counts every block in the tree, so nesting can never make a section bigger than a flat one could be.
+  if (countBlocks(blocks) > MAX_BLOCKS_PER_SECTION) {
     throw new BadRequestException(`A section can have up to ${MAX_BLOCKS_PER_SECTION} blocks`);
+  }
+  if (blockDepth(blocks) > MAX_BLOCK_DEPTH) {
+    throw new BadRequestException(`Blocks can be nested up to ${MAX_BLOCK_DEPTH} levels deep`);
   }
   for (const block of blocks) {
     if (allowAppBlocks && isAppBlockType(block.type)) continue;
@@ -2025,6 +2047,25 @@ export function validateBlocksOfType(blocks: { type: string; settings: Record<st
       throw new BadRequestException(`Block type "${block.type}" is not allowed in this section`);
     }
     validateBlockSettings(block.type, block.settings ?? {});
+    validateChildBlocks(block);
+  }
+}
+
+/** Children of a block (nested blocks): only container types may have them, each child type must be allowed there, at most 20 per container. */
+function validateChildBlocks(block: { type: string; blocks?: any[] | null }): void {
+  const kids = block.blocks;
+  if (kids == null) return;
+  if (!Array.isArray(kids)) throw new BadRequestException('blocks must be an array');
+  if (kids.length === 0) return;
+  const allowed = BLOCK_ALLOWED_CHILD_TYPES[block.type];
+  if (!allowed) throw new BadRequestException(`Block type "${block.type}" cannot hold other blocks`);
+  if (kids.length > MAX_CHILD_BLOCKS) throw new BadRequestException(`A block can hold up to ${MAX_CHILD_BLOCKS} blocks`);
+  for (const child of kids) {
+    if (!child || typeof child.type !== 'string') throw new BadRequestException('Every nested block needs a type');
+    if (!allowed.includes(child.type)) throw new BadRequestException(`Block type "${child.type}" is not allowed inside "${block.type}"`);
+    if (child.settings != null && (typeof child.settings !== 'object' || Array.isArray(child.settings))) throw new BadRequestException('settings must be an object');
+    validateBlockSettings(child.type, child.settings ?? {});
+    validateChildBlocks(child);
   }
 }
 
@@ -2032,7 +2073,7 @@ export function validateBlocksOfType(blocks: { type: string; settings: Record<st
 export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   saved_section: [],
   hero: ['hero_slide'],
-  rich_text: ['paragraph', 'heading', 'image', 'video', 'quote', 'list', 'divider'],
+  rich_text: ['paragraph', 'heading', 'image', 'video', 'quote', 'list', 'divider', 'group'],
   featured_products: [],
   product_catalog: [],
   image_with_text: ['image_text_pair'],
@@ -2059,7 +2100,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   stats_counter: ['stat_item'],
   spotlight_product: ['spotlight_tile'],
   gallery_grid: ['gallery_image'],
-  layout_grid: ['layout_item'],
+  layout_grid: ['layout_item', 'group'],
   hero_split: ['hero_slide', 'promo_card'],
   multicolumn: ['multicolumn_column'],
   promo_cards: ['promo_card'],

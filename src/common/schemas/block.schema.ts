@@ -1,5 +1,13 @@
 /* eslint-disable prettier/prettier */
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { Types } from 'mongoose';
+import { mapBlocks } from '../store-content/block-tree.util';
+
+/** Every nested block gets its own _id (the editor and the preview address blocks by id); one that already has an id keeps it. */
+export function withChildBlockIds(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return mapBlocks(value as any[], (b) => (b && typeof b === 'object' && !b._id ? { ...b, _id: new Types.ObjectId().toHexString() } : b));
+}
 
 /**
  * Generic `{ type, settings }` content unit — reused everywhere a seller composes
@@ -33,6 +41,11 @@ export class Block {
   // SectionRenderer.tsx, which treats a missing/undefined value the same as
   // `true` so no migration is needed for pre-existing blocks.
   @Prop({ type: Boolean, default: true }) enabled: boolean;
+
+  // Nested blocks: a container block (type "group") holds its children here. Absent = a leaf block, which is every block saved
+  // before this field existed. A subdocument array cannot reference its own schema, so the children are stored as plain objects
+  // and guarded by validateBlocksOfType (depth, count, allowed child types); each child carries its own _id.
+  @Prop({ type: [Object], default: undefined, set: withChildBlockIds }) blocks?: Record<string, any>[];
 }
 
 export const BlockSchema = SchemaFactory.createForClass(Block);
