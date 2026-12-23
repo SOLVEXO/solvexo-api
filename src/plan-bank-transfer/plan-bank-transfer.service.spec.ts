@@ -161,6 +161,18 @@ describe('Plan bank transfer: seller', () => {
   });
 });
 
+describe('Plan bank transfer: public prices', () => {
+  it('shows the fixed PKR price per plan, and nothing while bank transfer is off', async () => {
+    expect(await setup().svc.publicPrices()).toEqual({ pricesPKR: { [planId]: 4999 } });
+    expect(await setup({ settings: { pricesPKR: { [planId]: 0, 'not-an-id': 5 } } }).svc.publicPrices()).toEqual({ pricesPKR: {} });
+    expect(await setup({ settings: { enabled: false } }).svc.publicPrices()).toEqual({ pricesPKR: {} });
+  });
+
+  it('never includes the bank account', async () => {
+    expect(JSON.stringify(await setup().svc.publicPrices())).not.toMatch(/PK36|Faysal|SOLVEXO/);
+  });
+});
+
 describe('Plan bank transfer: finance', () => {
   async function provisional(o: any = {}) {
     const s = setup(o);

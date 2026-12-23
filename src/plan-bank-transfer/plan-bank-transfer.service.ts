@@ -119,6 +119,22 @@ export class PlanBankTransferService {
 
   // ── Seller ─────────────────────────────────────────────────────────────────
 
+  /**
+   * Public (pricing page): the fixed PKR monthly price of each plan, the exact amount a Pakistan store pays by bank
+   * transfer. Amounts only, never the bank account; empty while bank transfer is switched off.
+   */
+  async publicPrices() {
+    const s = await this.ownSettings();
+    const pricesPKR: Record<string, number> = {};
+    if (s.enabled) {
+      for (const [id, v] of Object.entries(s.pricesPKR ?? {})) {
+        const n = Number(v);
+        if (Types.ObjectId.isValid(id) && Number.isFinite(n) && n > 0) pricesPKR[id] = n;
+      }
+    }
+    return { pricesPKR };
+  }
+
   /** What the billing screen needs: whether bank transfer is offered, the account and QR, the PKR price per plan, open + past payments. */
   async sellerOverview(storeId: string, sellerId: string) {
     const store = await this.ownedStore(storeId, sellerId);
