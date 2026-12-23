@@ -127,6 +127,10 @@ export class ProductVariant {
   @Prop({ default: false })
   unlimitedStock: boolean;
 
+  // L7: sold by weight/volume — the POS may sell a fractional quantity (up to 3 decimals, e.g. 0.350 kg) of this variant. Default false: ordinary items sell whole units.
+  @Prop({ default: false })
+  soldByWeight: boolean;
+
   // digital "versions" only — indexes into product.digital.files that this version delivers (Basic / Pro ...).
   // Empty = every file (products without versions, and all older data). See common/digital-file-scope.util.ts.
   @Prop({ type: [Number], default: [] })

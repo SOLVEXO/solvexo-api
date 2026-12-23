@@ -58,10 +58,10 @@ export class SaleItemDto {
   @MaxLength(200)
   customNote?: string;
 
-  @ApiProperty({ example: 2 })
+  @ApiProperty({ example: 2, description: 'Whole units; a fractional quantity (down to 0.001) is only accepted for a variant marked soldByWeight.' })
   @Type(() => Number)
-  @IsNumber()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
   qty: number;
 
   @ApiProperty({ required: false, example: 19.99, description: 'Offline replay only: the unit price the till actually CHARGED. Recorded as the price of the line if it matches a genuine price of the variant within the offline window; otherwise recorded anyway and flagged unverified. Ignored for ordinary online sales.' })
