@@ -1245,7 +1245,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     readFile: async (file: string) => { const t = findTemplate(file); if (t === undefined) throw new Error(`ENOENT: ${file}`); return t; },
     readFileSync: (file: string) => { const t = findTemplate(file); if (t === undefined) throw new Error(`ENOENT: ${file}`); return t; },
   };
-  const engine = new Liquid({ fs: virtualFs as any, root: ['.'], extname: '.liquid', strictFilters: false, strictVariables: false, ownPropertyOnly: true, renderLimit: 2500, memoryLimit: 4 * 1024 * 1024 });
+  const engine = new Liquid({ fs: virtualFs as any, root: ['.'], extname: '.liquid', strictFilters: false, strictVariables: false, ownPropertyOnly: true, renderLimit: 8000, memoryLimit: 32 * 1024 * 1024 });
   // Shopify's {% content_for 'blocks' %} (children of the current section/block) and {% content_for 'block', type: 'x', id: 'y' %} (static block).
   const parsedTemplates = new Map<string, any>();
   const parseTemplate = (path: string) => {
