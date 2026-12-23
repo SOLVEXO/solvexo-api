@@ -106,6 +106,12 @@ export class BookAppointmentDto {
   @IsString({ each: true })
   extraServiceIds?: string[];
 
+  @ApiProperty({ required: false, description: 'When the service has room types: [{ id, qty }]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  rooms?: { id: string; qty: number }[];
+
   @ApiProperty({ required: false, description: 'Code of the agent who brought this booking' })
   @IsOptional()
   @IsString()

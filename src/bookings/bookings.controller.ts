@@ -29,6 +29,8 @@ import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { BookingProvidersService } from './booking-providers.service';
 import { BookingAgentsService } from './booking-agents.service';
+import { canSeeSensitive } from './utils/sensitive-data.util';
+import { BookingSharesService } from './booking-shares.service';
 import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingGoogleCalendarService } from './booking-google-calendar.service';
@@ -58,6 +60,7 @@ export class BookingsController {
     private readonly bookingsService: BookingsService,
     private readonly providersService: BookingProvidersService,
     private readonly agentsService: BookingAgentsService,
+    private readonly sharesService: BookingSharesService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -112,7 +115,7 @@ export class BookingsController {
     return this.bookingsService.quote(storeId, serviceId, {
       date: typeof body?.date === 'string' ? body.date : undefined, startTime: typeof body?.startTime === 'string' ? body.startTime : undefined,
       options: body?.options, partySize: Number(body?.partySize) || 1, addonIds: Array.isArray(body?.addonIds) ? body.addonIds.map(String) : undefined,
-      departureId: body?.departureId ? String(body.departureId) : undefined,
+      departureId: body?.departureId ? String(body.departureId) : undefined, rooms: body?.rooms,
     });
   }
 
@@ -240,6 +243,41 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   manageSubmitProof(@Param('token') token: string, @Param('paymentId') paymentId: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
     return this.paymentsService.submitProofByToken(token, paymentId, file, body ?? {});
+  }
+
+  // Group booking: the leader asks the other people to pay their own part, each through their own link.
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('manage/:token/shares')
+  createShares(@Param('token') token: string, @Body() body: { shares: { name?: string; email?: string; amount?: number }[] }) {
+    return this.sharesService.createByToken(token, body?.shares ?? []);
+  }
+
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Delete('manage/:token/shares/:paymentId')
+  voidShare(@Param('token') token: string, @Param('paymentId') paymentId: string) {
+    return this.sharesService.voidByToken(token, paymentId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('my/:id/shares')
+  myCreateShares(@Req() req: any, @Param('id') id: string, @Body() body: { storeId?: string; shares: { name?: string; email?: string; amount?: number }[] }) {
+    const storeId = resolveBuyerStoreScope(req.user.storeId, body?.storeId);
+    return this.sharesService.createForBuyer(req.user.userId, id, body?.shares ?? [], storeId as string);
+  }
+
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('share/:shareToken')
+  viewShare(@Param('shareToken') shareToken: string) {
+    return this.sharesService.viewShare(shareToken);
+  }
+
+  @Throttle({ default: { limit: 6, ttl: 600_000 } })
+  @Post('share/:shareToken/proof')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  shareSubmitProof(@Param('shareToken') shareToken: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
+    return this.paymentsService.submitProofByShareToken(shareToken, file, body ?? {});
   }
 
   @ApiBearerAuth()
@@ -375,7 +413,7 @@ export class BookingsController {
   @Get(':storeId/services/:serviceId/departures/:departureId/manifest')
   async departureManifest(@Req() req: any, @Param('storeId') storeId: string, @Param('serviceId') serviceId: string, @Param('departureId') departureId: string) {
     await this.ownerArea(req, storeId);
-    return this.departuresService.manifest(actingSellerId(req.user), storeId, serviceId, departureId);
+    return this.departuresService.manifest(actingSellerId(req.user), storeId, serviceId, departureId, canSeeSensitive(req.user));
   }
 
   @ApiBearerAuth()
@@ -532,7 +570,7 @@ export class BookingsController {
   @Get(':storeId/bookings')
   async listSellerBookings(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
     const own = await this.ownProvider(req, storeId);
-    return this.bookingsService.listSellerBookings(actingSellerId(req.user), storeId, own ? { ...query, providerId: own } : query);
+    return this.bookingsService.listSellerBookings(actingSellerId(req.user), storeId, own ? { ...query, providerId: own } : query, canSeeSensitive(req.user));
   }
 
   @ApiBearerAuth()
@@ -542,7 +580,7 @@ export class BookingsController {
   @Get(':storeId/bookings/:id')
   async getSellerBookingById(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
-    return this.bookingsService.getSellerBookingById(actingSellerId(req.user), storeId, id);
+    return this.bookingsService.getSellerBookingById(actingSellerId(req.user), storeId, id, canSeeSensitive(req.user));
   }
 
   @ApiBearerAuth()

@@ -33,6 +33,8 @@ import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
 import { CommissionRulesService } from '../commission-rules/commission-rules.service';
 import { BookingAgentsService } from './booking-agents.service';
+import { hasSensitiveAnswers, maskSensitive } from './utils/sensitive-data.util';
+import { roomsFor } from './utils/room-types.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { computeAvailableSlots } from './utils/slot-calculator.util';
 import { BookAppointmentDto } from './dto/book-appointment.dto';
@@ -193,10 +195,10 @@ export class BookingsService {
    * or cash / transfer collected by the seller): nothing is credited and no sale commission is taken. Idempotent per booking and
    * part ("balance" for what is collected later). Never throws: reporting must not break a booking.
    */
-  async recordDirectBookingSale(booking: any, amount: number, part: 'paid' | 'balance', viaConnect: boolean): Promise<void> {
+  async recordDirectBookingSale(booking: any, amount: number, part: 'paid' | 'balance', viaConnect: boolean, refKey?: string): Promise<void> {
     try {
       if (!(amount > 0)) return;
-      const ref = part === 'balance' ? `${booking._id}:balance` : String(booking._id);
+      const ref = refKey ?? (part === 'balance' ? `${booking._id}:balance` : String(booking._id));
       const svc: any = await this.serviceModel.findById(booking.serviceId).select('name').lean();
       await this.financeService.recordSale(
         String(booking.storeId), String(booking.sellerId), ref, this.round(amount),
@@ -292,7 +294,7 @@ export class BookingsService {
    * What this booking would cost, before booking: the same numbers bookCore will charge (price options / people / add-ons / the date's own
    * price / the service's price rules), plus the advance when the service asks for one. Public: it reveals nothing the service page does not.
    */
-  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string }) {
+  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string; rooms?: any }) {
     const service: any = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found or inactive');
     let day = String(dto.date ?? '').slice(0, 10);
@@ -311,10 +313,11 @@ export class BookingsService {
     const addons = pickAddons(service.addons, dto.addonIds);
     const addonsTotal = addons.reduce((n, a) => n + a.price, 0);
     const unit = departure && typeof departure.price === 'number' ? departure.price : service.price;
-    const subtotal = pick ? this.round(pick.base + addonsTotal * party) : this.round((unit + addonsTotal) * party);
+    const roomExtra = roomsFor(service.roomTypes, dto.rooms, party).extra;
+    const subtotal = this.round((pick ? pick.base + addonsTotal * party : (unit + addonsTotal) * party) + roomExtra);
     const q = await this.priceWithRules(service, subtotal, day, startTime);
     const advance = usesAdvance(service, q.total) ? advanceAmount(q.total, service.depositPercent) : 0;
-    return { success: true, data: { currency: service.currency, party, subtotal: q.subtotal, adjustments: q.adjustments, total: q.total, advance, balance: advance ? this.round(q.total - advance) : 0 } };
+    return { success: true, data: { currency: service.currency, party, roomExtra, subtotal: q.subtotal, adjustments: q.adjustments, total: q.total, advance, balance: advance ? this.round(q.total - advance) : 0 } };
   }
 
   private async bookCore(buyerId: string, dto: BookAppointmentDto, idempotencyKey?: string, storeId?: string) {
@@ -373,7 +376,8 @@ export class BookingsService {
     const addonsTotal = addons.reduce((sum, a) => sum + a.price, 0);
     // A dated trip can have its own price for that date (high season, a cheaper departure).
     const unitPrice = departure && typeof departure.price === 'number' ? departure.price : service.price;
-    const subtotal = optionPick ? this.round(optionPick.base + addonsTotal * party) : this.round((unitPrice + addonsTotal) * party);
+    const roomPick = dto.packagePurchaseId ? { lines: [], extra: 0 } : roomsFor((service as any).roomTypes, dto.rooms, party);
+    const subtotal = this.round((optionPick ? optionPick.base + addonsTotal * party : (unitPrice + addonsTotal) * party) + roomPick.extra);
     let quote: PriceQuote = { subtotal, adjustments: [], total: subtotal };
     let price = subtotal;
     if (dto.packagePurchaseId) {
@@ -440,8 +444,10 @@ export class BookingsService {
         addons,
         priceLines,
         priceAdjustments: quote.adjustments,
+        rooms: roomPick.lines,
         people,
         answers,
+        hasSensitive: hasSensitiveAnswers(answers as any, people as any),
         policyAcceptedAt: policy ? new Date() : null,
         customerPhone: dto.phone ? String(dto.phone).trim().slice(0, 30) : null,
         clientKey: buyerId,
@@ -847,7 +853,7 @@ export class BookingsService {
     return booking;
   }
 
-  async listSellerBookings(sellerId: string, storeId: string, query: any) {
+  async listSellerBookings(sellerId: string, storeId: string, query: any, canSeePrivate = false) {
     await this.verifyStoreOwnership(sellerId, storeId);
 
     const page  = Math.max(1, parseInt(query.page) || 1);
@@ -885,17 +891,18 @@ export class BookingsService {
     const serviceNames = Object.fromEntries(services.map((sv: any) => [sv._id.toString(), sv.name]));
 
     const providerNames = this.slots ? await this.slots.providerNames(bookings.map((b: any) => b.providerId)) : {};
-    const rows = bookings.map((b: any) => ({ ...b, payments: sellerPayments(b.payments), providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], email: cleanEmail((buyerMap[b.buyerId] as any).email), phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }));
+    const rows = bookings.map((raw: any) => { const b: any = canSeePrivate ? raw : maskSensitive(raw); return ({ ...b, payments: sellerPayments(b.payments), providerName: b.providerId ? providerNames[b.providerId] ?? null : null, serviceName: serviceNames[b.serviceId] ?? 'Deleted service', buyer: buyerMap[b.buyerId] ? { ...buyerMap[b.buyerId], email: cleanEmail((buyerMap[b.buyerId] as any).email), phone: b.customerPhone ?? (buyerMap[b.buyerId] as any).phone ?? null } : { name: b.customerName ?? 'Unknown', email: b.customerEmail ?? 'N/A', phone: b.customerPhone ?? null } }); });
     return { success: true, data: { pagination: { page, limit, total, pages: Math.ceil(total / limit) }, bookings: rows } };
   }
 
-  async getSellerBookingById(sellerId: string, storeId: string, id: string) {
+  async getSellerBookingById(sellerId: string, storeId: string, id: string, canSeePrivate = false) {
     const booking = await this.verifySellerBooking(sellerId, storeId, id);
     const [service, buyer] = await Promise.all([
       this.serviceModel.findById(booking.serviceId).lean(),
       /^[a-f0-9]{24}$/i.test(String(booking.buyerId)) ? this.db.repositories.userModel.findById(booking.buyerId).select('name email phone profileImage').lean() : Promise.resolve(null),
     ]);
-    return { success: true, data: { ...booking.toObject(), service: service ?? null, buyer: buyer ? { ...buyer, email: cleanEmail((buyer as any).email) } : null } };
+    const plain: any = canSeePrivate ? booking.toObject() : maskSensitive(booking.toObject() as any);
+    return { success: true, data: { ...plain, service: service ?? null, buyer: buyer ? { ...buyer, email: cleanEmail((buyer as any).email) } : null } };
   }
 
   async confirmBooking(sellerId: string, storeId: string, id: string) {
@@ -1142,7 +1149,8 @@ export class BookingsService {
     const people = personDetailsFor((service as any).personQuestions, (dto as any).people, party, { skipRequired: true });
     const addons = pickAddons(service.addons, dto.addonIds);
     const sellerAddons = addons.reduce((sum, a) => sum + a.price, 0);
-    const sellerSubtotal = sellerPick ? this.round(sellerPick.base + sellerAddons * party) : this.round((service.price + sellerAddons) * party);
+    const sellerRooms = roomsFor((service as any).roomTypes, (dto as any).rooms, party);
+    const sellerSubtotal = this.round((sellerPick ? sellerPick.base + sellerAddons * party : (service.price + sellerAddons) * party) + sellerRooms.extra);
     const sellerQuote = await this.priceWithRules(service, sellerSubtotal, new Date(date).toISOString().slice(0, 10), String(dto.startTime));
     const price = sellerQuote.total;
 
@@ -1186,7 +1194,7 @@ export class BookingsService {
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
-        partySize: party, addons, priceLines: sellerPick?.lines ?? [], priceAdjustments: sellerQuote.adjustments, people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey,
+        partySize: party, addons, priceLines: sellerPick?.lines ?? [], priceAdjustments: sellerQuote.adjustments, rooms: sellerRooms.lines, people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey, hasSensitive: hasSensitiveAnswers(answers as any, people as any),
         createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {
@@ -1299,6 +1307,8 @@ export class BookingsService {
     // The scheduled balance payment (if any) is settled too, so it stops being chased and shows as paid.
     for (const p of (booking as any).payments ?? []) {
       if (p.kind === 'balance' && ['awaiting', 'submitted', 'rejected'].includes(p.status)) { p.status = 'paid'; p.paidAt = new Date(); p.paidVia = 'seller'; }
+      // The seller collected everything: requests sent to group members are no longer needed.
+      if (p.kind === 'share' && ['awaiting', 'submitted', 'rejected'].includes(p.status)) p.status = 'void';
     }
     await booking.save();
     await this.recordDirectBookingSale(booking, collected, 'balance', false);

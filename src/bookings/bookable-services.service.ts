@@ -15,6 +15,7 @@ import { normalizePriceRules } from './utils/pricing.util';
 import { normalizeBulletList, normalizeItinerary } from './utils/tour-content.util';
 import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
+import { sanitizeRoomTypes } from './utils/room-types.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -145,6 +146,7 @@ export class BookableServicesService {
       addons: sanitizeAddons(dto.addons),
       bookingMode: dto.bookingMode === 'departures' ? 'departures' : 'slots',
       priceOptions: sanitizePriceOptions(dto.priceOptions),
+      roomTypes: sanitizeRoomTypes((dto as any).roomTypes),
       personQuestions: sanitizePersonQuestions(dto.personQuestions),
       cancellationPolicy: (dto.cancellationPolicy ?? '').trim(),
       lateCancelPolicy: dto.lateCancelPolicy ?? 'block',
@@ -214,6 +216,7 @@ export class BookableServicesService {
     if (dto.addons !== undefined) service.addons = sanitizeAddons(dto.addons);
     if (dto.bookingMode !== undefined) service.bookingMode = dto.bookingMode === 'departures' ? 'departures' : 'slots';
     if (dto.priceOptions !== undefined) service.priceOptions = sanitizePriceOptions(dto.priceOptions);
+    if ((dto as any).roomTypes !== undefined) (service as any).roomTypes = sanitizeRoomTypes((dto as any).roomTypes);
     if (dto.personQuestions !== undefined) service.personQuestions = sanitizePersonQuestions(dto.personQuestions);
     if (dto.cancellationPolicy !== undefined) service.cancellationPolicy = dto.cancellationPolicy.trim();
     if (dto.lateCancelPolicy !== undefined) service.lateCancelPolicy = dto.lateCancelPolicy;

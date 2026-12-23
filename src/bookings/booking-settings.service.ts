@@ -14,10 +14,11 @@ export interface EffectiveBookingSettings {
   guestEmail: GuestFieldRule;
   guestNote: GuestFieldRule;
   smsReminders: boolean;
+  sensitiveRetentionDays: number;
   closedDays: { date: string; reason: string }[];
 }
 
-const DEFAULTS: EffectiveBookingSettings = { allowGuest: false, guestName: 'required', guestPhone: 'required', guestEmail: 'required', guestNote: 'optional', smsReminders: false, closedDays: [] };
+const DEFAULTS: EffectiveBookingSettings = { allowGuest: false, guestName: 'required', guestPhone: 'required', guestEmail: 'required', guestNote: 'optional', smsReminders: false, sensitiveRetentionDays: 30, closedDays: [] };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_CLOSED_DAYS = 400;
 
@@ -40,6 +41,7 @@ export class BookingSettingsService {
       guestEmail: row.guestEmail ?? DEFAULTS.guestEmail,
       guestNote: row.guestNote ?? DEFAULTS.guestNote,
       smsReminders: !!row.smsReminders,
+      sensitiveRetentionDays: row.sensitiveRetentionDays ?? DEFAULTS.sensitiveRetentionDays,
       closedDays: (row.closedDays ?? []).map((d: any) => ({ date: d.date, reason: d.reason ?? '' })),
     };
   }
@@ -72,6 +74,11 @@ export class BookingSettingsService {
     if (body?.smsReminders !== undefined) {
       if (typeof body.smsReminders !== 'boolean') throw new BadRequestException('smsReminders must be true or false');
       set.smsReminders = body.smsReminders;
+    }
+    if (body?.sensitiveRetentionDays !== undefined) {
+      const n = Number(body.sensitiveRetentionDays);
+      if (!Number.isInteger(n) || n < 1 || n > 365) throw new BadRequestException('Keep ID numbers for 1 to 365 days after the trip.');
+      set.sensitiveRetentionDays = n;
     }
     for (const k of ['guestName', 'guestPhone'] as const) {
       if (body?.[k] === undefined) continue;

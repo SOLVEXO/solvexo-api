@@ -214,6 +214,12 @@ export class CreateServiceDto {
   @ArrayMaxSize(8)
   priceOptions?: any[];
 
+  @ApiProperty({ required: false, description: 'Room types: [{ name, capacity, extra }]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  roomTypes?: any[];
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
