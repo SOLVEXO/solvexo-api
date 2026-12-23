@@ -1413,6 +1413,7 @@ export function validateBlockSettings(blockType: string, settings: Record<string
     case 'hero_slide':
       // A slide the seller has just added has no picture yet (editor autosave): empty is fine, anything else must be https.
       if (settings.imageUrl !== '') assertHttpsUrl(settings.imageUrl, 'imageUrl');
+      if (settings.imageRatio != null && !(typeof settings.imageRatio === 'number' && settings.imageRatio > 0.2 && settings.imageRatio < 8)) throw new BadRequestException('imageRatio must be a number between 0.2 and 8');
       for (const k of ['videoUrl', 'mobileVideoUrl'] as const) {
         if (settings[k]) {
           assertHttpsUrl(settings[k], k);
