@@ -31,6 +31,8 @@ import { BookingProvidersService } from './booking-providers.service';
 import { BookingAgentsService } from './booking-agents.service';
 import { canSeeSensitive } from './utils/sensitive-data.util';
 import { BookingSharesService } from './booking-shares.service';
+import { BookingCouponsService } from './booking-coupons.service';
+import { CouponInputDto } from './dto/coupon.dto';
 import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingGoogleCalendarService } from './booking-google-calendar.service';
@@ -61,6 +63,7 @@ export class BookingsController {
     private readonly providersService: BookingProvidersService,
     private readonly agentsService: BookingAgentsService,
     private readonly sharesService: BookingSharesService,
+    private readonly couponsService: BookingCouponsService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -115,7 +118,7 @@ export class BookingsController {
     return this.bookingsService.quote(storeId, serviceId, {
       date: typeof body?.date === 'string' ? body.date : undefined, startTime: typeof body?.startTime === 'string' ? body.startTime : undefined,
       options: body?.options, partySize: Number(body?.partySize) || 1, addonIds: Array.isArray(body?.addonIds) ? body.addonIds.map(String) : undefined,
-      departureId: body?.departureId ? String(body.departureId) : undefined, rooms: body?.rooms,
+      departureId: body?.departureId ? String(body.departureId) : undefined, rooms: body?.rooms, couponCode: typeof body?.couponCode === 'string' ? body.couponCode : undefined,
     });
   }
 
@@ -935,6 +938,45 @@ export class BookingsController {
   async removeResource(@Req() req: any, @Param('storeId') storeId: string, @Param('resourceId') resourceId: string) {
     await this.ownerArea(req, storeId);
     return this.resourcesService.remove(actingSellerId(req.user), storeId, resourceId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/coupons')
+  listCoupons(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.couponsService.list(actingSellerId(req.user), storeId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/coupons')
+  async createCoupon(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: CouponInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.couponsService.create(actingSellerId(req.user), storeId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/coupons/:couponId')
+  async updateCoupon(@Req() req: any, @Param('storeId') storeId: string, @Param('couponId') couponId: string, @Body() dto: CouponInputDto) {
+    await this.ownerArea(req, storeId);
+    return this.couponsService.update(actingSellerId(req.user), storeId, couponId, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/coupons/:couponId')
+  async removeCoupon(@Req() req: any, @Param('storeId') storeId: string, @Param('couponId') couponId: string) {
+    await this.ownerArea(req, storeId);
+    return this.couponsService.remove(actingSellerId(req.user), storeId, couponId);
   }
 
   @ApiBearerAuth()

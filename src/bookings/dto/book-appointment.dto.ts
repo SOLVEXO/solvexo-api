@@ -106,6 +106,17 @@ export class BookAppointmentDto {
   @IsString({ each: true })
   extraServiceIds?: string[];
 
+  @ApiProperty({ required: false, description: 'A discount code or gift certificate' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  couponCode?: string;
+
+  @ApiProperty({ required: false, enum: ['week', 'biweek', 'month'], description: 'How often a repeating booking comes back (default every week)' })
+  @IsOptional()
+  @IsString()
+  repeatEvery?: string;
+
   @ApiProperty({ required: false, description: 'When the service has room types: [{ id, qty }]' })
   @IsOptional()
   @IsArray()

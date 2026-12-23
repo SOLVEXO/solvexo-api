@@ -27,6 +27,8 @@ export class SellerCreateBookingDto {
   @ApiProperty({ required: false }) @IsOptional() @IsObject() answers?: Record<string, string>;
   @ApiProperty({ required: false, description: 'true when the client already paid in full' }) @IsOptional() @IsBoolean() paid?: boolean;
   @ApiProperty({ required: false, minimum: 2, maximum: 12 }) @IsOptional() @IsInt() @Min(2) @Max(12) repeatWeeks?: number;
+  @ApiProperty({ required: false, description: 'A discount code or gift certificate' }) @IsOptional() @IsString() @MaxLength(30) couponCode?: string;
+  @ApiProperty({ required: false, enum: ['week', 'biweek', 'month'] }) @IsOptional() @IsString() repeatEvery?: string;
   @ApiProperty({ required: false, description: 'Room types: [{ id, qty }]' }) @IsOptional() @IsArray() @ArrayMaxSize(6) rooms?: { id: string; qty: number }[];
   @ApiProperty({ required: false, description: 'Code of the agent who brought this client' }) @IsOptional() @IsString() @MaxLength(30) agentCode?: string;
 }

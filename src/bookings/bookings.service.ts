@@ -33,8 +33,22 @@ import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
 import { CommissionRulesService } from '../commission-rules/commission-rules.service';
 import { BookingAgentsService } from './booking-agents.service';
+import { BookingCouponsService } from './booking-coupons.service';
 import { hasSensitiveAnswers, maskSensitive } from './utils/sensitive-data.util';
 import { roomsFor } from './utils/room-types.util';
+
+/** The date of the i-th repeat: every week, every two weeks, or the same day each month (a short month uses its last day). */
+export function repeatDate(base: Date, i: number, every?: string): Date {
+  const d = new Date(base);
+  if (every === 'month') {
+    const day = d.getUTCDate();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + i);
+    const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    d.setUTCDate(Math.min(day, last));
+  } else d.setUTCDate(d.getUTCDate() + (every === 'biweek' ? 14 : 7) * i);
+  return d;
+}
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { computeAvailableSlots } from './utils/slot-calculator.util';
 import { BookAppointmentDto } from './dto/book-appointment.dto';
@@ -69,6 +83,7 @@ export class BookingsService {
     @Optional() private readonly upload?: UploadService,
     @Optional() private readonly departures?: BookingDeparturesService,
     @Optional() private readonly agents?: BookingAgentsService,
+    @Optional() private readonly coupons?: BookingCouponsService,
   ) {}
 
   /**
@@ -252,6 +267,8 @@ export class BookingsService {
     // Payments that were never made are closed with the booking (a receipt that is still waiting for the seller is kept as it is).
     for (const p of booking.payments ?? []) if (p.status === 'awaiting' || p.status === 'rejected') p.status = 'void';
     booking.holdExpiresAt = null;
+    // A discount code or gift certificate used by this booking goes back to where it came from.
+    if (booking.couponId) { await this.coupons?.release(booking).catch(() => undefined); booking.couponId = null; }
     const refundedBefore = Number(booking.refundedAmount ?? 0);
     await this.refundCardPayment(booking, keepAmount);
     await booking.save();
@@ -280,7 +297,7 @@ export class BookingsService {
       // Weekly repeats are only for services paid at the appointment (a card would be charged several times otherwise).
       if (dto.repeatWeeks && dto.repeatWeeks > 1 && booking.paymentProvider === 'pay_later' && booking.status === 'confirmed') {
         const service = await this.serviceModel.findById(booking.serviceId).lean();
-        if (service) res.data.repeats = await this.createRepeats(booking, service, dto.repeatWeeks);
+        if (service) res.data.repeats = await this.createRepeats(booking, service, dto.repeatWeeks, dto.repeatEvery);
       }
       // More services right after this one (a haircut and then a facial): same day, same person when possible, one after the other.
       if (dto.extraServiceIds?.length && booking.paymentProvider === 'pay_later' && booking.status === 'confirmed' && !dto.packagePurchaseId && (booking.partySize || 1) === 1) {
@@ -294,7 +311,7 @@ export class BookingsService {
    * What this booking would cost, before booking: the same numbers bookCore will charge (price options / people / add-ons / the date's own
    * price / the service's price rules), plus the advance when the service asks for one. Public: it reveals nothing the service page does not.
    */
-  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string; rooms?: any }) {
+  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string; rooms?: any; couponCode?: string }) {
     const service: any = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found or inactive');
     let day = String(dto.date ?? '').slice(0, 10);
@@ -316,8 +333,15 @@ export class BookingsService {
     const roomExtra = roomsFor(service.roomTypes, dto.rooms, party).extra;
     const subtotal = this.round((pick ? pick.base + addonsTotal * party : (unit + addonsTotal) * party) + roomExtra);
     const q = await this.priceWithRules(service, subtotal, day, startTime);
-    const advance = usesAdvance(service, q.total) ? advanceAmount(q.total, service.depositPercent) : 0;
-    return { success: true, data: { currency: service.currency, party, roomExtra, subtotal: q.subtotal, adjustments: q.adjustments, total: q.total, advance, balance: advance ? this.round(q.total - advance) : 0 } };
+    // A discount code: a wrong one is an answer for the page to show, not an error.
+    let couponDiscount = 0; let couponError: string | null = null;
+    if (dto.couponCode && this.coupons) {
+      const pv = await this.coupons.preview(storeId, dto.couponCode, serviceId, q.total);
+      if (pv && 'error' in pv) couponError = pv.error; else if (pv) couponDiscount = pv.discount;
+    }
+    const total = this.round(q.total - couponDiscount);
+    const advance = usesAdvance(service, total) ? advanceAmount(total, service.depositPercent) : 0;
+    return { success: true, data: { currency: service.currency, party, roomExtra, subtotal: q.subtotal, adjustments: q.adjustments, couponDiscount, couponError, total, advance, balance: advance ? this.round(total - advance) : 0 } };
   }
 
   private async bookCore(buyerId: string, dto: BookAppointmentDto, idempotencyKey?: string, storeId?: string) {
@@ -380,6 +404,7 @@ export class BookingsService {
     const subtotal = this.round((optionPick ? optionPick.base + addonsTotal * party : (unitPrice + addonsTotal) * party) + roomPick.extra);
     let quote: PriceQuote = { subtotal, adjustments: [], total: subtotal };
     let price = subtotal;
+    let priceBeforeCoupon = 0; let previewDiscount = 0;
     if (dto.packagePurchaseId) {
       packagePurchase = await this.purchaseModel.findOne({ _id: dto.packagePurchaseId, buyerId, serviceId: dto.serviceId });
       if (!packagePurchase) throw new NotFoundException('Package purchase not found for this service');
@@ -391,6 +416,12 @@ export class BookingsService {
       // Weekend / season / evening / last-minute rules of the service, applied by the ONE pricing function.
       quote = await this.priceWithRules(service, subtotal, date.toISOString().slice(0, 10), String(dto.startTime));
       price = quote.total;
+      // A discount code or gift certificate: checked now so the advance and the charge use the real price; used up just before saving.
+      if (dto.couponCode && this.coupons) {
+        const pv = await this.coupons.preview(String(service.storeId), dto.couponCode, String(service._id), price);
+        if (pv && 'error' in pv) throw new BadRequestException(pv.error);
+        if (pv) { priceBeforeCoupon = price; previewDiscount = pv.discount; price = this.round(price - pv.discount); }
+      }
     }
 
     // "Pay at the appointment": no card, no Connect account needed. The seller collects the price themselves.
@@ -416,10 +447,19 @@ export class BookingsService {
 
     // An agent code typed by the customer: a wrong code stops the booking before anything is saved.
     const agent = await this.agents?.resolveCode(String(service.storeId), dto.agentCode);
+    let applied: any = null;
+    if (previewDiscount > 0) {
+      applied = await this.coupons!.redeem(String(service.storeId), dto.couponCode, String(service._id), priceBeforeCoupon);
+      if (!applied || applied.couponDiscount !== previewDiscount) {
+        if (applied) await this.coupons!.release(applied).catch(() => undefined);
+        throw new ConflictException('The price of that code just changed. Please check the total and book again.');
+      }
+    }
     let booking: any;
     try {
       booking = await this.bookingModel.create({
         ...(agent ?? {}),
+        ...(applied ?? {}),
         serviceId: dto.serviceId,
         packagePurchaseId: dto.packagePurchaseId ?? null,
         sellerId: service.sellerId,
@@ -457,6 +497,7 @@ export class BookingsService {
         balanceDue: payLater ? price : this.round(price - chargeNow),
       });
     } catch (err: any) {
+      if (applied) await this.coupons!.release(applied).catch(() => undefined);
       if (err?.code === 11000) throw new ConflictException('You already have a booking for this time slot');
       throw err;
     }
@@ -464,6 +505,7 @@ export class BookingsService {
     if (departure && (await this.departures!.isOverbooked(String(departure._id), String(booking._id)))) {
       // Nothing was charged yet, so the losing attempt is simply removed (it must not show up as "cancelled by seller").
       await this.bookingModel.deleteOne({ _id: booking._id });
+      if (applied) await this.coupons!.release(applied).catch(() => undefined);
       throw new ConflictException('Someone just booked the last seats on this date. Please choose another date.');
     }
 
@@ -1046,10 +1088,13 @@ export class BookingsService {
       try {
         const copy = first.toObject ? first.toObject() : { ...first };
         for (const k of ['_id', 'createdAt', 'updatedAt', '__v', 'seriesId']) delete copy[k];
+        // The extra service has its own price for that day and time (weekend, evening...).
+        const companionQuote = await this.priceWithRules(svc, Number(svc.price) || 0, new Date(first.date).toISOString().slice(0, 10), String(slot.startTime ?? start));
+        const companionPrice = companionQuote.total;
         // eslint-disable-next-line no-await-in-loop
         await this.bookingModel.create({
           ...copy, serviceId: String(svc._id), startTime: slot.startTime ?? start, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, locationType, groupId,
-          price: svc.price, currency: svc.currency, balanceDue: svc.price, amountPaid: 0, addons: [], answers: [], partySize: 1, reminderSentAt: null, followUpSentAt: null,
+          price: companionPrice, currency: svc.currency, balanceDue: companionPrice, amountPaid: 0, priceAdjustments: companionQuote.adjustments, couponId: null, couponCode: null, couponDiscount: 0, rooms: [], addons: [], answers: [], partySize: 1, reminderSentAt: null, followUpSentAt: null,
           status: 'confirmed', providerChargeId: null, policyAcceptedAt: null,
         });
         booked.push(svc.name);
@@ -1099,7 +1144,7 @@ export class BookingsService {
   /** A booking of this signed-in customer. */
   async bookingForBuyer(buyerId: string, id: string, storeId?: string) { return this.verifyMyBooking(buyerId, id, storeId); }
 
-  private async createRepeats(first: any, service: any, weeks: number): Promise<{ booked: string[]; skipped: string[] }> {
+  private async createRepeats(first: any, service: any, weeks: number, every?: string): Promise<{ booked: string[]; skipped: string[] }> {
     const count = Math.min(12, Math.max(2, Math.floor(weeks)));
     const seriesId = first.seriesId || randomBytes(8).toString('hex');
     if (!first.seriesId) await this.bookingModel.updateOne({ _id: first._id }, { $set: { seriesId } });
@@ -1107,8 +1152,7 @@ export class BookingsService {
     const skipped: string[] = [];
     const base = new Date(first.date);
     for (let i = 1; i < count; i++) {
-      const d = new Date(base);
-      d.setUTCDate(d.getUTCDate() + 7 * i);
+      const d = repeatDate(base, i, every);
       const iso = d.toISOString().slice(0, 10);
       // eslint-disable-next-line no-await-in-loop
       const slot = await this.pickSlot(service, d, first.startTime, { preferProviderId: first.providerId, partySize: first.partySize || 1, skipNotice: first.createdBy === 'seller' });
@@ -1117,12 +1161,24 @@ export class BookingsService {
         const copy = first.toObject ? first.toObject() : { ...first };
         for (const k of ['_id', 'createdAt', 'updatedAt', '__v']) delete copy[k];
         // eslint-disable-next-line no-await-in-loop
-        const made: any = await this.bookingModel.create({ ...copy, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
+        // Every date is priced on its own (a weekend repeat costs the weekend price); a code or certificate is used once, by the first booking.
+        const money = await this.repeatMoney(first, service, iso);
+        const made: any = await this.bookingModel.create({ ...copy, ...money, couponId: null, couponCode: null, couponDiscount: 0, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
         if (Number(made?.amountPaid) > 0) await this.recordDirectBookingSale(made, Number(made.amountPaid), 'paid', false);
         booked.push(iso);
       } catch { skipped.push(iso); }
     }
     return { booked, skipped };
+  }
+
+  /** Price, adjustments and payment state of a repeat on `iso`: the first booking's price before rules, run through the rules of that date. */
+  private async repeatMoney(first: any, service: any, iso: string): Promise<Record<string, unknown>> {
+    if (!(Number(first.price) > 0) || first.packagePurchaseId) return {};
+    const adjusted = (first.priceAdjustments ?? []).reduce((n: number, a: any) => n + (Number(a.amount) || 0), 0);
+    const subtotal = this.round(Number(first.price) + Number(first.couponDiscount || 0) - adjusted);
+    const quote = await this.priceWithRules(service, subtotal, iso, String(first.startTime));
+    const paidInFull = Number(first.amountPaid) > 0 && Number(first.balanceDue) === 0;
+    return { price: quote.total, priceAdjustments: quote.adjustments, amountPaid: paidInFull ? quote.total : Number(first.amountPaid) || 0, balanceDue: paidInFull ? 0 : this.round(quote.total - (Number(first.amountPaid) || 0)) };
   }
 
   /** The owner books a client who phoned or walked in: no account needed, the time must still be free, notice rules are skipped. */
@@ -1152,7 +1208,10 @@ export class BookingsService {
     const sellerRooms = roomsFor((service as any).roomTypes, (dto as any).rooms, party);
     const sellerSubtotal = this.round((sellerPick ? sellerPick.base + sellerAddons * party : (service.price + sellerAddons) * party) + sellerRooms.extra);
     const sellerQuote = await this.priceWithRules(service, sellerSubtotal, new Date(date).toISOString().slice(0, 10), String(dto.startTime));
-    const price = sellerQuote.total;
+    let price = sellerQuote.total;
+    // A code the owner typed for the client (a discount, or a gift certificate the client brought).
+    const sellerCoupon = dto.couponCode && this.coupons ? await this.coupons.redeem(storeId, dto.couponCode, String(service._id), price) : null;
+    if (sellerCoupon) price = this.round(price - sellerCoupon.couponDiscount);
 
     // A client who already has an account in this store keeps one history. A client with an email becomes a real customer of the
     // store (same rule as "Create customer" and draft orders: a password-less account + a customer profile), so they show in
@@ -1191,6 +1250,7 @@ export class BookingsService {
     try {
       booking = await this.bookingModel.create({
         ...(sellerAgent ?? {}),
+        ...(sellerCoupon ?? {}),
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
@@ -1198,6 +1258,7 @@ export class BookingsService {
         createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {
+      if (sellerCoupon) await this.coupons!.release(sellerCoupon).catch(() => undefined);
       if (err?.code === 11000) throw new ConflictException('This client already has a booking at that time.');
       throw err;
     }
@@ -1205,7 +1266,7 @@ export class BookingsService {
     if (dto.paid) await this.recordDirectBookingSale(booking, price, 'paid', false);
     if (email) void this.mailer?.send('booking_confirmed', booking, service);
     else void this.mailer?.syncCalendar?.(booking, service);
-    const repeats = dto.repeatWeeks && dto.repeatWeeks > 1 ? await this.createRepeats(booking, service, dto.repeatWeeks) : undefined;
+    const repeats = dto.repeatWeeks && dto.repeatWeeks > 1 ? await this.createRepeats(booking, service, dto.repeatWeeks, (dto as any).repeatEvery) : undefined;
     return { success: true, data: { booking, repeats } };
   }
 

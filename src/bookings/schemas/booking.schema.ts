@@ -92,6 +92,10 @@ export class Booking {
   /** What the price rules added or took off the subtotal when this was booked (kept so the price can be explained later). */
   @Prop({ type: [Object], default: [] }) priceAdjustments: { id: string; label: string; amount: number }[];
   @Prop({ type: [Object], default: [] }) priceLines: { optionId: string; name: string; price: number; qty: number }[];
+  /** The discount code or gift certificate used, and how much it took off (given back when the booking is cancelled). */
+  @Prop({ type: String, default: null }) couponId: string | null;
+  @Prop({ type: String, default: null }) couponCode: string | null;
+  @Prop({ type: Number, default: 0 }) couponDiscount: number;
   /** Rooms the customer took (room type, how many, the extra each added to the price). */
   @Prop({ type: [Object], default: [] }) rooms: { roomTypeId: string; name: string; capacity: number; extra: number; qty: number }[];
   @Prop({ type: Number, default: 1, min: 1 }) partySize: number;
