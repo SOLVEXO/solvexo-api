@@ -109,8 +109,10 @@ export class SeoResolutionService {
 
     // The description is rich text (often imported HTML): tags and entities must never reach a meta tag or a search snippet.
     const plainDescription = plainText(product.description);
+    // No description anywhere: use the store's own (the storefront does the same in the browser), never an empty tag.
     const description = seo.metaDescription
-      || truncate(plainDescription, 160);
+      || truncate(plainDescription, 160)
+      || truncate(plainText((store as any)?.description || (store as any)?.tagline || ''), 160);
 
     const ogImage = firstPublicImage([seo.ogImage, product.images?.[0], storeSeo.ogImage]);
     // Product pages belong to the merchant storefront domain, not the
