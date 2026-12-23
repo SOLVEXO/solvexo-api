@@ -85,3 +85,19 @@ it('an exclusive promotion refuses a coupon on a live sale', async () => {
   await expect(svc.createSale(s.sellerId, { ...base, items: [{ productId: s.productId, variantId: s.variantId, qty: 2 }], discountType: 'amount', discountValue: 60, couponCode: 'TENOFF', promotions: [{ promotionId: String(p._id), name: '30% off', amountMinor: 6000 }], amountTendered: 100, idempotencyKey: 'pr7' } as any, undefined))
     .rejects.toMatchObject({ response: { code: 'COUPON_BLOCKED_BY_PROMOTION' } });
 });
+
+it('quote with applyPromotions prices the promotions in and says which; a manual discount switches them off', async () => {
+  const { s } = await setup();
+  await promo(s.storeId);
+  const items = [{ productId: s.productId, variantId: s.variantId, qty: 2 }];
+  const q: any = (await svc.quoteSale(s.sellerId, { storeId: s.storeId, items, applyPromotions: true } as any)).data;
+  expect(q.total).toBe(180);
+  expect(q.promotions).toHaveLength(1);
+  expect(q.promotions[0].amountMinor).toBe(2000);
+  const plain: any = (await svc.quoteSale(s.sellerId, { storeId: s.storeId, items } as any)).data;
+  expect(plain.total).toBe(200);
+  expect(plain.promotions).toBeNull();
+  const manual: any = (await svc.quoteSale(s.sellerId, { storeId: s.storeId, items, applyPromotions: true, discountType: 'amount', discountValue: 5 } as any)).data;
+  expect(manual.promotions).toBeNull();
+  expect(manual.total).toBe(195);
+});
