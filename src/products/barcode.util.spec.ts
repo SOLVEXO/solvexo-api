@@ -1,4 +1,4 @@
-import { generateInStoreEan13, gs1CheckDigit, isInStoreEan13, isValidGs1, validateBarcode } from './barcode.util';
+import { isScaleReservedPrefix, generateInStoreEan13, gs1CheckDigit, isInStoreEan13, isValidGs1, validateBarcode } from './barcode.util';
 
 describe('barcode.util', () => {
   it('GS1 check digit matches published examples', () => {
@@ -51,5 +51,17 @@ describe('barcode.util', () => {
     it('is not constant (different draws → different codes)', () => {
       expect(new Set(Array.from({ length: 200 }, () => generateInStoreEan13())).size).toBeGreaterThan(190);
     });
+  });
+});
+
+describe('L7 scale prefixes', () => {
+  it('never generates 21/22/23 and flags them as reserved', () => {
+    for (const first of [0, 1, 2, 3, 4, 9]) {
+      const code = generateInStoreEan13(() => first * 10_000_000_000 + 12345);
+      expect(isScaleReservedPrefix(code)).toBe(false);
+      expect(isInStoreEan13(code)).toBe(true);
+    }
+    expect(isScaleReservedPrefix('2112345000000')).toBe(true);
+    expect(isScaleReservedPrefix('2012345000000')).toBe(false);
   });
 });
