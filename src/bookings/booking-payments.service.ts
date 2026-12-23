@@ -177,7 +177,7 @@ export class BookingPaymentsService {
     if (!p.proof) throw new NotFoundException('No receipt uploaded');
     if (!this.upload) throw new BadRequestException('Uploads are not available right now.');
     const type = String(p.proof.mimeType ?? '').startsWith('image/') ? 'image' : 'raw';
-    return { success: true, data: { url: this.upload.generateSignedUrl(p.proof.publicId, type, PROOF_URL_SECONDS, p.proof.fileName), expiresInSeconds: PROOF_URL_SECONDS } };
+    return { success: true, data: { url: this.upload.generateExpiringPrivateUrl(p.proof.publicId, type, PROOF_URL_SECONDS, { fileName: p.proof.fileName }), expiresInSeconds: PROOF_URL_SECONDS } };
   }
 
   /**
