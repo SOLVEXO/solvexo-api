@@ -71,10 +71,11 @@ describe('PosPromotionsService (L5)', () => {
       { _id: 'c', name: 'Old', discountType: 'bogo', discountValue: 0, target: 'store', isActive: false, isDelete: false, updatedAt: new Date(3) },
       { _id: 'd', name: 'Ship', discountType: 'free_shipping', discountValue: 0, target: 'store', isActive: true, isDelete: false, updatedAt: new Date(4) },
     ];
-    const svc = new PosPromotionsService({ repositories: { automaticDiscountModel: { find: () => ({ sort: () => ({ limit: () => ({ lean: async () => rows }) }) }) } } } as any);
+    const svc = new PosPromotionsService({ repositories: { posSettingsModel: { findOne: () => ({ select: () => ({ lean: async () => ({ promotionPolicy: { maxDiscountPercent: 30 } }) }) }) }, automaticDiscountModel: { find: () => ({ sort: () => ({ limit: () => ({ lean: async () => rows }) }) }) } } } as any);
     const out: any = await svc.sync({ user: {} }, 's1', {});
     expect(out.data.items.map((i: any) => [i.id, i.kind])).toEqual([['a', 'percentage'], ['b', 'quantity_tier']]);
     expect(out.data.items[1].exclusive).toBe(true);
     expect(out.data.removedIds).toEqual(['c']);
+    expect(out.data.policy.maxDiscountPercent).toBe(30);
   });
 });

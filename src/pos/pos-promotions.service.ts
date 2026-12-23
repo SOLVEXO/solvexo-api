@@ -37,7 +37,9 @@ export class PosPromotionsService {
       if (d.isDelete || !d.isActive) removed.push(String(d._id));
       else if (d.discountType !== 'free_shipping') live.push(PosPromotionsService.shape(d));
     }
+    const pol: any = ((await this.r.posSettingsModel.findOne({ storeId }).select('promotionPolicy').lean()) as any)?.promotionPolicy;
+    const maxPct = Number(pol?.maxDiscountPercent);
     const last = rows.length ? rows[rows.length - 1].updatedAt : null;
-    return { success: true, data: { items: live, removedIds: removed, cursor: last ?? q?.updatedSince ?? null, serverTime: new Date().toISOString() } };
+    return { success: true, data: { items: live, removedIds: removed, cursor: last ?? q?.updatedSince ?? null, policy: { maxDiscountPercent: Number.isFinite(maxPct) && maxPct > 0 && maxPct <= 100 ? maxPct : null }, serverTime: new Date().toISOString() } };
   }
 }

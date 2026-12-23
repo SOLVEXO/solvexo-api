@@ -64,3 +64,40 @@ it('an offline / local-first sale with more promotion than the server allows is 
   expect(sale.needsReview).toBe(true);
   expect(sale.flags.map((f: any) => f.type)).toContain('promotion_difference');
 });
+
+it('a coupon stacks on the promotions: promotions first, the coupon on what is left, one discount stored', async () => {
+  const { s, base } = await setup();
+  const p: any = await promo(s.storeId); // 10% of 200 = 20
+  await r.couponModel.create({ code: 'TENOFF', scope: 'seller', storeId: s.storeId, discountType: 'percentage', discountValue: 10, isActive: true, posEnabled: true, usageCount: 0, isDelete: false });
+  // after the promotion 180 remains; 10% of 180 = 18 → total discount 38, pay 162
+  const res: any = await svc.createSale(s.sellerId, { ...base, items: [{ productId: s.productId, variantId: s.variantId, qty: 2 }], discountType: 'amount', discountValue: 20, couponCode: 'TENOFF', promotions: [{ promotionId: String(p._id), name: '10% off', amountMinor: 2000 }], amountTendered: 162, idempotencyKey: 'pr6' } as any, undefined);
+  const sale: any = await r.saleModel.findById(res.data._id).lean();
+  expect(sale.total).toBe(162);
+  expect(sale.couponDiscountMinor).toBe(1800);
+  expect(sale.promotions).toHaveLength(1);
+  expect((await r.couponModel.findOne({ code: 'TENOFF' }).lean()).usageCount).toBe(1);
+});
+
+it('an exclusive promotion refuses a coupon on a live sale', async () => {
+  const { s, base } = await setup();
+  const p: any = await promo(s.storeId, { discountValue: 30, pos: { kind: 'standard', exclusive: true } });
+  await r.couponModel.create({ code: 'TENOFF', scope: 'seller', storeId: s.storeId, discountType: 'percentage', discountValue: 10, isActive: true, posEnabled: true, usageCount: 0, isDelete: false });
+  await expect(svc.createSale(s.sellerId, { ...base, items: [{ productId: s.productId, variantId: s.variantId, qty: 2 }], discountType: 'amount', discountValue: 60, couponCode: 'TENOFF', promotions: [{ promotionId: String(p._id), name: '30% off', amountMinor: 6000 }], amountTendered: 100, idempotencyKey: 'pr7' } as any, undefined))
+    .rejects.toMatchObject({ response: { code: 'COUPON_BLOCKED_BY_PROMOTION' } });
+});
+
+it('quote with applyPromotions prices the promotions in and says which; a manual discount switches them off', async () => {
+  const { s } = await setup();
+  await promo(s.storeId);
+  const items = [{ productId: s.productId, variantId: s.variantId, qty: 2 }];
+  const q: any = (await svc.quoteSale(s.sellerId, { storeId: s.storeId, items, applyPromotions: true } as any)).data;
+  expect(q.total).toBe(180);
+  expect(q.promotions).toHaveLength(1);
+  expect(q.promotions[0].amountMinor).toBe(2000);
+  const plain: any = (await svc.quoteSale(s.sellerId, { storeId: s.storeId, items } as any)).data;
+  expect(plain.total).toBe(200);
+  expect(plain.promotions).toBeNull();
+  const manual: any = (await svc.quoteSale(s.sellerId, { storeId: s.storeId, items, applyPromotions: true, discountType: 'amount', discountValue: 5 } as any)).data;
+  expect(manual.promotions).toBeNull();
+  expect(manual.total).toBe(195);
+});
