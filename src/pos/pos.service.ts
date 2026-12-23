@@ -30,8 +30,8 @@ import { resolveLimits } from './pos-permissions.config';
 import { searchStoreCustomers } from '@/common/store-customer-search.util';
 import { PaymentsCoreService } from '@/payments-core/payments-core.service';
 import {
-  allocateRefund, assertClientTotal, byTender, computeTotals, digitalRefundPlan, DiscountType, effectivePayments, exponentOf, fromMinor, isDigitalTender,
-  moneyError, partialRefundAmount, roundMoney, settlePayments, tenderNets, toMinor, Totals,
+  allocateRefund, assertClientTotal, byTender, computeTotals, digitalRefundPlan, DiscountType, effectivePayments, exchangeCreditExpand, exponentOf, fromMinor, isDigitalTender,
+  moneyError, partialRefundAmount, proRata, roundMoney, settlePayments, tenderNets, toMinor, Totals,
 } from './pos-money.util';
 import { buildPriceDifference, resolvePriceDifferenceSettings, type PriceDifferenceRecord } from './pos-price-difference.util';
 import { CLOCK_SKEW_MS, offlineWindowMs, parseOffline } from './pos-offline.util';
@@ -48,6 +48,7 @@ import { CreateSaleDto } from './dto/create-sale.dto';
 import { CompleteSaleDto } from './dto/complete-sale.dto';
 import { CashAdjustmentDto } from './dto/cash-adjustment.dto';
 import { RefundSaleDto } from './dto/refund-sale.dto';
+import { ExchangeSaleDto } from './dto/exchange-sale.dto';
 import { ForceCloseSessionDto } from './dto/force-close-session.dto';
 
 function requireJwtSecret(): string {
@@ -70,7 +71,7 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { assertWithinPosPlanLimit } from '../pos-plans/pos-plan-limits.util';
 import { PosTokenRevocationService } from './pos-token-revocation.service';
 import { currentDeviceScope } from './pos-device-scope';
-import { randomUUID } from 'crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 
 /** 409 for a *business* conflict — final, never to be retried by a client. (The idempotency
  *  "same key still running" 409 is a different, retryable code: IDEMPOTENCY_IN_PROGRESS.) */
@@ -166,8 +167,112 @@ export class PosService {
   // employee's _id/role via GET /pos/employees/:storeId and just pass one
   // through). This is the actual employee currently PIN-logged-in on the
   // device, proven by a signature only the server could have issued.
-  async verifyEmployeeToken(token: string | undefined, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; jti?: string } | null> {
+  // ── L2.3 offline manager approval ─────────────────────────────────────────────────────────────────
+  // The device holds a per-device key (HMAC of the server secret + store + device) and a sealed PBKDF2 verifier for each manager who
+  // PIN-logged in on it. A correct PIN offline makes the device sign `offapp.<payload>.<mac>`; it is accepted ONLY here, judged as of
+  // the sale's time: the employee must exist in the store, be a manager, be active now and have the same PIN version as approved.
+  // (Employee has no deactivation timestamp, so "was active at that time" is judged conservatively by the state at sync.)
+  offlineApprovalKey(storeId: string, deviceId?: string | null): Buffer {
+    return createHmac('sha256', requireJwtSecret()).update(`offapp-key:${storeId}:${deviceId || 'owner'}`).digest();
+  }
+
+  static pinVersion(pinHash: string | undefined | null): string {
+    return createHash('sha256').update(String(pinHash ?? '')).digest('hex').slice(0, 16);
+  }
+
+  private async verifyOfflineApproval(token: string, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; offline: true; nonce: string } | null> {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    let payload: any;
+    try { payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
+    if (!payload || payload.s !== storeId || typeof payload.e !== 'string' || typeof payload.t !== 'number' || typeof payload.n !== 'string') return null;
+    const scope = currentDeviceScope();
+    const mac = createHmac('sha256', this.offlineApprovalKey(storeId, scope?.deviceId)).update(parts[1]).digest();
+    let given: Buffer; try { given = Buffer.from(parts[2], 'base64url'); } catch { return null; }
+    if (given.length !== mac.length || !timingSafeEqual(given, mac)) return null;
+    const used = at ?? new Date();
+    if (payload.t > used.getTime() + 5 * 60 * 1000) return null; // approved "after" the sale it covers
+    if (used.getTime() - payload.t > 36 * 3600 * 1000) return null; // an approval covers one sale, made within a day and a half
+    const emp: any = await this.r.employeeModel.findOne({ _id: payload.e, storeId }).select('+pin role status isDelete').lean();
+    if (!emp || emp.isDelete === true || emp.status === 'inactive' || emp.role !== 'manager') return null;
+    if (PosService.pinVersion(emp.pin) !== payload.p) return null;
+    return { employeeId: String(emp._id), role: 'manager', offline: true, nonce: payload.n };
+  }
+
+  /** One audit entry per approval nonce (a replay or the exchange preflight verifies the same token several times). */
+  async auditOfflineApproval(storeId: string, a: { employeeId: string; nonce: string }, meta: object): Promise<void> {
+    const dup = await this.r.posAuditLogModel.findOne({ storeId, action: 'offline_approval_used', 'metadata.nonce': a.nonce }).select('_id').lean();
+    if (dup) return;
+    await this.writeAuditLog({ storeId, employeeId: a.employeeId, action: 'offline_approval_used', targetId: a.employeeId, targetType: 'employee', metadata: { nonce: a.nonce, ...meta } });
+  }
+
+  /** Active managers + this device's key, for the till to build/refresh its sealed verifiers. Never returns a PIN or hash. */
+  async offlineApproverSync(storeId: string) {
+    const list: any[] = await this.r.employeeModel.find({ storeId, isDelete: { $ne: true } }).select('+pin name email role status').lean();
+    const scope = currentDeviceScope();
+    return {
+      success: true,
+      data: {
+        deviceKey: this.offlineApprovalKey(storeId, scope?.deviceId).toString('base64'),
+        approvers: list.map((e) => ({ employeeId: String(e._id), email: e.email, name: e.name, role: e.role, active: e.status !== 'inactive', pinVersion: PosService.pinVersion(e.pin) })),
+        serverTime: new Date().toISOString(),
+      },
+    };
+  }
+
+  /** L2.3: sales that received a return since `since` (never older than 30 days), keyed by the till's idempotency key; paged by the credit note time. */
+  async returnedSince(sellerId: string, storeId: string, query: any) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const floor = new Date(Date.now() - 30 * 86400_000);
+    const sinceRaw = query?.since ? new Date(String(query.since)) : null;
+    const since = sinceRaw && !isNaN(sinceRaw.getTime()) && sinceRaw > floor ? sinceRaw : floor;
+    const limit = Math.min(Math.max(parseInt(query?.limit) || 100, 1), 200);
+    const notes: any[] = await this.r.posCreditNoteModel.find({ storeId, createdAt: { $gt: since } }).select('saleId createdAt').sort({ createdAt: 1 }).limit(limit).lean();
+    const ids = [...new Set(notes.map((n) => String(n.saleId)))];
+    const sales: any[] = ids.length ? await this.r.saleModel.find({ _id: { $in: ids }, storeId }).select('idempotencyKey items.refundedQty').lean() : [];
+    const cursor = notes.length ? new Date(notes[notes.length - 1].createdAt).toISOString() : since.toISOString();
+    return {
+      success: true,
+      data: {
+        sales: sales.map((s) => ({ saleId: String(s._id), idempotencyKey: s.idempotencyKey ?? null, returned: (s.items ?? []).map((i: any) => i.refundedQty || 0) })),
+        cursor, hasMore: notes.length === limit,
+      },
+    };
+  }
+
+  /** A report for an offline approval with no queue row (reprint). Judged as of `at`; an invalid one is audited as rejected, never silently dropped. */
+  async reportOfflineApproval(sellerId: string, storeId: string, body: { token?: string; at?: string; purpose?: string; documentType?: string; documentId?: string }) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const when = body.at && !isNaN(new Date(body.at).getTime()) ? new Date(body.at) : new Date();
+    const who = await this.verifyEmployeeToken(body.token, storeId, when);
+    const meta = { purpose: String(body.purpose ?? '').slice(0, 40), documentType: body.documentType ?? null, documentId: body.documentId ?? null, at: when.toISOString() };
+    if (!who || who.role !== 'manager') {
+      await this.writeAuditLog({ storeId, employeeId: null, action: 'offline_approval_rejected', targetType: 'employee', metadata: meta });
+      return { success: true, data: { accepted: false } };
+    }
+    await this.writeAuditLog({ storeId, employeeId: who.employeeId, action: 'offline_approval_reported', targetId: body.documentId ?? null, targetType: body.documentType ?? 'employee', metadata: meta });
+    return { success: true, data: { accepted: true } };
+  }
+
+  /** Owner review list: every offline approval used, newest first. */
+  async offlineApprovalsReview(sellerId: string, storeId: string, query: any) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const page = parseInt(query?.page) || 1; const limit = Math.min(parseInt(query?.limit) || 20, 100);
+    const filter = { storeId, action: 'offline_approval_used' };
+    const [total, logs] = await Promise.all([
+      this.r.posAuditLogModel.countDocuments(filter),
+      this.r.posAuditLogModel.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    ]);
+    return { success: true, data: { pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, approvals: logs } };
+  }
+
+  async verifyEmployeeToken(token: string | undefined, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; jti?: string; offline?: boolean; nonce?: string } | null> {
     if (!token) return null;
+    if (token.startsWith('offapp.')) {
+      const a = await this.verifyOfflineApproval(token, storeId, at);
+      if (a) await this.auditOfflineApproval(storeId, a, { at: (at ?? new Date()).toISOString(), deviceId: currentDeviceScope()?.deviceId ?? null }).catch(() => {});
+      return a;
+    }
     try {
       // For an offline sale replayed later, the token may have expired since — what matters is that it was a valid,
       // signed PIN session AT THE TIME of the sale (iat ≤ sale time ≤ exp), not at sync time.
@@ -190,7 +295,7 @@ export class PosService {
   // by every privileged action (refund, void, cash in/out, discounts).
   // Mandatory, unlike the old actingEmployeeId check it replaces: there is
   // no "skip the check if the field is omitted" path anymore.
-  async requireManagerEmployee(token: string | undefined, storeId: string, actionLabel: string, at?: Date): Promise<{ employeeId: string; role: string }> {
+  async requireManagerEmployee(token: string | undefined, storeId: string, actionLabel: string, at?: Date): Promise<{ employeeId: string; role: string; offline?: boolean }> {
     const actor = await this.verifyEmployeeToken(token, storeId, at);
     if (!actor) throw new ForbiddenException(`A valid employee PIN session is required to ${actionLabel}`);
     if (actor.role !== 'manager') throw new ForbiddenException(`Only managers can ${actionLabel}`);
@@ -904,10 +1009,10 @@ export class PosService {
     };
     let splitSales = 0;
     for (const sale of sales) {
-      const nets = tenderNets(sale as any, exp);
-      const used = effectivePayments(sale as any);
+      const nets = tenderNets(sale as any, exp, { expandExchange: true });
+      const used = exchangeCreditExpand(effectivePayments(sale as any), exp);
       if (new Set(used.map((l) => l.method)).size > 1) splitSales++;
-      for (const method of ['cash', 'card', 'other', 'raast_qr', 'store_credit'] as const) {
+      for (const method of ['cash', 'card', 'other', 'raast_qr', 'store_credit', 'exchange_credit'] as const) {
         if (used.some((l) => l.method === method)) {
           byPayment[method] ??= { count: 0, total: 0 }; // raast_qr appears only for stores that sell with it
           byPayment[method].count++;
@@ -939,6 +1044,8 @@ export class PosService {
           // G1b minor twins (from the shift's own integer counters when present, else derived from the decimals)
           totalSalesMinor: (session as any).totalSalesMinor ?? toMinor((session as any).totalSales || 0, exp),
           refundsTotalMinor: toMinor(refundsTotal, exp),
+          // L2.1: the value of returned items applied to new sales in this shift — informational; the money itself is counted under the original tenders
+          exchangeCredit: (() => { const ls = sales.flatMap((s: any) => (s.payments ?? []).filter((q: any) => q.method === 'exchange_credit')); return { count: ls.length, totalMinor: ls.reduce((n: number, q: any) => n + (q.amountMinor ?? toMinor(q.amount ?? 0, exp)), 0) }; })(),
           byPaymentMethod: Object.fromEntries(Object.entries(byPayment).map(([k, v]) => [k, { ...v, totalMinor: toMinor(v.total, exp) }])), // G1b minor twin per tender
           // G5.4 (additive): card payments taken on a separate bank terminal, as their own line for the close (also inside byPaymentMethod.card)
           cardExternalTerminal: (() => {
@@ -1042,8 +1149,12 @@ export class PosService {
     return rows.some((r) => same(Number(r.price), charged));
   }
 
-  async createSale(sellerId: string, dto: CreateSaleDto, employeeToken: string | undefined, opts: { expiredApproval?: { employeeId: string; role: string } } = {}) {
+  async createSale(sellerId: string, dto: CreateSaleDto, employeeToken: string | undefined, opts: { expiredApproval?: { employeeId: string; role: string }; exchange?: { creditMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } } = {}) {
     await this.verifyStoreOwnership(dto.storeId, sellerId);
+    // exchange_credit is written only by the exchange service, never accepted from a request body (or a queued payload)
+    if (!opts.exchange && ((dto.payments ?? []) as any[]).some((p) => p?.method === 'exchange_credit') || (!opts.exchange && String(dto.paymentMethod) === 'exchange_credit')) {
+      throw moneyError('INVALID_PAYMENT_METHOD', 'Unknown payment method "exchange_credit"');
+    }
 
     if (dto.idempotencyKey) {
       const existing = await this.r.saleModel.findOne({ idempotencyKey: dto.idempotencyKey, storeId: dto.storeId }).lean();
@@ -1081,7 +1192,7 @@ export class PosService {
     // direct API calls. See requireManagerEmployee's doc comment.
     let discountReq = this.discountSpec(dto);
     if (dto.couponCode && discountReq.value > 0) throw moneyError('COUPON_WITH_DISCOUNT', 'A coupon and a manual discount cannot be combined on one sale');
-    let approver: { employeeId: string; role: string } | null = null;
+    let approver: { employeeId: string; role: string; offline?: boolean } | null = null;
     if (discountReq.value > 0) {
       approver = await this.requireManagerEmployee(employeeToken, dto.storeId, 'apply a discount', off.isOffline ? off.at : undefined);
     }
@@ -1231,9 +1342,23 @@ export class PosService {
     // Tender lines — validated against the server's total (a held sale has none yet; it is paid when completed).
     if (!isHeld && !(dto.payments?.length) && isDigitalTender(String(dto.paymentMethod))) throw moneyError('QR_REQUIRES_PAYMENT_LINES', 'A Raast QR sale must send its payment as a payment line carrying the confirmed payment (payments[].intentId)');
     if (isHeld && (dto.payments ?? []).some((p) => isDigitalTender(p.method))) throw moneyError('DIGITAL_PAYMENT_ON_HELD_SALE', 'A held sale has no payments yet; pay it when it is completed');
+    let payInput: { payments?: any[]; paymentMethod?: string; amountTendered?: number | null; reference?: string | null } = { payments: dto.payments, paymentMethod: dto.paymentMethod, amountTendered: dto.amountTendered, reference: dto.paymentReference };
+    if (opts.exchange && !isHeld) {
+      // L2.1: the value of the returned items pays for the new items first (never more than the new total); the customer pays only the DIFFERENCE —
+      // in any tender, split included — and cash change is worked out on that difference alone.
+      const x = Math.min(opts.exchange.creditMinor, totals.minor.total);
+      const diffM = totals.minor.total - x;
+      const creditLine = x > 0 ? { method: 'exchange_credit', amount: fromMinor(x, money.exp), source: proRata(opts.exchange.source, x, money.exp).filter((s2) => s2.amount > 0) } : null;
+      let real: any[] = (dto.payments ?? []) as any[];
+      if (!real.length && diffM > 0) {
+        const m = String(dto.paymentMethod ?? 'cash');
+        real = [{ method: m, amount: m === 'cash' && dto.amountTendered != null ? dto.amountTendered : fromMinor(diffM, money.exp), reference: dto.paymentReference ?? null }];
+      }
+      payInput = { payments: [...(creditLine ? [creditLine] : []), ...real] };
+    }
     let settled = isHeld
       ? null
-      : settlePayments(totals.minor.total, money.exp, { payments: dto.payments, paymentMethod: dto.paymentMethod, amountTendered: dto.amountTendered, reference: dto.paymentReference }, { allowShort: off.isOffline });
+      : settlePayments(totals.minor.total, money.exp, payInput as any, { allowShort: off.isOffline });
     // G5.4: "card (external terminal)" on → every card line needs the approval code from the bank terminal's slip (live sales; an offline replay is flagged, never refused)
     if (settled) await this.assertCardApprovals(dto.storeId, settled.lines, off.isOffline);
     // G2.3: every digital (QR) line must point at a CONFIRMED, unused payment of this shift for exactly its amount — before stock is touched
@@ -1336,6 +1461,7 @@ export class PosService {
             employeeName: (employee as any).name ?? null,
             settingsVersion: money.settingsVersion,
             approvedBy: approver?.employeeId ?? null,
+            approvedOffline: approver?.offline === true,
             approvedAt: approver ? (off.isOffline ? off.at : new Date()) : null,
             shiftId: (session as any).shiftId ?? null,
             deviceId: this.callerDeviceId(),
@@ -1694,9 +1820,30 @@ export class PosService {
     };
   }
 
-  async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string) {
-    const sale = await this.r.saleModel.findById(saleId);
-    if (!sale) throw new NotFoundException('Sale not found');
+  async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string, opts: { exchangeId?: string; preflight?: boolean; exchange?: { offsetMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } } = {}) {
+    let sale: any;
+    if (saleId.startsWith('key:')) {
+      // L2.2 (offline return): the till names the sale by the key it was queued under; its lines by index. Not synced yet → a retryable 409.
+      const k = saleId.slice(4).trim();
+      sale = k && dto?.storeId ? await this.r.saleModel.findOne({ idempotencyKey: k, storeId: dto.storeId }) : null;
+      if (!sale) throw new ConflictException({ statusCode: 409, code: 'ORIGINAL_NOT_SYNCED', message: 'The original sale has not reached the server yet — it will be retried after it syncs' });
+      saleId = String(sale._id);
+      for (const it of (dto?.items ?? []) as any[]) {
+        if (it.saleItemId) continue;
+        const line = Number.isInteger(it.lineIndex) ? sale.items?.[it.lineIndex] : undefined;
+        if (!line) throw moneyError('RETURN_BAD_LINE', 'A returned line does not exist on the original sale');
+        it.saleItemId = String(line._id);
+      }
+    } else {
+      sale = await this.r.saleModel.findById(saleId);
+      if (!sale) throw new NotFoundException('Sale not found');
+    }
+    // L2.2: an offline return is judged as of the moment it was made (never in the future, never before the sale)
+    let at: Date | undefined;
+    if (dto?.offline && dto.clientCreatedAt) {
+      const t = new Date(dto.clientCreatedAt);
+      if (!isNaN(t.getTime())) at = new Date(Math.min(Math.max(t.getTime(), new Date(sale.createdAt ?? 0).getTime()), Date.now()));
+    }
 
     // A retry of a refund that already went through (same Idempotency-Key) returns THAT refund — never a second one.
     // Checked first (before the "already refunded" status guards below) and only after the caller proves they may see it.
@@ -1718,14 +1865,16 @@ export class PosService {
     await this.verifyStoreOwnership((sale as any).storeId, sellerId);
 
     // WHO is returning is decided below, once the amount is known (a cashier may return within the store's limits; anything else needs a manager)
-    const who = await this.verifyEmployeeToken(employeeToken, (sale as any).storeId);
+    const who = await this.verifyEmployeeToken(employeeToken, (sale as any).storeId, at);
     if (!who) throw new ForbiddenException('A valid employee PIN session is required to issue refunds');
 
     const isPartial = !!(dto?.items && dto.items.length > 0);
     const locationId: string | null = (sale as any).locationId ?? null;
     const { currency, exp } = await this.docMoney(sale);
-    const lines = effectivePayments(sale as any);
+    // L2.1: the exchange-credit part of a sale goes back through the ORIGINAL sale's tenders (card stays card, bank stays bank, cash stays cash)
+    const lines = exchangeCreditExpand(effectivePayments(sale as any), exp);
     const alreadyRefunded = (sale as any).refundedAmount || 0;
+    if (dto?.refundTo === 'cash' && !opts.exchangeId) throw moneyError('REFUND_TO_CASH_ONLY_IN_EXCHANGE', 'Refund to cash is only available inside an exchange');
 
     // Optimistic-concurrency claim: the sale document is updated only if it is still exactly in
     // the state we just read (same status + same cumulative refundedAmount). Two concurrent
@@ -1747,6 +1896,7 @@ export class PosService {
     } else {
       const seen = new Set<string>();
       for (const refundItem of dto!.items!) {
+        if (!refundItem.saleItemId) throw new BadRequestException('saleItemId is required');
         if (seen.has(refundItem.saleItemId)) throw new BadRequestException(`Sale item listed twice: ${refundItem.saleItemId}`);
         seen.add(refundItem.saleItemId);
         const idx = saleItems.findIndex((i: any) => i._id.toString() === refundItem.saleItemId);
@@ -1788,18 +1938,40 @@ export class PosService {
       creditMinor += delta;
     }
 
+    // L2.2: the till worked out the credit from its own ledger — the server's number is the only one that pays; a difference stops everything, nothing is written
+    if (dto?.expectedCreditMinor != null && Number(dto.expectedCreditMinor) !== toMinor(refundAmount, exp)) {
+      throw businessConflict('CREDIT_MISMATCH', `The till expected a credit of ${dto.expectedCreditMinor} but the server works out ${toMinor(refundAmount, exp)} — a manager must check this return`);
+    }
     // Who may do it: a manager always; a cashier only when the store allows it and the return is within every limit.
     const settingsDoc: any = await this.r.posSettingsModel.findOne({ storeId: (sale as any).storeId }).select('cashierReturnsEnabled returnApprovalAboveMinor returnApprovalAfterDays approvalLimits').lean();
     const needs = returnApprovalReasons({
       amountMinor: toMinor(refundAmount, exp), aboveMinor: settingsDoc?.returnApprovalAboveMinor ?? null,
-      daysSinceSale: daysBetween(new Date((sale as any).createdAt ?? Date.now()), new Date()), afterDays: settingsDoc?.returnApprovalAfterDays ?? null,
+      daysSinceSale: daysBetween(new Date((sale as any).createdAt ?? Date.now()), at ?? new Date()), afterDays: settingsDoc?.returnApprovalAfterDays ?? null,
       receiptPresented: dto?.receiptPresented !== false, cashierReturnsEnabled: settingsDoc?.cashierReturnsEnabled === true,
     });
     // G3.3 (D3): a refund AS store credit above the store's limit needs a manager (the same approval rule as a big return)
     const refundToCredit = dto?.refundTo === 'store_credit';
     const refundCust = this.customers && (sale as any).customerId ? await this.customers.resolve(String((sale as any).storeId), String((sale as any).customerId)) : null;
     const limitsNow = resolveLimits(settingsDoc?.approvalLimits ?? null, exp);
-    const preTenders = allocateRefund(lines, alreadyRefunded, refundAmount, exp);
+    const allocated = allocateRefund(lines, alreadyRefunded, refundAmount, exp);
+    // L2.1 exchange: the value applied to the new sale (`offsetMinor`) moves no money — it is recorded as an exchange_credit tender; only the rest
+    // (when the returned items are worth more than the new ones) is paid back, to the original method / cash / store credit.
+    let exchangeSource: Array<{ method: string; amount: number; approvalCodeRef?: string }> = [];
+    let preTenders = allocated;
+    if (opts.exchange) {
+      const x = Math.min(opts.exchange.offsetMinor, toMinor(refundAmount, exp));
+      const byMethod = new Map<string, number>();
+      for (const s2 of opts.exchange.source) byMethod.set(s2.method, (byMethod.get(s2.method) ?? 0) + toMinor(s2.amount, exp));
+      exchangeSource = opts.exchange.source;
+      void x;
+      preTenders = allocated
+        .map((t: any) => ({ method: t.method, amount: fromMinor(Math.max(0, toMinor(t.amount, exp) - (byMethod.get(t.method) ?? 0)), exp) }))
+        .filter((t: any) => t.amount > 0);
+      if (dto?.refundTo === 'cash' && preTenders.length) {
+        const sum = preTenders.reduce((a2: number, t: any) => a2 + toMinor(t.amount, exp), 0);
+        preTenders = [{ method: 'cash', amount: fromMinor(sum, exp) }];
+      }
+    }
     const convertMinor = refundToCredit ? preTenders.filter((t: any) => t.method === 'cash' || t.method === 'card' || t.method === 'other').reduce((s2: number, t: any) => s2 + toMinor(t.amount, exp), 0) : 0;
     if (refundToCredit && convertMinor > limitsNow.storeCreditRefundMinor) needs.push('store_credit_refund_above_limit');
     const isManager = who.role === 'manager';
@@ -1818,12 +1990,17 @@ export class PosService {
     // G5.4: a card refund goes back as "card (external terminal)" referencing the original slip's approval code(s)
     const cardCodes = ((sale as any).payments ?? []).filter((p: any) => p.method === 'card' && p.terminal?.approvalCode).map((p: any) => p.terminal.approvalCode as string);
     if (cardCodes.length) tenders = tenders.map((t: any) => (t.method === 'card' ? { ...t, approvalCodeRef: cardCodes.join(', '), externalTerminal: true } : t));
+    const cardCodesFromLines = lines.filter((l: any) => l.method === 'card' && l.terminal?.approvalCode).map((l: any) => l.terminal.approvalCode as string);
+    if (!cardCodes.length && cardCodesFromLines.length) tenders = tenders.map((t: any) => (t.method === 'card' ? { ...t, approvalCodeRef: cardCodesFromLines.join(', '), externalTerminal: true } : t));
+    if (opts.exchange && opts.exchange.offsetMinor > 0) tenders = [{ method: 'exchange_credit', amount: fromMinor(Math.min(opts.exchange.offsetMinor, toMinor(refundAmount, exp)), exp), source: exchangeSource } as any, ...tenders];
     const creditBackMinor = tenders.filter((t: any) => t.method === 'store_credit').reduce((s2: number, t: any) => s2 + toMinor(t.amount, exp), 0);
     if (creditBackMinor > 0) {
       if (!this.customers) throw businessConflict('STORE_CREDIT_NOT_ENABLED', 'Store credit is not switched on');
       this.customers.requireLedger();
       if (!refundCust) throw moneyError('CUSTOMER_REQUIRED_FOR_CREDIT', 'Store credit needs a customer on the sale — attach the customer first');
     }
+    // L2: an exchange asks first — every check above (status, quantities, return window, approval, store-credit limits) has passed, nothing is written yet
+    if (opts.preflight) return { success: true, preflight: true, data: { refundAmount, amountMinor: toMinor(refundAmount, exp), preTenders: allocated, hasRaast: lines.some((l: any) => isDigitalTender(l.method)), needs, currency, currencyExponent: exp, willBeManagerApproved: isManager && needs.length > 0 } } as any;
     const reason = normalizeReason('refund', dto?.reasonCode, dto?.reason);
     const refundId = new Types.ObjectId();
     const refundSeq = ((sale as any).refunds ?? []).length;
@@ -1883,15 +2060,16 @@ export class PosService {
         _id: refundId, saleId, saleNumber: (sale as any).saleNumber ?? null, seq: refundSeq, reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`,
         kind: isPartial ? 'partial' : 'full', amount: refundAmount, amountMinor: toMinor(refundAmount, exp), currency, currencyExponent: exp, tenders: this.tendersMinor(tenders, exp),
         items: refundRecord.items, reason: reason.note, reasonCode: reason.code,
-        status: tenders.every((t: any) => t.method === 'cash') ? 'confirmed' : 'recorded_unverified', confirmationSource: null,
+        status: tenders.every((t: any) => t.method === 'cash' || t.method === 'exchange_credit') ? 'confirmed' : 'recorded_unverified', confirmationSource: null,
         storeId: (sale as any).storeId, ...refundCtx, deviceId: this.callerDeviceId(), employeeId: actor.employeeId,
         saleSessionId: (sale as any).sessionId ?? null, saleEmployeeId: (sale as any).employeeId ?? null,
+        ...(opts.exchangeId ? { exchangeId: opts.exchangeId } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
       }], tx ? { session: tx } : undefined);
       const creditNote = await this.createCreditNote(tx, {
         sale: sale as any, kind: 'return', scope: completesSale ? 'full' : 'partial', refundId: String(refundId), reason, exp, currency,
         lines: credit.map((c2) => ({ idx: c2.idx, qty: c2.qty, a: c2.a, restock: c2.restock, restockReason: c2.restockReason })),
-        tenders: this.tendersMinor(tenders, exp), actorId: actor.employeeId, approvedBy, approvalReasons: needs, ctx: refundCtx,
+        tenders: this.tendersMinor(tenders, exp), actorId: actor.employeeId, approvedBy, approvedOffline: (who as any).offline === true, approvalReasons: needs, ctx: refundCtx, exchangeId: opts.exchangeId ?? null,
       });
       createdCreditNote = creditNote;
       // G3.3: store credit goes back (a refund AS credit, or a sale that was PAID with credit), and the points move — in this transaction
@@ -1908,7 +2086,7 @@ export class PosService {
         lines: itemUpdates.filter((u) => !!u.variantId && u.restock).flatMap((u) => { const it = saleItems.find((x: any) => String(x._id) === u.saleItemId); return this.movementLines({ ...(it?.toObject?.() ?? it ?? {}), variantId: u.variantId, isCustom: false }, u.saleItemId, u.qtyToRestore, returnPartsFor(it?.lots ?? [], it?.refundedQty || 0, u.qtyToRestore)); }) });
       await this.writeAuditLog({
         storeId: (sale as any).storeId, employeeId: actor.employeeId, action: refundAuditAction, targetId: saleId, targetType: 'sale', ...refundCtx,
-        metadata: { refundAmount, tenders, currency, items: dto?.items, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, reason: reason.note, reasonCode: reason.code, creditNote: creditNote.number, approvedBy, approvalReasons: needs },
+        metadata: { refundAmount, tenders, currency, items: dto?.items, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, reason: reason.note, reasonCode: reason.code, creditNote: creditNote.number, approvedBy, approvalReasons: needs, ...(opts.exchangeId ? { exchangeId: opts.exchangeId } : {}) },
       }, tx);
       return c;
     });
@@ -1948,6 +2126,117 @@ export class PosService {
 
     if (!isPartial) return { success: true, message: 'Sale fully refunded and stock restored', data: { ...(digitalRefunds ? { digitalRefunds } : {}), refundedAmount: refundAmount, newStatus, tenders, currency, currencyExponent: exp, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, creditNote: createdCreditNote ? { id: String(createdCreditNote._id), number: createdCreditNote.number, totalMinor: createdCreditNote.totalMinor } : null } };
     return { success: true, message: `Partial refund of ${refundAmount.toFixed(exp)} processed`, data: { ...(digitalRefunds ? { digitalRefunds } : {}), refundedAmount: refundAmount, newStatus, tenders, currency, currencyExponent: exp, refundId: String(refundId), reference: `${(sale as any).saleNumber ?? saleId}-R${refundSeq + 1}`, creditNote: createdCreditNote ? { id: String(createdCreditNote._id), number: createdCreditNote.number, totalMinor: createdCreditNote.totalMinor } : null } };
+  }
+
+  /**
+   * L2: an EXCHANGE — the items coming back and the new items, in one idempotent call.
+   *
+   * It is two ordinary documents made by the same code as every other sale and return, linked by an exchange id:
+   *   • the NEW SALE (POST sales): paid by whatever the customer pays for the new items, and
+   *   • a RETURN (POST sales/:id/refund): a credit note + refund for the items that came back, valued at what was paid (discounts pro-rated).
+   * Both keep their real tenders, so later returns of either document behave exactly like any other return. The exchange only adds the link
+   * (`sale.exchange`, `creditNote.exchangeId`, `refund.exchangeId`) and the NET (what the customer pays, or what the store gives back).
+   *
+   * Order and atomicity: the return is first CHECKED without writing (status, quantities, return window, manager approval, store-credit limits,
+   * open shift for a cash refund); then the new sale is made; then the return is made. Both legs carry derived idempotency keys
+   * (`<key>:sale`, `<key>:return`), so a retry of the same request after a crash between the two simply finishes the missing leg and
+   * returns the same result — there is never a second sale or a second refund.
+   */
+  async exchangeSale(sellerId: string, saleIdParam: string, dto: ExchangeSaleDto, employeeToken: string | undefined, idempotencyKey?: string) {
+    let saleId = saleIdParam;
+    let original: any;
+    if (saleIdParam.startsWith('key:')) {
+      // L2.1 (offline exchange): the till only knows the original by the key it was queued under. Not synced yet → a retryable 409.
+      const k = saleIdParam.slice(4).trim();
+      original = k ? await this.r.saleModel.findOne({ idempotencyKey: k, storeId: dto.sale?.storeId }) : null;
+      if (!original) throw new ConflictException({ statusCode: 409, code: 'ORIGINAL_NOT_SYNCED', message: 'The original sale has not reached the server yet — it will be retried after it syncs' });
+      saleId = String(original._id);
+      const lines: any[] = original.items ?? [];
+      for (const it of (dto.return?.items ?? []) as any[]) {
+        if (it.saleItemId) continue;
+        const line = Number.isInteger(it.lineIndex) ? lines[it.lineIndex] : undefined;
+        if (!line) throw moneyError('EXCHANGE_BAD_LINE', 'A returned line does not exist on the original sale');
+        it.saleItemId = String(line._id);
+      }
+    } else {
+      original = await this.r.saleModel.findById(saleId);
+      if (!original) throw new NotFoundException('Sale not found');
+      for (const it of (dto.return?.items ?? []) as any[]) {
+        if (!it.saleItemId) throw moneyError('EXCHANGE_BAD_LINE', 'saleItemId is required');
+      }
+    }
+    const storeId = String(original.storeId);
+    await this.verifyStoreOwnership(storeId, sellerId);
+    const key = (idempotencyKey ?? dto.sale?.idempotencyKey ?? '').trim();
+    if (!key) throw moneyError('EXCHANGE_KEY_REQUIRED', 'An exchange needs an Idempotency-Key so a retry can never double it');
+    if (String(dto.sale?.storeId) !== storeId) throw new BadRequestException('The new sale must be for the same store as the original sale');
+    if (!dto.return?.items?.length) throw moneyError('EXCHANGE_NEEDS_ITEMS', 'Pick the items that are coming back');
+    if (!dto.sale?.items?.length) throw moneyError('EXCHANGE_NEEDS_NEW_ITEMS', 'Add the new items — to only return items, use a return');
+    if ((dto.sale as any).status === 'held') throw moneyError('EXCHANGE_SALE_CANNOT_BE_HELD', 'An exchange cannot be put on hold');
+    const saleKey = `${key}:sale`;
+    const returnKey = `${key}:return`;
+
+    const priorSale: any = await this.r.saleModel.findOne({ storeId, idempotencyKey: saleKey }).lean();
+    const priorRefund: any = await this.r.posRefundModel.findOne({ saleId, idempotencyKey: returnKey }).lean();
+    let credit: { creditMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } | undefined;
+    if (!priorSale && !priorRefund) {
+      // nothing written yet: ask the return leg first (throws RETURN_NEEDS_MANAGER, the window, bad quantities … before anything is made)
+      const pre: any = await this.refundSale(sellerId, saleId, dto.return, employeeToken, returnKey, { preflight: true, exchangeId: 'preflight' });
+      if (pre.data.hasRaast) throw moneyError('EXCHANGE_RAAST_NOT_SUPPORTED', 'A sale paid with Raast cannot be exchanged yet — make a return and a new sale');
+      const codes = ((original.payments ?? []) as any[]).filter((p) => p.method === 'card' && p.terminal?.approvalCode).map((p) => String(p.terminal.approvalCode));
+      credit = {
+        creditMinor: pre.data.amountMinor,
+        source: (pre.data.preTenders as Array<{ method: string; amount: number }>).map((t) => ({ method: t.method, amount: t.amount, ...(t.method === 'card' && codes.length ? { approvalCodeRef: codes.join(', ') } : {}) })),
+      };
+    }
+
+    // 1) the new sale (idempotent on its own key; a replay returns the first one). The returned value pays for it first (exchange_credit);
+    //    the customer pays only the difference.
+    const saleRes: any = await this.createSale(sellerId, { ...dto.sale, idempotencyKey: saleKey } as CreateSaleDto, employeeToken, credit ? { exchange: credit } : {});
+    const newSale: any = saleRes.data;
+    if (!newSale || newSale.status === 'held') throw moneyError('EXCHANGE_SALE_FAILED', 'The new sale could not be completed');
+    const exchangeId = String(newSale._id);
+    const creditLine: any = ((newSale.payments ?? []) as any[]).find((p) => p.method === 'exchange_credit') ?? null;
+    const offsetMinor = creditLine ? toMinor(creditLine.amount, (newSale.currencyExponent ?? 2)) : 0;
+    const creditSource = ((creditLine?.source ?? []) as any[]).map((s2) => ({ method: s2.method, amount: s2.amount, ...(s2.approvalCodeRef ? { approvalCodeRef: s2.approvalCodeRef } : {}) }));
+
+    // 2) the return, linked to it
+    const retRes: any = await this.refundSale(sellerId, saleId, { ...dto.return, receiptPresented: dto.return.receiptPresented }, employeeToken, returnKey, { exchangeId, exchange: { offsetMinor, source: creditSource } }).catch((err) => {
+      // the new sale exists; say so — repeating the SAME request finishes the return
+      const body: any = typeof err?.getResponse === 'function' ? err.getResponse() : null;
+      throw new ConflictException({ statusCode: 409, code: 'EXCHANGE_INCOMPLETE', exchangeId, newSaleId: exchangeId, message: 'The new sale was made but the return could not be completed — repeat the same request to finish it', cause: body?.code ?? body?.message ?? String(err?.message ?? err) });
+    });
+    const rd: any = retRes.data;
+    if (rd?.replayed && !rd.creditNote) { // a replayed return does not carry its credit note: read it back
+      const cn: any = await this.r.posCreditNoteModel.findOne({ refundId: String(rd.refundId) }).select('number totalMinor').lean();
+      if (cn) rd.creditNote = { id: String(cn._id), number: cn.number, totalMinor: cn.totalMinor };
+    }
+
+    const { exp } = await this.docMoney(original);
+    const returnedMinor = toMinor(rd.refundedAmount, exp);
+    const newMinor = toMinor(newSale.total, exp);
+    const netMinor = newMinor - returnedMinor;
+    const direction: 'customer_pays' | 'store_refunds' | 'even' = netMinor > 0 ? 'customer_pays' : netMinor < 0 ? 'store_refunds' : 'even';
+    const exchange = {
+      id: exchangeId, returnedSaleId: saleId, returnedSaleNumber: original.saleNumber ?? null, refundId: rd.refundId ?? null,
+      creditNoteNumber: rd.creditNote?.number ?? null, returnedMinor, newMinor, netMinor, direction, exchangeCreditMinor: offsetMinor, paidMinor: newMinor - offsetMinor, refundedMinor: returnedMinor - offsetMinor,
+    };
+    if (!newSale.exchange) { await this.r.saleModel.updateOne({ _id: newSale._id }, { $set: { exchange } }); newSale.exchange = exchange; }
+    if (!priorRefund) {
+      await this.writeAuditLog({
+        storeId, employeeId: (await this.verifyEmployeeToken(employeeToken, storeId))?.employeeId ?? null, action: 'sale_exchanged', targetId: saleId, targetType: 'sale',
+        metadata: { exchangeId, newSaleId: exchangeId, newSaleNumber: newSale.saleNumber ?? null, creditNote: rd.creditNote?.number ?? null, refundId: rd.refundId ?? null, returnedMinor, newMinor, netMinor, direction },
+      } as any).catch(() => undefined);
+    }
+    return {
+      success: true, message: priorRefund && priorSale ? 'Exchange already processed — returning the original result' : 'Exchange completed',
+      data: {
+        exchangeId, direction, returnedMinor, newMinor, netMinor, exchangeCreditMinor: offsetMinor, paidMinor: newMinor - offsetMinor, refundedMinor: returnedMinor - offsetMinor, currency: rd.currency, currencyExponent: exp,
+        sale: newSale, returned: { ...rd, creditNote: rd.creditNote ?? null },
+        // what the till does with the net: the customer pays it (their tender is on the new sale), or the store gave it back through the return
+        customerPaysMinor: Math.max(0, netMinor), storeRefundsMinor: Math.max(0, -netMinor),
+      },
+    };
   }
 
   /**
@@ -2248,8 +2537,8 @@ export class PosService {
     const partialRefunds = sum(sales.map((x) => x.refundedAmount || 0));
     const byPayment: Record<string, { count: number; total: number }> = { cash: { count: 0, total: 0 }, card: { count: 0, total: 0 }, other: { count: 0, total: 0 } };
     for (const sale of sales) {
-      const nets = tenderNets(sale, exp);
-      const used = effectivePayments(sale);
+      const nets = tenderNets(sale, exp, { expandExchange: true });
+      const used = exchangeCreditExpand(effectivePayments(sale), exp);
       for (const m of ['cash', 'card', 'other', 'raast_qr', 'store_credit'] as const) {
         if (used.some((l) => l.method === m)) { byPayment[m] ??= { count: 0, total: 0 }; byPayment[m].count++; byPayment[m].total = roundMoney(byPayment[m].total + nets[m], exp); }
       }
@@ -2295,6 +2584,12 @@ export class PosService {
    * the current settings. That is what keeps TOTAL_MISMATCH meaning "tampering or a client bug": a tax-rate change
    * made while a device was offline or mid-checkout no longer makes an honest sale disagree with the server.
    */
+  /** L3: currency, exponent and tax rate for pricing a till-created online order with the SAME rules as a sale. */
+  async orderPricingContext(storeId: string): Promise<{ currency: string; exp: number; taxRate: number }> {
+    const m = await this.moneyContext(storeId, {});
+    return { currency: m.currency, exp: m.exp, taxRate: m.taxRate };
+  }
+
   private async moneyContext(storeId: string, opts: { version?: number | null } = {}): Promise<{ currency: string; exp: number; taxRate: number; settingsVersion: number; usedRequestedVersion: boolean }> {
     const [store, settings]: any[] = await Promise.all([
       this.r.storeModel.findById(storeId).select('baseCurrency').lean(),
@@ -2442,13 +2737,14 @@ export class PosService {
   }
 
   /** `$inc` for the register session from a sale's tender nets (cash net of change; refunds already deducted). */
-  private tenderInc(nets: Record<'cash' | 'card' | 'other' | 'raast_qr' | 'store_credit', number>, sign: 1 | -1): Record<string, number> {
+  private tenderInc(nets: Record<'cash' | 'card' | 'other' | 'raast_qr' | 'store_credit' | 'exchange_credit', number>, sign: 1 | -1): Record<string, number> {
     const inc: Record<string, number> = {};
     if (nets.cash) inc.cashSales = sign * nets.cash;
     if (nets.card) inc.cardSales = sign * nets.card;
     // store credit is not drawer money: it is counted with 'other' in the shift totals (the payment line itself keeps its own method)
     if (nets.other || nets.store_credit) inc.otherSales = sign * ((nets.other || 0) + (nets.store_credit || 0));
     if (nets.raast_qr) inc.digitalSales = sign * nets.raast_qr;
+    // exchange_credit (L2.1) is the value of returned items applied to a new sale: not drawer, card or bank money — no shift tender counter moves
     return inc;
   }
 
@@ -2735,8 +3031,8 @@ export class PosService {
   private async createCreditNote(tx: ClientSession | undefined, a: {
     sale: any; kind: 'return' | 'void'; scope: 'partial' | 'full'; refundId: string | null; reason: { note: string | null; code: string | null }; exp: number; currency: string;
     lines: Array<{ idx: number; qty: number; a: { grossMinor: number; discountMinor: number; netMinor: number; taxMinor: number; totalMinor: number }; restock: boolean; restockReason: string | null }>;
-    tenders: Array<{ method: string; amountMinor?: number; amount?: number }>; actorId: string; approvedBy: string | null; approvalReasons: string[];
-    ctx: { sessionId: string | null; registerId: string | null; shiftId?: string | null };
+    tenders: Array<{ method: string; amountMinor?: number; amount?: number }>; actorId: string; approvedBy: string | null; approvedOffline?: boolean; approvalReasons: string[];
+    ctx: { sessionId: string | null; registerId: string | null; shiftId?: string | null }; exchangeId?: string | null;
   }) {
     const n = await this.nextDocNumber(String(a.sale.storeId), 'creditNote', tx);
     const lines = a.lines.map((l) => {
@@ -2757,11 +3053,11 @@ export class PosService {
       currency: a.currency, currencyExponent: a.exp,
       tenders: a.tenders.map((t: any) => ({ method: t.method, amountMinor: t.amountMinor ?? toMinor(t.amount ?? 0, a.exp), ...(t.approvalCodeRef ? { approvalCodeRef: t.approvalCodeRef } : {}) })),
       seller: a.sale.invoice?.seller ?? (await this.sellerSnapshot(String(a.sale.storeId), tx)), customerName: a.sale.customerName ?? null,
-      employeeId: a.actorId, approvedBy: a.approvedBy, approvalReasons: a.approvalReasons,
+      employeeId: a.actorId, approvedBy: a.approvedBy, approvedOffline: a.approvedOffline === true, approvalReasons: a.approvalReasons,
       // the REFUNDING till / shift (whose drawer paid) …
       registerId: a.ctx.registerId ?? null, sessionId: a.ctx.sessionId ?? null,
       // … and the ORIGINAL sale's till / shift — both are kept (G3.0)
-      saleRegisterId: a.sale.registerId ?? null, saleSessionId: a.sale.sessionId ?? null,
+      saleRegisterId: a.sale.registerId ?? null, saleSessionId: a.sale.sessionId ?? null, exchangeId: a.exchangeId ?? null,
     }], tx ? { session: tx } : undefined);
     return doc as any;
   }
@@ -2936,7 +3232,7 @@ export class PosService {
 
   /** card / other are only RECORDED by the cashier today (no terminal integration); cash the cashier physically took is confirmed. */
   private paymentStatus(tender: string): 'confirmed' | 'recorded_unverified' {
-    return tender === 'cash' || isDigitalTender(tender) ? 'confirmed' : 'recorded_unverified'; // a digital payment is only ever attached once CONFIRMED
+    return tender === 'cash' || tender === 'exchange_credit' || isDigitalTender(tender) ? 'confirmed' : 'recorded_unverified'; // a digital payment is only ever attached once CONFIRMED
   }
 
   /**
@@ -3258,6 +3554,10 @@ export class PosService {
     }
 
     await this.verifyStoreOwnership((sale as any).storeId, sellerId);
+    // L2.1: a sale paid (even in part) with exchange credit is undone with a RETURN, which sends that part back through the original sale's tenders
+    if (((sale as any).payments ?? []).some((p: any) => p.method === 'exchange_credit')) {
+      throw moneyError('VOID_EXCHANGE_SALE_USE_RETURN', 'This sale was part of an exchange — return its items instead of voiding it');
+    }
 
     const actor = await this.requireManagerEmployee(employeeToken, (sale as any).storeId, 'void sales');
 

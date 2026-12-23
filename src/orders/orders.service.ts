@@ -38,7 +38,8 @@ import type { BookedShipment, BookShipmentInput } from '@/integrations/couriers/
 import { codForShipment, lineKeyFor, orderDueInOrderCurrency, roundCod } from '@/integrations/couriers/courier-booking.util';
 import type { CustomsLine } from '@/shipping-rates/customs.util';
 import { fulfilStockForSellerOrders } from '@/common/fulfil-stock.util';
-import { drainLocationStock, restoreLocationStock } from '@/common/location-stock.util';
+import { drainLocationStock, restoreLocationStock, resolveOrderLocationId } from '@/common/location-stock.util';
+import { runAtomic } from '@/common/atomic.util';
 import { consumeLots } from '@/common/lot-consumption.util';
 import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { GiftCardsService } from '@/gift-cards/gift-cards.service';
@@ -1762,7 +1763,7 @@ export class OrdersService {
     );
     if (!wasAlreadyFulfilled && FULFILLED_STATES.includes(status) && !order.sellerOrders[sellerOrderIndex].stockAlreadyDeducted) {
       // Only the units NOT already shipped through a partial shipment (their stock moved at that time).
-      cogsUpdate = await this.deductShippedStock(order.sellerOrders[sellerOrderIndex], sellerOrderIndex, unshippedLines(soItems, priorShipments));
+      cogsUpdate = await this.deductShippedStock(order.sellerOrders[sellerOrderIndex], sellerOrderIndex, unshippedLines(soItems, priorShipments), await this.orderFulfilmentLocationId(order));
     }
 
     if (Object.keys(cogsUpdate).length > 0) {
@@ -1912,7 +1913,15 @@ export class OrdersService {
    *  reservation (`committedStock`) and (lot-tracked variants) consumes lots FIFO/FEFO for real COGS.
    *  Shared by the whole-order status change and by each partial shipment. Returns the `$set` map of
    *  per-line cost-of-goods (accumulated onto any COGS a previous shipment already wrote). */
-  private async deductShippedStock(so: any, soIndex: number, lines: FulfilLine[]): Promise<Record<string, any>> {
+  /**
+   * L3.1: the location an order's stock must leave from — the till's location for a till-created order, the explicit
+   * `fulfilmentLocationId`, else the store location whose name equals the pickup location's name. null = unknown (old behaviour).
+   */
+  async orderFulfilmentLocationId(order: any): Promise<string | null> {
+    return resolveOrderLocationId(this.databaseService.repositories as any, order);
+  }
+
+  private async deductShippedStock(so: any, soIndex: number, lines: FulfilLine[], locationId: string | null = null): Promise<Record<string, any>> {
     const { productVariantModel } = this.databaseService.repositories;
     const cogsUpdate: Record<string, any> = {};
     // Bundles: one line per component (qty x component qty); a normal line stays as it is.
@@ -1930,19 +1939,21 @@ export class OrdersService {
         .select('unlimitedStock stock committedStock trackLots')
         .lean();
       if (!variant || (variant as any).unlimitedStock) continue;
-      // One atomic, relative update (the old read-then-$set overwrote any receipt/adjustment that landed in between),
-      // then the same movement on the per-location rows.
-      await productVariantModel.updateOne(
-        { _id: line.variantId ?? item.variantId },
-        [{
-          $set: {
-            stock: { $max: [0, { $subtract: ['$stock', line.quantity] }] },
-            committedStock: { $max: [0, { $subtract: [{ $ifNull: ['$committedStock', 0] }, line.quantity] }] },
-          },
-        }],
-        { updatePipeline: true } as any,
-      );
-      await drainLocationStock(this.databaseService.repositories, String(line.variantId ?? item.variantId), line.quantity);
+      // One atomic, relative update (the old read-then-$set overwrote any receipt/adjustment that landed in between), and the same movement on
+      // the per-location rows — L3.1: both in ONE transaction where the deployment has them (stock + reservation + the order's own location row).
+      await runAtomic((productVariantModel as any).db, async (session) => {
+        await productVariantModel.updateOne(
+          { _id: line.variantId ?? item.variantId },
+          [{
+            $set: {
+              stock: { $max: [0, { $subtract: ['$stock', line.quantity] }] },
+              committedStock: { $max: [0, { $subtract: [{ $ifNull: ['$committedStock', 0] }, line.quantity] }] },
+            },
+          }],
+          { updatePipeline: true, ...(session ? { session } : {}) } as any,
+        );
+        await drainLocationStock(this.databaseService.repositories, String(line.variantId ?? item.variantId), line.quantity, { ...(locationId ? { onlyLocationId: locationId } : {}), session });
+      });
 
       // Real FIFO/FEFO cost-of-goods-sold — only for a lot-tracked variant (see StockLot schema /
       // consumeLotsFifo). This is the ACTUAL moment the unit leaves the building.
@@ -2059,7 +2070,7 @@ export class OrdersService {
     }
 
     if (!so.stockAlreadyDeducted) {
-      const cogsUpdate = await this.deductShippedStock(so, soIndex, check.lines);
+      const cogsUpdate = await this.deductShippedStock(so, soIndex, check.lines, await this.orderFulfilmentLocationId(order));
       if (Object.keys(cogsUpdate).length > 0) await orderModel.updateOne({ _id: orderId }, { $set: cogsUpdate });
     }
 
@@ -2358,7 +2369,7 @@ export class OrdersService {
     const { orderModel, productVariantModel } = this.databaseService.repositories;
     await this.pushTimeline(orderId, 'payment', 'Payment received — order completed', null, 'system');
     // Jumping straight to completed: release the reservation + drop real stock for not-yet-fulfilled sub-orders.
-    await fulfilStockForSellerOrders(productVariantModel, order.sellerOrders, this.databaseService.repositories);
+    await fulfilStockForSellerOrders(productVariantModel, order.sellerOrders, this.databaseService.repositories, { locationId: await this.orderFulfilmentLocationId(order) });
     const now = new Date();
     const updateData: any = {
       isPaid: true,
@@ -3145,7 +3156,7 @@ export class OrdersService {
           // so cancelling before they ship puts the units BACK. Releasing a reservation here would instead eat into
           // units reserved by other, still-open orders.
           await productVariantModel.updateOne({ _id: item.variantId, unlimitedStock: { $ne: true } }, { $inc: { stock: item.quantity } });
-          await restoreLocationStock(this.databaseService.repositories, String(item.variantId), item.quantity);
+          await restoreLocationStock(this.databaseService.repositories, String(item.variantId), item.quantity, { preferLocationId: await this.orderFulfilmentLocationId(order) });
           continue;
         }
         await productVariantModel.updateOne(

@@ -37,6 +37,13 @@ describe('PosEntitlementGuard', () => {
     ...over,
   });
 
+  it('finds the store of a POST sales/batch body ({ sales: [{ sale: { storeId } }] }) instead of answering 400 "storeId is required"', async () => {
+    const req = { method: 'POST', params: {}, query: {}, body: { sales: [{ sale: { storeId: OID } }] } };
+    await expect(guardWith(baseRepos()).canActivate(ctx(req))).resolves.toBe(true);
+    const blocked = { ...req, body: { sales: [{ sale: { storeId: OID } }] } };
+    await expect(guardWith(baseRepos(basicPlan())).canActivate(ctx(blocked))).rejects.toBeInstanceOf(ForbiddenException); // judged against that store's plan
+  });
+
   it('allows a store with an active plan (store id from the URL)', async () => {
     await expect(guardWith(baseRepos()).canActivate(ctx({ params: { storeId: OID } }))).resolves.toBe(true);
   });

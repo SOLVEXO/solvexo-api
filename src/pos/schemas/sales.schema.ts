@@ -94,7 +94,7 @@ export const SaleItemSchema = SchemaFactory.createForClass(SaleItem);
 /** One tender taken for a sale. `amount` is what was APPLIED to the total (cash net of change). */
 @Schema({ _id: false })
 export class SalePayment {
-  @Prop({ enum: ['cash', 'card', 'other', 'raast_qr', 'store_credit'], required: true })
+  @Prop({ enum: ['cash', 'card', 'other', 'raast_qr', 'store_credit', 'exchange_credit'], required: true })
   method: string;
 
   @Prop({ type: Number, required: true })
@@ -122,6 +122,13 @@ export class SalePayment {
   /** G5.4 (optional): a card payment taken on a separate bank terminal — approval code, last 4, terminal label */
   @Prop({ type: Object, default: undefined })
   terminal?: { approvalCode: string | null; last4: string | null; label: string | null };
+
+  /** L2.1 exchange_credit only: the exchange it belongs to, and how the returned value splits over the ORIGINAL sale's tenders. */
+  @Prop({ type: String, default: undefined })
+  exchangeId?: string;
+
+  @Prop({ type: [{ _id: false, method: String, amount: Number, approvalCodeRef: { type: String, default: undefined } }], default: undefined })
+  source?: Array<{ method: string; amount: number; approvalCodeRef?: string }>;
 }
 export const SalePaymentSchema = SchemaFactory.createForClass(SalePayment);
 
@@ -271,7 +278,7 @@ export class Sale {
   taxRate: number | null;
 
   // 'split' when more than one tender was used. For old single-payment sales this is the only payment info.
-  @Prop({ enum: ['cash', 'card', 'other', 'raast_qr', 'store_credit', 'split'], default: 'cash' })
+  @Prop({ enum: ['cash', 'card', 'other', 'raast_qr', 'store_credit', 'exchange_credit', 'split'], default: 'cash' })
   paymentMethod: string;
 
   // G2.4 digital receipt: an unguessable capability token (192 bits). `revokedAt` set = the link no longer works.
@@ -313,6 +320,10 @@ export class Sale {
   // The manager whose verified PIN session authorised the discount (online or offline).
   @Prop({ type: String, default: null })
   approvedBy: string | null;
+
+  /** L2.3: the approval came from the till's offline manager-PIN check (reviewable under Offline approvals). */
+  @Prop({ type: Boolean, default: false })
+  approvedOffline: boolean;
 
   @Prop({ type: Date, default: null })
   approvedAt: Date | null;
@@ -435,6 +446,10 @@ export class Sale {
   // client-generated key is supplied — see PosService.createSale.
   @Prop({ type: String })
   idempotencyKey?: string | null;
+
+  /** L2: set on the NEW sale of an exchange — links it to the credit note of the items that came back (no default, so ordinary sales carry no field). */
+  @Prop({ type: Object })
+  exchange?: { id: string; returnedSaleId: string; returnedSaleNumber: string | null; refundId: string | null; creditNoteNumber: string | null; returnedMinor: number; newMinor: number; netMinor: number; direction: 'customer_pays' | 'store_refunds' | 'even'; exchangeCreditMinor?: number; paidMinor?: number; refundedMinor?: number };
 
   @Prop({ type: Date, default: null })
   voidedAt: Date | null;

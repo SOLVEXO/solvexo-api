@@ -40,6 +40,7 @@ import { QuoteSaleDto } from './dto/quote-sale.dto';
 import { CompleteSaleDto } from './dto/complete-sale.dto';
 import { CashAdjustmentDto } from './dto/cash-adjustment.dto';
 import { RefundSaleDto } from './dto/refund-sale.dto';
+import { ExchangeSaleDto } from './dto/exchange-sale.dto';
 import { PosCatalogService } from './pos-catalog.service';
 import { PosAuthorizer } from './pos-authorizer.service';
 import { PosFiscalService } from './pos-fiscal.service';
@@ -439,8 +440,14 @@ export class PosController {
     const items = body?.sales ?? [];
     if (!items.length || items.length > 25) throw new BadRequestException({ statusCode: 400, code: 'BATCH_SIZE', message: 'A batch holds 1 to 25 sales' });
     const results: any[] = [];
+    const batchStoreId = String(items[0]?.sale?.storeId ?? '');
     for (const it of items) {
-      const key = it.sale.idempotencyKey ?? null;
+      const key = it.sale?.idempotencyKey ?? null;
+      // the entitlement guard judged the store of the FIRST sale: no sale of another store may ride along
+      if (String(it.sale?.storeId ?? '') !== batchStoreId) {
+        results.push({ idempotencyKey: key, ok: false, status: 400, code: 'BATCH_STORE_MISMATCH', message: 'All sales of one batch must belong to the same store', retryable: false });
+        continue;
+      }
       try {
         const res: any = await this.posService.createSale(req.user.userId, it.sale, it.employeeToken);
         await this.fiscal?.afterSaleResponse(it.sale.storeId, res);
@@ -476,6 +483,14 @@ export class PosController {
   @Post('sales/quote')
   quoteSale(@Req() req: any, @Body() dto: QuoteSaleDto) {
     return this.posService.quoteSale(req.user.userId, dto);
+  }
+
+  /** L2.3: small delta for the till's "already returned" cache — sales (last 30 days) that got a return since `since`, with each line's returned qty. */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('sales/returned/:storeId')
+  returnedSince(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.posService.returnedSince(req.user.userId, storeId, query);
   }
 
   /** G2.7: find a sale by the number on the customer's receipt: OFF-… (offline), INV-…, the receipt number or a credit note (a return at another till). */
@@ -551,6 +566,18 @@ export class PosController {
   async refundSale(@Req() req: any, @Param('saleId') saleId: string, @Body() dto: RefundSaleDto, @Headers('x-pos-employee-token') employeeToken?: string, @Headers('idempotency-key') idempotencyKey?: string) {
     const res: any = await this.posService.refundSale(req.user.userId, saleId, dto, employeeToken, idempotencyKey);
     await this.fiscaliseCreditNoteOf(res); // G5.5
+    return res;
+  }
+
+  /** L2: an exchange — the returned items and the new sale in one idempotent call, linked by an exchange id (see PosService.exchangeSale). */
+  @UseGuards(PosAuthGuard, RolesGuard, PosEntitlementGuard)
+  @Roles('seller')
+  @UseInterceptors(IdempotencyInterceptor)
+  @Post('sales/:saleId/exchange')
+  async exchangeSale(@Req() req: any, @Param('saleId') saleId: string, @Body() dto: ExchangeSaleDto, @Headers('x-pos-employee-token') employeeToken?: string, @Headers('idempotency-key') idempotencyKey?: string) {
+    const res: any = await this.posService.exchangeSale(req.user.userId, saleId, dto, employeeToken, idempotencyKey);
+    await this.fiscal?.afterSaleResponse(dto.sale.storeId, { data: res?.data?.sale });
+    await this.fiscaliseCreditNoteOf({ data: res?.data?.returned });
     return res;
   }
 
@@ -844,6 +871,32 @@ export class PosController {
   // ═══════════════════════════════════════════════════════════════════════════
   // AUDIT LOGS  (seller only)
   // ═══════════════════════════════════════════════════════════════════════════
+
+  // L2.3: the till refreshes its offline manager-approval verifiers (active managers + a per-device key; never a PIN or hash).
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('offline-approvers/:storeId')
+  async offlineApprovers(@Req() req: any, @Param('storeId') storeId: string) {
+    await this.posService.verifyStoreOwnership(storeId, req.user.userId);
+    return this.posService.offlineApproverSync(storeId);
+  }
+
+  // L2.3: an approval that covered something with no queue row of its own (a reprint) is reported here when the till is back online.
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Post('offline-approvals/:storeId/report')
+  reportOfflineApproval(@Req() req: any, @Param('storeId') storeId: string, @Body() body: any) {
+    return this.posService.reportOfflineApproval(req.user.userId, storeId, body ?? {});
+  }
+
+  // L2.3: owner review — every approval a till gave without internet.
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @RequireManagerPin()
+  @Roles('seller')
+  @Get('offline-approvals/:storeId')
+  offlineApprovals(@Req() req: any, @Param('storeId') storeId: string, @Query() query: any) {
+    return this.posService.offlineApprovalsReview(req.user.userId, storeId, query);
+  }
 
   @UseGuards(PosAuthGuard, RolesGuard)
   @RequireManagerPin()

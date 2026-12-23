@@ -69,6 +69,49 @@ export class PosCustomersService {
     return { success: true, data: { ...cur, items: withBalance } };
   }
 
+  /**
+   * L2.1 (offline customers): DELTA sync for the till's local customer cache. Keyset paging on (updatedAt, _id) so a page boundary never skips or repeats a row;
+   * `since` (ISO) starts from the cursor the till saved, `cursor` continues a page. Deleted customers come back as tombstones (`deleted: true`) so the till drops them.
+   * Each row carries the LAST-KNOWN loyalty points / store-credit balance as of this answer — balances move by ledger events, not by edits to the customer,
+   * so the till labels them "last known" and spending store credit / points always stays an online check on the server.
+   */
+  async syncDelta(req: Req, storeId: string, q: { since?: string; cursor?: string; limit?: string | number }, t: Tokens) {
+    await this.gate(req, storeId, 'customers.view', t);
+    const limit = Math.min(Math.max(parseInt(String(q?.limit ?? 200), 10) || 200, 1), 500);
+    const filter: any = { storeId };
+    const mark = (q?.cursor ?? '').toString() || null;
+    const sinceIso = (q?.since ?? '').toString() || null;
+    let from: { at: Date; id: string | null } | null = null;
+    if (mark) {
+      const [at, id] = mark.split('|');
+      const d = new Date(at);
+      if (isNaN(d.getTime()) || !/^[0-9a-fA-F]{24}$/.test(id ?? '')) throw new BadRequestException({ statusCode: 400, code: 'CURSOR_INVALID', message: 'Unreadable cursor' });
+      from = { at: d, id };
+    } else if (sinceIso) {
+      const d = new Date(sinceIso);
+      if (isNaN(d.getTime())) throw new BadRequestException({ statusCode: 400, code: 'SINCE_INVALID', message: 'Unreadable "since"' });
+      from = { at: d, id: null };
+    }
+    if (from) {
+      filter.$or = from.id
+        ? [{ updatedAt: { $gt: from.at } }, { updatedAt: from.at, _id: { $gt: from.id } }]
+        : [{ updatedAt: { $gt: from.at } }];
+    } else {
+      filter.isDelete = false; // a first full download has no use for tombstones
+    }
+    const rows: any[] = await this.r.posCustomerModel.find(filter).sort({ updatedAt: 1, _id: 1 }).limit(limit + 1).lean();
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const cur = await this.cur(storeId);
+    const items = await Promise.all(page.map(async (c: any) => {
+      if (c.isDelete) return { id: String(c._id), deleted: true, updatedAt: c.updatedAt };
+      const bal = await this.balances(storeId, c.userId ?? String(c._id));
+      return { id: String(c._id), deleted: false, name: c.name, phone: c.phone ?? null, email: c.email ?? null, priceBookId: c.priceBookId ?? null, userId: c.userId ?? null, updatedAt: c.updatedAt, ...bal };
+    }));
+    const last: any = page[page.length - 1];
+    return { success: true, data: { ...cur, items, hasMore, nextCursor: last ? `${new Date(last.updatedAt).toISOString()}|${String(last._id)}` : (mark ?? null), serverTime: new Date().toISOString() } };
+  }
+
   private validate(dto: any, forCreate: boolean) {
     const name = clean(dto?.name, 120);
     if (forCreate && !name) throw new BadRequestException({ statusCode: 400, code: 'NAME_REQUIRED', message: 'A name is required' });

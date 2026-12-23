@@ -19,11 +19,12 @@ export async function drainLocationStock(
   r: Repos,
   variantId: string,
   qty: number,
-  opts: { preferLocationId?: string | null; session?: ClientSession } = {},
+  opts: { preferLocationId?: string | null; /** L3.1: take ONLY from this location (an order fulfilled at B never touches A). */ onlyLocationId?: string | null; session?: ClientSession } = {},
 ): Promise<number> {
   if (!(qty > 0)) return 0;
   const { session } = opts;
   let rows: any[] = await r.variantLocationStockModel.find({ variantId }).session(session ?? null).lean();
+  if (opts.onlyLocationId) rows = rows.filter((x) => x.locationId === opts.onlyLocationId);
   if (rows.length === 0) return 0;
   rows = [...rows].sort((a, b) => {
     const pa = opts.preferLocationId && a.locationId === opts.preferLocationId ? 1 : 0;
@@ -63,4 +64,20 @@ export async function restoreLocationStock(
   target = target ?? rows[0];
   await r.variantLocationStockModel.updateOne({ _id: target._id }, { $inc: { stock: qty } }, { session });
   return true;
+}
+
+/**
+ * L3.1: the location an order's stock must leave from — the till's location for a till-created order, the explicit `fulfilmentLocationId`,
+ * else the store location whose name equals the pickup location's name. null = unknown (the old "location with the most stock" behaviour).
+ */
+export async function resolveOrderLocationId(r: { storeLocationModel: any }, order: any): Promise<string | null> {
+  const direct = order?.posFulfillment?.locationId ?? order?.fulfilmentLocationId ?? null;
+  if (direct) return String(direct);
+  const name = order?.pickupLocation?.name;
+  const storeId = order?.sellerOrders?.[0]?.storeId;
+  if (name && storeId) {
+    const loc: any = await r.storeLocationModel.findOne({ storeId: String(storeId), name, isDelete: false }).select('_id').lean();
+    if (loc) return String(loc._id);
+  }
+  return null;
 }
