@@ -30,4 +30,14 @@ export class PosStoreSettingsController {
 
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put('label-templates/:storeId')
   putLabelTemplates(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.settings.putLabelTemplates(req, s, b, { employee: e }); }
+
+  // L6: the store's custom sell-screen tiles (any till reads; managers / the owner replace) and best-seller suggestions (read-only, never auto-applied).
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('home-grid/:storeId')
+  homeGrid(@Req() req: any, @Param('storeId') s: string) { return this.settings.getHomeGrid(req, s); }
+
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put('home-grid/:storeId')
+  putHomeGrid(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.settings.putHomeGrid(req, s, b, { employee: e }); }
+
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('home-grid/:storeId/suggestions')
+  homeGridSuggestions(@Req() req: any, @Param('storeId') s: string) { return this.settings.homeGridSuggestions(req, s); }
 }

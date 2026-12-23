@@ -45,6 +45,11 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'GET /api/pos/offline-approvals/:storeId': 'manager-with-limit', // L2.3 owner review
   'POST /api/pos/offline-approvals/:storeId/report': 'cashier', // L2.3 a till reports an offline approval; the token itself is verified server-side
   // L3: online orders at the till. Moving an order along and creating one: any PIN-signed employee; cancel and return/refund inside them need a manager (own session or approver token)
+  'POST /api/pos/gift-cards/:storeId/sell': 'cashier', // L5
+  'POST /api/pos/gift-cards/:storeId/activate': 'cashier',
+  'POST /api/pos/gift-cards/:storeId/topup': 'cashier',
+  'POST /api/pos/gift-cards/:storeId/redeem': 'cashier',
+  'POST /api/pos/gift-cards/:storeId/reverse': 'manager-with-limit', // L5: gives value back to a card
   'GET /api/pos/online-orders/:storeId': 'cashier',
   'GET /api/pos/online-orders/:storeId/lookup': 'cashier',
   'GET /api/pos/online-orders/:storeId/:orderId': 'cashier',
@@ -177,6 +182,9 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PATCH /api/pos/store/settings/:storeId': 'owner',
   'GET /api/pos/store/label-templates/:storeId': 'cashier', // P3: the store's label designs (read-only)
   'PUT /api/pos/store/label-templates/:storeId': 'manager-with-limit', // P3: replace the label designs (catalog.edit), audited
+  'GET /api/pos/store/home-grid/:storeId': 'cashier', // L6: the store's sell-screen tiles (read-only)
+  'PUT /api/pos/store/home-grid/:storeId': 'manager-with-limit', // L6: replace the tiles (catalog.edit), audited
+  'GET /api/pos/store/home-grid/:storeId/suggestions': 'cashier', // L6: best sellers not pinned yet (read-only)
   'GET /api/pos/store/branding/:storeId': 'cashier', // store name + logo as the web storefront shows them (read-only)
   'GET /api/pos/store/time-zone/:storeId': 'cashier',
   'PATCH /api/pos/store/time-zone/:storeId': 'owner',
