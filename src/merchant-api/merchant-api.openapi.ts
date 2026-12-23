@@ -128,7 +128,7 @@ export function buildOpenApiSpec(serverUrl: string = API_PUBLIC_ORIGIN) {
         get: { tags: ['Webhooks'], operationId: 'listWebhooks', summary: 'Webhooks this token made', responses: { ...ok({ type: 'object', properties: { items: { type: 'array', items: ref('Webhook') } } }), ...errors } },
         post: {
           tags: ['Webhooks'], operationId: 'createWebhook', summary: 'Subscribe to events (REST hook)',
-          description: 'For tools like Zapier and Make: subscribe when a user turns an automation on, unsubscribe when they turn it off. Each event needs its read permission (order and refund events: read_orders; product.updated: read_products; inventory.changed: read_inventory; customer.created and form.submitted: read_customers). The webhook belongs to this token: only it can list or delete it, and revoking the token or uninstalling the app removes it. No Idempotency-Key needed.',
+          description: 'For tools like Zapier and Make: subscribe when a user turns an automation on, unsubscribe when they turn it off. Each event needs its read permission (order and refund events: read_orders; product.updated: read_products; inventory.changed: read_inventory; customer.created, form.submitted and booking events: read_customers). The webhook belongs to this token: only it can list or delete it, and revoking the token or uninstalling the app removes it. No Idempotency-Key needed.',
           requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['url', 'events'], properties: { url: { type: 'string', format: 'uri', description: 'Public https address.' }, events: { type: 'array', minItems: 1, items: { type: 'string', enum: [...WEBHOOK_EVENTS] } }, description: { type: 'string', maxLength: 120 } } } } } },
           responses: { ...ok({ allOf: [ref('Webhook'), { type: 'object', properties: { secret: { type: 'string', description: 'Signing secret, shown only here.' } } }] }, 'The new webhook'), ...errors },
         },
@@ -227,5 +227,7 @@ export const WEBHOOK_PAYLOADS: Record<string, string> = {
   'product.updated': '{ product_id, name, slug, status, deleted }',
   'inventory.changed': '{ variant_id, product_id, sku, on_hand, committed, available }',
   'customer.created': '{ customer_id, name, email, phone }',
+  'booking.confirmed': '{ booking_id, service_id, service_name, date, start_time, end_time, status, location, price, currency, customer_name, customer_email, customer_phone }',
+  'booking.cancelled': '{ booking_id, service_id, service_name, date, start_time, end_time, status, location, price, currency, customer_name, customer_email, customer_phone, reason }',
   'form.submitted': '{ message_id, form_name, name, email, phone, message, fields: [{ label, type, value }], submitted_at }',
 };
