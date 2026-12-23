@@ -2270,5 +2270,11 @@ export const STOREFRONT_EN: Record<string, any> = {
   "to": "Bring back on",
   "total": "{{days}} day(s): {{price}}",
   "view": "See your booking"
+ },
+ "bkr3": {
+  "card": "Pay by card now",
+  "go_pay": "Continue to payment",
+  "pay": "How do you want to pay?",
+  "pickup": "Pay at pickup"
  }
 };
