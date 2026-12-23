@@ -199,12 +199,14 @@ export async function importProductsCsv(
   const { collectionModel, supplierModel, shippingProfileModel } = deps.repos;
   const collectionIdByName = new Map<string, string>();
   const autoCollectionNames = new Set<string>();
+  /** Manual collection id -> ids of the products already in it, so a file that repeats what is saved changes nothing. */
+  const collectionMembers = new Map<string, Set<string>>();
   if (collectionModel) {
-    const cols: any[] = await collectionModel.find({ storeId, isDelete: false }).select('_id title name type').lean();
+    const cols: any[] = await collectionModel.find({ storeId, isDelete: false }).select('_id title name type productIds').lean();
     for (const c of cols) {
       const n = String(c.title ?? c.name ?? '').trim().toLowerCase();
       if (!n) continue;
-      if (c.type === 'manual') collectionIdByName.set(n, String(c._id)); else autoCollectionNames.add(n);
+      if (c.type === 'manual') { collectionIdByName.set(n, String(c._id)); collectionMembers.set(String(c._id), new Set((c.productIds ?? []).map(String))); } else autoCollectionNames.add(n);
     }
   }
   const supplierIdByName = new Map<string, string>();
@@ -285,6 +287,16 @@ export async function importProductsCsv(
     if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))) return 'date';
     if (/^https?:\/\/\S+$/i.test(v)) return 'url';
     return 'single_line_text_field';
+  };
+  /** Only the specs whose saved value differs, so a file that repeats what is saved changes nothing. */
+  const changedSpecs = async (productId: string, specs: { name: string; value: string }[]) => {
+    if (!specs.length || !valModel || typeof valModel.find !== 'function' || String(productId).startsWith('preview-')) return specs;
+    const saved: any[] = await valModel.find({ storeId, ownerResource: 'product', ownerId: productId }).lean();
+    const current = new Map(saved.map((v) => [`${v.namespace}:${v.key}`, String(v.value ?? '')]));
+    return specs.filter((s) => {
+      const def = specDefByName.get(s.name.toLowerCase());
+      return !def || current.get(`${def.namespace}:${def.key}`) !== s.value;
+    });
   };
   const applySpecs = async (productId: string, specs: { name: string; value: string }[]) => {
     if (dryRun) return;
@@ -543,11 +555,21 @@ export async function importProductsCsv(
   };
 
   /** Adds the product to the chosen manual collections (never removes it from others — same as picking them in the form). */
+  const collectionsToAdd = (productId: string, ids: string[]) => ids.filter((id) => !collectionMembers.get(id)?.has(productId));
+  const collectionsToRemove = (productId: string, ids: string[]) => ids.filter((id) => collectionMembers.get(id)?.has(productId));
+  /** True when the row's Collections cell would really move the product (a cell that repeats what is saved is not a change). */
+  const collectionsChange = (productId: string, ids: string[], removeIds: string[]) => collectionsToAdd(productId, ids).length > 0 || collectionsToRemove(productId, removeIds).length > 0;
   const applyCollections = async (productId: string, ids: string[], removeIds: string[] = []) => {
     if (dryRun || !collectionModel) return;
-    if (removeIds.length) await collectionModel.updateMany({ _id: { $in: removeIds }, storeId, isDelete: false, type: 'manual' }, { $pull: { productIds: productId } });
-    if (!ids.length) return;
-    await collectionModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+    const add = collectionsToAdd(productId, ids);
+    const remove = collectionsToRemove(productId, removeIds);
+    if (remove.length) {
+      await collectionModel.updateMany({ _id: { $in: remove }, storeId, isDelete: false, type: 'manual' }, { $pull: { productIds: productId } });
+      for (const id of remove) collectionMembers.get(id)?.delete(productId);
+    }
+    if (!add.length) return;
+    await collectionModel.updateMany({ _id: { $in: add }, storeId, isDelete: false, type: 'manual' }, { $addToSet: { productIds: productId } });
+    for (const id of add) collectionMembers.get(id)?.add(productId);
   };
   /** A variant's photos must live in the product gallery too (that is how the form links them). */
   const ensureGallery = async (productId: string, urls: string[]) => {
@@ -590,8 +612,8 @@ export async function importProductsCsv(
       const variantPatch = variantPatchFor(row, v);
       if (row.options.length && optionKey(row.options) !== optionKey(v.options ?? [])) variantPatch.options = row.options;
       if (row.handle) { handlesSeen.add(row.handle); productIdByHandle.set(row.handle, existing.productId); }
-      const specs = carriesProduct ? row.specs : [];
-      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !Object.keys(seoPatch).length && !specs.length && !(carriesProduct && (row.collectionIds.length || row.removeCollectionIds.length))) {
+      const specs = carriesProduct ? await changedSpecs(existing.productId, row.specs) : [];
+      if (!Object.keys(productPatch).length && !Object.keys(variantPatch).length && !Object.keys(seoPatch).length && !specs.length && !(carriesProduct && collectionsChange(existing.productId, row.collectionIds, row.removeCollectionIds))) {
         return { outcome: 'skipped' as const, note: `No changes (SKU ${row.sku})` };
       }
       const changes = describeChanges(productPatch, p, variantPatch, v);
@@ -609,7 +631,7 @@ export async function importProductsCsv(
       const p = await loadProduct(handleProductId);
       const variants: any[] = await productVariantModel.find({ productId: handleProductId, isDelete: false }).lean();
       const productPatch = carriesProduct ? productPatchFor(row, p) : {};
-      const specs = carriesProduct ? row.specs : [];
+      const specs = carriesProduct ? await changedSpecs(handleProductId, row.specs) : [];
       const seoPatch = carriesProduct ? seoPatchFor(row, p) : {};
       handlesSeen.add(row.handle);
       productIdByHandle.set(row.handle, handleProductId);
@@ -617,10 +639,11 @@ export async function importProductsCsv(
       if (Object.keys(productPatch).length) await d.editProduct(sellerId, { productId: handleProductId, ...productPatch });
       await applySpecs(handleProductId, specs);
       await applySeo(handleProductId, seoPatch);
+      const collChanged = carriesProduct && collectionsChange(handleProductId, row.collectionIds, row.removeCollectionIds);
       if (carriesProduct) await applyCollections(handleProductId, row.collectionIds, row.removeCollectionIds);
       if (match) {
         const variantPatch = variantPatchFor(row, match);
-        if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !Object.keys(seoPatch).length && !specs.length) {
+        if (!Object.keys(variantPatch).length && !Object.keys(productPatch).length && !Object.keys(seoPatch).length && !specs.length && !collChanged) {
           return { outcome: 'skipped' as const, note: `No changes (${row.handle} ${row.options.map((o) => o.value).join(' / ') || 'default variant'})` };
         }
         if (Object.keys(variantPatch).length) await d.updateVariant(sellerId, handleProductId, String(match._id), variantPatch);
