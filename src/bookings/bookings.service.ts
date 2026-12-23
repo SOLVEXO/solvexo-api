@@ -108,7 +108,7 @@ export class BookingsService {
 
   /** A staff login linked to one provider may only act on that provider's own bookings. */
   async assertProviderOwns(storeId: string, bookingId: string, providerId: string): Promise<void> {
-    const ok = await this.bookingModel.exists({ _id: bookingId, storeId, providerId });
+    const ok = await this.bookingModel.exists({ _id: bookingId, storeId, $or: [{ providerId }, { providerIds: providerId }] });
     if (!ok) throw new ForbiddenException('This appointment belongs to someone else.');
   }
   private get serviceModel()      { return this.db.repositories.bookableServiceModel; }
@@ -472,7 +472,7 @@ export class BookingsService {
         endDate: departure?.endDate ?? null,
         locationType,
         serviceAddress: dto.serviceAddress ?? null,
-        meetingLink: null,
+        meetingLink: locationType === 'virtual' ? (service as any).meetingUrl ?? null : null,
         price,
         currency: service.currency,
         paymentProvider: dto.packagePurchaseId ? null : payLater ? 'pay_later' : this.gateway.providerName,
@@ -492,7 +492,7 @@ export class BookingsService {
         customerPhone: dto.phone ? String(dto.phone).trim().slice(0, 30) : null,
         clientKey: buyerId,
         createdBy: 'customer',
-        providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null,
+        providerId: slot.providerId ?? null, providerIds: (slot as any).providerIdsChosen ?? [], resourceId: (slot as any).resourceId ?? null,
         amountPaid: 0,
         balanceDue: payLater ? price : this.round(price - chargeNow),
       });
@@ -840,7 +840,7 @@ export class BookingsService {
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
     const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, partySize: booking.partySize || 1 });
-    if (slot) { booking.providerId = slot.providerId ?? null; booking.resourceId = (slot as any).resourceId ?? null; }
+    if (slot) { booking.providerId = slot.providerId ?? null; booking.providerIds = (slot as any).providerIdsChosen ?? []; booking.resourceId = (slot as any).resourceId ?? null; }
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     const oldDate = booking.date;
@@ -910,7 +910,7 @@ export class BookingsService {
     else if (query.needs === 'advance_waiting') { filter.status = 'pending_payment'; filter['payments.kind'] = 'advance'; }
     else if (query.needs === 'balance_overdue') filter.payments = { $elemMatch: { kind: 'balance', status: { $in: ['awaiting', 'rejected', 'submitted'] }, dueAt: { $lt: new Date() } } };
     if (query.serviceId) filter.serviceId = query.serviceId;
-    if (query.providerId) filter.providerId = String(query.providerId);
+    if (query.providerId) filter.$or = [{ providerId: String(query.providerId) }, { providerIds: String(query.providerId) }];
     if (query.from && query.to && /^\d{4}-\d{2}-\d{2}$/.test(String(query.from)) && /^\d{4}-\d{2}-\d{2}$/.test(String(query.to))) {
       filter.date = { $gte: new Date(`${query.from}T00:00:00.000Z`), $lte: new Date(`${query.to}T23:59:59.999Z`) };
     }
@@ -1023,7 +1023,7 @@ export class BookingsService {
     if (isNaN(date.getTime())) throw new BadRequestException('Invalid date');
 
     const slot = await this.pickSlot(service, date, dto.startTime, { excludeBookingId: String(booking._id), preferProviderId: booking.providerId, skipNotice: true, partySize: booking.partySize || 1 });
-    if (slot) { booking.providerId = slot.providerId ?? null; booking.resourceId = (slot as any).resourceId ?? null; }
+    if (slot) { booking.providerId = slot.providerId ?? null; booking.providerIds = (slot as any).providerIdsChosen ?? []; booking.resourceId = (slot as any).resourceId ?? null; }
     if (!slot) throw new BadRequestException('This time slot is not available');
 
     const oldDate = booking.date;
@@ -1093,7 +1093,7 @@ export class BookingsService {
         const companionPrice = companionQuote.total;
         // eslint-disable-next-line no-await-in-loop
         await this.bookingModel.create({
-          ...copy, serviceId: String(svc._id), startTime: slot.startTime ?? start, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, locationType, groupId,
+          ...copy, serviceId: String(svc._id), startTime: slot.startTime ?? start, endTime: slot.endTime, providerId: slot.providerId ?? null, providerIds: (slot as any).providerIdsChosen ?? [], resourceId: (slot as any).resourceId ?? null, locationType, groupId,
           price: companionPrice, currency: svc.currency, balanceDue: companionPrice, amountPaid: 0, priceAdjustments: companionQuote.adjustments, couponId: null, couponCode: null, couponDiscount: 0, rooms: [], addons: [], answers: [], partySize: 1, reminderSentAt: null, followUpSentAt: null,
           status: 'confirmed', providerChargeId: null, policyAcceptedAt: null,
         });
@@ -1163,7 +1163,7 @@ export class BookingsService {
         // eslint-disable-next-line no-await-in-loop
         // Every date is priced on its own (a weekend repeat costs the weekend price); a code or certificate is used once, by the first booking.
         const money = await this.repeatMoney(first, service, iso);
-        const made: any = await this.bookingModel.create({ ...copy, ...money, couponId: null, couponCode: null, couponDiscount: 0, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
+        const made: any = await this.bookingModel.create({ ...copy, ...money, couponId: null, couponCode: null, couponDiscount: 0, date: d, endTime: slot.endTime, providerId: slot.providerId ?? null, providerIds: (slot as any).providerIdsChosen ?? [], resourceId: (slot as any).resourceId ?? null, seriesId, reminderSentAt: null, status: 'confirmed', providerChargeId: null });
         if (Number(made?.amountPaid) > 0) await this.recordDirectBookingSale(made, Number(made.amountPaid), 'paid', false);
         booked.push(iso);
       } catch { skipped.push(iso); }
@@ -1252,10 +1252,10 @@ export class BookingsService {
         ...(sellerAgent ?? {}),
         ...(sellerCoupon ?? {}),
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
-        locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: null,
+        locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: locationType === 'virtual' ? service.meetingUrl ?? null : null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
         partySize: party, addons, priceLines: sellerPick?.lines ?? [], priceAdjustments: sellerQuote.adjustments, rooms: sellerRooms.lines, people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey, hasSensitive: hasSensitiveAnswers(answers as any, people as any),
-        createdBy: 'seller', providerId: slot.providerId ?? null, resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
+        createdBy: 'seller', providerId: slot.providerId ?? null, providerIds: (slot as any).providerIdsChosen ?? [], resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {
       if (sellerCoupon) await this.coupons!.release(sellerCoupon).catch(() => undefined);

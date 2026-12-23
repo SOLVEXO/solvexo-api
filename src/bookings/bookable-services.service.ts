@@ -16,6 +16,7 @@ import { normalizeBulletList, normalizeItinerary } from './utils/tour-content.ut
 import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { sanitizeRoomTypes } from './utils/room-types.util';
+import { cleanMeetingUrl } from './utils/staff-assign.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -130,6 +131,9 @@ export class BookableServicesService {
       paymentMode,
       reminderHours: dto.reminderHours ?? 24,
       bufferMinutes: dto.bufferMinutes ?? 0,
+      assignment: (dto as any).assignment === 'round_robin' ? 'round_robin' : 'first',
+      providersPerBooking: Math.min(4, Math.max(1, Math.floor(Number((dto as any).providersPerBooking) || 1))),
+      meetingUrl: cleanMeetingUrl((dto as any).meetingUrl),
       travelMinutes: dto.travelMinutes ?? 0,
       resourceIds: await this.cleanResourceIds(storeId, dto.resourceIds),
       minNoticeHours: dto.minNoticeHours ?? 0,
@@ -200,6 +204,9 @@ export class BookableServicesService {
     if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
     if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
     if (dto.bufferMinutes !== undefined) service.bufferMinutes = dto.bufferMinutes;
+    if ((dto as any).assignment !== undefined) (service as any).assignment = (dto as any).assignment === 'round_robin' ? 'round_robin' : 'first';
+    if ((dto as any).providersPerBooking !== undefined) (service as any).providersPerBooking = Math.min(4, Math.max(1, Math.floor(Number((dto as any).providersPerBooking) || 1)));
+    if ((dto as any).meetingUrl !== undefined) (service as any).meetingUrl = cleanMeetingUrl((dto as any).meetingUrl);
     if (dto.travelMinutes !== undefined) service.travelMinutes = dto.travelMinutes;
     if (dto.resourceIds !== undefined) service.resourceIds = await this.cleanResourceIds(String(service.storeId), dto.resourceIds);
     if (dto.minNoticeHours !== undefined) service.minNoticeHours = dto.minNoticeHours;

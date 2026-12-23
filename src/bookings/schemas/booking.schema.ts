@@ -70,6 +70,8 @@ export class Booking {
 
   // The staff member (ServiceProvider) who takes this appointment; null when the service has no staff list.
   @Prop({ type: String, default: null }) providerId: string | null;
+  /** Everyone the booking needs when the service takes several staff at once (providerId is the first of them). */
+  @Prop({ type: [String], default: [] }) providerIds: string[];
   // The room / equipment this appointment occupies (when the service needs one).
   @Prop({ type: String, default: null }) resourceId: string | null;
   // A tip the customer gave the staff member (recorded by the seller when the visit is done; money never passes through Solvexo).

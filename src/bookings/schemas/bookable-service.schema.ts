@@ -61,6 +61,12 @@ export class BookableService {
 
   // Scheduling rules: free minutes after each appointment, earliest/latest a customer may book, and an advance paid by card.
   @Prop({ type: Number, default: 0, min: 0, max: 120 }) bufferMinutes: number;
+  /** With several staff: 'first' = the first free person, 'round_robin' = the person with the fewest upcoming bookings. */
+  @Prop({ type: String, enum: ['first', 'round_robin'], default: 'first' }) assignment: string;
+  /** How many staff members one booking needs at the same time (a panel, a two-person crew). 1 = one person. */
+  @Prop({ type: Number, default: 1, min: 1, max: 4 }) providersPerBooking: number;
+  /** A fixed video-call link (a Zoom / Meet personal room) every online booking of this service shows. */
+  @Prop({ type: String, default: null }) meetingUrl: string | null;
   // Travel time added after each visit at the customer's address (only for services that are visit-only).
   @Prop({ type: Number, default: 0, min: 0, max: 180 }) travelMinutes: number;
   // Rooms / chairs / machines this service needs: a time is only bookable while at least one of them is free.

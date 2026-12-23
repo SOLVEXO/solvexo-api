@@ -106,6 +106,21 @@ export class CreateServiceDto {
   @Max(120)
   bufferMinutes?: number;
 
+  @ApiProperty({ required: false, enum: ['first', 'round_robin'] })
+  @IsOptional()
+  assignment?: string;
+
+  @ApiProperty({ required: false, minimum: 1, maximum: 4 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(4)
+  providersPerBooking?: number;
+
+  @ApiProperty({ required: false, description: 'A fixed https video-call link for online bookings' })
+  @IsOptional()
+  meetingUrl?: string;
+
   @ApiProperty({ required: false, minimum: 0, maximum: 180, description: 'Travel minutes added after each visit at the customer address' })
   @IsOptional()
   @IsInt()
