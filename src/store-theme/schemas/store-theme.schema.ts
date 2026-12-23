@@ -281,6 +281,7 @@ export class StorefrontHeader {
   @Prop({ type: String, enum: ['icon', 'bar'], default: 'icon' }) searchStyle: 'icon' | 'bar';
   @Prop({ type: String, default: null }) iconsPosition: string | null; // where the icons group sits (left / center / right); null = the theme's own
   @Prop({ type: [String], default: [] }) iconsOrder: string[]; // order of the header icons (search / account / wishlist / cart); empty = the theme's own
+  @Prop({ type: String, default: null }) sectionsPosition: string | null; // header sections: below the header bar (default) or above it
   @Prop({ type: String, default: null }) ctaPosition: string | null; // where the header button sits (menu / right); null = the theme's own
   @Prop({ type: String, default: 'icons' }) searchPosition: string; // bar only: next to the icons, or centered on its own row
   @Prop({ type: String, default: null }) ctaLabel: string | null;
@@ -362,6 +363,8 @@ export class StorefrontFooter {
   @Prop({ type: Boolean, default: false }) socialFilled: boolean;
   // Width and height of one social icon button in px (24–72); null = the theme's own size.
   @Prop({ type: Number, default: null }) socialSize: number | null;
+  // Footer sections: above the footer panel (default) or below it.
+  @Prop({ type: String, default: null }) sectionsPosition: string | null;
   @Prop({ type: Boolean, default: false }) newsletterTop: boolean;     // Email sign-up as a wide strip above the columns
   @Prop({ type: Boolean, default: true }) mobileAccordion: boolean;    // columns fold on phones
   @Prop({ type: Boolean, default: true }) showPolicyLinks: boolean;

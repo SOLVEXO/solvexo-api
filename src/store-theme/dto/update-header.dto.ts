@@ -110,6 +110,7 @@ export class UpdateHeaderDto {
   @ApiProperty({ required: false, nullable: true, enum: ['left', 'center', 'right'] }) @IsOptional() @IsIn(['left', 'center', 'right']) iconsPosition?: 'left' | 'center' | 'right';
   @ApiProperty({ required: false, type: [String], description: 'Order of the header icons, e.g. search,account,wishlist,cart.' })
   @IsOptional() @IsArray() @ArrayMaxSize(4) @IsIn(['search', 'account', 'wishlist', 'cart'], { each: true }) iconsOrder?: string[];
+  @ApiProperty({ required: false, nullable: true, enum: ['above', 'below'] }) @IsOptional() @IsIn(['above', 'below']) sectionsPosition?: 'above' | 'below';
   @ApiProperty({ required: false, nullable: true, enum: ['menu', 'right'] }) @IsOptional() @IsIn(['menu', 'right']) ctaPosition?: 'menu' | 'right';
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(500) ctaLabel?: string | null;
   @ApiProperty({ required: false, nullable: true }) @ValidateIf((_, v) => v !== null && v !== undefined && v !== '') @Matches(/^(https?:\/\/\S+|\/(?!\/)\S*)$/i, { message: 'Button link must start with https://, http:// or /' }) @MaxLength(500) ctaLink?: string | null;
