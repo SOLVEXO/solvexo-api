@@ -1279,15 +1279,19 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
         emitter.write(html);
       };
       if (kind === 'blocks') {
-        const children = parentBlock && Array.isArray(parentBlock.blocks) ? parentBlock.blocks : (Array.isArray(section?.blocks) ? section.blocks : []);
+        // Inside a block, `content_for 'blocks'` means THAT block's children (never the section's: a block whose children are missing
+        // used to fall back to the section's own block list, which made every product card render the whole section again).
+        const children = parentBlock ? (Array.isArray(parentBlock.blocks) ? parentBlock.blocks : []) : (Array.isArray(section?.blocks) ? section.blocks : []);
         for (const child of children) yield* renderBlock(child);
       } else if (kind === 'block') {
         const id = String(params.id ?? params.type ?? '');
         const type = String(params.type ?? '');
         const file = byPath.get('blocks/' + type + '.liquid');
-        const saved = section?.blocks_by_id?.[id];
+        // The block tree (ordered, children as arrays) holds the template's own static blocks; blocks_by_id is the raw map (children as an object).
+        const findBlock = (list: any, wanted: string): any => { for (const b of Array.isArray(list) ? list : []) { if (b?.id === wanted) return b; const inner = findBlock(b?.blocks, wanted); if (inner) return inner; } return null; };
+        const saved = findBlock(section?.blocks, id) ?? section?.blocks_by_id?.[id];
         const defaults = file ? applySectionSettingDefaults(file.content, { settings: saved?.settings ?? {}, blocks: {} }).settings : (saved?.settings ?? {});
-        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: saved?.blocks ?? [], static: true });
+        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: Array.isArray(saved?.blocks) ? saved.blocks : (saved?.blocks && typeof saved.blocks === 'object' ? buildBlockTree(saved.blocks, saved.block_order, (ctx.get(['__resources']) as any), byPath) : []), static: true });
       }
     },
   } as any);
@@ -1421,9 +1425,28 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     rendered = rendered.replace('<!-- SHOPIFY_CONTENT_FOR_LAYOUT -->', content);
     if (!/<html[\s>]/i.test(rendered)) rendered = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${rendered}</body></html>`;
     rendered = applyPreviewCsp(appendStorefrontBridge(rendered, String(context.__storefrontOrigin ?? '')));
-    return rendered;
+    return dedupeInlineAssets(rendered);
   }
-  return applyPreviewCsp(appendStorefrontBridge(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Theme preview</title></head><body>${content}</body></html>`, String(context.__storefrontOrigin ?? '')));
+  return applyPreviewCsp(appendStorefrontBridge(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Theme preview</title></head><body>${dedupeInlineAssets(content)}</body></html>`, String(context.__storefrontOrigin ?? '')));
+}
+
+/**
+ * Shopify prints a section's `{% stylesheet %}` / `{% javascript %}` once per page however many times the section or block is on it.
+ * Here each use printed its own copy (Horizon's collection page: 1,176 style tags, 7 MB of HTML, scripts run again). An inline
+ * style or script block that is byte for byte the same as an earlier one is dropped; short blocks (per-instance values such as a
+ * section id) and anything with a src, a type other than plain JavaScript, or JSON data are never touched.
+ */
+export function dedupeInlineAssets(html: string): string {
+  const seen = new Set<string>();
+  return html.replace(/<(style|script)(\s[^>]*)?>([\s\S]*?)<\/\1>/gi, (whole, tag: string, attrs: string | undefined, body: string) => {
+    if (body.length < 300) return whole;
+    const a = (attrs ?? '').toLowerCase();
+    if (tag.toLowerCase() === 'script' && (/\ssrc=/.test(a) || (/\stype=/.test(a) && !/type=["']?(module|text\/javascript)/.test(a)))) return whole;
+    const key = `${tag.toLowerCase()}|${a}|${body}`;
+    if (seen.has(key)) return '';
+    seen.add(key);
+    return whole;
+  });
 }
 
 function stripSchemaTags(source: string): string { return source.replace(/\{%\s*schema\s*%\}[\s\S]*?\{%\s*endschema\s*%\}/g, ''); }

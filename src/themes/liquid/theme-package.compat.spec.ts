@@ -1,4 +1,4 @@
-import { buildStoredZip, readThemeZip, renderThemePreview, validateThemePackage } from './theme-package.service';
+import { buildStoredZip, dedupeInlineAssets, readThemeZip, renderThemePreview, validateThemePackage } from './theme-package.service';
 
 const f = (path: string, content: string) => ({ path, encoding: 'utf8' as const, content, size: content.length, sha256: '' });
 const LAYOUT = '<html><body>{{ content_for_layout }}</body></html>';
@@ -151,5 +151,33 @@ describe('Shopify image_tag and snippet visibility', () => {
     const html = await renderThemePreview(files, { shop: { name: 'Atelier' } });
     expect(html).toContain('ID=[m]');
     expect(html).toContain('SHOP=[Atelier]');
+  });
+});
+
+describe('static blocks and repeated inline assets', () => {
+  const LAYOUT3 = '<html><body>{{ content_for_layout }}</body></html>';
+  it('a static block keeps its own children: {% content_for "blocks" %} inside it does not render the whole section again', async () => {
+    const template = { sections: { m: { type: 'main', blocks: { f: { type: 'filt', settings: {} }, card: { type: 'card', settings: {}, blocks: { t: { type: 'title', settings: {} } }, block_order: ['t'] } }, block_order: [] } }, order: ['m'] };
+    const files = [
+      f('layout/theme.liquid', LAYOUT3),
+      f('templates/index.json', JSON.stringify(template)),
+      f('sections/main.liquid', "{% content_for 'block', type: 'filt', id: 'f' %}{% for i in (1..3) %}{% content_for 'block', type: 'card', id: 'card' %}{% endfor %}"),
+      f('blocks/filt.liquid', '[FILTERS]'),
+      f('blocks/card.liquid', '[CARD {% content_for "blocks" %}]'),
+      f('blocks/title.liquid', '(TITLE)'),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html.split('[FILTERS]').length - 1).toBe(1);
+    expect(html.split('[CARD (TITLE)]').length - 1).toBe(3);
+  });
+
+  it('drops an inline style/script block that is identical to an earlier one, but keeps short, src and JSON blocks', () => {
+    const css = '.a{color:red}'.repeat(40);
+    const html = `<style>${css}</style><p>x</p><style>${css}</style><style>.b{}</style><style>.b{}</style><script src="/a.js"></script><script src="/a.js"></script><script type="application/json">${'{"a":1}'.repeat(60)}</script><script type="application/json">${'{"a":1}'.repeat(60)}</script>`;
+    const out = dedupeInlineAssets(html);
+    expect(out.split(css).length - 1).toBe(1);
+    expect(out.split('.b{}').length - 1).toBe(2);
+    expect(out.split('src="/a.js"').length - 1).toBe(2);
+    expect(out.split('application/json').length - 1).toBe(2);
   });
 });
