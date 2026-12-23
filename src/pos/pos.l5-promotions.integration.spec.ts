@@ -64,3 +64,24 @@ it('an offline / local-first sale with more promotion than the server allows is 
   expect(sale.needsReview).toBe(true);
   expect(sale.flags.map((f: any) => f.type)).toContain('promotion_difference');
 });
+
+it('a coupon stacks on the promotions: promotions first, the coupon on what is left, one discount stored', async () => {
+  const { s, base } = await setup();
+  const p: any = await promo(s.storeId); // 10% of 200 = 20
+  await r.couponModel.create({ code: 'TENOFF', scope: 'seller', storeId: s.storeId, discountType: 'percentage', discountValue: 10, isActive: true, posEnabled: true, usageCount: 0, isDelete: false });
+  // after the promotion 180 remains; 10% of 180 = 18 → total discount 38, pay 162
+  const res: any = await svc.createSale(s.sellerId, { ...base, items: [{ productId: s.productId, variantId: s.variantId, qty: 2 }], discountType: 'amount', discountValue: 20, couponCode: 'TENOFF', promotions: [{ promotionId: String(p._id), name: '10% off', amountMinor: 2000 }], amountTendered: 162, idempotencyKey: 'pr6' } as any, undefined);
+  const sale: any = await r.saleModel.findById(res.data._id).lean();
+  expect(sale.total).toBe(162);
+  expect(sale.couponDiscountMinor).toBe(1800);
+  expect(sale.promotions).toHaveLength(1);
+  expect((await r.couponModel.findOne({ code: 'TENOFF' }).lean()).usageCount).toBe(1);
+});
+
+it('an exclusive promotion refuses a coupon on a live sale', async () => {
+  const { s, base } = await setup();
+  const p: any = await promo(s.storeId, { discountValue: 30, pos: { kind: 'standard', exclusive: true } });
+  await r.couponModel.create({ code: 'TENOFF', scope: 'seller', storeId: s.storeId, discountType: 'percentage', discountValue: 10, isActive: true, posEnabled: true, usageCount: 0, isDelete: false });
+  await expect(svc.createSale(s.sellerId, { ...base, items: [{ productId: s.productId, variantId: s.variantId, qty: 2 }], discountType: 'amount', discountValue: 60, couponCode: 'TENOFF', promotions: [{ promotionId: String(p._id), name: '30% off', amountMinor: 6000 }], amountTendered: 100, idempotencyKey: 'pr7' } as any, undefined))
+    .rejects.toMatchObject({ response: { code: 'COUPON_BLOCKED_BY_PROMOTION' } });
+});
