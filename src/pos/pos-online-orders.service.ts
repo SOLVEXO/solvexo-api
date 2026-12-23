@@ -6,7 +6,7 @@ import { OrdersService } from '@/orders/orders.service';
 import { PosService } from './pos.service';
 import { PosAuthorizer } from './pos-authorizer.service';
 import { AVAILABLE_STOCK_EXPR } from '../common/stock-availability.util';
-import { restoreLocationStock } from '../common/location-stock.util';
+import { resolveOrderLocationId, restoreLocationStock } from '../common/location-stock.util';
 import { reserveRefundCapacity } from '../common/refund-cap.util';
 import { computeTotals, fromMinor, toMinor } from './pos-money.util';
 
@@ -26,17 +26,20 @@ export function allocateTax(items: Array<{ lineM: number; taxM: number }>, taxM:
  * finance ledger and the stock hand-off are the SAME code the storefront orders already use — nothing is re-implemented here except the POS stages,
  * who-did-what, idempotency and the till-side return.
  *
- * POS stages (what staff see) → the order's own status:
+ * POS stages (what staff see) → the order's own status (courier = type ship: packing = preparing, "ready to ship" = ready, "shipped" = out_for_delivery,
+ * and "returned" is the existing till return below, not a new status):
  *   new → pending · preparing → processing · ready → shipped (pickup: "ready for pickup" e-mail) / processing (local delivery, ship: stage only)
  *   out_for_delivery → shipped (+ a "Local delivery" tracking record) · handed_over (pickup) / delivered → delivered · cancelled → cancelled
  */
+const TILL_TENDERS = ['cash_on_delivery', 'manual', 'manual_bank_transfer', 'store_credit', 'free', 'b2b_terms'];
 export type PosStage = 'new' | 'preparing' | 'ready' | 'out_for_delivery' | 'handed_over' | 'delivered' | 'cancelled';
 export type PosOrderType = 'pickup' | 'local_delivery' | 'ship';
 
 const FLOW: Record<PosOrderType, PosStage[]> = {
   pickup: ['new', 'preparing', 'ready', 'handed_over'],
   local_delivery: ['new', 'preparing', 'ready', 'out_for_delivery', 'delivered'],
-  ship: ['new', 'preparing', 'out_for_delivery', 'delivered'],
+  // courier: new → packing (preparing) → ready to ship → shipped (out_for_delivery, courier + tracking) → delivered
+  ship: ['new', 'preparing', 'ready', 'out_for_delivery', 'delivered'],
 };
 
 const err = (status: number, code: string, message: string, extra: object = {}) => {
@@ -81,6 +84,16 @@ export class PosOnlineOrdersService {
     return o?.fulfillmentMethod === 'pickup' ? 'pickup' : 'ship';
   }
 
+  /** Courier / tracking details once an order is shipped: who, when, which courier and number (null before that). */
+  static shippingOf(o: any, so: any) {
+    const sh = (so?.shipments ?? []).length ? so.shipments[so.shipments.length - 1] : null;
+    const t = sh?.tracking ?? so?.tracking ?? null;
+    const entry = [...(o?.posFulfillment?.log ?? [])].reverse().find((l: any) => l.stage === 'out_for_delivery');
+    const shippedAt = sh?.shippedAt ?? entry?.at ?? (t ? so?.shippedAt ?? null : null);
+    if (!t && !entry && !shippedAt) return null;
+    return { carrier: t?.carrier ?? null, trackingNumber: t?.trackingNumber ?? null, trackingUrl: t?.trackingUrl ?? null, shippedAt: shippedAt ?? null, shippedBy: entry?.employeeName ?? null, shippedById: entry?.employeeId ?? null };
+  }
+
   static stageOf(o: any, so: any): PosStage {
     const type = PosOnlineOrdersService.typeOf(o);
     const kept = o?.posFulfillment?.stage as PosStage | undefined;
@@ -118,7 +131,9 @@ export class PosOnlineOrdersService {
       })),
       notes: o.posFulfillment?.notes ?? o.notes ?? null,
       createdBy: o.posFulfillment?.createdBy ?? null,
-      log: (o.posFulfillment?.log ?? []).map((l: any) => ({ stage: l.stage, at: l.at, employeeId: l.employeeId ?? null })),
+      log: (o.posFulfillment?.log ?? []).map((l: any) => ({ stage: l.stage, at: l.at, employeeId: l.employeeId ?? null, employeeName: l.employeeName ?? null })),
+      shipping: PosOnlineOrdersService.shippingOf(o, so),
+      cancelRefund: o.posFulfillment?.cancelRefund ?? null,
       createdAt: o.createdAt, updatedAt: o.updatedAt,
     };
   }
@@ -128,16 +143,18 @@ export class PosOnlineOrdersService {
    * The store's orders that are the till's business: pickup, local delivery, anything created at a till, and (with `type=ship`) ship-from-store.
    * Delta by `since` (updatedAt) with a keyset cursor, so the till's offline copy only asks for what changed.
    */
-  async list(req: any, storeId: string, q: { stage?: string; type?: string; since?: string; cursor?: string; limit?: string; q?: string }, t: { employee?: string }) {
+  async list(req: any, storeId: string, q: { stage?: string; type?: string; scope?: string; since?: string; cursor?: string; limit?: string; q?: string }, t: { employee?: string }) {
     await this.ownedStore(req, storeId);
     await this.who(req, storeId, t);
     const limit = Math.min(Math.max(parseInt(q.limit as any) || 50, 1), 200);
     const filter: any = { isDelete: false, 'sellerOrders.storeId': storeId };
     const or: any[] = [{ fulfillmentMethod: 'pickup' }, { localDelivery: true }, { channel: 'pos' }, { posFulfillment: { $ne: null } }];
+    // scope=all (the till's "All" filter): EVERY storefront order of the store, courier included. Without it the old selection stays (older apps).
+    const everything = q.scope === 'all';
     if (q.type === 'ship') or.push({ fulfillmentMethod: 'ship' });
-    filter.$or = or;
-    if (q.type && q.type !== 'ship' && q.type !== 'all') {
-      filter.$and = [q.type === 'local_delivery' ? { localDelivery: true } : q.type === 'pickup' ? { fulfillmentMethod: 'pickup', localDelivery: { $ne: true } } : {}];
+    if (!everything) filter.$or = or;
+    if (q.type && q.type !== 'all' && (q.type !== 'ship' || everything)) {
+      filter.$and = [q.type === 'local_delivery' ? { localDelivery: true } : q.type === 'pickup' ? { fulfillmentMethod: 'pickup', localDelivery: { $ne: true } } : { fulfillmentMethod: { $nin: ['pickup'] }, localDelivery: { $ne: true } }];
     }
     if (q.q?.trim()) filter.orderNumber = { $regex: q.q.trim().replace(/^SVXO:/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
     const since = q.since ? new Date(q.since) : null;
@@ -159,7 +176,7 @@ export class PosOnlineOrdersService {
       data: {
         items: rows, hasMore: docs.length > limit,
         nextCursor: last ? `${new Date(last.updatedAt).toISOString()}|${last._id}` : q.cursor ?? null,
-        newCount: await this.r.orderModel.countDocuments({ isDelete: false, 'sellerOrders': { $elemMatch: { storeId, status: 'pending' } }, $or: or }),
+        newCount: await this.r.orderModel.countDocuments({ isDelete: false, 'sellerOrders': { $elemMatch: { storeId, status: 'pending' } }, ...(everything ? {} : { $or: or }) }),
         serverTime: new Date().toISOString(),
       },
     };
@@ -196,7 +213,7 @@ export class PosOnlineOrdersService {
    * `unchanged`. Forward only along the order's own flow (pickup / local delivery / ship); skipping a step is allowed (a customer is at the counter).
    * The underlying call is the storefront's own status update, so stock, finance and the customer messages behave exactly as for web orders.
    */
-  async setStage(req: any, storeId: string, orderId: string, body: { stage?: PosStage; requestId?: string; reason?: string; tracking?: any; collect?: { method?: string } }, t: { employee?: string; approver?: string }) {
+  async setStage(req: any, storeId: string, orderId: string, body: { stage?: PosStage; requestId?: string; reason?: string; sessionId?: string; tracking?: any; locationId?: string; collect?: { method?: string } }, t: { employee?: string; approver?: string }) {
     const store = await this.ownedStore(req, storeId);
     const stage = body.stage as PosStage;
     if (!['preparing', 'ready', 'out_for_delivery', 'handed_over', 'delivered', 'cancelled'].includes(stage)) throw err(400, 'STAGE_INVALID', 'Unknown stage');
@@ -205,6 +222,7 @@ export class PosOnlineOrdersService {
     if (!requestId) throw err(400, 'REQUEST_ID_REQUIRED', 'requestId is required so a retry is not applied twice');
     let o = await this.load(storeId, orderId);
     if ((o.posFulfillment?.log ?? []).some((l: any) => l.requestId === requestId)) return { success: true, data: { ...this.row(o, storeId), unchanged: true } };
+    let refund: { mode: string; amount: number; note: string } | null = null;
 
     const si = o.sellerOrders.findIndex((s: any) => s.storeId === storeId);
     const so = o.sellerOrders[si];
@@ -213,12 +231,57 @@ export class PosOnlineOrdersService {
     if (current === stage) return { success: true, data: { ...this.row(o, storeId), unchanged: true } };
     if (current === 'cancelled') throw err(409, 'ORDER_CANCELLED', 'This order was cancelled');
     const label = (s: string) => s.replace(/_/g, ' ');
+    // A storefront order has no till record yet: create it, and pin the location its stock leaves from (the till's, else the store's default) so the
+    // reservation / drain is explicit like a pickup order's — never guessed from "the location with the most stock".
+    if (!o.posFulfillment) {
+      await this.r.orderModel.updateOne({ _id: orderId, $or: [{ posFulfillment: null }, { posFulfillment: { $exists: false } }] }, { $set: { posFulfillment: { stage: current, locationId: null, log: [] } } });
+      o = await this.load(storeId, orderId);
+    }
+    if (stage !== 'cancelled' && !(await resolveOrderLocationId(this.r, o))) {
+      const want = body.locationId ?? null;
+      let loc: any = want ? await this.r.storeLocationModel.findOne({ _id: want, storeId, isDelete: false }).select('_id').lean() : null;
+      if (want && !loc) throw err(400, 'LOCATION_INVALID', 'Unknown location');
+      loc = loc ?? await this.r.storeLocationModel.findOne({ storeId, isDelete: false, isDefault: true }).select('_id').lean() ?? await this.r.storeLocationModel.findOne({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id').lean();
+      if (loc) { await this.r.orderModel.updateOne({ _id: orderId }, { $set: { 'posFulfillment.locationId': String(loc._id) } }); o = await this.load(storeId, orderId); }
+    }
+    const clean = (v: any, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+    const given = body.tracking && typeof body.tracking === 'object' ? { carrier: clean(body.tracking.carrier, 60), trackingNumber: clean(body.tracking.trackingNumber, 80), trackingUrl: clean(body.tracking.trackingUrl, 300) } : null;
+    const tracking = given && (given.carrier || given.trackingNumber) ? { carrier: given.carrier ?? 'Courier', trackingNumber: given.trackingNumber ?? o.orderNumber, trackingUrl: given.trackingUrl } : null;
 
     if (stage === 'cancelled') {
       if (['handed_over', 'delivered'].includes(current)) throw err(409, 'ORDER_FINISHED', 'A finished order cannot be cancelled — return it instead');
       const reason = String(body.reason ?? '').trim();
       if (!reason) throw err(400, 'REASON_REQUIRED', 'Say why the order is cancelled');
+      // Money: gateway-paid → the storefront's own refund (card / wallet / the seller's gateway), never cash from the drawer; paid in CASH at the till →
+      // a cash-out of the refund from the open shift (so an open shift is needed, checked BEFORE anything changes); other till tenders (card/other) are
+      // refunded by hand the same way; unpaid (cash on delivery / pay at pickup) → a plain cancel, no money moves. Stock reservation is released by the cancel.
+      const gateway = !!o.isPaid && !TILL_TENDERS.includes(o.paymentType);
+      const payMethod = o.posFulfillment?.payment?.method ?? null;
+      let session: any = null;
+      if (o.isPaid && !gateway && payMethod === 'cash') {
+        session = body.sessionId
+          ? await this.r.registerSessionModel.findOne({ _id: body.sessionId, storeId, status: 'open' }).select('_id').lean()
+          : await this.r.registerSessionModel.findOne({ storeId, status: 'open' }).sort({ createdAt: -1 }).select('_id').lean();
+        if (!session) throw err(409, 'NO_OPEN_SHIFT', 'This order was paid in cash at the till — open a shift to refund it from the drawer');
+      }
+      const before = Number(so.refundedTotal ?? 0);
       await this.orders.cancelOrderAsSeller(store.sellerId, storeId, orderId, { reason });
+      if (!o.isPaid) {
+        refund = { mode: 'none', amount: 0, note: 'The order was not paid, so no money moves. The reserved stock is released.' };
+      } else {
+        const after: any = await this.load(storeId, orderId);
+        const amount = Math.max(0, Math.round((Number(after.sellerOrders[si]?.refundedTotal ?? 0) - before) * 100) / 100);
+        if (gateway) {
+          refund = { mode: 'gateway', amount, note: "Paid online — the refund goes back to the customer's original payment (no cash leaves the drawer)." };
+        } else if (session) {
+          const money = await this.pos.orderPricingContext(storeId);
+          await this.r.registerSessionModel.updateOne({ _id: String(session._id) }, { $push: { cashAdjustments: { type: 'cash_out', amount, amountMinor: toMinor(amount, money.exp), reason: `Cancelled online order ${o.orderNumber}`, employeeId: who.employeeId, createdAt: new Date() } } });
+          refund = { mode: 'cash', amount, note: `Refund of ${amount.toFixed(money.exp)} ${money.currency} paid out of the drawer.` };
+        } else {
+          refund = { mode: 'manual', amount, note: `Paid at the till (${payMethod ?? 'card'}) — refund the customer by the same method; nothing is taken from the drawer.` };
+        }
+        await this.r.orderModel.updateOne({ _id: orderId }, { $set: { 'posFulfillment.cancelRefund': { ...refund, at: new Date() } } });
+      }
     } else {
       const flow = FLOW[type];
       const from = flow.indexOf(current); const to = flow.indexOf(stage);
@@ -234,7 +297,7 @@ export class PosOnlineOrdersService {
       if (to >= flow.indexOf('preparing') && status === 'pending') steps.push({ status: 'processing' });
       if (stage === 'ready' && type === 'pickup') steps.push({ status: 'shipped' });
       if (stage === 'out_for_delivery' || ((stage === 'handed_over' || stage === 'delivered') && ['pending', 'processing'].includes(status) && type !== 'pickup')) {
-        steps.push({ status: 'shipped', tracking: body.tracking ?? { carrier: type === 'local_delivery' ? 'Local delivery' : 'Store', trackingNumber: o.orderNumber, trackingUrl: null } });
+        steps.push({ status: 'shipped', tracking: tracking ?? { carrier: type === 'local_delivery' ? 'Local delivery' : type === 'ship' ? 'Courier' : 'Store', trackingNumber: o.orderNumber, trackingUrl: null } });
       }
       if (stage === 'handed_over' || stage === 'delivered') {
         if (type === 'pickup' && ['pending', 'processing'].includes(status)) steps.push({ status: 'shipped' });
@@ -250,7 +313,7 @@ export class PosOnlineOrdersService {
 
     await this.r.orderModel.updateOne(
       { _id: orderId, 'posFulfillment.log.requestId': { $ne: requestId } },
-      { $set: { 'posFulfillment.stage': stage }, $push: { 'posFulfillment.log': { stage, at: new Date(), employeeId: who.employeeId, role: who.role, requestId, ...(body.reason ? { reason: String(body.reason).slice(0, 200) } : {}) } } },
+      { $set: { 'posFulfillment.stage': stage }, $push: { 'posFulfillment.log': { stage, at: new Date(), employeeId: who.employeeId, employeeName: who.employeeId && Types.ObjectId.isValid(who.employeeId) ? ((await this.r.employeeModel.findOne({ _id: who.employeeId, storeId }).select('name').lean() as any)?.name ?? null) : null, role: who.role, requestId, ...(body.reason ? { reason: String(body.reason).slice(0, 200) } : {}) } } },
     );
     await this.r.posAuditLogModel.create([{
       storeId, employeeId: who.employeeId, action: 'online_order_status', targetId: orderId, targetType: 'order',
@@ -258,7 +321,7 @@ export class PosOnlineOrdersService {
       deviceId: req?.user?.posDevice?.deviceId ?? null,
     }]);
     o = await this.load(storeId, orderId);
-    return { success: true, data: this.row(o, storeId) };
+    return { success: true, data: { ...this.row(o, storeId), ...(refund ? { refund } : {}) } };
   }
 
   // ── the till creates an order ──────────────────────────────────────────────────────────────────────────

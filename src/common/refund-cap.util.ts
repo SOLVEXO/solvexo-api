@@ -41,7 +41,7 @@ export async function reserveRefundCapacity(
     if (!(grant > 0)) return 0;
     const filter: any = { _id: orderId };
     filter[path] = so.refundedTotal == null ? { $exists: false } : so.refundedTotal;
-    const res: any = await orderModel.updateOne(filter, { $set: { [path]: r2(current + grant) } });
+    const res: any = await orderModel.updateOne(filter, { $set: { [path]: r2(current + grant) } }, { timestamps: false }); // bookkeeping only: must not bump updatedAt, or the cancel's optimistic claim (matching updatedAt) fails against its own reservation
     if ((res.modifiedCount ?? res.nModified ?? 0) === 1) return r2(grant);
   }
   throw new ConflictException('This order was refunded at the same moment — refresh and try again.');
@@ -50,7 +50,7 @@ export async function reserveRefundCapacity(
 /** Gives a reservation back when the money movement it was taken for did not happen. */
 export async function releaseRefundCapacity(orderModel: any, orderId: string, soIndex: number, amount: number): Promise<void> {
   if (!(amount > 0)) return;
-  await orderModel.updateOne({ _id: orderId }, { $inc: { [`sellerOrders.${soIndex}.refundedTotal`]: -r2(amount) } });
+  await orderModel.updateOne({ _id: orderId }, { $inc: { [`sellerOrders.${soIndex}.refundedTotal`]: -r2(amount) } }, { timestamps: false });
 }
 
 /** What is still refundable on a seller-order right now (same budget as `reserveRefundCapacity`, read-only). */
