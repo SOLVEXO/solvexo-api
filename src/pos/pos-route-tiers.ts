@@ -190,6 +190,8 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'GET /api/pos/store/home-grid/:storeId': 'cashier', // L6: the store's sell-screen tiles (read-only)
   'PUT /api/pos/store/home-grid/:storeId': 'manager-with-limit', // L6: replace the tiles (catalog.edit), audited
   'GET /api/pos/store/home-grid/:storeId/suggestions': 'cashier', // L6: best sellers not pinned yet (read-only)
+  'GET /api/pos/store/restaurant/:storeId': 'cashier', // L8: floor plan + kitchen stations (read-only)
+  'PUT /api/pos/store/restaurant/:storeId': 'owner', // L8: restaurant setup (settings.store.edit), audited
   'GET /api/pos/store/branding/:storeId': 'cashier', // store name + logo as the web storefront shows them (read-only)
   'GET /api/pos/store/time-zone/:storeId': 'cashier',
   'PATCH /api/pos/store/time-zone/:storeId': 'owner',

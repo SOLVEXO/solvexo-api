@@ -40,3 +40,22 @@ describe('L6 home grid', () => {
     await expect(svc.putHomeGrid(req, 's1', { tiles: new Array(61).fill({ type: 'action', refId: 'a' }) }, {})).rejects.toBeDefined();
   });
 });
+
+describe('L8 restaurant setup', () => {
+  it('normalises floors, tables, stations and courses', () => {
+    const r = PosStoreSettingsService.cleanRestaurant({
+      enabled: true,
+      floors: [{ name: 'Ground', tables: [{ name: 'T1', seats: 99, x: 2, y: -1 }, { id: 'dup', name: 'T2' }, { id: 'dup', name: 'T3' }] }],
+      stations: [{ name: 'Kitchen', categoryIds: ['c1', 'c2'] }, { name: 'Bar', categoryIds: ['c2', 'c3'] }],
+    });
+    expect(r.enabled).toBe(true);
+    expect(r.floors[0].tables[0]).toMatchObject({ seats: 50, x: 1, y: 0 });
+    expect(new Set(r.floors[0].tables.map((t: any) => t.id)).size).toBe(3);
+    expect(r.stations[1].categoryIds).toEqual(['c3']); // c2 already belongs to the Kitchen
+    expect(r.courses).toEqual(['Starter', 'Main', 'Dessert']);
+  });
+  it('refuses nameless tables and oversized setups', () => {
+    expect(() => PosStoreSettingsService.cleanRestaurant({ floors: [{ name: '', tables: [] }] })).toThrow();
+    expect(() => PosStoreSettingsService.cleanRestaurant({ floors: new Array(11).fill({ name: 'F' }) })).toThrow();
+  });
+});

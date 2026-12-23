@@ -75,6 +75,9 @@ export class PosSettings {
   /** L6: the store's custom sell-screen tiles ({ tiles[], registers: { [registerId]: tiles[] } }); validated by PosStoreSettingsService.putHomeGrid */
   @Prop({ type: Object, default: null }) homeGrid: Record<string, any> | null;
   @Prop({ type: Date, default: null }) homeGridUpdatedAt: Date | null;
+  /** L8: restaurant mode ({ enabled, floors[{id,name,tables[{id,name,seats,x,y}]}], stations[{id,name,categoryIds[]}] }); validated by PosStoreSettingsService.putRestaurant */
+  @Prop({ type: Object, default: null }) restaurant: Record<string, any> | null;
+  @Prop({ type: Date, default: null }) restaurantUpdatedAt: Date | null;
   @Prop({ type: Object, default: {} }) securityPrefs: Record<string, any>;
   /** G5.3–G5.5: provider-dependent features, each OFF until the admin / owner turns it on (email / SMS receipts, external card terminal, card gateway, fiscal) */
   @Prop({ type: Object, default: {} }) connectorPrefs: Record<string, any>;

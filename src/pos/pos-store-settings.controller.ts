@@ -40,4 +40,11 @@ export class PosStoreSettingsController {
 
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('home-grid/:storeId/suggestions')
   homeGridSuggestions(@Req() req: any, @Param('storeId') s: string) { return this.settings.homeGridSuggestions(req, s); }
+
+  // L8: restaurant mode setup (floor plan, kitchen stations). Any till reads; the owner / settings.store.edit writes.
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('restaurant/:storeId')
+  restaurant(@Req() req: any, @Param('storeId') s: string) { return this.settings.getRestaurant(req, s); }
+
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put('restaurant/:storeId')
+  putRestaurant(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.settings.putRestaurant(req, s, b, { employee: e }); }
 }
