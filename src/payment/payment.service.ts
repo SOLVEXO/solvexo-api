@@ -3166,6 +3166,7 @@ export class PaymentService {
         };
         // Extra recipients the seller added under Settings → Notifications (Shopify staff order notifications).
         if (firstForStore) this.notificationsService.sendStaffOrderEmails(String(so.storeId), newOrderEmail.subject, newOrderEmail.html).catch(() => {});
+        if (firstForStore) this.notificationsService.notifyPosTillsNewOnlineOrder(String(so.storeId), createdOrder._id.toString(), createdOrder.orderNumber).catch(() => {});
         if (firstForSeller) this.notificationsService
           .notify({
             recipientId: so.sellerId,

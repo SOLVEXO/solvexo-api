@@ -53,7 +53,7 @@ export class PosDeviceService {
     if (!store) throw new ForbiddenException('Store not found or unauthorized');
     const device: any = await this.r.posDeviceModel.findOneAndUpdate(
       { _id: deviceId, storeId },
-      { $set: { status: 'revoked', revokedAt: new Date(), revokedBy: sellerId } },
+      { $set: { status: 'revoked', revokedAt: new Date(), revokedBy: sellerId, pushToken: null, pushTokenAt: null } },
       { new: true },
     ).lean();
     if (!device) throw new NotFoundException('Device not found');
@@ -61,9 +61,18 @@ export class PosDeviceService {
     return { success: true, message: 'Device revoked', data: device };
   }
 
+  /** A till registers (or refreshes) its FCM token. One token belongs to ONE device: any other row holding it is cleared first. */
+  async setPushToken(deviceId: string, storeId: string, token: string | null) {
+    const t = typeof token === 'string' ? token.trim() : '';
+    if (t.length > 4096) throw new BadRequestException('Push token is too long');
+    if (t) await this.r.posDeviceModel.updateMany({ pushToken: t, _id: { $ne: deviceId } }, { $set: { pushToken: null, pushTokenAt: null } });
+    await this.r.posDeviceModel.updateOne({ _id: deviceId, storeId, status: 'active' }, { $set: { pushToken: t || null, pushTokenAt: t ? new Date() : null } });
+    return { success: true, message: t ? 'Push token saved' : 'Push token cleared' };
+  }
+
   /** The device retiring itself (full sign-out / reset): its own token stops working. */
   async signOutSelf(deviceId: string, storeId: string) {
-    await this.r.posDeviceModel.updateOne({ _id: deviceId, storeId }, { $set: { status: 'revoked', revokedAt: new Date(), revokedBy: 'device' } });
+    await this.r.posDeviceModel.updateOne({ _id: deviceId, storeId }, { $set: { status: 'revoked', revokedAt: new Date(), revokedBy: 'device', pushToken: null, pushTokenAt: null } });
     await this.r.posAuditLogModel.create({ storeId, employeeId: null, action: 'device_signed_out', targetId: deviceId, targetType: 'device' }).catch(() => {});
     return { success: true, message: 'Device signed out' };
   }

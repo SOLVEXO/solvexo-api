@@ -38,6 +38,7 @@ export const POS_CAPABILITIES = {
     'offlineApproval', // L2.3 GET offline-approvers/:storeId (verifier sync), offapp.* approver tokens, GET offline-approvals/:storeId (owner review)
     'returnedSync', // L2.3 GET sales/returned/:storeId?since= (returned quantities of recent sales)
     'onlineOrders', // L3 GET/POST api/pos/online-orders/:storeId (list delta, lookup by number/QR, status stages, till-created orders, return at the till)
+    'tillPush', // L3.2 POST api/pos/devices/me/push-token (FCM token of this till; "New online order" pushes)
     'priceDifferences', // L1 GET reports/price-differences/:storeId + settings priceDifference threshold
     'owner-reauth-google', // G6.7 owner unlock with a fresh Google/Apple ID token (POST /api/auth/login with authProvider) + reauthMethods on seller responses
   ],

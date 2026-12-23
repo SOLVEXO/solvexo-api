@@ -33,6 +33,40 @@ export class FirebaseAdminService {
     }
   }
 
+  /**
+   * L3.2 — pushes to every ACTIVE till of a store that registered a token (PosDevice.pushToken). Used for "New online order";
+   * the payload must never carry customer data. Dead tokens are cleared from the till row.
+   */
+  async sendToPosTills(
+    storeId: string,
+    payload: { title: string; body: string; data?: Record<string, string> },
+  ): Promise<number> {
+    if (!this.messaging) return 0;
+    const model = this.databaseService.repositories.posDeviceModel;
+    const rows: any[] = await model.find({ storeId, status: 'active', pushToken: { $ne: null } }).select('+pushToken').lean();
+    const tokens = rows.map((r) => r.pushToken).filter(Boolean) as string[];
+    if (!tokens.length) return 0;
+    try {
+      const result = await this.messaging.sendEachForMulticast({
+        tokens,
+        notification: { title: payload.title, body: payload.body },
+        data: payload.data,
+        android: { priority: 'high' },
+        apns: { payload: { aps: { sound: 'default' } } },
+      });
+      const stale: string[] = [];
+      result.responses.forEach((res, i) => {
+        const code = res.error?.code;
+        if (!res.success && (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token')) stale.push(tokens[i]);
+      });
+      if (stale.length) await model.updateMany({ pushToken: { $in: stale } }, { $set: { pushToken: null, pushTokenAt: null } });
+      return result.successCount;
+    } catch (err) {
+      this.logger.error(`POS till push failed for store ${storeId}: ${err?.message}`);
+      return 0;
+    }
+  }
+
   /** Pushes to every device registered for this user, pruning tokens FCM reports as dead. */
   async sendToUser(
     userId: string,

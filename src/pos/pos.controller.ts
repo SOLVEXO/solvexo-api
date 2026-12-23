@@ -107,6 +107,15 @@ export class PosController {
     return { success: true, data: d ? { ...d, ownerReauthMethods: await this.devices.ownerReauthMethods(d.sellerId) } : null };
   }
 
+  /** L3.2 — the till's FCM token for "New online order" pushes. `token: null` / empty clears it. */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Post('devices/me/push-token')
+  devicePushToken(@Req() req: any, @Body() body: any) {
+    if (!req.user.posDevice) throw new ForbiddenException('Only a registered device can register for push');
+    return this.devices.setPushToken(req.user.posDevice.deviceId, req.user.posDevice.storeId, body?.token ?? null);
+  }
+
   @UseGuards(PosAuthGuard, RolesGuard)
   @Roles('seller')
   @Post('devices/me/sign-out')

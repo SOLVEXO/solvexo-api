@@ -21,6 +21,7 @@ export const SUBSCRIPTION_EMAIL_JOB = 'send-subscription-email';
 export const NOTIFICATION_PUSH_JOB = 'send-notification-push';
 export const NOTIFICATION_EMAIL_JOB = 'send-notification-email';
 export const NOTIFICATION_WHATSAPP_JOB = 'send-notification-whatsapp';
+export const NOTIFICATION_POS_TILL_JOB = 'send-notification-pos-till';
 export const EMAIL_CAMPAIGN_SEND_JOB = 'send-email-campaign-message';
 export const NEWSLETTER_BROADCAST_SEND_JOB = 'send-newsletter-broadcast-message';
 
