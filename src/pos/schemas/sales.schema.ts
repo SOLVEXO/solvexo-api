@@ -353,6 +353,13 @@ export class Sale {
   @Prop({ type: Boolean, default: false })
   localFirst: boolean;
 
+  // L5: automatic promotions the till applied ({promotionId, name, amountMinor}[]) and, when the server's own check disagreed, the difference record.
+  @Prop({ type: [Object], default: undefined })
+  promotions?: Record<string, any>[];
+
+  @Prop({ type: Object, default: null })
+  promotionDifference: Record<string, any> | null;
+
   // L1: structured price-difference record (see pos-price-difference.util.ts); absent when sold price == server price.
   @Prop({ type: Object, default: null })
   priceDifference: Record<string, any> | null;

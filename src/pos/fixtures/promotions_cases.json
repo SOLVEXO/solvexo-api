@@ -1,0 +1,814 @@
+{
+ "cases": [
+  {
+   "name": "percent on a category",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": "c1",
+     "unitMinor": 1000,
+     "qty": 2
+    },
+    {
+     "id": "b",
+     "productId": "pb",
+     "categoryId": "c2",
+     "unitMinor": 500,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 10,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "category",
+     "categoryIds": [
+      "c1"
+     ],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 200,
+   "expectPerLine": {
+    "a": 200
+   }
+  },
+  {
+   "name": "buy 2 get 1 free, 5 units",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 300,
+     "qty": 5
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "bogo",
+     "baseType": "percentage",
+     "value": 0,
+     "buyQuantity": 2,
+     "getQuantity": 1,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 300,
+   "expectPerLine": {
+    "a": 300
+   }
+  },
+  {
+   "name": "buy 2 get 1 free, mixed prices",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 500,
+     "qty": 2
+    },
+    {
+     "id": "b",
+     "productId": "pb",
+     "categoryId": null,
+     "unitMinor": 100,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "bogo",
+     "baseType": "percentage",
+     "value": 0,
+     "buyQuantity": 2,
+     "getQuantity": 1,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 100,
+   "expectPerLine": {
+    "b": 100
+   }
+  },
+  {
+   "name": "bogo half off",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 2
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "bogo",
+     "baseType": "percentage",
+     "value": 0,
+     "buyQuantity": 1,
+     "getQuantity": 1,
+     "getDiscountPercent": 50,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 500,
+   "expectPerLine": {
+    "a": 500
+   }
+  },
+  {
+   "name": "quantity tier best reached",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 4
+    },
+    {
+     "id": "b",
+     "productId": "pb",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 2
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "quantity_tier",
+     "baseType": "percentage",
+     "value": 0,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [
+      {
+       "minQty": 3,
+       "percent": 10
+      },
+      {
+       "minQty": 6,
+       "percent": 15
+      }
+     ],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 900,
+   "expectPerLine": {
+    "a": 600,
+    "b": 300
+   }
+  },
+  {
+   "name": "bundle price",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 2
+    },
+    {
+     "id": "b",
+     "productId": "pb",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    },
+    {
+     "id": "c",
+     "productId": "pc",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 2
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "bundle_price",
+     "baseType": "percentage",
+     "value": 0,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": 3,
+     "bundlePrice": 25,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 500
+  },
+  {
+   "name": "happy hour inside",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "time_window",
+     "baseType": "percentage",
+     "value": 20,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "fromTime": "17:00",
+     "toTime": "21:00",
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 200
+  },
+  {
+   "name": "happy hour outside",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "time_window",
+     "baseType": "percentage",
+     "value": 20,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "fromTime": "17:00",
+     "toTime": "21:00",
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T12:00:00",
+    "dow": 3,
+    "minutes": 720
+   },
+   "expectTotal": 0
+  },
+  {
+   "name": "time window wraps midnight (early part belongs to the day before)",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "time_window",
+     "baseType": "percentage",
+     "value": 10,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [
+      5
+     ],
+     "fromTime": "22:00",
+     "toTime": "02:00",
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-26T01:00:00",
+    "dow": 6,
+    "minutes": 60
+   },
+   "expectTotal": 100
+  },
+  {
+   "name": "minimum order not met",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 4000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 10,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": 50,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 0
+  },
+  {
+   "name": "fixed amount capped at subtotal",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 3000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "fixed",
+     "baseType": "fixed",
+     "value": 50,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 3000
+  },
+  {
+   "name": "stack never below zero",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "a",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 70,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    },
+    {
+     "id": "b",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 70,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 1000
+  },
+  {
+   "name": "exclusive wins alone when it saves more",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "ex",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 30,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": true
+    },
+    {
+     "id": "s",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 5,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 300,
+   "expectBlocksCoupon": true
+  },
+  {
+   "name": "exclusive loses to a bigger stack",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 1000,
+     "qty": 1
+    }
+   ],
+   "promotions": [
+    {
+     "id": "ex",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 30,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": true
+    },
+    {
+     "id": "b",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 40,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 400,
+   "expectBlocksCoupon": false
+  },
+  {
+   "name": "rounding half up",
+   "lines": [
+    {
+     "id": "a",
+     "productId": "pa",
+     "categoryId": null,
+     "unitMinor": 333,
+     "qty": 3
+    }
+   ],
+   "promotions": [
+    {
+     "id": "p1",
+     "name": "X",
+     "kind": "percentage",
+     "baseType": "percentage",
+     "value": 15,
+     "buyQuantity": null,
+     "getQuantity": null,
+     "getDiscountPercent": 100,
+     "target": "store",
+     "categoryIds": [],
+     "productIds": [],
+     "minOrderAmount": null,
+     "startsAt": null,
+     "endsAt": null,
+     "customerSegmentId": null,
+     "tiers": [],
+     "bundleQty": null,
+     "bundlePrice": null,
+     "days": [],
+     "fromTime": null,
+     "toTime": null,
+     "exclusive": false
+    }
+   ],
+   "at": {
+    "date": "2026-12-23T18:30:00",
+    "dow": 3,
+    "minutes": 1110
+   },
+   "expectTotal": 150
+  }
+ ]
+}

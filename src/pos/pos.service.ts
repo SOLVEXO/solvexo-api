@@ -1,4 +1,6 @@
 /* eslint-disable prettier/prettier */
+import { PosPromotionsService } from './pos-promotions.service';
+import { applyPromotions, tzParts } from './pos-promotion-engine.util';
 import { offlineLinkBaseOf } from './pos-receipt-link.util';
 import { productCoverImage } from './pos-cover-image.util';
 import { localDay, localHour, localKey, localRange } from './pos-day.util';
@@ -1197,8 +1199,10 @@ export class PosService {
     // direct API calls. See requireManagerEmployee's doc comment.
     let discountReq = this.discountSpec(dto);
     if (dto.couponCode && discountReq.value > 0) throw moneyError('COUPON_WITH_DISCOUNT', 'A coupon and a manual discount cannot be combined on one sale');
+    // L5: a discount that is exactly the sum of the automatic promotions the till applied is not a manual discount (no manager needed); the server re-checks it below
+    const promoClaim = this.promoClaim(dto, discountReq, await this.storeExponent(dto.storeId));
     let approver: { employeeId: string; role: string; offline?: boolean } | null = null;
-    if (discountReq.value > 0) {
+    if (discountReq.value > 0 && !promoClaim) {
       approver = await this.requireManagerEmployee(employeeToken, dto.storeId, 'apply a discount', off.isOffline ? off.at : undefined);
     }
     // Offline: the approval was judged at the sale's time. If that manager has since been deactivated/removed the
@@ -1312,6 +1316,8 @@ export class PosService {
     const totals = computeTotals(this.taxLines(saleItems), { exp: money.exp, discountType: discountReq.type, discountValue: discountReq.value, taxRate: money.taxRate });
     const clientMismatches = this.reconcileClientMoney(dto, money.exp, totals.minor.total); // G1b: recorded, NEVER a rejection (see recordClientMismatches)
     const flags: Array<{ type: string; detail: Record<string, any> }> = [];
+    const promoCheck = promoClaim && !isHeld ? await this.verifyPromotions(dto.storeId, saleItems, money, off.isOffline ? off.at : new Date(), promoClaim, off.isOffline) : null;
+    if (promoCheck?.difference) flags.push({ type: 'promotion_difference', detail: promoCheck.difference });
     const unverified = saleItems.filter((it) => it.priceVerified === false);
     if (unverified.length) {
       flags.push({ type: 'unverified_price', detail: { lines: unverified.map((it) => ({ variantId: it.variantId, sku: it.sku, charged: it.price, listPrice: it.listPrice })) } });
@@ -1462,6 +1468,7 @@ export class PosService {
             payments: settled ? this.paymentLinesMinor(settled.lines, money.exp) : [],
             changeGiven: settled ? settled.change : 0,
             paymentShortfall: settled ? settled.shortBy : 0,
+            ...(promoClaim && !isHeld ? { promotions: promoClaim.lines, promotionDifference: promoCheck?.difference ?? null } : {}),
             ...(couponUsed ? { couponCode: couponUsed.code, couponId: String(couponUsed._id), couponDiscountMinor: totals.minor.discount } : {}),
             employeeName: (employee as any).name ?? null,
             settingsVersion: money.settingsVersion,
@@ -2731,6 +2738,35 @@ export class PosService {
       { $inc: { usageCount: 1 } }, tx ? { session: tx } : undefined,
     );
     if ((r?.modifiedCount ?? r?.nModified ?? 0) === 0) throw moneyError('COUPON_LIMIT_REACHED', 'This coupon has just been used the maximum number of times');
+  }
+
+  /** L5: the till's automatic promotions, when the discount it sent is exactly their sum (an amount discount, no coupon, no points). */
+  private promoClaim(dto: CreateSaleDto, discountReq: { type: DiscountType; value: number }, exp: number): { lines: Array<{ promotionId: string; name: string; amountMinor: number }>; sumMinor: number } | null {
+    const raw = Array.isArray(dto.promotions) ? dto.promotions : [];
+    if (!raw.length || dto.couponCode || dto.redeemPoints || dto.status === 'held' || discountReq.type !== 'amount') return null;
+    const lines = raw.map((x) => ({ promotionId: String(x?.promotionId ?? '').slice(0, 40), name: String(x?.name ?? '').slice(0, 80), amountMinor: Math.round(Number(x?.amountMinor)) })).filter((x) => x.promotionId && Number.isFinite(x.amountMinor) && x.amountMinor > 0);
+    const sumMinor = lines.reduce((s, l) => s + l.amountMinor, 0);
+    if (!lines.length || toMinor(discountReq.value, exp) !== sumMinor) return null;
+    return { lines, sumMinor };
+  }
+
+  /**
+   * L5: re-runs the store's automatic promotions on the sale's lines (the same engine as the till) and compares. A live sale whose promotion total is
+   * higher than the server's is refused (PROMOTION_NOT_VALID — the till re-prices); a synced offline / local-first sale is kept (the customer already paid)
+   * and the difference is stored on the sale and raises a review flag, like a price difference.
+   */
+  private async verifyPromotions(storeId: string, saleItems: any[], money: { exp: number }, at: Date, claim: { lines: any[]; sumMinor: number }, offline: boolean) {
+    const rows: any[] = await this.r.automaticDiscountModel.find({ storeId, isActive: true, isDelete: false }).lean();
+    const promotions = rows.filter((d) => d.discountType !== 'free_shipping').map((d) => PosPromotionsService.shape(d));
+    const pids = [...new Set(saleItems.filter((i) => !i.isCustom && i.productId).map((i) => String(i.productId)))];
+    const cats = new Map<string, string>((await this.r.productModel.find({ _id: { $in: pids } }).select('categoryId').lean() as any[]).map((p) => [String(p._id), String(p.categoryId ?? '')]));
+    const lines = saleItems.map((it, i) => ({ id: String(i), productId: String(it.productId ?? ''), categoryId: cats.get(String(it.productId)) || null, unitMinor: toMinor(it.price, money.exp), qty: it.qty }));
+    const tz = await this.storeTz(storeId);
+    const res = applyPromotions({ lines, promotions, now: at, tz: tzParts(at, tz), exp: money.exp });
+    const tolerance = saleItems.length; // one minor unit of rounding per line
+    if (claim.sumMinor <= res.totalMinor + tolerance) return { serverMinor: res.totalMinor, difference: null as Record<string, any> | null };
+    if (!offline) throw moneyError('PROMOTION_NOT_VALID', 'These promotions no longer apply to this sale — the till will re-price it', { serverPromotionsMinor: res.totalMinor });
+    return { serverMinor: res.totalMinor, difference: { clientMinor: claim.sumMinor, serverMinor: res.totalMinor, differenceMinor: claim.sumMinor - res.totalMinor, lines: claim.lines, recordedAt: new Date() } };
   }
 
   /** What discount the request asks for: the new type+value form, else the legacy flat `discount`, else (completing/editing a held sale) what's already on it. */
