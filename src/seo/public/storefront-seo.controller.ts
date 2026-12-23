@@ -434,14 +434,14 @@ export class StorefrontSeoController {
     let store: any = null;
     if (host.endsWith(`.${PLATFORM_ROOT}`)) {
       const slug = host.slice(0, -(`.${PLATFORM_ROOT}`).length);
-      if (slug && !slug.includes('.')) store = await storeModel.findOne({ slug, status: 'active', isDelete: false }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
+      if (slug && !slug.includes('.')) store = await storeModel.findOne({ slug, status: 'active', isDelete: false }).select('name description tagline slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
     } else {
       store = await storeModel.findOne({
         $or: [
           { customDomains: { $elemMatch: { domain: host, status: 'verified' } } },
           { customDomain: host, customDomainStatus: 'verified' },
         ], status: 'active', isDelete: false,
-      }).select('name slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
+      }).select('name description tagline slug primaryDomain customDomains customDomain customDomainStatus seo privacyMode updatedAt faviconUrl _id').lean();
     }
     if (!store) throw new NotFoundException('No active store is connected to this host');
     return store;
