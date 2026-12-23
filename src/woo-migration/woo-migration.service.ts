@@ -556,6 +556,7 @@ export class WooMigrationService {
     });
     return {
       storeId, sellerId, storeCurrency, units, blogTitle: 'Blog',
+      storeCountry: async () => { const st: any = await this.db.repositories.storeModel.findById(storeId).select('country').lean(); return st?.country ?? null; },
       fetch,
       links: {
         get: async (kind: WooLinkKind, wooId: string) => {
@@ -622,12 +623,18 @@ export class WooMigrationService {
     const ip = String(body?.ip ?? '').trim();
     if (!isIP(ip)) throw new BadRequestException('Enter the server address as numbers, for example 203.0.113.10.');
     if (isPrivateIp(ip)) throw new BadRequestException('That address is not a public server address.');
+    // The modes saved on the move may have been learned while the shop's name already reached Solvexo (an HTML page
+    // answered, so the client settled on the ?rest_route= form, which this host answers with 401). Test from the normal
+    // ones again and save what works at this address.
+    const client = this.clientFor(m, store, ip);
+    client.routeMode = 'pretty';
+    client.authMode = 'header';
     try {
-      await this.clientFor(m, store, ip).describe();
+      await client.describe();
     } catch (e: any) {
       throw new BadRequestException(e instanceof WooConnectError ? `Your shop did not answer at that address: ${e.message}` : 'Your shop did not answer at that address.');
     }
-    await this.migrations.updateOne(moveKey(m, storeId), { $set: { sourceIps: [ip], sourceIpAt: new Date(), sourceIpFrom: 'manual' } });
+    await this.migrations.updateOne(moveKey(m, storeId), { $set: { sourceIps: [ip], sourceIpAt: new Date(), sourceIpFrom: 'manual', routeMode: client.routeMode, authMode: client.authMode } });
     return this.get(storeId, actor);
   }
 

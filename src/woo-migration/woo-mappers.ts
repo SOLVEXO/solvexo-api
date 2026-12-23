@@ -11,6 +11,7 @@ import { MovedAddress, MovedCoupon } from '../common/store-move/store-move-write
 import { MovedShipping, MovedShippingZone, parsePlainPrice } from '../common/store-move/store-move-shipping';
 import { htmlToTextBlocks, mapAddress } from '../shopify-migration/shopify-mappers';
 import { decodeEntities } from './woo-client';
+import { SEO_LIMITS } from '../seo/seo-limits';
 
 export const MAX_VARIANTS = 100;
 const str = (x: any) => (typeof x === 'string' ? x.trim() : typeof x === 'number' ? String(x) : '');
@@ -100,7 +101,7 @@ function seoOf(meta: any[]): { metaTitle?: string; metaDescription?: string } | 
   };
   const title = get('_yoast_wpseo_title', 'rank_math_title', '_aioseo_title');
   const desc = get('_yoast_wpseo_metadesc', 'rank_math_description', '_aioseo_description');
-  return title || desc ? { ...(title ? { metaTitle: title.slice(0, 70) } : {}), ...(desc ? { metaDescription: desc.slice(0, 320) } : {}) } : null;
+  return title || desc ? { ...(title ? { metaTitle: title.slice(0, SEO_LIMITS.title.max) } : {}), ...(desc ? { metaDescription: desc.slice(0, SEO_LIMITS.description.max) } : {}) } : null;
 }
 
 const textOf = (html: string) => htmlToTextBlocks(stripWp(html)).map((b) => b.text).join('\n\n');
@@ -541,6 +542,8 @@ export function mapWooShipping(raw: WooShippingRaw): MovedShipping {
       zones.push({ country: cc, province: raw.states?.[code] ?? code.split(':')[1] ?? null, name: title, price, freeAbove });
     } else problems.push(`Location "${code}" (${type || 'unknown'}) is not a country or state, so it was not brought over.`);
   }
+  // A zone with no locations at all applied to every buyer in the old shop: hand it over as worldwide.
+  if (!zones.length && !(raw.locations ?? []).length) return { ref: `Zone "${title}"`, zones, problems, worldwide: { name: title, price, freeAbove } };
   if (!zones.length && !problems.length) problems.push('This zone covers no country or state.');
   return { ref: `Zone "${title}"`, zones, problems };
 }

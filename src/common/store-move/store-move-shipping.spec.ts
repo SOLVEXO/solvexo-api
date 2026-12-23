@@ -44,6 +44,17 @@ describe('WooCommerce shipping zone mapping', () => {
   });
 });
 
+describe('WooCommerce zone with no locations (applies everywhere)', () => {
+  it('is handed over as worldwide with its plain price, not dropped', () => {
+    const r = woo([flat('0'), free('')], []);
+    expect(r.zones).toEqual([]);
+    expect(r.worldwide).toEqual({ name: 'Pakistan', price: 0, freeAbove: null });
+  });
+  it('a zone whose only location is unusable (postcode) is still NOT worldwide', () => {
+    expect(woo([flat('99')], [{ type: 'postcode', code: '54000' }]).worldwide).toBe(undefined);
+  });
+});
+
 describe('Shopify delivery profile mapping', () => {
   const profile = (methods: any[], countries: any[] = [{ code: { countryCode: 'PK', restOfWorld: false }, provinces: [] }], extra: any = {}) => ({
     default: true, name: 'General',
@@ -88,6 +99,23 @@ describe('importShippingZones', () => {
   it('leaves a zone the seller already has exactly as it is', async () => {
     const r = await run([{ ref: 'A', zones: [zone('Pakistan')], problems: [] }], ['pakistan||']);
     expect(r.created).toEqual([]);
+  });
+  it('a worldwide source zone is made for the store country, with a note; without a store country it is not guessed', async () => {
+    const items: MovedShipping[] = [{ ref: 'W', zones: [], problems: [], worldwide: { name: 'Everywhere', price: 0, freeAbove: null } }];
+    const made: any[] = [], problems: string[] = [];
+    async function* gen() { for (const i of items) yield i; }
+    const go = (storeCountry?: () => Promise<string | null>) => importShippingZones({
+      step: 'shipping', items: gen(), storeCountry,
+      shipping: { existingKeys: async () => new Set<string>(), create: async (z) => { made.push(z); } },
+      progress: async () => undefined, problem: async (_s, ref, msg) => { problems.push(`${ref}: ${msg}`); },
+    });
+    await go(async () => 'PK');
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({ country: 'Pakistan', name: 'Everywhere', price: 0 });
+    expect(problems.join(' ')).toMatch(/made for your store country/);
+    made.length = 0;
+    await go(async () => null);
+    expect(made).toEqual([]);
   });
   it('a country it does not recognise is a problem for that zone only', async () => {
     const r = await run([{ ref: 'A', zones: [zone('ZZ'), zone('Pakistan')], problems: [] }]);

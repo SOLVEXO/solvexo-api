@@ -20,6 +20,8 @@ export interface WooImporterDeps extends StoreMoveWriters {
   storeId: string;
   sellerId: string;
   storeCurrency: string;
+  /** The store's own country, where a zone that applied everywhere in WooCommerce is made. */
+  storeCountry?: () => Promise<string | null>;
   /** The units the source's weights and sizes are in. */
   units: WooUnits;
   /** The blog posts go into (WordPress has one blog). */
@@ -180,7 +182,7 @@ export async function importWooShipping(deps: WooImporterDeps) {
   async function* items() {
     for await (const raw of deps.fetch('shipping', null)) yield mapWooShipping(raw);
   }
-  await importShippingZones({ step: 'shipping' as WooStep, shipping: deps.shipping, progress: deps.progress, problem: deps.problem, items: items() });
+  await importShippingZones({ step: 'shipping' as WooStep, shipping: deps.shipping, progress: deps.progress, problem: deps.problem, items: items(), storeCountry: deps.storeCountry });
 }
 
 export async function importWooOrders(deps: WooImporterDeps, since: Date | null) {
