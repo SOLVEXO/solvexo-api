@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ISeoSearchProvider, SeoCoverageResult, SeoPerformanceRow } from './seo-search-provider.interface';
 import { GoogleOAuthProviderBase, toDateString } from './google-oauth-provider.base';
@@ -27,7 +27,15 @@ export class GoogleSearchConsoleProvider extends GoogleOAuthProviderBase impleme
     const res = await fetch(`${API_BASE}/sites/${encodeURIComponent(siteUrl)}`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    if (!res.ok) return false;
+    if (!res.ok) {
+      // Not every refusal means "you do not own this site": say what Google really answered, otherwise a setup problem on our side looks like the seller's mistake.
+      const body = await res.text().catch(() => '');
+      this.logger.warn(`Search Console site check failed: ${res.status} ${body.slice(0, 300)}`);
+      if (res.status === 401 || /accessNotConfigured|SERVICE_DISABLED|has not been used in project/i.test(body)) {
+        throw new BadGatewayException('Google refused the Search Console request (the Search Console API may not be switched on for this app). Please tell support; this is not a problem with your site.');
+      }
+      return false;
+    }
     const data = await res.json();
     return !!data.permissionLevel && data.permissionLevel !== 'siteUnverifiedUser';
   }

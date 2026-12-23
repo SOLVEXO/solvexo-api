@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SeoOAuthTokens } from './seo-search-provider.interface';
 
@@ -67,7 +68,12 @@ export abstract class GoogleOAuthProviderBase {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(body),
     });
-    if (!res.ok) throw new Error(`Google OAuth error while ${action}: ${await res.text()}`);
+    if (!res.ok) {
+      const text = await res.text();
+      // A sign-in code works once: pressing Connect twice with the same code is the seller's retry, not a server fault.
+      if (/invalid_grant/.test(text)) throw new BadRequestException('This Google sign-in has already been used or has expired. Press Connect again to start a new one.');
+      throw new Error(`Google OAuth error while ${action}: ${text}`);
+    }
     return res.json();
   }
 }
