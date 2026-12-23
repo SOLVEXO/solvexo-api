@@ -14,6 +14,16 @@ import { PlanBankTransferService, SettingsInput } from './plan-bank-transfer.ser
 
 const receiptUpload = FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 
+/** Pricing page (no sign-in): the fixed PKR plan prices, so Pakistan visitors see what they will actually pay. */
+@ApiTags('Plan bank transfer')
+@Controller('api/public/plan-bank-transfer')
+export class PublicPlanBankTransferController {
+  constructor(private readonly svc: PlanBankTransferService) {}
+
+  @Get('prices')
+  prices() { return this.svc.publicPrices(); }
+}
+
 /** Settings → Billing → Pay by bank transfer (Pakistan stores). */
 @ApiTags('Plan bank transfer')
 @ApiBearerAuth()

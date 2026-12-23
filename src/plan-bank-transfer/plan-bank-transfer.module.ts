@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { RedisModule } from '../redis/redis.module';
 import { EmailService } from '../otp/services/email.service';
-import { AdminPlanBankTransferController, PlanBankTransferController } from './plan-bank-transfer.controller';
+import { AdminPlanBankTransferController, PlanBankTransferController, PublicPlanBankTransferController } from './plan-bank-transfer.controller';
 import { PlanBankTransferService } from './plan-bank-transfer.service';
 import { ReceiptReader } from './receipt-reader';
 import {
@@ -24,7 +24,7 @@ import {
       { name: PlanBankReminder.name, schema: PlanBankReminderSchema },
     ]),
   ],
-  controllers: [PlanBankTransferController, AdminPlanBankTransferController],
+  controllers: [PlanBankTransferController, AdminPlanBankTransferController, PublicPlanBankTransferController],
   providers: [PlanBankTransferService, ReceiptReader, EmailService],
 })
 export class PlanBankTransferModule {}
