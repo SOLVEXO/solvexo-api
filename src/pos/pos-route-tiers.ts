@@ -93,6 +93,11 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'POST /api/pos/devices': 'owner',
   'POST /api/pos/devices/:storeId/:deviceId/revoke': 'owner',
   'POST /api/pos/devices/me/push-token': 'public',
+  'POST /api/pos/fleet/heartbeat': 'public', // L12: the till reports itself (device token)
+  'POST /api/pos/fleet/admin/release-notes': 'owner', // L12: platform admin only (permission content.manage)
+  'PUT /api/pos/fleet/admin/release-notes/:id': 'owner',
+  'DELETE /api/pos/fleet/admin/release-notes/:id': 'owner',
+  'POST /api/pos/fleet/store/:storeId/:deviceId/logout': 'owner', // L12: owner's remote sign-out
   'POST /api/pos/devices/me/sign-out': 'public',
   'POST /api/pos/employees': 'owner',
   'DELETE /api/pos/employees/:employeeId': 'owner',
