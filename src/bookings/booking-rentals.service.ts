@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import Stripe from 'stripe';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
 import { resolveStoreCountry, stripeConnectCountries } from '../integrations/payment-availability.util';
-import { toStripeAmount } from '../common/stripe-amount.util';
+import { stripeMinorUnitFactor, toStripeAmount } from '../common/stripe-amount.util';
 import { storePublicUrl } from '../newsletter/marketing-email.util';
 import { BookingsService } from './bookings.service';
 import { DatabaseService } from '../database/databaseservice';
@@ -46,6 +46,8 @@ export class BookingRentalsService {
   async cardAccount(s: any): Promise<string | null> {
     try {
       if (s.paymentMode !== 'online' || !this.connect) return null;
+      // The refund path (shared with every card booking) counts in hundredths, so card rentals are limited to currencies that have them.
+      if (stripeMinorUnitFactor(s.currency) !== 100) return null;
       const store: any = await this.db.repositories.storeModel.findOne({ _id: s.storeId, isDelete: false }).select('country baseCurrency').lean();
       const country = store ? resolveStoreCountry(store) : null;
       if (!country || !stripeConnectCountries().includes(country)) return null;
