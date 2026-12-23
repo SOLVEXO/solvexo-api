@@ -83,7 +83,7 @@ export class BookingRentalsService {
     const s = await this.rentalService(storeId, serviceId);
     const { start, end, days, set, quantity, free } = await this.check(s, serviceId, from, to, qty);
     const p = rentalPrice(days, quantity, set);
-    return { success: true, data: { days, quantity, free, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency, start, end } };
+    return { success: true, data: { cardAvailable: p.subtotal > 0 && !!(await this.cardAccount(s)), days, quantity, free, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency, start, end } };
   }
 
   private async check(s: any, serviceId: string, from: string, to: string, qty: number) {
