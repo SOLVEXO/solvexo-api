@@ -3,7 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString, IsNotEmpty, IsArray, ValidateNested,
   IsNumber, IsOptional, IsEnum, Min, Max, IsInt, IsDateString, IsBoolean, ValidateIf, MaxLength,
-  Matches,
+  Matches, ArrayMaxSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PaymentLineDto } from './payment.dto';
@@ -78,6 +78,12 @@ export class SaleItemDto {
 }
 
 export class CreateSaleDto {
+  @ApiProperty({ required: false, description: 'L5: automatic promotions the till applied ({promotionId, name, amountMinor}). Sent together with discountType=amount and discountValue = their sum; re-checked on the server (a difference is recorded, never silently trusted online).' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  promotions?: Array<{ promotionId: string; name: string; amountMinor: number }>;
+
   @ApiProperty({ required: false, description: 'G2.4: a POS-enabled seller coupon code. Validated server-side; cannot be combined with a manual discount; not on offline or held sales.' })
   @IsOptional()
   @IsString()
