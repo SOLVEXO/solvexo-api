@@ -199,3 +199,17 @@ describe('content_for block arguments', () => {
     expect(html).toContain('Item: B');
   });
 });
+
+describe('collection list page', () => {
+  it('/collections uses templates/list-collections and loops over every collection', async () => {
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/list-collections.json', JSON.stringify({ sections: { m: { type: 'lc' } }, order: ['m'] })),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'lc' } }, order: ['m'] })),
+      f('sections/lc.liquid', 'PAGE={{ request.page_type }}{% for c in collections %}[{{ c.title }}]{% endfor %}ALL={{ collections.all.title }}'),
+    ];
+    const html = await renderThemePreview(files, { request: { page_type: 'list-collections' }, collections: Object.assign([{ title: 'Summer', handle: 'summer' }, { title: 'Winter', handle: 'winter' }], { all: { title: 'All products' } }) }, '/collections');
+    expect(html).toContain('[Summer][Winter]');
+    expect(html).toContain('ALL=All products');
+  });
+});

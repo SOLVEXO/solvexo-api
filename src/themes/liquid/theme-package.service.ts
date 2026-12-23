@@ -664,7 +664,7 @@ export class ThemePackageService {
       } : null,
       article,
       products: { featured: products[0] ?? null, ...Object.fromEntries(products.map((product) => [product.handle, product])) },
-      collections: { all: collectionProducts },
+      collections: shopifyCollections(collectionProducts, allProductsCollection, products),
       search: {
         terms: searchTerms,
         performed: getPageType(path) === 'search' && searchTerms.length > 0,
@@ -1689,10 +1689,23 @@ function normalizeStorefrontPath(input: string): string {
   if (withoutHash.length > 2048) throw new BadRequestException('Storefront path is too long');
   return pathname + (queryIndex < 0 ? '' : withoutHash.slice(queryIndex));
 }
+/**
+ * Shopify's `collections` object: iterating it (`{% for collection in collections %}`) gives every collection, and a handle reads
+ * one (`collections.summer`, `collections.all`). It used to be `{ all: [list] }`, which made `collections.all.products` empty and
+ * a collection list page loop over nothing. An array that also carries the handles as properties does both.
+ */
+function shopifyCollections(list: any[], allProducts: any | undefined, products: any[]): any[] {
+  const out: any = [...list];
+  for (const c of list) if (c?.handle) out[String(c.handle)] = c;
+  out.all = allProducts ?? { id: 'all', title: 'All products', handle: 'all', description: '', url: '/collections/all', image: null, products, products_count: products.length, all_products_count: products.length };
+  return out;
+}
+
 function getPageType(path: string): string {
   const pathname = path.split(/[?#]/, 1)[0];
   if (pathname === '/') return 'index';
   if (pathname.startsWith('/products/') || pathname.startsWith('/product/')) return 'product';
+  if (pathname === '/collections' || pathname === '/collections/') return 'list-collections';
   if (pathname.startsWith('/collections/')) return 'collection';
   if (pathname === '/blog') return 'blog';
   if (pathname.startsWith('/blog/')) return 'article';
