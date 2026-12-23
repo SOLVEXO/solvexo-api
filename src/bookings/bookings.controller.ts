@@ -230,7 +230,8 @@ export class BookingsController {
   // Manage-my-booking link from the email: no login, the signed token IS the access (see booking-manage-token.util).
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('manage/:token')
-  manageView(@Param('token') token: string) {
+  async manageView(@Param('token') token: string) {
+    await this.rentalsService.reconcileByToken(token).catch(() => undefined);
     return this.bookingsService.manageView(token);
   }
 
