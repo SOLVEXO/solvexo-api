@@ -1,0 +1,5 @@
+# L7 — weighing scale (hand-off for the web admin)
+
+- Variant flag **`soldByWeight`** (boolean, default false): the till may sell a fractional quantity (0.001–any, max 3 decimals) of it. Set it on create/update through `pos-catalog-admin` (`variants[].soldByWeight`); returned by the POS product list/sync and the admin read. Price is **per unit of the product's unit (kg)**; `qty` is in that unit (0.350 = 350 g). Ordinary items still reject a fractional quantity: `400 FRACTIONAL_QTY_NOT_ALLOWED`.
+- `GET /api/pos/store/scale/:storeId` → `{ rules, isDefault, collisions: [{variantId, productId, sku, barcode}] }`. `collisions` = existing barcodes that start with a scale prefix (they would be read as scale labels).
+- `PUT /api/pos/store/scale/:storeId` `{ rules: [{ prefix:'22', mode:'weight'|'price', itemDigits, valueDigits, innerCheck, weightUnitGrams, priceDecimals }] }` — at most 6, unique prefixes, digits must add to a 13-digit EAN. `catalog.edit`, audited (`scale_rules_updated`). Capability `scale`.

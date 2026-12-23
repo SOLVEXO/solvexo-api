@@ -41,6 +41,13 @@ export class PosStoreSettingsController {
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('home-grid/:storeId/suggestions')
   homeGridSuggestions(@Req() req: any, @Param('storeId') s: string) { return this.settings.homeGridSuggestions(req, s); }
 
+  // L7: weighing-scale label rules (any till reads, with the barcode-collision report; managers / the owner replace them).
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('scale/:storeId')
+  scale(@Req() req: any, @Param('storeId') s: string) { return this.settings.getScale(req, s); }
+
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put('scale/:storeId')
+  putScale(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.settings.putScale(req, s, b, { employee: e }); }
+
   // L8: restaurant mode setup (floor plan, kitchen stations). Any till reads; the owner / settings.store.edit writes.
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get('restaurant/:storeId')
   restaurant(@Req() req: any, @Param('storeId') s: string) { return this.settings.getRestaurant(req, s); }

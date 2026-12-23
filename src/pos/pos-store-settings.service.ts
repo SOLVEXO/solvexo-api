@@ -157,6 +157,39 @@ export class PosStoreSettingsService {
     return { success: true, data: { items, basedOnDays: 30 } };
   }
 
+  // ── L7: weighing-scale label rules + the report of existing barcodes that look like a scale label ───────────────
+  static readonly DEFAULT_SCALE_RULES = [{ prefix: '21', mode: 'price', itemDigits: 5, valueDigits: 5, innerCheck: false, weightUnitGrams: 1, priceDecimals: 2 }, { prefix: '22', mode: 'weight', itemDigits: 5, valueDigits: 5, innerCheck: false, weightUnitGrams: 1, priceDecimals: 2 }];
+
+  private static cleanScaleRule(x: any) {
+    const int = (v: any, lo: number, hi: number, d: number) => { const n = Number(v ?? d); if (!Number.isInteger(n) || n < lo || n > hi) throw bad('SCALE_RULE_INVALID', `A scale rule has a value outside ${lo}–${hi}.`); return n; };
+    if (!/^\d{2}$/.test(String(x?.prefix ?? ''))) throw bad('SCALE_RULE_INVALID', 'A scale prefix is two digits (for example 22).');
+    const mode = x?.mode === 'price' ? 'price' : x?.mode === 'weight' ? 'weight' : null;
+    if (!mode) throw bad('SCALE_RULE_INVALID', 'A scale rule is either price or weight.');
+    const itemDigits = int(x.itemDigits, 3, 6, 5), valueDigits = int(x.valueDigits, 4, 6, 5), innerCheck = x.innerCheck === true;
+    if (2 + itemDigits + (innerCheck ? 1 : 0) + valueDigits + 1 !== 13) throw bad('SCALE_RULE_INVALID', 'The digits of a rule must add up to a 13-digit EAN (prefix 2 + item + value + check digit, plus 1 for an inner check).');
+    return { prefix: String(x.prefix), mode, itemDigits, valueDigits, innerCheck, weightUnitGrams: int(x.weightUnitGrams, 1, 1000, 1), priceDecimals: int(x.priceDecimals, 0, 3, 2) };
+  }
+
+  async getScale(req: Req, storeId: string) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('scaleRules').lean();
+    const rules = Array.isArray(s?.scaleRules?.rules) && s.scaleRules.rules.length ? s.scaleRules.rules : PosStoreSettingsService.DEFAULT_SCALE_RULES;
+    // existing barcodes that start with a scale prefix: they would be read as a scale label, not as a product code
+    const prefixes = [...new Set<string>(rules.map((x: any) => String(x.prefix)))];
+    const rows: any[] = await this.r.productVariantModel.find({ storeId, isDelete: false, barcode: { $regex: `^(${prefixes.join('|')})\\d{11}$` } }).select('productId sku barcode').limit(500).lean();
+    return { success: true, data: { rules, isDefault: !(s?.scaleRules?.rules?.length), collisions: rows.map((v) => ({ variantId: String(v._id), productId: String(v.productId), sku: v.sku ?? null, barcode: v.barcode })) } };
+  }
+
+  async putScale(req: Req, storeId: string, body: any, t: Tokens) {
+    const a = await this.auth.authorize(req, { storeId, action: 'catalog.edit', employeeToken: t.employee });
+    if (!Array.isArray(body?.rules) || body.rules.length > 6) throw bad('SCALE_RULE_INVALID', 'Send between 0 and 6 scale rules.');
+    const rules = body.rules.map((x: any) => PosStoreSettingsService.cleanScaleRule(x));
+    if (new Set(rules.map((x: any) => x.prefix)).size !== rules.length) throw bad('SCALE_RULE_INVALID', 'Two rules use the same prefix.');
+    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { scaleRules: { rules } }, $setOnInsert: { storeId } }, { upsert: true });
+    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'scale_rules_updated', targetId: null, targetType: 'settings', metadata: { rules: rules.length } }]);
+    return this.getScale(req, storeId);
+  }
+
   // ── L8: restaurant mode (a per-store setting: floor plan + kitchen stations) ────────────────────────────────
   private static id(v: any, fallback: string) { return typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : fallback; }
   private static text(v: any, max: number, what: string) { const t = String(v ?? '').trim().slice(0, max); if (!t) throw bad('RESTAURANT_INVALID', `${what} needs a name.`); return t; }

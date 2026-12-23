@@ -43,6 +43,7 @@ export const POS_CAPABILITIES = {
     'giftCards', // L5 api/pos/gift-cards/:storeId balance/sell/activate/topup/redeem/reverse (online-only tender)
     'promotions', // L5 GET api/pos/sync/:storeId/promotions (automatic promotions cache: bogo, tiers, bundle, time window)
     'homeGrid', // L6 GET/PUT api/pos/store/home-grid/:storeId (+ /suggestions): custom sell-screen tiles per store / register
+    'scale', // L7 GET/PUT api/pos/store/scale/:storeId: weighing-scale label rules + collision report; variants may be soldByWeight (fractional qty)
     'insights', // L11 GET api/pos/insights/:storeId (+ /summary): best sellers, reorder, slow movers, dead stock, margin alerts, daily summary
     'fleet', // L12 POST api/pos/fleet/heartbeat (+ remote sign-out answer), GET api/pos/fleet/whats-new, owner fleet list
     'restaurant', // L8 GET/PUT api/pos/store/restaurant/:storeId (floor plan, kitchen stations, courses)
