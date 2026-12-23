@@ -65,6 +65,9 @@ export class UpdateFooterDto {
   @IsOptional() @IsBoolean() socialFilled?: boolean;
   @ApiProperty({ required: false, nullable: true, description: 'Width and height of one social icon button in px' })
   @ValidateIf((_, v) => v !== null && v !== undefined) @IsInt() @Min(24) @Max(72) socialSize?: number | null;
+
+  /** Where the footer's own sections sit: above the footer panel (default) or below it. */
+  @IsOptional() @IsIn(['above', 'below']) sectionsPosition?: 'above' | 'below';
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() newsletterTop?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() mobileAccordion?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() showPolicyLinks?: boolean;

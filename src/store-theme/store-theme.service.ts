@@ -890,7 +890,7 @@ export class StoreThemeService {
     if (dto.menuId !== undefined) set['draft.header.menuId'] = dto.menuId;
     const headerKeys = ['logoPosition', 'menuPosition', 'logoWidth', 'mobileLogoWidth', 'sticky', 'showSearch', 'showAccount', 'showWishlist', 'showCart', 'iconSet', 'iconSize', 'iconStroke', 'iconTooltips', 'iconLabels', 'iconTipStyle', 'iconTipPosition', 'iconTipSearch', 'iconTipAccount', 'iconTipWishlist', 'iconTipCart', 'dropdownBg', 'dropdownRadius', 'dropdownShadow', 'dropdownHover', 'showShopMenu',
       'shopMenuLabel', 'includePagesInNav', 'showDefaultBlogLink', 'blogLinkLabel', 'bgColor', 'textColor', 'paddingY', 'showDivider', 'dividerColor', 'headerShadow', 'transparentOnAllPages', 'headerPadPx', 'headerPadPxMobile', 'headerBgMobile', 'stickyMode', 'transparentOnHome', 'transparentTextColor',
-      'navFontSize', 'navUppercase', 'navHoverStyle', 'searchStyle', 'searchPosition', 'iconsPosition', 'iconsOrder', 'ctaPosition', 'ctaLabel', 'ctaLink', 'topBarEnabled', 'topBarText', 'topBarPhone',
+      'navFontSize', 'navUppercase', 'navHoverStyle', 'searchStyle', 'searchPosition', 'iconsPosition', 'iconsOrder', 'ctaPosition', 'sectionsPosition', 'ctaLabel', 'ctaLink', 'topBarEnabled', 'topBarText', 'topBarPhone',
       'topBarEmail', 'topBarBg', 'topBarTextColor', 'topBarSize', 'topBarFontSize', 'topBarPadY', 'topBarMobileLayout', 'topBarMobileText', 'topBarMobileFontSize', 'topBarMobilePadY', 'topBarMobileShowPhone', 'topBarMobileShowEmail', 'topBarMobileHide', 'menuOverflow', 'preset'] as const;
     if (dto.topBarItems !== undefined) set['draft.header.topBarItems'] = sanitizeChromeItems(dto.topBarItems, 'topBarItems');
     const trimmed = new Set(['shopMenuLabel', 'blogLinkLabel', 'ctaLabel', 'ctaLink', 'topBarText', 'topBarPhone', 'topBarEmail', 'preset']);
@@ -921,7 +921,7 @@ export class StoreThemeService {
     if (dto.wordmarkSource === 'custom' && !(dto.wordmarkUrl ?? '').trim()) {
       throw new BadRequestException('Upload the big footer logo or choose another option');
     }
-    const footerKeys = ['logoSource', 'logoUrl', 'logoWidth', 'showNewsletter', 'newsletterHeading', 'newsletterText',
+    const footerKeys = ['sectionsPosition', 'logoSource', 'logoUrl', 'logoWidth', 'showNewsletter', 'newsletterHeading', 'newsletterText',
       'showDefaultColumns', 'shopColumnHeading', 'accountColumnHeading', 'blogLinkLabel', 'bgColor', 'textColor', 'blockLayout', 'paddingY', 'bgImageUrl', 'bgOverlay', 'align', 'headingUppercase', 'columnGap', 'rowGap', 'columnsJustify', 'columnsAlign', 'headingSize', 'headingSizeMobile', 'headingWeight', 'linkSize', 'linkGap', 'linkHover', 'socialStyle', 'socialColor', 'socialCustomColor', 'socialFilled', 'socialSize',
       'newsletterTop', 'mobileAccordion', 'showPolicyLinks', 'showCurrency', 'showBackToTop', 'showPoweredBy', 'poweredByText', 'poweredByUrl', 'footerShape', 'wordmarkSource', 'wordmarkUrl', 'wordmarkWidth', 'bottomLayout', 'preset'] as const;
     for (const key of footerKeys) {

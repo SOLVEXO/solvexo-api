@@ -230,7 +230,8 @@ export class BookingsController {
   // Manage-my-booking link from the email: no login, the signed token IS the access (see booking-manage-token.util).
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('manage/:token')
-  manageView(@Param('token') token: string) {
+  async manageView(@Param('token') token: string) {
+    await this.rentalsService.reconcileByToken(token).catch(() => undefined);
     return this.bookingsService.manageView(token);
   }
 
@@ -1010,6 +1011,7 @@ export class BookingsController {
   @Get(':storeId/bookings/:id/job')
   async jobView(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.sellerView(storeId, id);
   }
 
@@ -1020,6 +1022,7 @@ export class BookingsController {
   @Patch(':storeId/bookings/:id/job-status')
   async jobStatus(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { status?: string }) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.setStatus(storeId, id, String(body?.status ?? ''), String(req.user.userId));
   }
 
@@ -1032,6 +1035,7 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   async jobPhoto(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { kind?: string }, @UploadedFile() file?: Express.Multer.File) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.addPhoto(storeId, id, file, String(body?.kind ?? 'other'), String(req.user.userId));
   }
 
@@ -1042,6 +1046,7 @@ export class BookingsController {
   @Delete(':storeId/bookings/:id/job-photos/:photoId')
   async jobPhotoRemove(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('photoId') photoId: string) {
     await this.ownBooking(req, storeId, id);
+    await this.jobsService.assertOwner(actingSellerId(req.user), storeId);
     return this.jobsService.removePhoto(storeId, id, photoId);
   }
 
@@ -1094,6 +1099,25 @@ export class BookingsController {
   async closeQuote(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
     await this.ownerArea(req, storeId);
     return this.quotesService.close(actingSellerId(req.user), storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Post(':storeId/quotes/:id/create-booking')
+  async createQuoteBooking(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { date?: string; startTime?: string }) {
+    await this.ownerArea(req, storeId);
+    const sellerId = actingSellerId(req.user);
+    const q: any = await this.quotesService.acceptedForBooking(sellerId, storeId, id);
+    const created: any = await this.bookingsService.sellerCreateBooking(sellerId, storeId, {
+      serviceId: q.serviceId, date: String(body?.date ?? ''), startTime: String(body?.startTime ?? ''),
+      customerName: q.customerName, customerEmail: q.customerEmail || undefined, customerPhone: q.customerPhone || undefined,
+      note: ('Quote: ' + (q.details || '')).slice(0, 500),
+    } as any);
+    const bookingId = String(created?.data?._id ?? created?.data?.id ?? '');
+    if (bookingId) await this.quotesService.attachCreatedBooking(storeId, id, bookingId);
+    return created;
   }
 
   @ApiBearerAuth()

@@ -2,6 +2,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
+import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { UploadService } from '../upload/upload.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
@@ -29,6 +30,9 @@ export class BookingJobsService {
   ) {}
 
   private get bookingModel() { return this.db.repositories.bookingModel; }
+
+  /** The caller must own this store (a seller of another store could otherwise move any job by guessing ids). */
+  assertOwner(sellerId: string, storeId: string) { return verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId); }
 
   private async sellerBooking(storeId: string, id: string) {
     const b = await this.bookingModel.findOne({ _id: id, storeId });

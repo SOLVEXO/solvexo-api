@@ -1,4 +1,4 @@
-import { buildStoredZip, readThemeZip, renderThemePreview, validateThemePackage } from './theme-package.service';
+import { buildStoredZip, dedupeInlineAssets, readThemeZip, renderThemePreview, validateThemePackage } from './theme-package.service';
 
 const f = (path: string, content: string) => ({ path, encoding: 'utf8' as const, content, size: content.length, sha256: '' });
 const LAYOUT = '<html><body>{{ content_for_layout }}</body></html>';
@@ -110,5 +110,128 @@ describe('what real theme JavaScript and templates rely on', () => {
     expect(html).toContain("var m=/^\\/cart\\/(add|change|update|clear)\\.js$/.exec(url.pathname)");
     expect(html).toContain("url.pathname==='/cart.js'?[null,'get']");
     expect(html).toContain("if((m.type==='solvexo:cart-ajax-reply'||m.type==='solvexo:store-ajax-reply')&&cartAjaxPending[m.id])");
+  });
+});
+
+describe('Shopify image_tag and snippet visibility', () => {
+  const LAYOUT2 = '<html><body>{{ content_for_layout }}</body></html>';
+  it('image_tag writes class, loading, width and a srcset from named arguments (they used to become the alt text)', async () => {
+    const files = [
+      f('layout/theme.liquid', LAYOUT2),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'main' } }, order: ['m'] })),
+      f('sections/main.liquid', "{{ 'https://images.pexels.com/photos/1/p.jpeg?w=1200' | image_tag: class: 'hero', loading: 'lazy', width: 600, widths: '300, 600', alt: 'A hero' }}"),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).toContain('alt="A hero"');
+    expect(html).toContain('class="hero"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('width="600"');
+    expect(html).toContain('srcset="https://images.pexels.com/photos/1/p.jpeg?w=300 300w, https://images.pexels.com/photos/1/p.jpeg?w=600 600w"');
+    expect(html).not.toContain('alt="loading,lazy"');
+  });
+
+  it('refuses event-handler attributes and odd attribute names in image_tag', async () => {
+    const files = [
+      f('layout/theme.liquid', LAYOUT2),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'main' } }, order: ['m'] })),
+      f('sections/main.liquid', "{{ 'https://x.test/a.jpg' | image_tag: onerror: 'alert(1)', 'bad name': 'x', data-id: 'ok' }}"),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).not.toMatch(/onerror/i);
+    expect(html).toContain('data-id="ok"');
+  });
+
+  it('a snippet rendered from a section can read section.id and settings without being passed them (as in Shopify)', async () => {
+    const files = [
+      f('layout/theme.liquid', LAYOUT2),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'main' } }, order: ['m'] })),
+      f('sections/main.liquid', "{% render 'inner' %}"),
+      f('snippets/inner.liquid', 'ID=[{{ section.id }}] SHOP=[{{ shop.name }}]'),
+    ];
+    const html = await renderThemePreview(files, { shop: { name: 'Atelier' } });
+    expect(html).toContain('ID=[m]');
+    expect(html).toContain('SHOP=[Atelier]');
+  });
+});
+
+describe('static blocks and repeated inline assets', () => {
+  const LAYOUT3 = '<html><body>{{ content_for_layout }}</body></html>';
+  it('a static block keeps its own children: {% content_for "blocks" %} inside it does not render the whole section again', async () => {
+    const template = { sections: { m: { type: 'main', blocks: { f: { type: 'filt', settings: {} }, card: { type: 'card', settings: {}, blocks: { t: { type: 'title', settings: {} } }, block_order: ['t'] } }, block_order: [] } }, order: ['m'] };
+    const files = [
+      f('layout/theme.liquid', LAYOUT3),
+      f('templates/index.json', JSON.stringify(template)),
+      f('sections/main.liquid', "{% content_for 'block', type: 'filt', id: 'f' %}{% for i in (1..3) %}{% content_for 'block', type: 'card', id: 'card' %}{% endfor %}"),
+      f('blocks/filt.liquid', '[FILTERS]'),
+      f('blocks/card.liquid', '[CARD {% content_for "blocks" %}]'),
+      f('blocks/title.liquid', '(TITLE)'),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html.split('[FILTERS]').length - 1).toBe(1);
+    expect(html.split('[CARD (TITLE)]').length - 1).toBe(3);
+  });
+
+  it('drops an inline style/script block that is identical to an earlier one, but keeps short, src and JSON blocks', () => {
+    const css = '.a{color:red}'.repeat(40);
+    const html = `<style>${css}</style><p>x</p><style>${css}</style><style>.b{}</style><style>.b{}</style><script src="/a.js"></script><script src="/a.js"></script><script type="application/json">${'{"a":1}'.repeat(60)}</script><script type="application/json">${'{"a":1}'.repeat(60)}</script>`;
+    const out = dedupeInlineAssets(html);
+    expect(out.split(css).length - 1).toBe(1);
+    expect(out.split('.b{}').length - 1).toBe(2);
+    expect(out.split('src="/a.js"').length - 1).toBe(2);
+    expect(out.split('application/json').length - 1).toBe(2);
+  });
+});
+
+describe('content_for block arguments', () => {
+  it('passes extra named arguments to the block as variables and works out closest.* settings per use', async () => {
+    const template = { sections: { m: { type: 'main', blocks: { card: { type: 'card', settings: {}, blocks: { t: { type: 'txt', settings: { text: 'Item: {{ closest.thing }}' } } }, block_order: ['t'] } }, block_order: [] } }, order: ['m'] };
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/index.json', JSON.stringify(template)),
+      f('sections/main.liquid', "{% assign things = 'A,B' | split: ',' %}{% for x in things %}{% content_for 'block', type: 'card', id: 'card', label: x, closest.thing: x %}{% endfor %}"),
+      f('blocks/card.liquid', '<p>label=[{{ label }}]</p>{% content_for "blocks" %}'),
+      f('blocks/txt.liquid', '<i>{{ block.settings.text }}</i>'),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).toContain('label=[A]');
+    expect(html).toContain('label=[B]');
+    expect(html).toContain('Item: A');
+    expect(html).toContain('Item: B');
+  });
+});
+
+describe('collection list page', () => {
+  it('/collections uses templates/list-collections and loops over every collection', async () => {
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/list-collections.json', JSON.stringify({ sections: { m: { type: 'lc' } }, order: ['m'] })),
+      f('templates/index.json', JSON.stringify({ sections: { m: { type: 'lc' } }, order: ['m'] })),
+      f('sections/lc.liquid', 'PAGE={{ request.page_type }}{% for c in collections %}[{{ c.title }}]{% endfor %}ALL={{ collections.all.title }}'),
+    ];
+    const html = await renderThemePreview(files, { request: { page_type: 'list-collections' }, collections: Object.assign([{ title: 'Summer', handle: 'summer' }, { title: 'Winter', handle: 'winter' }], { all: { title: 'All products' } }) }, '/collections');
+    expect(html).toContain('[Summer][Winter]');
+    expect(html).toContain('ALL=All products');
+  });
+});
+
+describe('block / partial tags and newer Shopify filters', () => {
+  it('{% block %} renders blocks/<name>.liquid with its arguments and the enclosed markup as content; {% partial %} prints its body', async () => {
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/index.liquid', "{% block 'box', tag: 'div', tips: ['a', 'b'] %}Inside {% partial 'p' %}[partial]{% endpartial %}{% endblock %}"),
+      f('blocks/box.liquid', '<{{ tag }} class="box" data-n="{{ tips.size }}">{{ content }}</{{ tag }}>'),
+    ];
+    const html = await renderThemePreview(files);
+    expect(html).toContain('<div class="box" data-n="2">Inside [partial]</div>');
+  });
+
+  it('format_code, money_amount and unit_price_with_measurement', async () => {
+    const files = [
+      f('layout/theme.liquid', '<html><body>{{ content_for_layout }}</body></html>'),
+      f('templates/index.liquid', "{{ 'abcd1234efgh5678' | format_code }}|{{ 2500 | money_amount }}|{{ 500 | unit_price_with_measurement: m }}"),
+    ];
+    const html = await renderThemePreview(files, { m: { reference_value: 100, reference_unit: 'ml' } });
+    expect(html).toContain('ABCD 1234 EFGH 5678|25.00|');
+    expect(html).toMatch(/\/ 100 ml/);
   });
 });

@@ -966,6 +966,8 @@ export const BLOCK_TYPES = [
   'stat_item',
   'gallery_image',
   'layout_item',
+  // Container block: holds child blocks (nested blocks). Layout only.
+  'group',
   'spotlight_tile',
   'multirow_row',
   'collage_item',
@@ -1030,6 +1032,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   stat_item: StatItemBlockSettings;
   gallery_image: GalleryImageBlockSettings;
   spotlight_tile: { value?: string; label?: string; bg?: string; color?: string };
+  group: { direction?: string; gap?: number; align?: string; justify?: string; wrap?: boolean; width?: string };
   layout_item: { kind: string; column?: number; text?: string; imageUrl?: string; alt?: string; link?: LinkTarget; buttonLabel?: string; buttonStyle?: string; headingTag?: string; height?: number; badge?: Record<string, unknown> };
   multirow_row: { imageUrl?: string; heading?: string; body?: string; ctaText?: string; ctaLink?: LinkTarget; focalPoint?: unknown };
   collage_item: { imageUrl: string; heading?: string; link?: LinkTarget };

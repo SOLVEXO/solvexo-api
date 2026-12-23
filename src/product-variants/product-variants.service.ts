@@ -17,6 +17,7 @@ import { parseCustomsInput } from '@/shipping-rates/customs.util';
 import { UpdateVariantDto } from './dto/update-variant.dto';
 import { costTwin, expOf } from '../common/cost-minor.util';
 import { importVariantsCsv as importVariantsCsvRows } from './variant-bulk-import';
+import { reconcileVariantImages } from '../products/variant-images.util';
 import {
   optionNameSet,
   optionsKey,
@@ -120,6 +121,27 @@ export class ProductVariantsService {
     }
   }
 
+  /**
+   * Keeps photos in ONE place (Shopify rule): a variant's photo is always one of the product's photos, and a variant
+   * with no options (a simple product's hidden default variant) keeps none. Never throws: a photo tidy-up must not fail a save.
+   */
+  private async linkVariantPhotos(productId: string): Promise<void> {
+    try {
+      const { productModel, productVariantModel } = this.databaseService.repositories;
+      const product: any = await productModel.findOne({ _id: productId, isDelete: false }).select('images').lean();
+      if (!product) return;
+      const variants: any[] = await productVariantModel.find({ productId, isDelete: false }).select('options images').lean();
+      const linked = reconcileVariantImages(product.images ?? [], variants);
+      if (linked.images.length !== (product.images ?? []).length) await productModel.updateOne({ _id: productId }, { $set: { images: linked.images } });
+      for (const [i, v] of variants.entries()) {
+        const next = linked.variantImages[i];
+        if (JSON.stringify(next) !== JSON.stringify(v.images ?? [])) await productVariantModel.updateOne({ _id: v._id }, { $set: { images: next } });
+      }
+    } catch {
+      /* best effort */
+    }
+  }
+
   async addVariant(sellerId: string, productId: string, dto: CreateVariantDto) {
     const { productVariantModel, storeModel } = this.databaseService.repositories;
     const product = await this.loadOwnedPhysicalProduct(sellerId, productId);
@@ -186,6 +208,7 @@ export class ProductVariantsService {
       throw await this.rethrowDuplicate(err);
     }
 
+    await this.linkVariantPhotos(String(productId));
     return {
       success: true,
       message: 'Variant added successfully',
@@ -331,6 +354,10 @@ export class ProductVariantsService {
       });
     }
 
+    if (dto.images !== undefined || dto.options !== undefined) {
+      await this.linkVariantPhotos(String(productId));
+      updated = (await productVariantModel.findById(variantId)) ?? updated;
+    }
     return { success: true, message: 'Variant updated successfully', data: updated };
   }
 

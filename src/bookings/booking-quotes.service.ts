@@ -110,6 +110,25 @@ export class BookingQuotesService {
     return { success: true };
   }
 
+  /** An accepted quote that has no booking yet, with a service to book (used by the one-step "Create booking"). */
+  async acceptedForBooking(sellerId: string, storeId: string, id: string) {
+    await this.owner(sellerId, storeId);
+    const q: any = await this.model.findOne({ _id: id, storeId, isDelete: false, status: 'accepted' }).lean();
+    if (!q) throw new ConflictException('Only an accepted quote can become a booking.');
+    if (q.bookingId) throw new ConflictException('This quote already has a booking.');
+    if (!q.serviceId) throw new BadRequestException('This request has no service. Use New booking and link it.');
+    return q;
+  }
+
+  /** Links the new booking and gives it the price the customer accepted (the lines already paid count as paid). */
+  async attachCreatedBooking(storeId: string, id: string, bookingId: string) {
+    const q: any = await this.model.findOne({ _id: id, storeId }).lean();
+    if (!q) return;
+    const paid = (q.lines ?? []).filter((l: any) => l.paid).reduce((n: number, l: any) => n + Number(l.amount || 0), 0);
+    await this.db.repositories.bookingModel.updateOne({ _id: bookingId, storeId }, { $set: { price: q.total, amountPaid: paid, balanceDue: Math.max(0, q.total - paid) } });
+    await this.model.updateOne({ _id: id, storeId, bookingId: null }, { $set: { bookingId } });
+  }
+
   // ── The customer's private link ──
   private async byToken(token: string) {
     if (!isQuoteToken(token)) throw new NotFoundException('This link is not valid any more.');

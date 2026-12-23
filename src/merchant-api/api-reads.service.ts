@@ -233,6 +233,31 @@ export class ApiReadsService {
     return this.toCustomer(u, meta.get(id));
   }
 
+  // ── Appointments (read only) ───────────────────────────────────────────────
+
+  async bookableServices(storeId: string, q: any) {
+    const p = this.list(q);
+    const rows = await this.r.bookableServiceModel.find({ storeId, isDelete: { $ne: true }, ...this.window(p) }).sort({ _id: -1 }).limit(p.limit + 1).select('name description price currency durationMinutes status bookingMode createdAt updatedAt').lean();
+    return pageOf(rows, p.limit, (s: any) => ({
+      id: String(s._id), name: s.name ?? null, description: s.description ?? null, price: s.price ?? 0, currency: s.currency ?? null,
+      duration_minutes: s.durationMinutes ?? null, status: s.status ?? null, mode: s.bookingMode ?? 'appointment', created_at: s.createdAt ?? null, updated_at: s.updatedAt ?? null,
+    }));
+  }
+
+  /** Bookings of this store, newest first. Optional filters: status, service_id. Private ID answers and receipts are never returned. */
+  async bookings(storeId: string, q: any) {
+    const p = this.list(q);
+    const f: Record<string, unknown> = { storeId, ...this.window(p) };
+    if (typeof q?.status === 'string' && q.status) f.status = q.status;
+    if (typeof q?.service_id === 'string' && isOid(q.service_id)) f.serviceId = q.service_id;
+    const rows = await this.r.bookingModel.find(f).sort({ _id: -1 }).limit(p.limit + 1).select('serviceId date startTime endTime status price currency balanceDue locationType customerName customerEmail customerPhone partySize rentalEnd createdAt updatedAt').lean();
+    return pageOf(rows, p.limit, (b: any) => ({
+      id: String(b._id), service_id: b.serviceId ?? null, date: b.date ?? null, start_time: b.startTime ?? null, end_time: b.endTime ?? null, end_date: b.rentalEnd ?? null,
+      status: b.status ?? null, price: b.price ?? 0, balance_due: b.balanceDue ?? 0, currency: b.currency ?? null, location: b.locationType ?? null, party_size: b.partySize ?? 1,
+      customer_name: b.customerName ?? null, customer_email: b.customerEmail ?? null, customer_phone: b.customerPhone ?? null, created_at: b.createdAt ?? null, updated_at: b.updatedAt ?? null,
+    }));
+  }
+
   private async metaFor(storeId: string, userIds: string[]) {
     const out = new Map<string, any>();
     if (!userIds.length) return out;

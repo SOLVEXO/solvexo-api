@@ -3,7 +3,7 @@ import { BOOKING_EMAIL_TEXTS } from './customer-email-locales-bookings';
 import { CUSTOMER_EMAIL_CATALOG, type CustomerEmailEvent } from './customer-email-events';
 import { pickEmailText } from './customer-email-text.util';
 
-const EVENTS: CustomerEmailEvent[] = ['booking_confirmed', 'booking_reminder', 'booking_waitlist_open', 'booking_followup', 'booking_cancelled'];
+const EVENTS: CustomerEmailEvent[] = ['booking_confirmed', 'booking_reminder', 'booking_waitlist_open', 'booking_followup', 'booking_cancelled', 'booking_quote_sent'];
 const tags = (t: string) => [...t.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]);
 
 describe('appointment e-mail texts in every language', () => {
@@ -18,7 +18,7 @@ describe('appointment e-mail texts in every language', () => {
         if (!allowed.has(tag)) throw new Error(`${lang}/${ev} uses {{${tag}}} which is not declared`);
       }
       // every declared tag the English body shows must also be in the translation (the link, the date)
-      for (const must of ['bookingUrl']) if (ev !== 'booking_reminder' || true) expect(tags(t.body).includes(must)).toBe(true);
+      for (const must of [ev === 'booking_quote_sent' ? 'quoteUrl' : 'bookingUrl']) if (ev !== 'booking_reminder' || true) expect(tags(t.body).includes(must)).toBe(true);
     }
   });
   it('a buyer in Arabic gets the Arabic text, an English buyer the English one', () => {

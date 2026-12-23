@@ -664,7 +664,7 @@ export class ThemePackageService {
       } : null,
       article,
       products: { featured: products[0] ?? null, ...Object.fromEntries(products.map((product) => [product.handle, product])) },
-      collections: { all: collectionProducts },
+      collections: shopifyCollections(collectionProducts, allProductsCollection, products),
       search: {
         terms: searchTerms,
         performed: getPageType(path) === 'search' && searchTerms.length > 0,
@@ -978,6 +978,44 @@ export class ThemePackageService {
     return { success: true, message: 'Theme installed. Preview it and publish when you are ready.', data: created };
   }
 
+  /**
+   * Brings an installed catalog theme up to the catalog's newest version WITHOUT losing what the seller did. The new files become a NEW
+   * revision (nothing goes live until the seller previews and publishes it; the old revision stays for rollback). A file the seller
+   * never touched takes the new version; a file the seller edited (settings_data.json, their templates, Edit code changes) stays theirs.
+   */
+  async updateCatalogLiquid(storeId: string, sellerId: string, installedThemeId: string) {
+    await verifyStoreOwnershipStrict(this.stores, storeId, sellerId);
+    const row: any = await this.themes.findOne({ _id: installedThemeId, storeId }).lean();
+    if (!row?.catalogDefinitionId) throw new NotFoundException('This theme did not come from the theme store');
+    const definition: any = await this.db.repositories.themeDefinitionModel.findOne({ _id: row.catalogDefinitionId, status: 'published', kind: 'liquid' }).select('liquid').lean();
+    const newest = definition?.liquid?.packageVersion;
+    if (!newest) throw new NotFoundException('This theme is no longer available in the theme store');
+    const current = Number(row.catalogVersion ?? 0);
+    if (newest <= current) return { success: true, message: 'Already up to date', data: { updated: false, catalogVersion: current } };
+    const [newSource, oldSource, mine]: any[] = await Promise.all([
+      this.packages.findOne({ storeId: CATALOG_NAMESPACE, installedThemeId: String(row.catalogDefinitionId), version: newest }).lean(),
+      this.packages.findOne({ storeId: CATALOG_NAMESPACE, installedThemeId: String(row.catalogDefinitionId), version: current }).lean(),
+      this.packages.findOne({ storeId, installedThemeId }).sort({ version: -1 }).lean(),
+    ]);
+    if (!newSource || !mine) throw new NotFoundException('The theme files are not available. Please tell the platform team.');
+    const toFiles = (list: any[]): PackageFile[] => list.map((f: any) => ({ path: f.path, encoding: f.encoding, content: f.content ?? '', size: f.size, sha256: f.sha256, ...(f.external ? { external: true } : {}) }));
+    const merged = mergeThemeUpdate(toFiles(oldSource?.files ?? []), toFiles(newSource.files), toFiles(mine.files));
+    const hydrated = (await this.hydrateAssets(storeId, merged.files)) as PackageFile[];
+    // Files taken from the catalog still point at catalog-namespace assets; re-store them under this store.
+    const fromCatalog = new Set(merged.taken);
+    const catalogFiles = (await this.hydrateAssets(CATALOG_NAMESPACE, toFiles(newSource.files))) as PackageFile[];
+    const catalogByPath = new Map(catalogFiles.map((f) => [f.path, f]));
+    const finalFiles = hydrated.map((f) => (fromCatalog.has(f.path) && catalogByPath.has(f.path) ? catalogByPath.get(f.path)! : f)).map((f) => ({ ...f, external: undefined }));
+    const result = await this.createRevision(storeId, installedThemeId, sellerId, finalFiles, 'upload');
+    await this.themes.updateOne({ _id: installedThemeId, storeId }, { $set: { catalogVersion: newest } });
+    if (newSource.compatibility) await this.packages.updateOne({ storeId, installedThemeId, version: (result as any).data?.version }, { $set: { compatibility: newSource.compatibility } });
+    return {
+      success: true,
+      message: 'The theme was updated to the newest version as a new revision. Your own changes were kept. Preview it and publish when you are ready (the previous revision stays available to restore).',
+      data: { updated: true, catalogVersion: newest, revision: (result as any).data?.version, keptEdited: merged.keptEdited, added: merged.added, removed: merged.removed, updatedFiles: merged.taken.length },
+    };
+  }
+
   private async assertInstalledTheme(storeId: string, installedThemeId: string) {
     const theme = await this.themes.findOne({ _id: installedThemeId, storeId }).select('_id').lean();
     if (!theme) throw new NotFoundException('Installed theme not found');
@@ -1053,6 +1091,43 @@ export class ThemePackageService {
     await this.assets.deleteMany({ storeId, sha256: { $nin: used } });
     return { success: true, message: changeType === 'rollback' ? `Theme source restored as revision ${version}` : `Theme source saved as revision ${version}`, data: { version: doc.version, changeType: doc.changeType, restoredFromVersion: doc.restoredFromVersion, files: doc.files.map(({ path, size, sha256 }: any) => ({ path, size, sha256 })) } };
   }
+}
+
+/**
+ * File-level three-way merge for a theme update. `oldCatalog` = the version the seller installed, `newCatalog` = the version being
+ * installed, `mine` = the seller's current files. Same sha as the old catalog file = untouched = take the new one; different = the
+ * seller edited it = keep it. New files are added; files the catalog dropped go away only when the seller never touched them.
+ */
+export function mergeThemeUpdate(oldCatalog: PackageFile[], newCatalog: PackageFile[], mine: PackageFile[]) {
+  const oldBy = new Map(oldCatalog.map((f) => [f.path, f]));
+  const newBy = new Map(newCatalog.map((f) => [f.path, f]));
+  const mineBy = new Map(mine.map((f) => [f.path, f]));
+  const files: PackageFile[] = [];
+  const taken: string[] = [];
+  const keptEdited: string[] = [];
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const [path, next] of newBy) {
+    const own = mineBy.get(path);
+    const old = oldBy.get(path);
+    if (!own) {
+      if (old) continue; // the seller deleted it: stays deleted
+      files.push(next); taken.push(path); added.push(path);
+    } else if (old && own.sha256 === old.sha256) {
+      files.push(next); if (next.sha256 !== own.sha256) taken.push(path);
+    } else if (!old && own.sha256 === next.sha256) {
+      files.push(own);
+    } else {
+      files.push(own); if (own.sha256 !== next.sha256) keptEdited.push(path);
+    }
+  }
+  for (const [path, own] of mineBy) {
+    if (newBy.has(path)) continue;
+    const old = oldBy.get(path);
+    if (old && own.sha256 === old.sha256) { removed.push(path); continue; } // dropped upstream, never touched
+    files.push(own); // the seller's own file
+  }
+  return { files, taken, keptEdited, added, removed };
 }
 
 /** A Mongo Binary (lean) or a Buffer, as exactly the bytes that were stored. */
@@ -1245,7 +1320,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     readFile: async (file: string) => { const t = findTemplate(file); if (t === undefined) throw new Error(`ENOENT: ${file}`); return t; },
     readFileSync: (file: string) => { const t = findTemplate(file); if (t === undefined) throw new Error(`ENOENT: ${file}`); return t; },
   };
-  const engine = new Liquid({ fs: virtualFs as any, root: ['.'], extname: '.liquid', strictFilters: false, strictVariables: false, ownPropertyOnly: true, renderLimit: 2500, memoryLimit: 4 * 1024 * 1024 });
+  const engine = new Liquid({ fs: virtualFs as any, root: ['.'], extname: '.liquid', strictFilters: false, strictVariables: false, ownPropertyOnly: true, renderLimit: 8000, memoryLimit: 32 * 1024 * 1024 });
   // Shopify's {% content_for 'blocks' %} (children of the current section/block) and {% content_for 'block', type: 'x', id: 'y' %} (static block).
   const parsedTemplates = new Map<string, any>();
   const parseTemplate = (path: string) => {
@@ -1269,26 +1344,94 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
       const parentBlock = ctx.get(['block']);
       const closest: Record<string, any> = { ...(ctx.get(['closest']) ?? {}) };
       for (const [key, value] of Object.entries(params)) if (key.startsWith('closest.')) closest[key.slice(8)] = value;
+      // Any other named argument ({% content_for 'block', id: 'heading', type: '_heading', text: article.title %}) is a variable the block can read.
+      const extraVars: Record<string, any> = {};
+      for (const [key, value] of Object.entries(params)) if (/^[a-z_][a-z0-9_]*$/i.test(key) && key !== 'id' && key !== 'type') extraVars[key] = value;
       const renderBlock = function* (child: any) {
         const type = String(child?.type ?? '');
         if (!/^[a-z0-9_-]+$/i.test(type)) return;
         const path = 'blocks/' + type + '.liquid';
         if (!Object.prototype.hasOwnProperty.call(textTemplates, path)) return;
-        const html = yield engine.render(parseTemplate(path), { ...ctx.getAll(), section, block: child, closest, __content_for_depth: depth + 1 });
+        // A setting that reads `closest.*` (a text block saying "{{ closest.article.title }}") can only be worked out here, where the
+        // card's own product / article / collection is known; evaluating it earlier, for the whole section, printed nothing.
+        let own = child;
+        if (child?.settings && Object.values(child.settings).some((v) => typeof v === 'string' && v.includes('closest.') && /\{[{%]/.test(v))) {
+          const settings: Record<string, any> = { ...child.settings };
+          for (const [k, v] of Object.entries(settings)) {
+            if (typeof v === 'string' && v.includes('closest.') && /\{[{%]/.test(v)) {
+              try { settings[k] = yield engine.parseAndRender(v, { ...ctx.getAll(), section, block: child, closest }); } catch { /* keep the raw text */ }
+            }
+          }
+          own = { ...child, settings };
+        }
+        const childScope = { ...ctx.getAll(), ...extraVars, section, block: own, closest, __content_for_depth: depth + 1 };
+        const html = yield engine.render(parseTemplate(path), childScope, { globals: childScope });
         emitter.write(html);
       };
       if (kind === 'blocks') {
-        const children = parentBlock && Array.isArray(parentBlock.blocks) ? parentBlock.blocks : (Array.isArray(section?.blocks) ? section.blocks : []);
+        // Inside a block, `content_for 'blocks'` means THAT block's children (never the section's: a block whose children are missing
+        // used to fall back to the section's own block list, which made every product card render the whole section again).
+        const children = parentBlock ? (Array.isArray(parentBlock.blocks) ? parentBlock.blocks : []) : (Array.isArray(section?.blocks) ? section.blocks : []);
         for (const child of children) yield* renderBlock(child);
       } else if (kind === 'block') {
         const id = String(params.id ?? params.type ?? '');
         const type = String(params.type ?? '');
         const file = byPath.get('blocks/' + type + '.liquid');
-        const saved = section?.blocks_by_id?.[id];
+        // The block tree (ordered, children as arrays) holds the template's own static blocks; blocks_by_id is the raw map (children as an object).
+        const findBlock = (list: any, wanted: string): any => { for (const b of Array.isArray(list) ? list : []) { if (b?.id === wanted) return b; const inner = findBlock(b?.blocks, wanted); if (inner) return inner; } return null; };
+        const saved = findBlock(section?.blocks, id) ?? section?.blocks_by_id?.[id];
         const defaults = file ? applySectionSettingDefaults(file.content, { settings: saved?.settings ?? {}, blocks: {} }).settings : (saved?.settings ?? {});
-        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: saved?.blocks ?? [], static: true });
+        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: Array.isArray(saved?.blocks) ? saved.blocks : (saved?.blocks && typeof saved.blocks === 'object' ? buildBlockTree(saved.blocks, saved.block_order, (ctx.get(['__resources']) as any), byPath) : []), static: true });
       }
     },
+  } as any);
+  // Newer Shopify themes (Skeleton) compose pages with {% block 'name', arg: value %} ... {% endblock %}: the block file blocks/<name>.liquid is
+  // rendered with the arguments as variables and the enclosed markup as `content`. (liquidjs has its own layout `block` tag; this replaces it.)
+  engine.registerTag('block', {
+    parse(token: any, remainTokens: any) {
+      this.rawArgs = String(token.args ?? '').trim();
+      this.templates = [] as any[];
+      const stream = this.liquid.parser.parseStream(remainTokens)
+        .on('tag:endblock', () => stream.stop())
+        .on('template', (tpl: any) => this.templates.push(tpl))
+        .on('end', () => { throw new Error('tag "block" is not closed'); });
+      stream.start();
+    },
+    *render(ctx: any, emitter: any) {
+      const raw: string = this.rawArgs;
+      const nameMatch = /^(['"])([^'"]+)\1/.exec(raw);
+      const name = nameMatch?.[2] ?? '';
+      if (!/^[a-z0-9_-]+$/i.test(name)) return;
+      const path = 'blocks/' + name + '.liquid';
+      if (!Object.prototype.hasOwnProperty.call(textTemplates, path)) return;
+      const depth = Number(ctx.get(['__content_for_depth']) ?? 0);
+      if (depth > 8) return;
+      const params: Record<string, any> = {};
+      const rest = raw.slice(nameMatch![0].length).replace(/^\s*,/, '');
+      // Values can be quoted text, a variable, or an array literal such as ['a', 'b'].
+      for (const m of rest.matchAll(/([\w-]+)\s*:\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|[^,\s]+)/g)) {
+        const expr = m[2];
+        if (expr.startsWith('[')) params[m[1]] = [...expr.slice(1, -1).matchAll(/'([^']*)'|"([^"]*)"/g)].map((x) => x[1] ?? x[2]);
+        else params[m[1]] = /^(['"]).*\1$/.test(expr) ? expr.slice(1, -1) : yield engine.evalValue(expr, ctx);
+      }
+      const content = yield this.liquid.renderer.renderTemplates(this.templates, ctx);
+      const file = byPath.get(path);
+      const settings = file ? applySectionSettingDefaults(file.content, { settings: {}, blocks: {} }).settings : {};
+      const scope = { ...ctx.getAll(), ...params, content, block: { id: name, type: name, settings, blocks: [], shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(name) + '"' }, __content_for_depth: depth + 1 };
+      emitter.write(yield engine.render(parseTemplate(path), scope, { globals: scope }));
+    },
+  } as any);
+  // {% partial 'name' %} ... {% endpartial %} marks a region a theme can re-fetch on its own; a normal page render just prints its body.
+  engine.registerTag('partial', {
+    parse(_token: any, remainTokens: any) {
+      this.templates = [] as any[];
+      const stream = this.liquid.parser.parseStream(remainTokens)
+        .on('tag:endpartial', () => stream.stop())
+        .on('template', (tpl: any) => this.templates.push(tpl))
+        .on('end', () => { throw new Error('tag "partial" is not closed'); });
+      stream.start();
+    },
+    *render(ctx: any, emitter: any) { emitter.write(yield this.liquid.renderer.renderTemplates(this.templates, ctx)); },
   } as any);
   const themeAssetUrl = (name: string) => {
     const assetName = String(name ?? '').replace(/^\/?assets\//i, '').replace(/^\//, '');
@@ -1308,9 +1451,9 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
   engine.registerFilter('money_without_currency', (value: unknown) => formatMoneyAmount(value));
   engine.registerFilter('money_without_trailing_zeros', (value: unknown) => formatMoney(value, moneyCurrency, true));
   engine.registerFilter('image_url', (value: any) => resolveThemeImageUrl(value, themeAssetUrl));
-  engine.registerFilter('image_tag', (url: string, alt = '') => `<img src="${escapeAttribute(resolveThemeImageUrl(url, themeAssetUrl))}" alt="${escapeAttribute(alt)}">`);
+  engine.registerFilter('image_tag', (url: any, ...args: any[]) => buildImageTag(url, args, themeAssetUrl));
   engine.registerFilter('img_url', (value: any) => resolveThemeImageUrl(value, themeAssetUrl));
-  engine.registerFilter('img_tag', (url: string, alt = '') => `<img src="${escapeAttribute(resolveThemeImageUrl(url, themeAssetUrl))}" alt="${escapeAttribute(alt)}">`);
+  engine.registerFilter('img_tag', (url: any, ...args: any[]) => buildImageTag(url, args, themeAssetUrl));
   engine.registerFilter('video_tag', (value: any) => {
     const src = typeof value === 'string' && value.startsWith('assets/') ? themeAssetUrl(value) : String(value?.sources?.[0]?.url ?? value?.url ?? value ?? '');
     return src ? `<video controls><source src="${escapeAttribute(src)}"></video>` : '';
@@ -1341,7 +1484,11 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
   const renderLiquid = async (source: string, scope: Record<string, any> = {}) => {
     const productId = scope.product?.id ?? context.product?.id;
     const productType = scope.product?.type ?? context.product?.type;
-    return engine.parseAndRender(preprocessShopifyTags(source, productId, productType), { ...context, ...scope });
+    // `render` gives a snippet a clean scope, but Shopify still shows it the global objects (settings, shop, request, product...)
+    // and the `section` / `block` it is rendered from (Dawn's media gallery reads section.id and product.media without being passed them).
+    // liquidjs keeps `globals` visible through render, so the same names are handed over there.
+    const visible = { ...context, ...scope };
+    return engine.parseAndRender(preprocessShopifyTags(source, productId, productType), visible, { globals: visible });
   };
   const renderSection = async (key: string, section: any, group?: string) => {
     const type = String(section?.type ?? '');
@@ -1361,7 +1508,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     const evalSettings = async (settings: Record<string, any> | undefined, scope: Record<string, any>) => {
       for (const settingKey of Object.keys(settings ?? {})) {
         const value = settings![settingKey];
-        if (typeof value === 'string' && (value.includes('{{') || value.includes('{%'))) {
+        if (typeof value === 'string' && (value.includes('{{') || value.includes('{%')) && !value.includes('closest.')) {
           try { settings![settingKey] = await renderLiquid(value, scope); } catch { /* keep the raw text rather than failing the page */ }
         }
       }
@@ -1416,9 +1563,28 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     rendered = rendered.replace('<!-- SHOPIFY_CONTENT_FOR_LAYOUT -->', content);
     if (!/<html[\s>]/i.test(rendered)) rendered = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${rendered}</body></html>`;
     rendered = applyPreviewCsp(appendStorefrontBridge(rendered, String(context.__storefrontOrigin ?? '')));
-    return rendered;
+    return dedupeInlineAssets(rendered);
   }
-  return applyPreviewCsp(appendStorefrontBridge(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Theme preview</title></head><body>${content}</body></html>`, String(context.__storefrontOrigin ?? '')));
+  return applyPreviewCsp(appendStorefrontBridge(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Theme preview</title></head><body>${dedupeInlineAssets(content)}</body></html>`, String(context.__storefrontOrigin ?? '')));
+}
+
+/**
+ * Shopify prints a section's `{% stylesheet %}` / `{% javascript %}` once per page however many times the section or block is on it.
+ * Here each use printed its own copy (Horizon's collection page: 1,176 style tags, 7 MB of HTML, scripts run again). An inline
+ * style or script block that is byte for byte the same as an earlier one is dropped; short blocks (per-instance values such as a
+ * section id) and anything with a src, a type other than plain JavaScript, or JSON data are never touched.
+ */
+export function dedupeInlineAssets(html: string): string {
+  const seen = new Set<string>();
+  return html.replace(/<(style|script)(\s[^>]*)?>([\s\S]*?)<\/\1>/gi, (whole, tag: string, attrs: string | undefined, body: string) => {
+    if (body.length < 300) return whole;
+    const a = (attrs ?? '').toLowerCase();
+    if (tag.toLowerCase() === 'script' && (/\ssrc=/.test(a) || (/\stype=/.test(a) && !/type=["']?(module|text\/javascript)/.test(a)))) return whole;
+    const key = `${tag.toLowerCase()}|${a}|${body}`;
+    if (seen.has(key)) return '';
+    seen.add(key);
+    return whole;
+  });
 }
 
 function stripSchemaTags(source: string): string { return source.replace(/\{%\s*schema\s*%\}[\s\S]*?\{%\s*endschema\s*%\}/g, ''); }
@@ -1646,10 +1812,23 @@ function normalizeStorefrontPath(input: string): string {
   if (withoutHash.length > 2048) throw new BadRequestException('Storefront path is too long');
   return pathname + (queryIndex < 0 ? '' : withoutHash.slice(queryIndex));
 }
+/**
+ * Shopify's `collections` object: iterating it (`{% for collection in collections %}`) gives every collection, and a handle reads
+ * one (`collections.summer`, `collections.all`). It used to be `{ all: [list] }`, which made `collections.all.products` empty and
+ * a collection list page loop over nothing. An array that also carries the handles as properties does both.
+ */
+function shopifyCollections(list: any[], allProducts: any | undefined, products: any[]): any[] {
+  const out: any = [...list];
+  for (const c of list) if (c?.handle) out[String(c.handle)] = c;
+  out.all = allProducts ?? { id: 'all', title: 'All products', handle: 'all', description: '', url: '/collections/all', image: null, products, products_count: products.length, all_products_count: products.length };
+  return out;
+}
+
 function getPageType(path: string): string {
   const pathname = path.split(/[?#]/, 1)[0];
   if (pathname === '/') return 'index';
   if (pathname.startsWith('/products/') || pathname.startsWith('/product/')) return 'product';
+  if (pathname === '/collections' || pathname === '/collections/') return 'list-collections';
   if (pathname.startsWith('/collections/')) return 'collection';
   if (pathname === '/blog') return 'blog';
   if (pathname.startsWith('/blog/')) return 'article';
@@ -1748,6 +1927,41 @@ function resolveThemeImageUrl(value: any, themeAssetUrl: (name: string) => strin
   if (/^\/?assets\//i.test(source)) return themeAssetUrl(source) || source;
   return source;
 }
+/** The same picture at another width where the host can resize it (Cloudinary, Pexels); null elsewhere (then no srcset is written). */
+function imageAtWidth(src: string, width: number): string | null {
+  if (/^https:\/\/images\.pexels\.com\//.test(src) && /[?&]w=\d+/.test(src)) return src.replace(/([?&]w=)\d+/, `$1${width}`);
+  const m = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)((?:[a-z]{1,3}_[^/]*\/)*)(.+)$/.exec(src);
+  if (m && !/(^|,)w_\d+/.test(m[2])) return `${m[1]}w_${width},c_limit,q_auto,f_auto/${m[3]}`;
+  return null;
+}
+
+/**
+ * Shopify's image_tag: `<img>` with the attributes given as named arguments (class, width, height, sizes, loading, fetchpriority,
+ * data-*, ...) and a srcset built from `widths`. liquidjs hands named arguments to a filter as [name, value] pairs, so the first
+ * plain argument is the alt text (the old img_tag form) and every pair becomes an attribute. Attribute names are checked and
+ * event handlers refused, because a theme (or a value it prints) must not be able to inject script through this tag.
+ */
+function buildImageTag(value: any, args: any[], themeAssetUrl: (name: string) => string): string {
+  const attrs: Record<string, unknown> = {};
+  args.forEach((a, i) => {
+    if (Array.isArray(a) && a.length === 2 && typeof a[0] === 'string') attrs[a[0]] = a[1];
+    else if (i === 0 && a != null && typeof a !== 'object') attrs.alt = a;
+  });
+  const src = resolveThemeImageUrl(value, themeAssetUrl);
+  const alt = attrs.alt ?? (typeof value === 'object' && value ? value.alt : '') ?? '';
+  const widths = String(attrs.widths ?? '').split(',').map((w) => Number(w.trim())).filter((w) => Number.isFinite(w) && w > 0 && w < 6000).slice(0, 12);
+  const srcset = widths.map((w) => { const u = imageAtWidth(src, w); return u ? `${escapeAttribute(u)} ${w}w` : ''; }).filter(Boolean).join(', ');
+  const SKIP = new Set(['alt', 'widths', 'src', 'srcset', 'preload']);
+  let out = `<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}"`;
+  if (srcset) out += ` srcset="${srcset}"`;
+  for (const [k, v] of Object.entries(attrs)) {
+    if (SKIP.has(k) || v == null || v === false || v === '') continue;
+    if (!/^[a-z][a-z0-9_:-]*$/i.test(k) || /^on/i.test(k)) continue;
+    out += v === true ? ` ${k}` : ` ${k}="${escapeAttribute(v)}"`;
+  }
+  return out + '>';
+}
+
 /** What Shopify's content_for_header gives theme JavaScript: the `Shopify` global and a few analytics stubs, so theme scripts do not crash. */
 function shopifyGlobalsScript(context: Record<string, any>): string {
   const shop = context.shop ?? {};

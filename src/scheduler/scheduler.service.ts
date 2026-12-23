@@ -36,6 +36,7 @@ import { AdminFinanceService } from '@/admin-finance/admin-finance.service';
 import { BookingsService } from '@/bookings/bookings.service';
 import { BookingFollowUpService } from '@/bookings/booking-followup.service';
 import { BookingPaymentsService } from '@/bookings/booking-payments.service';
+import { BookingRentalsService } from '@/bookings/booking-rentals.service';
 import { BookingRunsService } from '@/bookings/booking-runs.service';
 import { BookingRetentionService } from '@/bookings/booking-retention.service';
 import { WhatsAppCloudProvider } from '@/integrations/providers/whatsapp-cloud.provider';
@@ -84,6 +85,7 @@ export class SchedulerService {
     private readonly bookingsService: BookingsService,
     private readonly bookingFollowUps: BookingFollowUpService,
     private readonly bookingPayments: BookingPaymentsService,
+    private readonly bookingRentals: BookingRentalsService,
     private readonly bookingRuns: BookingRunsService,
     private readonly bookingRetention: BookingRetentionService,
     private readonly whatsAppProvider: WhatsAppCloudProvider,
@@ -795,6 +797,8 @@ export class SchedulerService {
     await this.runLocked('bookings-expire-holds', 8 * 60_000, async () => {
       const r = await this.bookingPayments.expireHolds();
       if (r.expired > 0) this.logger.log(`Bookings: ${r.expired} unpaid hold(s) released`);
+      const c = await this.bookingRentals.expireCardHolds();
+      if (c.confirmed || c.released) this.logger.log(`Rentals: ${c.confirmed} card payment(s) confirmed, ${c.released} unpaid hold(s) released`);
     });
   }
 

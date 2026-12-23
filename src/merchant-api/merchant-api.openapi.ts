@@ -135,6 +135,8 @@ export function buildOpenApiSpec(serverUrl: string = API_PUBLIC_ORIGIN) {
       },
       '/webhooks/{id}': { delete: { tags: ['Webhooks'], operationId: 'deleteWebhook', summary: 'Unsubscribe', parameters: [idParam('webhook')], responses: { ...ok({ type: 'object', properties: { success: { type: 'boolean' } } }), ...errors, ...notFound } } },
       '/customers': { get: { tags: ['Customers'], operationId: 'listCustomers', summary: 'List customers', ...scope('read_customers'), description: 'People who bought from this store, were added to a POS sale, or were added by the seller.', parameters: listParams, responses: { ...ok(page('Customer')), ...errors } } },
+      '/services': { get: { tags: ['Appointments'], operationId: 'listServices', summary: 'List appointment services', ...scope('read_customers'), description: 'Services customers can book (read only).', parameters: listParams, responses: { ...ok(page('Service')), ...errors } } },
+      '/bookings': { get: { tags: ['Appointments'], operationId: 'listBookings', summary: 'List bookings', ...scope('read_customers'), description: 'Appointments and rentals of this store, newest first. Filter with status and service_id. Private ID answers and payment receipts are never returned.', parameters: listParams, responses: { ...ok(page('Booking')), ...errors } } },
       '/customers/{id}': { get: { tags: ['Customers'], operationId: 'getCustomer', summary: 'Get a customer', ...scope('read_customers'), parameters: [idParam('customer')], responses: { ...ok(ref('Customer')), ...errors, ...notFound } } },
     },
     webhooks: Object.fromEntries(WEBHOOK_EVENTS.map((e) => [e, {
@@ -203,6 +205,8 @@ export function buildOpenApiSpec(serverUrl: string = API_PUBLIC_ORIGIN) {
         },
         InventoryLevel: { type: 'object', properties: { variant_id: id, product_id: id, sku: nullable('string'), tracked: { type: 'boolean' }, on_hand: nullable('integer'), committed: { type: 'integer' }, available: nullable('integer'), allow_backorder: { type: 'boolean' }, updated_at: dt } },
         Collection: { type: 'object', properties: { id, name: { type: 'string' }, slug: nullable('string'), description: nullable('string'), image: nullable('string'), type: { type: 'string', enum: ['manual', 'automatic'] }, status: nullable('string'), product_ids: { type: ['array', 'null'], items: { type: 'string' }, description: 'Null for automatic (rule-based) collections.' }, created_at: dt, updated_at: dt } },
+        Service: { type: 'object', properties: { id, name: nullable('string'), description: nullable('string'), price: { type: 'number' }, currency: nullable('string'), duration_minutes: nullable('integer'), status: nullable('string'), mode: { type: 'string' }, created_at: dt, updated_at: dt } },
+        Booking: { type: 'object', properties: { id, service_id: nullable('string'), date: dt, start_time: nullable('string'), end_time: nullable('string'), end_date: nullable('string'), status: nullable('string'), price: { type: 'number' }, balance_due: { type: 'number' }, currency: nullable('string'), location: nullable('string'), party_size: { type: 'integer' }, customer_name: nullable('string'), customer_email: nullable('string'), customer_phone: nullable('string'), created_at: dt, updated_at: dt } },
         Customer: {
           type: 'object', properties: {
             id, name: nullable('string'), email: nullable('string'), phone: nullable('string'), guest: { type: 'boolean', description: 'Checked out without an account.' },

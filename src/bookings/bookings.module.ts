@@ -53,6 +53,6 @@ import { StripeConnectModule } from '../stripe-connect/stripe-connect.module';
   providers: [BookableServicesService, BookingsService, BookingMailerService, BookingSlotsService, BookingProvidersService, BookingResourcesService, BookingClientsService, BookingWaitlistService, BookingReportsService, BookingSettingsService, BookingStartersService, BookingFollowUpService, BookingReviewsService, BookingGoogleCalendarService, BookingDeparturesService, BookingPaymentsService, BookingRunsService, BookingAgentsService, BookingSharesService, BookingRetentionService, BookingCouponsService, BookingJobsService, BookingQuotesService, BookingRentalsService],
   // Exported so SchedulerModule can inject BookingsService for the
   // completePastBookings/expirePackagePurchases/sendBookingReminders cron jobs.
-  exports: [BookingsService, BookingFollowUpService, BookingPaymentsService, BookingRunsService, BookingRetentionService, BookableServicesService, BookingProvidersService, BookingSettingsService, BookingReviewsService],
+  exports: [BookingsService, BookingRentalsService, BookingFollowUpService, BookingPaymentsService, BookingRunsService, BookingRetentionService, BookableServicesService, BookingProvidersService, BookingSettingsService, BookingReviewsService],
 })
 export class BookingsModule {}

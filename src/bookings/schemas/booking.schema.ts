@@ -135,6 +135,8 @@ export class Booking {
   @Prop({ type: String, default: 'USD' }) currency: string;
   @Prop({ type: String, default: null }) paymentProvider: string | null;
   @Prop({ type: String, default: null }) providerChargeId: string | null;
+  /** Stripe Checkout session of a rental paid by card (the page is verified against Stripe before the booking is confirmed). */
+  @Prop({ type: String, default: null }) rentalSessionId: string | null;
   /** True when the card charge went straight to the seller's own Stripe account (so a refund must reverse that transfer). null = unknown (older bookings). */
   @Prop({ type: Boolean, default: null }) connectRouted: boolean | null;
   @Prop({ type: Number, default: 0 }) refundedAmount: number;

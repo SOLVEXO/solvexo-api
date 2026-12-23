@@ -1,9 +1,16 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { ConfigService } from '@nestjs/config';
+import Stripe from 'stripe';
+import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
+import { resolveStoreCountry, stripeConnectCountries } from '../integrations/payment-availability.util';
+import { stripeMinorUnitFactor, toStripeAmount } from '../common/stripe-amount.util';
+import { storePublicUrl } from '../newsletter/marketing-email.util';
+import { BookingsService } from './bookings.service';
 import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
-import { signBookingManageToken } from '../common/booking-manage-token.util';
+import { signBookingManageToken, verifyBookingManageToken } from '../common/booking-manage-token.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { BookingMailerService } from './booking-mailer.service';
@@ -24,7 +31,29 @@ export class BookingRentalsService {
     private readonly db: DatabaseService,
     @Optional() private readonly mailer?: BookingMailerService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly connect?: StripeConnectService,
+    @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly bookings?: BookingsService,
   ) {}
+
+  private stripeClient(): InstanceType<typeof Stripe> {
+    const key = this.config?.get<string>('STRIPE_SECRET_KEY') ?? process.env.STRIPE_SECRET_KEY;
+    if (!key) throw new BadRequestException('Card payment is not set up on this server.');
+    return new Stripe(key, { apiVersion: '2025-02-24.acacia' as any, typescript: true });
+  }
+
+  /** The seller's connected Stripe account when this rental can take a card (the seller chose card payment, the store's country is served, the account is ready); otherwise null. */
+  async cardAccount(s: any): Promise<string | null> {
+    try {
+      if (s.paymentMode !== 'online' || !this.connect) return null;
+      // The refund path (shared with every card booking) counts in hundredths, so card rentals are limited to currencies that have them.
+      if (stripeMinorUnitFactor(s.currency) !== 100) return null;
+      const store: any = await this.db.repositories.storeModel.findOne({ _id: s.storeId, isDelete: false }).select('country baseCurrency').lean();
+      const country = store ? resolveStoreCountry(store) : null;
+      if (!country || !stripeConnectCountries().includes(country)) return null;
+      return (await this.connect.getEligibleConnectAccountForStore(String(s.storeId))) ?? null;
+    } catch { return null; }
+  }
 
   private async rentalService(storeId: string, serviceId: string) {
     if (!/^[a-f0-9]{24}$/i.test(String(serviceId))) throw new NotFoundException('Service not found');
@@ -33,8 +62,10 @@ export class BookingRentalsService {
     return s;
   }
 
-  private busyBookings(serviceId: string, start: Date, end: Date) {
-    return this.db.repositories.bookingModel.find({ serviceId, status: { $in: LIVE }, date: { $lt: end }, rentalEnd: { $gt: start } }).select('date rentalEnd rentalUnits').lean();
+  private busyBookings(serviceId: string, start: Date, end: Date, olderThan?: any) {
+    const q: any = { serviceId, status: { $in: LIVE }, date: { $lt: end }, rentalEnd: { $gt: start } };
+    if (olderThan) q._id = { $lte: olderThan };
+    return this.db.repositories.bookingModel.find(q).select('date rentalEnd rentalUnits').lean();
   }
 
   /** Free items per day for the calendar the customer sees (up to 120 days). */
@@ -45,7 +76,8 @@ export class BookingRentalsService {
     if (rentalDays(start, end) > 120) throw new BadRequestException('Look at 120 days at most.');
     const set = rentalSettingsOf(s);
     const days = freePerDay(await this.busyBookings(serviceId, start, end), start, end, set.units);
-    return { success: true, data: { days, units: set.units, minDays: set.minDays, maxDays: set.maxDays, pricePerDay: set.pricePerDay, deposit: set.deposit, currency: s.currency } };
+    const cardAvailable = !!(await this.cardAccount(s));
+    return { success: true, data: { cardAvailable, days, units: set.units, minDays: set.minDays, maxDays: set.maxDays, pricePerDay: set.pricePerDay, deposit: set.deposit, currency: s.currency } };
   }
 
   /** Price and availability for one choice, without booking. */
@@ -53,7 +85,7 @@ export class BookingRentalsService {
     const s = await this.rentalService(storeId, serviceId);
     const { start, end, days, set, quantity, free } = await this.check(s, serviceId, from, to, qty);
     const p = rentalPrice(days, quantity, set);
-    return { success: true, data: { days, quantity, free, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency, start, end } };
+    return { success: true, data: { cardAvailable: p.subtotal > 0 && !!(await this.cardAccount(s)), days, quantity, free, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency, start, end } };
   }
 
   private async check(s: any, serviceId: string, from: string, to: string, qty: number) {
@@ -82,20 +114,108 @@ export class BookingRentalsService {
     if (phone.replace(/\D/g, '').length < 6) throw new BadRequestException('Enter a phone number the store can call.');
     const { start, end, days, set, quantity } = await this.check(s, serviceId, body?.from, body?.to, body?.quantity);
     const p = rentalPrice(days, quantity, set);
+    const wantsCard = body?.payment === 'card';
+    let cardAccount: string | null = null;
+    if (wantsCard) {
+      cardAccount = await this.cardAccount(s);
+      if (!cardAccount) throw new BadRequestException('Card payment is not available for this item. Choose pay at pickup.');
+      if (!(p.subtotal > 0)) throw new BadRequestException('There is nothing to pay by card for this rental.');
+    }
     const open = await this.db.repositories.bookingModel.countDocuments({ storeId, customerEmail: email, status: { $in: LIVE }, rentalEnd: { $gt: new Date() } });
     if (open >= 10) throw new ConflictException('You already have several rentals with this store.');
     const booking: any = await this.db.repositories.bookingModel.create({
       serviceId, sellerId: s.sellerId, storeId, buyerId: 'walkin:' + randomBytes(6).toString('hex'), date: start, rentalEnd: end, rentalDays: days, rentalUnits: quantity,
-      startTime: '10:00', endTime: '10:00', locationType: s.locationTypes?.[0] ?? 'in_person', price: p.subtotal, currency: s.currency, paymentProvider: 'pay_later', status: 'confirmed',
+      startTime: '10:00', endTime: '10:00', locationType: s.locationTypes?.[0] ?? 'in_person', price: p.subtotal, currency: s.currency, paymentProvider: wantsCard ? 'stripe' : 'pay_later', status: wantsCard ? 'pending_payment' : 'confirmed', holdExpiresAt: wantsCard ? new Date(Date.now() + 35 * 60_000) : null,
       deposit: p.deposit, depositStatus: p.deposit > 0 ? 'due' : 'none', buyerNote: clean(body?.note, 500) || null, partySize: 1, customerName: name, customerEmail: email, customerPhone: phone,
       amountPaid: 0, balanceDue: p.subtotal, hasSensitive: false,
     });
     // Two customers booking the last item at the same moment: the later one is undone (the booking is only kept if the period is still within capacity).
-    const used = peakUsed(await this.busyBookings(serviceId, start, end), start, end);
+    // Only bookings made before this one (smaller id, itself included) count, so of two racing bookings just the later one is undone.
+    const used = peakUsed(await this.busyBookings(serviceId, start, end, booking._id), start, end);
     if (used > set.units) { await this.db.repositories.bookingModel.deleteOne({ _id: booking._id }); throw new ConflictException('Someone just took the last item. Try other days.'); }
+    const manageToken = signBookingManageToken(String(booking._id));
+    if (wantsCard && cardAccount) {
+      try {
+        const store: any = await this.db.repositories.storeModel.findOne({ _id: storeId }).select('slug customDomain customDomainStatus name').lean();
+        const base = store ? storePublicUrl(store) ?? '' : '';
+        if (!base) throw new BadRequestException('This store has no public address yet.');
+        const url = base + '/book?manage=' + manageToken;
+        const cur = String(s.currency || 'USD');
+        const session = await this.stripeClient().checkout.sessions.create({
+          mode: 'payment',
+          customer_email: email,
+          client_reference_id: String(booking._id),
+          line_items: [{ quantity: 1, price_data: { currency: cur.toLowerCase(), unit_amount: toStripeAmount(p.subtotal, cur), product_data: { name: (String(s.name || 'Rental') + ' - ' + days + ' day' + (days > 1 ? 's' : '')).slice(0, 250) } } }],
+          payment_intent_data: { transfer_data: { destination: cardAccount }, metadata: { purpose: 'booking_rental', bookingId: String(booking._id), storeId: String(storeId) } },
+          metadata: { purpose: 'booking_rental', bookingId: String(booking._id), storeId: String(storeId) },
+          success_url: url + '&paid=1',
+          cancel_url: url,
+          expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
+        }, { idempotencyKey: 'rental:' + String(booking._id) });
+        if (!session.url) throw new BadRequestException('Stripe did not return a payment link.');
+        await this.db.repositories.bookingModel.updateOne({ _id: booking._id }, { $set: { rentalSessionId: session.id } });
+        return { success: true, data: { bookingId: String(booking._id), manageToken, days, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency, checkoutUrl: session.url } };
+      } catch (e: any) {
+        await this.db.repositories.bookingModel.deleteOne({ _id: booking._id, status: 'pending_payment' });
+        if (e instanceof BadRequestException) throw e;
+        this.logger.warn('Rental card session failed: ' + (e?.message ?? e));
+        throw new BadRequestException('Card payment could not be started. Please try again or pay at pickup.');
+      }
+    }
     void this.mailer?.send('booking_confirmed', booking, s);
     void this.tellSeller(s, booking, name);
-    return { success: true, data: { bookingId: String(booking._id), manageToken: signBookingManageToken(String(booking._id)), days, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency } };
+    return { success: true, data: { bookingId: String(booking._id), manageToken, days, subtotal: p.subtotal, deposit: p.deposit, currency: s.currency } };
+  }
+
+  /**
+   * Confirms a card rental once Stripe says it is paid. Safe to call any number of times (when the customer comes back, and from the clock):
+   * the session is asked from Stripe itself (never trusted from the browser), the amount must match, and the booking is claimed in one atomic update.
+   */
+  async settleCard(booking: any): Promise<boolean> {
+    try {
+      if (!booking || booking.status !== 'pending_payment' || booking.paymentProvider !== 'stripe' || !booking.rentalSessionId) return false;
+      const session: any = await this.stripeClient().checkout.sessions.retrieve(booking.rentalSessionId);
+      if (session.payment_status !== 'paid' || session.metadata?.bookingId !== String(booking._id)) return false;
+      if (session.amount_total !== toStripeAmount(booking.price, String(booking.currency || 'USD'))) {
+        this.logger.warn('Rental ' + booking._id + ': paid amount does not match the price, left for the seller to check');
+        return false;
+      }
+      const pi = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id ?? null;
+      const r = await this.db.repositories.bookingModel.updateOne(
+        { _id: booking._id, status: 'pending_payment' },
+        { $set: { status: 'confirmed', holdExpiresAt: null, amountPaid: booking.price, balanceDue: 0, providerChargeId: pi, connectRouted: true } },
+      );
+      if (!r.modifiedCount) return false;
+      const fresh: any = await this.db.repositories.bookingModel.findById(booking._id);
+      const s: any = await this.db.repositories.bookableServiceModel.findById(booking.serviceId).lean();
+      await this.bookings?.recordDirectBookingSale(fresh, Number(booking.price), 'paid', true);
+      void this.mailer?.send('booking_confirmed', fresh, s);
+      void this.tellSeller(s, fresh, String(booking.customerName ?? ''));
+      return true;
+    } catch (e: any) {
+      this.logger.warn('Rental card check failed: ' + (e?.message ?? e));
+      return false;
+    }
+  }
+
+  /** The customer is back on the page from the manage link: if a card rental is waiting, check it with Stripe. */
+  async reconcileByToken(token: string): Promise<void> {
+    const id = verifyBookingManageToken(token);
+    if (!id || !/^[a-f0-9]{24}$/i.test(id)) return;
+    const b: any = await this.db.repositories.bookingModel.findOne({ _id: id, status: 'pending_payment', paymentProvider: 'stripe', rentalSessionId: { $ne: null } });
+    if (b) await this.settleCard(b);
+  }
+
+  /** From the clock: card rentals whose time to pay ran out are checked once more with Stripe, then given back to the calendar. */
+  async expireCardHolds(now: Date = new Date(), limit = 100): Promise<{ confirmed: number; released: number }> {
+    const rows: any[] = await this.db.repositories.bookingModel.find({ status: 'pending_payment', paymentProvider: 'stripe', rentalSessionId: { $ne: null }, holdExpiresAt: { $lt: now } }).limit(limit);
+    let confirmed = 0; let released = 0;
+    for (const b of rows) {
+      if (await this.settleCard(b)) { confirmed++; continue; }
+      const r = await this.db.repositories.bookingModel.updateOne({ _id: b._id, status: 'pending_payment' }, { $set: { status: 'cancelled_by_seller', cancellationReason: 'Card payment was not completed in time', holdExpiresAt: null } });
+      if (r.modifiedCount) released++;
+    }
+    return { confirmed, released };
   }
 
   /** The seller records the deposit: taken, then returned (or kept, with a reason). */

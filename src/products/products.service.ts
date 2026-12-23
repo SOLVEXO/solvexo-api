@@ -26,6 +26,7 @@ import { ClientSession, Connection, Model, Types, isValidObjectId } from 'mongoo
 import {
   PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
   normalizeImages, normalizeImageAlts, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
+import { reconcileVariantImages, removedImages } from './variant-images.util';
 import { softDeleteProducts } from './product-cascade.util';
 import { normalizeComplementaryIds } from './complementary-products.util';
 import { buildStoreProductFilter, productSort } from './product-list-filter.util';
@@ -1245,7 +1246,7 @@ export class ProductsService {
     const description = normalizeDescription(body.description);
     const shortDescription = normalizeShortDescription(body.shortDescription);
     const tabs = normalizeProductTabs(body.tabs);
-    const images = normalizeImages(body.images);
+    let images = normalizeImages(body.images);
     const tags = normalizeTags(body.tags);
     const status = normalizeStatus(body.status);
     const scheduledAt = resolveScheduledAt(status, body.scheduledAt);
@@ -1257,6 +1258,10 @@ export class ProductsService {
       throw new BadRequestException(`A product can have at most ${MAX_VARIANTS_PER_PRODUCT} variants`);
     }
     const prepared = variants.map((v: any) => this.prepareVariantInput(v));
+    // One source of truth: a variant photo is always a product photo; a simple product's hidden default variant keeps none.
+    const linked = reconcileVariantImages(images, prepared);
+    images = linked.images;
+    prepared.forEach((p, i) => { p.images = linked.variantImages[i]; });
     const nameSets = new Set(prepared.map((v) => optionNameSet(v.options)));
     if (nameSets.size > 1) throw new BadRequestException('All variants must use the same attributes');
     const keys = prepared.map((v) => optionsKey(v.options));
@@ -1889,6 +1894,12 @@ export class ProductsService {
     }
 
     if (renamedFrom) await this.recordSlugRedirect(String(product.storeId), renamedFrom, productUpdate.slug);
+
+    // A photo removed from the gallery can no longer be linked to a variant.
+    if (productUpdate.images !== undefined) {
+      const gone = removedImages((product as any).images ?? [], productUpdate.images);
+      if (gone.length) await productVariantModel.updateMany({ productId: String(productId), isDelete: false }, { $pull: { images: { $in: gone } } });
+    }
 
     const changed = [...Object.keys(productUpdate), ...Object.keys(variantUpdate)];
     if (changed.length > 0) {
