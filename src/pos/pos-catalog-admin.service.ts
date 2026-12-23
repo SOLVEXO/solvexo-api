@@ -84,7 +84,7 @@ export class PosCatalogAdminService {
     const variants = body.variants.map((v: any) => {
       const priceMinor = minor(v?.priceMinor, 'priceMinor');
       extras.push({ costMinor: v?.costMinor !== undefined && v?.costMinor !== null ? minor(v.costMinor, 'costMinor') : null, hsCode: str(v?.hsCode, 20), trackLots: v?.trackLots === true, reorderPoint: Number.isInteger(v?.reorderPoint) && v.reorderPoint >= 0 ? v.reorderPoint : null });
-      return { price: fromMinor(priceMinor, exp), sku: str(v?.sku, 64) ?? undefined, barcode: cleanBarcode(v?.barcode), stock: Number.isInteger(v?.stock) && v.stock >= 0 ? v.stock : 0, unlimitedStock: v?.unlimitedStock === true, options: Array.isArray(v?.options) ? v.options : [], isDefault: v?.isDefault === true };
+      return { price: fromMinor(priceMinor, exp), sku: str(v?.sku, 64) ?? undefined, barcode: cleanBarcode(v?.barcode), stock: Number.isInteger(v?.stock) && v.stock >= 0 ? v.stock : 0, unlimitedStock: v?.unlimitedStock === true, soldByWeight: v?.soldByWeight === true, options: Array.isArray(v?.options) ? v.options : [], isDefault: v?.isDefault === true };
     });
     await this.assertBarcodesFree(storeId, variants.map((v: any) => v.barcode));
     // "Generate barcodes automatically": variants typed WITHOUT a barcode get a fresh in-store EAN-13 inside the SAME create (one request, one
@@ -135,7 +135,7 @@ export class PosCatalogAdminService {
   private async productView(storeId: string, productId: string, exp: number) {
     const p: any = await this.r.productModel.findOne({ _id: productId, storeId }).select('name categoryId status').lean();
     const vs: any[] = await this.r.productVariantModel.find({ productId, isDelete: false }).lean();
-    return { id: productId, name: p?.name, categoryId: p?.categoryId ?? null, status: p?.status, variants: vs.map((v) => ({ id: String(v._id), sku: v.sku, barcode: v.barcode ?? null, options: v.options ?? [], priceMinor: v.priceMinor ?? Math.round(v.price * 10 ** exp), costMinor: v.costPriceMinor ?? null, stock: v.stock ?? 0, unlimitedStock: !!v.unlimitedStock, trackLots: !!v.trackLots, status: v.status ?? 'active' })) };
+    return { id: productId, name: p?.name, categoryId: p?.categoryId ?? null, status: p?.status, variants: vs.map((v) => ({ id: String(v._id), sku: v.sku, barcode: v.barcode ?? null, options: v.options ?? [], priceMinor: v.priceMinor ?? Math.round(v.price * 10 ** exp), costMinor: v.costPriceMinor ?? null, stock: v.stock ?? 0, unlimitedStock: !!v.unlimitedStock, soldByWeight: !!v.soldByWeight, trackLots: !!v.trackLots, status: v.status ?? 'active' })) };
   }
   /** Adds a variant to an existing product (same attribute names as its other variants; SKU / barcode unique in the store). */
   async addVariant(req: Req, storeId: string, productId: string, body: any, t: Tokens) {
@@ -156,7 +156,7 @@ export class PosCatalogAdminService {
     const store: any = await this.r.storeModel.findById(storeId).select('baseCurrency').lean();
     const costMinor = body?.costMinor !== undefined && body?.costMinor !== null ? minor(body.costMinor, 'costMinor') : null;
     const doc = await this.r.productVariantModel.create({
-      productId, storeId, sku, barcode, price: fromMinor(priceMinor, exp), currency: store?.baseCurrency, options, stock: Number.isInteger(body?.stock) && body.stock >= 0 ? body.stock : 0, unlimitedStock: body?.unlimitedStock === true,
+      productId, storeId, sku, barcode, price: fromMinor(priceMinor, exp), currency: store?.baseCurrency, options, stock: Number.isInteger(body?.stock) && body.stock >= 0 ? body.stock : 0, unlimitedStock: body?.unlimitedStock === true, soldByWeight: body?.soldByWeight === true,
       ...(costMinor !== null ? { costPriceMinor: costMinor, costPrice: fromMinor(costMinor, exp) } : {}), hsCode: str(body?.hsCode, 20), trackLots: body?.trackLots === true, isDefault: siblings.length === 0, status: 'active', isDelete: false, committedStock: 0, damagedStock: 0,
     });
     await this.audit(storeId, a.employeeId, 'variant_added', String(doc._id), { productId, sku, priceMinor });

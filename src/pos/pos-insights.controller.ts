@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Controller, Get, Headers, Param, Query, Req, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Put, Param, Query, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -24,4 +24,11 @@ export class PosInsightsController {
 
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get(':storeId/summary')
   summary(@Req() req: any, @Param('storeId') s: string, @Headers('x-pos-employee-token') e?: string) { return this.svc.summary(req, s, e); }
+
+  // Owner opt-in end-of-day e-mail (read: managers/owner; write: the owner — `settings.store.edit`).
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Get(':storeId/email')
+  emailPrefs(@Req() req: any, @Param('storeId') s: string, @Headers('x-pos-employee-token') e?: string) { return this.svc.getEmailPrefs(req, s, e); }
+
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put(':storeId/email')
+  putEmailPrefs(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.svc.putEmailPrefs(req, s, b, e); }
 }

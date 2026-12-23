@@ -75,6 +75,10 @@ export class PosSettings {
   /** L6: the store's custom sell-screen tiles ({ tiles[], registers: { [registerId]: tiles[] } }); validated by PosStoreSettingsService.putHomeGrid */
   @Prop({ type: Object, default: null }) homeGrid: Record<string, any> | null;
   @Prop({ type: Date, default: null }) homeGridUpdatedAt: Date | null;
+  // L7: the store's weighing-scale label rules (null = the defaults 21 price / 22 weight)
+  /** L11: owner opt-in end-of-day e-mail ({ enabled, to, hour (store-local), lastSentDate }) */
+  @Prop({ type: Object, default: null }) insightsEmail: { enabled?: boolean; to?: string | null; hour?: number; lastSentDate?: string | null } | null;
+  @Prop({ type: Object, default: null }) scaleRules: Record<string, any> | null;
   /** L5: store policy for automatic promotions ({ maxDiscountPercent }) — above it the till asks for a manager. Sent with the promotions sync. */
   @Prop({ type: Object, default: null }) promotionPolicy: { maxDiscountPercent?: number } | null;
   /** L8: restaurant mode ({ enabled, floors[{id,name,tables[{id,name,seats,x,y}]}], stations[{id,name,categoryIds[]}] }); validated by PosStoreSettingsService.putRestaurant */

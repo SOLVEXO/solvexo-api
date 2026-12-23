@@ -1,5 +1,10 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { EmailService } from '@/otp/services/email.service';
+import { JobLeaseService, BUSY } from '../common/job-lease/job-lease.service';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
+import { escapeEmailText, solvexoEmail } from '../notifications/templates/notification-email.template';
 import { DatabaseService } from '@/database/databaseservice';
 import { PosService } from './pos.service';
 import { PosAuthorizer } from './pos-authorizer.service';
@@ -57,7 +62,8 @@ export function dailySummaryText(storeName: string, d: { salesCount: number; net
 
 @Injectable()
 export class PosInsightsService {
-  constructor(private readonly db: DatabaseService, private readonly pos: PosService, private readonly auth: PosAuthorizer) {}
+  private readonly logger = new Logger(PosInsightsService.name);
+  constructor(private readonly db: DatabaseService, private readonly pos: PosService, private readonly auth: PosAuthorizer, private readonly email: EmailService, private readonly leases: JobLeaseService) {}
   private get r(): any { return this.db.repositories; }
 
   private async gate(req: any, storeId: string, employee?: string) {
@@ -88,25 +94,92 @@ export class PosInsightsService {
   /** Insights for the last `days` (7–90, default 30). Margin alerts are withheld when the owner hides costs and the caller is not the owner. */
   async insights(req: any, storeId: string, q: any, employee?: string) {
     const a: any = await this.gate(req, storeId, employee);
+    return this.insightsCore(storeId, q, a?.role === 'owner');
+  }
+
+  private async insightsCore(storeId: string, q: any, isOwner: boolean) {
     const days = Math.min(90, Math.max(7, parseInt(q?.days) || 30));
     const [sold, variants, ps]: any[] = await Promise.all([this.sold(storeId, new Date(Date.now() - days * 86_400_000)), this.stock(storeId), this.r.posSettingsModel.findOne({ storeId }).select('securityPrefs').lean()]);
     const names = new Map(sold.map((s: SoldAgg) => [s.variantId, s.name]));
     for (const v of variants) v.name = names.get(v.id) as string | undefined;
     const out = computeInsights(sold, variants, days);
-    const hide = a?.role !== 'owner' && ps?.securityPrefs?.hideCostsFromManagers === true;
+    const hide = !isOwner && ps?.securityPrefs?.hideCostsFromManagers === true;
     return { success: true, data: { days, ...out, marginAlerts: hide ? [] : out.marginAlerts, costsHidden: hide } };
   }
 
   /** Today vs yesterday for the home card / end-of-day message (store time zone). */
   async summary(req: any, storeId: string, employee?: string) {
     await this.gate(req, storeId, employee);
+    return this.summaryCore(storeId);
+  }
+
+  private async summaryCore(storeId: string) {
     const tz = await this.pos.storeTz(storeId);
     const store: any = await this.r.storeModel.findOne({ _id: storeId }).select('name baseCurrency').lean();
     const start = this.startOfDay(tz, 0), prev = this.startOfDay(tz, -1);
-    const [today, yest, ins]: any[] = await Promise.all([this.totals(storeId, start, new Date()), this.totals(storeId, prev, start), this.insights(req, storeId, { days: 30 }, employee)]);
+    const [today, yest, ins]: any[] = await Promise.all([this.totals(storeId, start, new Date()), this.totals(storeId, prev, start), this.insightsCore(storeId, { days: 30 }, false)]);
     const top = ins.data.bestSellers[0]?.name ?? null;
     const data = { storeName: store?.name ?? '', salesCount: today.count, netMinor: today.net, yesterdayNetMinor: yest.net, top, lowStock: ins.data.reorder.length };
     return { success: true, data: { ...data, text: dailySummaryText(data.storeName, data, (m) => `${store?.baseCurrency ?? ''} ${(m / 100).toFixed(2)}`.trim()) } };
+  }
+
+  // ── End-of-day e-mail (owner opt-in; WhatsApp needs a Meta-approved template, so only e-mail for now) ──────────────────────────────────
+  static cleanEmailPrefs(b: any) {
+    const to = String(b?.to ?? '').trim().toLowerCase();
+    const enabled = b?.enabled === true;
+    if (enabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new BadRequestException({ code: 'INSIGHTS_EMAIL_INVALID', message: 'Enter a valid e-mail address.' });
+    const hour = Number.isInteger(b?.hour) && b.hour >= 0 && b.hour <= 23 ? b.hour : 21;
+    return { enabled, to: to || null, hour };
+  }
+
+  /** The owner's own login only (`settings.store.edit`). */
+  async getEmailPrefs(req: any, storeId: string, employee?: string) {
+    const a: any = await this.auth.authorize(req, { storeId, action: 'settings.store.edit', employeeToken: employee });
+    const s: any = await this.r.posSettingsModel.findOne({ storeId }).select('insightsEmail').lean();
+    const e = s?.insightsEmail ?? {};
+    return { success: true, data: { enabled: e.enabled === true, to: e.to ?? null, hour: e.hour ?? 21, canEdit: a.role === 'owner' } };
+  }
+
+  async putEmailPrefs(req: any, storeId: string, body: any, employee?: string) {
+    const a: any = await this.auth.authorize(req, { storeId, action: 'settings.store.edit', employeeToken: employee });
+    const clean = PosInsightsService.cleanEmailPrefs(body);
+    await this.r.posSettingsModel.updateOne({ storeId }, { $set: { insightsEmail: { ...clean, lastSentDate: null } }, $setOnInsert: { storeId } }, { upsert: true });
+    await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'insights_email_updated', targetId: null, targetType: 'settings', metadata: { enabled: clean.enabled, hour: clean.hour } }]);
+    return this.getEmailPrefs(req, storeId, employee);
+  }
+
+  /** The store's local calendar day (YYYY-MM-DD) and hour at `now`. */
+  static localParts(tz: string, now: Date) {
+    const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+    const g = (t: string) => f.find((x) => x.type === t)?.value ?? '';
+    return { day: `${g('year')}-${g('month')}-${g('day')}`, hour: parseInt(g('hour'), 10) };
+  }
+
+  /** Hourly: stores whose local hour is their chosen hour and that were not sent today get one end-of-day e-mail. Claim-then-send (a failed send releases the claim). */
+  @Cron(process.env.POS_INSIGHTS_EMAIL_CRON || '7 * * * *')
+  async hourly(): Promise<void> {
+    const r = await this.leases.withLease('pos:insights-email', 20 * 60_000, () => this.sendDue(new Date()));
+    if (r === BUSY) this.logger.debug('insights e-mail: another instance holds the lease');
+    else if (r.sent) this.logger.log(`insights e-mail: ${r.sent} sent`);
+  }
+
+  async sendDue(now: Date): Promise<{ sent: number; failed: number }> {
+    const rows: any[] = await this.r.posSettingsModel.find({ 'insightsEmail.enabled': true }).select('storeId insightsEmail').limit(500).lean();
+    let sent = 0, failed = 0;
+    for (const row of rows) {
+      try {
+        const e = row.insightsEmail ?? {};
+        const store: any = await this.r.storeModel.findById(row.storeId).select('timezone country name').lean();
+        const { day, hour } = PosInsightsService.localParts(resolveStoreTimeZone(store), now);
+        if (hour !== (e.hour ?? 21) || e.lastSentDate === day || !e.to) continue;
+        const claim = await this.r.posSettingsModel.updateOne({ _id: row._id, 'insightsEmail.lastSentDate': { $ne: day } }, { $set: { 'insightsEmail.lastSentDate': day } });
+        if (!claim.modifiedCount) continue;
+        const { data } = await this.summaryCore(String(row.storeId));
+        const ok = await this.email.sendMail(e.to, `${data.storeName || 'Your store'} — end of day`, solvexoEmail('End of day', `<p>${escapeEmailText(data.text)}</p>`, { note: 'You get this because the owner switched on the end-of-day e-mail in POS settings. Switch it off there any time.' }), null, undefined, undefined, null, String(row.storeId));
+        if (ok) sent++; else { failed++; await this.r.posSettingsModel.updateOne({ _id: row._id }, { $set: { 'insightsEmail.lastSentDate': null } }); }
+      } catch (err: any) { failed++; this.logger.warn(`insights e-mail failed for ${row.storeId}: ${err?.message}`); }
+    }
+    return { sent, failed };
   }
 
   private startOfDay(tz: string, offsetDays: number): Date {

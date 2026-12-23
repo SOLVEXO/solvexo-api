@@ -652,6 +652,7 @@ export class PosService {
         compareAtPrice: v.compareAtPrice,
         stock: v.stock,
         unlimitedStock: v.unlimitedStock === true,
+        soldByWeight: v.soldByWeight === true,
         options: v.options,
         isDefault: v.isDefault,
         images: v.images,
@@ -715,7 +716,7 @@ export class PosService {
       if (!sellableP(p) || v.isDelete || v.status !== 'active') { deleted.variantIds.push(String(v._id)); continue; }
       variants.push({
         productId: String(v.productId), variantId: String(v._id), sku: v.sku, barcode: v.barcode ?? null, hsCode: v.hsCode ?? null, price: v.price, compareAtPrice: v.compareAtPrice,
-        stock: v.stock, unlimitedStock: v.unlimitedStock === true, options: v.options, isDefault: v.isDefault, images: v.images, updatedAt: v.updatedAt,
+        stock: v.stock, unlimitedStock: v.unlimitedStock === true, soldByWeight: v.soldByWeight === true, options: v.options, isDefault: v.isDefault, images: v.images, updatedAt: v.updatedAt,
       });
     }
     for (const id of productIds) {
@@ -794,6 +795,7 @@ export class PosService {
         compareAtPrice: v.compareAtPrice,
         stock: v.stock,
         unlimitedStock: v.unlimitedStock === true,
+        soldByWeight: v.soldByWeight === true,
         options: v.options,
         isDefault: v.isDefault,
         images: v.images,
@@ -1225,6 +1227,7 @@ export class PosService {
       if (item.isCustom) { saleItems.push(this.customLine(item, await this.defaultTaxCategory(dto.storeId))); continue; }
       const variant = await this.r.productVariantModel.findOne({ _id: item.variantId, productId: item.productId, isDelete: false });
       if (!variant) throw new BadRequestException(`Variant not found: ${item.variantId}`);
+      this.assertQty(variant, item.qty);
 
       // Checked against `stock - committedStock` (real availability), not
       // raw `stock` — some of it may already be reserved by a paid-but-
@@ -2321,6 +2324,7 @@ export class PosService {
       if (item.isCustom) { lines.push(this.customLine(item, await this.defaultTaxCategory(dto.storeId))); continue; }
       const variant: any = await this.r.productVariantModel.findOne({ _id: item.variantId, productId: item.productId, isDelete: false }).lean();
       if (!variant) throw new BadRequestException(`Variant not found: ${item.variantId}`);
+      this.assertQty(variant, item.qty);
       const product: any = await this.r.productModel.findOne({ _id: item.productId, isDelete: false }).select('name').lean();
       if (!product) throw new BadRequestException(`Product not found: ${item.productId}`);
       const qp = this.priceOneLine(qctx, item, variant, qexp, true)!;
@@ -2770,6 +2774,13 @@ export class PosService {
   }
 
   /** The store's automatic promotions run on `items` (anything with productId / price (major) / qty) — the same engine as the till. */
+  /** L7: whole units for ordinary items; a fractional quantity (≥ 0.001, ≤ 3 decimals) only for a variant sold by weight. */
+  private assertQty(variant: any, qty: number) {
+    if (Number.isInteger(qty) && qty >= 1) return;
+    if (variant?.soldByWeight === true && qty >= 0.001 && Math.abs(Math.round(qty * 1000) - qty * 1000) < 1e-6) return;
+    throw new BadRequestException({ statusCode: 400, code: 'FRACTIONAL_QTY_NOT_ALLOWED', message: `"${variant?.sku ?? 'This item'}" is sold in whole units` });
+  }
+
   private async serverPromotions(storeId: string, items: Array<{ productId?: any; price: number; qty: number; isCustom?: boolean }>, exp: number, at: Date) {
     const rows: any[] = await this.r.automaticDiscountModel.find({ storeId, isActive: true, isDelete: false }).lean();
     const promotions = rows.filter((d) => d.discountType !== 'free_shipping').map((d) => PosPromotionsService.shape(d));
