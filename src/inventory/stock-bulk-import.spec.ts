@@ -71,4 +71,38 @@ describe('stock bulk import', () => {
     await expect(importStockCsv(deps, 'SEL', 'S1', 'SKU\nA-1')).rejects.toThrow(/missing required column/);
     expect(STOCK_IMPORT_COLUMNS.filter((c) => c.required).map((c) => c.key)).toEqual(['SKU', 'Quantity']);
   });
+
+  describe('per-location counts', () => {
+    const withLocations = () => {
+      const { deps, calls } = setup();
+      const atLocation: Record<string, number> = { 'V1@L1': 4 };
+      deps.repos.storeLocationModel = { find: () => chain([{ _id: 'L1', name: 'Main warehouse' }, { _id: 'L2', name: 'Shop' }]) };
+      deps.locationStock = async (variantId: string, locationId: string) => atLocation[variantId + '@' + locationId] ?? 0;
+      deps.adjust = async (variantId: string, delta: number, reason: string, note: string, locationId?: string) => { calls.push({ variantId, delta, reason, note, locationId }); return {}; };
+      return { deps, calls };
+    };
+    const runLoc = (deps: any, rows: string[]) => importStockCsv(deps, 'SEL', 'S1', ['SKU,Location,Quantity', ...rows].join('\n'));
+
+    it('counts at one location: the delta is against what THAT location holds', async () => {
+      const { deps, calls } = withLocations();
+      const res: any = await runLoc(deps, ['a-1,main warehouse,10', 'a-1,Shop,3']);
+      expect(res.data).toMatchObject({ updated: 2, failedCount: 0 });
+      expect(calls[0]).toEqual({ variantId: 'V1', delta: 6, reason: 'correction', note: 'Bulk CSV reconciliation (main warehouse)', locationId: 'L1' });
+      expect(calls[1]).toMatchObject({ variantId: 'V1', delta: 3, locationId: 'L2' });
+    });
+
+    it('a count equal to what the location holds is skipped; an unknown location fails only that row', async () => {
+      const { deps, calls } = withLocations();
+      const res: any = await runLoc(deps, ['a-1,Main warehouse,4', 'a-1,Mars,1']);
+      expect(res.data).toMatchObject({ skipped: 1, failedCount: 1 });
+      expect(res.data.failed[0].error).toContain('Location "Mars" not found');
+      expect(calls).toEqual([]);
+    });
+
+    it('with no Location the variant total is counted as before', async () => {
+      const { deps, calls } = withLocations();
+      await runLoc(deps, ['a-1,,15']);
+      expect(calls[0]).toEqual({ variantId: 'V1', delta: 5, reason: 'correction', note: 'Bulk CSV reconciliation' });
+    });
+  });
 });
