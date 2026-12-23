@@ -32,6 +32,7 @@ import { BookingAgentsService } from './booking-agents.service';
 import { canSeeSensitive } from './utils/sensitive-data.util';
 import { BookingSharesService } from './booking-shares.service';
 import { BookingCouponsService } from './booking-coupons.service';
+import { BookingJobsService } from './booking-jobs.service';
 import { CouponInputDto } from './dto/coupon.dto';
 import { AgentInputDto } from './dto/agent.dto';
 import { BookingResourcesService } from './booking-resources.service';
@@ -64,6 +65,7 @@ export class BookingsController {
     private readonly agentsService: BookingAgentsService,
     private readonly sharesService: BookingSharesService,
     private readonly couponsService: BookingCouponsService,
+    private readonly jobsService: BookingJobsService,
     private readonly clientsService: BookingClientsService,
     private readonly waitlistService: BookingWaitlistService,
     private readonly reportsService: BookingReportsService,
@@ -118,7 +120,7 @@ export class BookingsController {
     return this.bookingsService.quote(storeId, serviceId, {
       date: typeof body?.date === 'string' ? body.date : undefined, startTime: typeof body?.startTime === 'string' ? body.startTime : undefined,
       options: body?.options, partySize: Number(body?.partySize) || 1, addonIds: Array.isArray(body?.addonIds) ? body.addonIds.map(String) : undefined,
-      departureId: body?.departureId ? String(body.departureId) : undefined, rooms: body?.rooms, couponCode: typeof body?.couponCode === 'string' ? body.couponCode : undefined,
+      departureId: body?.departureId ? String(body.departureId) : undefined, rooms: body?.rooms, locationType: typeof body?.locationType === 'string' ? body.locationType : undefined, serviceAddress: body?.serviceAddress && typeof body.serviceAddress === 'object' ? { addressLine1: String(body.serviceAddress.addressLine1 ?? ''), city: String(body.serviceAddress.city ?? '') } : undefined, couponCode: typeof body?.couponCode === 'string' ? body.couponCode : undefined,
     });
   }
 
@@ -246,6 +248,19 @@ export class BookingsController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
   manageSubmitProof(@Param('token') token: string, @Param('paymentId') paymentId: string, @Body() body: { reference?: string; senderName?: string }, @UploadedFile() file?: Express.Multer.File) {
     return this.paymentsService.submitProofByToken(token, paymentId, file, body ?? {});
+  }
+
+  // The job tracker for a visit: the customer follows it from the booking link and signs off at the end.
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('manage/:token/job')
+  manageJob(@Param('token') token: string) {
+    return this.jobsService.customerView(token);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
+  @Post('manage/:token/sign-off')
+  manageSignOff(@Param('token') token: string, @Body() body: { name?: string }) {
+    return this.jobsService.signOff(token, String(body?.name ?? ''));
   }
 
   // Group booking: the leader asks the other people to pay their own part, each through their own link.
@@ -938,6 +953,48 @@ export class BookingsController {
   async removeResource(@Req() req: any, @Param('storeId') storeId: string, @Param('resourceId') resourceId: string) {
     await this.ownerArea(req, storeId);
     return this.resourcesService.remove(actingSellerId(req.user), storeId, resourceId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.view')
+  @Get(':storeId/bookings/:id/job')
+  async jobView(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.sellerView(storeId, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Patch(':storeId/bookings/:id/job-status')
+  async jobStatus(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { status?: string }) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.setStatus(storeId, id, String(body?.status ?? ''), String(req.user.userId));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post(':storeId/bookings/:id/job-photos')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: PROOF_MAX_BYTES, files: 1 }, fileFilter: privateUploadFileFilter }))
+  async jobPhoto(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { kind?: string }, @UploadedFile() file?: Express.Multer.File) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.addPhoto(storeId, id, file, String(body?.kind ?? 'other'), String(req.user.userId));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('bookings.manage')
+  @Delete(':storeId/bookings/:id/job-photos/:photoId')
+  async jobPhotoRemove(@Req() req: any, @Param('storeId') storeId: string, @Param('id') id: string, @Param('photoId') photoId: string) {
+    await this.ownBooking(req, storeId, id);
+    return this.jobsService.removePhoto(storeId, id, photoId);
   }
 
   @ApiBearerAuth()

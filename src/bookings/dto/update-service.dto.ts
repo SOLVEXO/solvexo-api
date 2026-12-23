@@ -98,6 +98,19 @@ export class UpdateServiceDto {
   @Max(120)
   bufferMinutes?: number;
 
+  @ApiProperty({ required: false, description: 'Areas the team travels to: [{ name, places, travelFee }]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  serviceAreas?: any[];
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 480 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(480)
+  arrivalWindowMinutes?: number;
+
   @ApiProperty({ required: false, enum: ['first', 'round_robin'] })
   @IsOptional()
   assignment?: string;

@@ -17,6 +17,7 @@ import { normalizeCancellationTiers } from './utils/cancellation-tiers.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
 import { sanitizeRoomTypes } from './utils/room-types.util';
 import { cleanMeetingUrl } from './utils/staff-assign.util';
+import { normalizeServiceAreas } from './utils/field-service.util';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
@@ -131,6 +132,8 @@ export class BookableServicesService {
       paymentMode,
       reminderHours: dto.reminderHours ?? 24,
       bufferMinutes: dto.bufferMinutes ?? 0,
+      serviceAreas: normalizeServiceAreas((dto as any).serviceAreas),
+      arrivalWindowMinutes: Math.min(480, Math.max(0, Math.floor(Number((dto as any).arrivalWindowMinutes) || 0))),
       assignment: (dto as any).assignment === 'round_robin' ? 'round_robin' : 'first',
       providersPerBooking: Math.min(4, Math.max(1, Math.floor(Number((dto as any).providersPerBooking) || 1))),
       meetingUrl: cleanMeetingUrl((dto as any).meetingUrl),
@@ -204,6 +207,8 @@ export class BookableServicesService {
     if (dto.paymentMode !== undefined) service.paymentMode = dto.paymentMode;
     if (dto.reminderHours !== undefined) service.reminderHours = dto.reminderHours;
     if (dto.bufferMinutes !== undefined) service.bufferMinutes = dto.bufferMinutes;
+    if ((dto as any).serviceAreas !== undefined) (service as any).serviceAreas = normalizeServiceAreas((dto as any).serviceAreas);
+    if ((dto as any).arrivalWindowMinutes !== undefined) (service as any).arrivalWindowMinutes = Math.min(480, Math.max(0, Math.floor(Number((dto as any).arrivalWindowMinutes) || 0)));
     if ((dto as any).assignment !== undefined) (service as any).assignment = (dto as any).assignment === 'round_robin' ? 'round_robin' : 'first';
     if ((dto as any).providersPerBooking !== undefined) (service as any).providersPerBooking = Math.min(4, Math.max(1, Math.floor(Number((dto as any).providersPerBooking) || 1)));
     if ((dto as any).meetingUrl !== undefined) (service as any).meetingUrl = cleanMeetingUrl((dto as any).meetingUrl);

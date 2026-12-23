@@ -36,6 +36,7 @@ import { BookingAgentsService } from './booking-agents.service';
 import { BookingCouponsService } from './booking-coupons.service';
 import { hasSensitiveAnswers, maskSensitive } from './utils/sensitive-data.util';
 import { roomsFor } from './utils/room-types.util';
+import { arrivalWindowEnd, matchServiceArea } from './utils/field-service.util';
 
 /** The date of the i-th repeat: every week, every two weeks, or the same day each month (a short month uses its last day). */
 export function repeatDate(base: Date, i: number, every?: string): Date {
@@ -311,7 +312,7 @@ export class BookingsService {
    * What this booking would cost, before booking: the same numbers bookCore will charge (price options / people / add-ons / the date's own
    * price / the service's price rules), plus the advance when the service asks for one. Public: it reveals nothing the service page does not.
    */
-  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string; rooms?: any; couponCode?: string }) {
+  async quote(storeId: string, serviceId: string, dto: { date?: string; startTime?: string; options?: any; partySize?: number; addonIds?: string[]; departureId?: string; rooms?: any; couponCode?: string; locationType?: string; serviceAddress?: { addressLine1?: string; city?: string } }) {
     const service: any = await this.serviceModel.findOne({ _id: serviceId, storeId, status: 'active', isDelete: false }).lean();
     if (!service) throw new NotFoundException('Service not found or inactive');
     let day = String(dto.date ?? '').slice(0, 10);
@@ -331,7 +332,10 @@ export class BookingsService {
     const addonsTotal = addons.reduce((n, a) => n + a.price, 0);
     const unit = departure && typeof departure.price === 'number' ? departure.price : service.price;
     const roomExtra = roomsFor(service.roomTypes, dto.rooms, party).extra;
-    const subtotal = this.round((pick ? pick.base + addonsTotal * party : (unit + addonsTotal) * party) + roomExtra);
+    // The travel fee of the area the address falls in (no address yet = no fee shown yet; booking refuses an address we do not serve).
+    const quoteArea = dto.locationType === 'customer_address' && service.serviceAreas?.length ? matchServiceArea(service.serviceAreas, dto.serviceAddress) : null;
+    const travelFee = quoteArea?.travelFee ?? 0;
+    const subtotal = this.round((pick ? pick.base + addonsTotal * party : (unit + addonsTotal) * party) + roomExtra + travelFee);
     const q = await this.priceWithRules(service, subtotal, day, startTime);
     // A discount code: a wrong one is an answer for the page to show, not an error.
     let couponDiscount = 0; let couponError: string | null = null;
@@ -341,7 +345,7 @@ export class BookingsService {
     }
     const total = this.round(q.total - couponDiscount);
     const advance = usesAdvance(service, total) ? advanceAmount(total, service.depositPercent) : 0;
-    return { success: true, data: { currency: service.currency, party, roomExtra, subtotal: q.subtotal, adjustments: q.adjustments, couponDiscount, couponError, total, advance, balance: advance ? this.round(total - advance) : 0 } };
+    return { success: true, data: { currency: service.currency, party, roomExtra, travelFee, areaName: quoteArea?.name ?? null, subtotal: q.subtotal, adjustments: q.adjustments, couponDiscount, couponError, total, advance, balance: advance ? this.round(total - advance) : 0 } };
   }
 
   private async bookCore(buyerId: string, dto: BookAppointmentDto, idempotencyKey?: string, storeId?: string) {
@@ -401,7 +405,11 @@ export class BookingsService {
     // A dated trip can have its own price for that date (high season, a cheaper departure).
     const unitPrice = departure && typeof departure.price === 'number' ? departure.price : service.price;
     const roomPick = dto.packagePurchaseId ? { lines: [], extra: 0 } : roomsFor((service as any).roomTypes, dto.rooms, party);
-    const subtotal = this.round((optionPick ? optionPick.base + addonsTotal * party : (unitPrice + addonsTotal) * party) + roomPick.extra);
+    // A visit to the customer's address: only inside the areas the team serves, and each area can add a travel fee.
+    const visitArea = locationType === 'customer_address' && (service as any).serviceAreas?.length ? matchServiceArea((service as any).serviceAreas, dto.serviceAddress) : null;
+    if (locationType === 'customer_address' && (service as any).serviceAreas?.length && !visitArea) throw new BadRequestException('Sorry, we do not visit that address yet. Please contact the store.');
+    const visitFee = dto.packagePurchaseId ? 0 : visitArea?.travelFee ?? 0;
+    const subtotal = this.round((optionPick ? optionPick.base + addonsTotal * party : (unitPrice + addonsTotal) * party) + roomPick.extra + visitFee);
     let quote: PriceQuote = { subtotal, adjustments: [], total: subtotal };
     let price = subtotal;
     let priceBeforeCoupon = 0; let previewDiscount = 0;
@@ -485,6 +493,7 @@ export class BookingsService {
         priceLines,
         priceAdjustments: quote.adjustments,
         rooms: roomPick.lines,
+        areaName: visitArea?.name ?? null, travelFee: visitFee, arrivalWindowEnd: arrivalWindowEnd(dto.startTime, Number((service as any).arrivalWindowMinutes) || 0),
         people,
         answers,
         hasSensitive: hasSensitiveAnswers(answers as any, people as any),
@@ -1206,7 +1215,9 @@ export class BookingsService {
     const addons = pickAddons(service.addons, dto.addonIds);
     const sellerAddons = addons.reduce((sum, a) => sum + a.price, 0);
     const sellerRooms = roomsFor((service as any).roomTypes, (dto as any).rooms, party);
-    const sellerSubtotal = this.round((sellerPick ? sellerPick.base + sellerAddons * party : (service.price + sellerAddons) * party) + sellerRooms.extra);
+    const sellerArea = locationType === 'customer_address' && service.serviceAreas?.length ? matchServiceArea(service.serviceAreas, dto.serviceAddress) : null;
+    if (locationType === 'customer_address' && service.serviceAreas?.length && !sellerArea) throw new BadRequestException('That address is outside the areas you serve. Add the area to the service first.');
+    const sellerSubtotal = this.round((sellerPick ? sellerPick.base + sellerAddons * party : (service.price + sellerAddons) * party) + sellerRooms.extra + (sellerArea?.travelFee ?? 0));
     const sellerQuote = await this.priceWithRules(service, sellerSubtotal, new Date(date).toISOString().slice(0, 10), String(dto.startTime));
     let price = sellerQuote.total;
     // A code the owner typed for the client (a discount, or a gift certificate the client brought).
@@ -1254,7 +1265,7 @@ export class BookingsService {
         serviceId: String(service._id), sellerId: service.sellerId, storeId, buyerId, date, startTime: dto.startTime, endTime: slot.endTime,
         locationType, serviceAddress: dto.serviceAddress ?? null, meetingLink: locationType === 'virtual' ? service.meetingUrl ?? null : null,
         price, currency: service.currency, paymentProvider: 'pay_later', status: 'confirmed', buyerNote: dto.note ?? null,
-        partySize: party, addons, priceLines: sellerPick?.lines ?? [], priceAdjustments: sellerQuote.adjustments, rooms: sellerRooms.lines, people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey, hasSensitive: hasSensitiveAnswers(answers as any, people as any),
+        partySize: party, addons, priceLines: sellerPick?.lines ?? [], priceAdjustments: sellerQuote.adjustments, rooms: sellerRooms.lines, areaName: sellerArea?.name ?? null, travelFee: sellerArea?.travelFee ?? 0, arrivalWindowEnd: arrivalWindowEnd(dto.startTime, Number(service.arrivalWindowMinutes) || 0), people, answers, customerName: name, customerEmail: email || null, customerPhone: phone || null, clientKey, hasSensitive: hasSensitiveAnswers(answers as any, people as any),
         createdBy: 'seller', providerId: slot.providerId ?? null, providerIds: (slot as any).providerIdsChosen ?? [], resourceId: (slot as any).resourceId ?? null, amountPaid: dto.paid ? price : 0, balanceDue: dto.paid ? 0 : price,
       });
     } catch (err: any) {
@@ -1412,6 +1423,7 @@ export class BookingsService {
         cancellationWindowHours: (service as any)?.cancellationWindowHours ?? 24, canChange,
         cancellationTiers: (service as any)?.cancellationTiers ?? [],
         holdExpiresAt: b.holdExpiresAt ?? null, refundDue: b.refundDue ?? 0,
+        arrivalWindowEnd: b.arrivalWindowEnd ?? null, travelFee: b.travelFee ?? 0, jobStatus: b.jobStatus ?? null,
         payments: publicPayments(b.payments),
       },
     };

@@ -94,6 +94,15 @@ export class Booking {
   /** What the price rules added or took off the subtotal when this was booked (kept so the price can be explained later). */
   @Prop({ type: [Object], default: [] }) priceAdjustments: { id: string; label: string; amount: number }[];
   @Prop({ type: [Object], default: [] }) priceLines: { optionId: string; name: string; price: number; qty: number }[];
+  /** Visits to the customer's address: the area it fell in, the travel fee that was added, and the end of the arrival window. */
+  @Prop({ type: String, default: null }) areaName: string | null;
+  @Prop({ type: Number, default: 0 }) travelFee: number;
+  @Prop({ type: String, default: null }) arrivalWindowEnd: string | null;
+  /** The job tracker: scheduled > on_the_way > arrived > in_progress > done, who moved it when, before / after photos, the customer's sign-off. */
+  @Prop({ type: String, default: null }) jobStatus: string | null;
+  @Prop({ type: [Object], default: [] }) jobLog: { status: string; at: Date; by: string }[];
+  @Prop({ type: [Object], default: [] }) jobPhotos: { id: string; publicId: string; kind: string; at: Date; by: string }[];
+  @Prop({ type: Object, default: null }) signOff: { name: string; at: Date } | null;
   /** The discount code or gift certificate used, and how much it took off (given back when the booking is cancelled). */
   @Prop({ type: String, default: null }) couponId: string | null;
   @Prop({ type: String, default: null }) couponCode: string | null;

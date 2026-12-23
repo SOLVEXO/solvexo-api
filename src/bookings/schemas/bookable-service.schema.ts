@@ -61,6 +61,10 @@ export class BookableService {
 
   // Scheduling rules: free minutes after each appointment, earliest/latest a customer may book, and an advance paid by card.
   @Prop({ type: Number, default: 0, min: 0, max: 120 }) bufferMinutes: number;
+  /** Where the team goes for visits to the customer's address, and the travel fee for each place. Empty = anywhere, no fee. */
+  @Prop({ type: [Object], default: [] }) serviceAreas: { id: string; name: string; places: string[]; travelFee: number }[];
+  /** Minutes after the start time the technician may arrive ("between 10:00 and 12:00"). 0 = at the exact time. */
+  @Prop({ type: Number, default: 0, min: 0, max: 480 }) arrivalWindowMinutes: number;
   /** With several staff: 'first' = the first free person, 'round_robin' = the person with the fewest upcoming bookings. */
   @Prop({ type: String, enum: ['first', 'round_robin'], default: 'first' }) assignment: string;
   /** How many staff members one booking needs at the same time (a panel, a two-person crew). 1 = one person. */
