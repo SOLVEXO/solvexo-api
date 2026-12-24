@@ -205,6 +205,11 @@ export class AuthService {
       // never match."
       const email = RegisterDto.email?.trim().toLowerCase();
 
+      // Buyers belong to one store; a store-less (global) buyer account is no longer created.
+      if (role === 'user' && !storeId) {
+        throw new BadRequestException('storeId is required to register as a buyer');
+      }
+
       // Public registration only ever creates a buyer or seller account —
       // RegisterDto.role is already restricted to 'user'|'seller' at the
       // validation layer, and there is deliberately no 'admin' branch here.

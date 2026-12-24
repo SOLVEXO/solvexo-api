@@ -34,6 +34,10 @@ export class StoreNotificationSettings {
   @Prop({ type: String, default: null })
   accentColor: string | null;
 
+  /** Days after delivery before the review-request email goes out (1-14; null = the platform default of 3). */
+  @Prop({ type: Number, default: null })
+  reviewRequestDelayDays: number | null;
+
   /** Extra line shown in the footer of every customer email (e.g. an address or support hours). */
   @Prop({ type: String, default: null })
   footerText: string | null;

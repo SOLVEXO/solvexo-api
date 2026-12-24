@@ -54,7 +54,22 @@ export function createUploadFileFilter(allowedExtensions: Set<string>) {
 }
 
 export const publicUploadFileFilter = createUploadFileFilter(ALLOWED_PUBLIC_EXTENSIONS);
-export const privateUploadFileFilter = createUploadFileFilter(ALLOWED_PRIVATE_EXTENSIONS);
+const baseTypeFilter = createUploadFileFilter(ALLOWED_PRIVATE_EXTENSIONS);
+const KYC_REQUEST_LIMIT = 11 * 1024 * 1024; // 10 MB file + multipart overhead
+
+/** A KYC upload is refused before multer buffers the body when the request is
+ *  already larger than the KYC limit (purpose comes as a query field so it is
+ *  known before the file part starts). */
+export const privateUploadFileFilter = (req: any, file: Express.Multer.File, callback: (error: Error | null, acceptFile: boolean) => void) => {
+  if (req?.query?.purpose === 'kyc_document') {
+    const len = Number(req?.headers?.['content-length'] ?? 0);
+    if (len > KYC_REQUEST_LIMIT) {
+      callback(new BadRequestException('Document is too large (max 10 MB)'), false);
+      return;
+    }
+  }
+  baseTypeFilter(req, file, callback);
+};
 
 // ── Magic-byte verification ─────────────────────────────────────────────
 // The client-reported mimetype/extension are untrusted; after multer buffers

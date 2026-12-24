@@ -6,7 +6,7 @@ const NOW = new Date('2026-10-20T12:00:00Z');
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * DAY);
 
 /** Plain fakes (no jest API). `outcome` is what the email send reports. */
-function setup(opts: { orders: any[]; user?: any; reviewedProductIds?: string[] }) {
+function setup(opts: { orders: any[]; user?: any; reviewedProductIds?: string[]; delays?: Record<string, number> }) {
   const sent: any[] = [];
   const marked: string[] = [];
   const repos: any = {
@@ -16,6 +16,7 @@ function setup(opts: { orders: any[]; user?: any; reviewedProductIds?: string[] 
     },
     userModel: { findById: () => ({ select: () => ({ lean: async () => (opts.user === undefined ? { name: 'Ayesha', email: 'a@x.com', isGuest: false } : opts.user) }) }) },
     ratingModel: { find: () => ({ select: () => ({ lean: async () => (opts.reviewedProductIds ?? []).map((productId) => ({ productId })) }) }) },
+    storeNotificationSettingsModel: { findOne: (q: any) => ({ select: () => ({ lean: async () => (opts.delays && opts.delays[q.storeId] != null ? { reviewRequestDelayDays: opts.delays[q.storeId] } : null) }) }) },
     storeModel: { findById: () => ({ select: () => ({ lean: async () => ({ slug: 'amara' }) }) }) },
   };
   const notifications: any = { sendCustomerEmail: async (args: any) => { sent.push(args); return 'sent'; } };
@@ -67,5 +68,16 @@ describe('ReviewRequestsService', () => {
     const { svc, sent } = setup({ orders: [two] });
     await svc.sendDueRequests(NOW);
     expect(sent.map((s) => s.storeId)).toEqual(['S1', 'S3']);
+  });
+
+  it('uses the store own delay: a 2-day store asks earlier, and an order not yet due stays unmarked', async () => {
+    const o = order({ sellerOrders: [{ storeId: 'S1', status: 'delivered', deliveredAt: daysAgo(2), items: [{ productId: 'P1', name: 'Tee', status: 'delivered' }] }] });
+    const early = setup({ orders: [o], delays: { S1: 2 } });
+    await early.svc.sendDueRequests(NOW);
+    expect(early.sent.length).toBe(1);
+    const later = setup({ orders: [o] }); // default 3 days: not due yet
+    await later.svc.sendDueRequests(NOW);
+    expect(later.sent.length).toBe(0);
+    expect(later.marked).toEqual([]);
   });
 });

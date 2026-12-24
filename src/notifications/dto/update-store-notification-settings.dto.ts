@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsObject, IsOptional, IsString, Matches, MaxLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class UpdateStoreNotificationSettingsDto {
   @ApiProperty({ required: false, nullable: true })
@@ -21,6 +21,14 @@ export class UpdateStoreNotificationSettingsDto {
   @ValidateIf((o) => o.accentColor !== undefined && o.accentColor !== null && o.accentColor !== '')
   @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'accentColor must look like #d97757' })
   accentColor?: string | null;
+
+  /** 1-14 days after delivery; null resets to the default. */
+  @ApiProperty({ required: false, nullable: true })
+  @ValidateIf((o) => o.reviewRequestDelayDays !== undefined && o.reviewRequestDelayDays !== null)
+  @IsInt()
+  @Min(1)
+  @Max(14)
+  reviewRequestDelayDays?: number | null;
 
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()

@@ -67,3 +67,6 @@ dev/.run/
 
 # demo-tour API settings (created by hand, never committed)
 .env.demo
+
+*.rdb
+*.diff.tmp

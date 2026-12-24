@@ -12,6 +12,8 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '@/database/databaseservice';
+import { RedisService } from '@/redis/redis.service';
+import { verifySocketToken } from '@/common/socket-auth.util';
 
 const WHITELIST = [
   'http://localhost:3000',
@@ -49,15 +51,29 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   constructor(
     private readonly jwtService: JwtService,
     private readonly databaseService: DatabaseService,
+    private readonly redisService: RedisService,
   ) {}
+
+  // Verified BEFORE the socket connects (same rules as the HTTP guard), so a
+  // revoked/suspended/expired session never gets in and no event can race it.
+  afterInit(server: Server) {
+    server.use(async (socket, next) => {
+      try {
+        const token = (socket.handshake.auth?.token || socket.handshake.query?.token) as string;
+        const payload = await verifySocketToken(token, this.jwtService, this.redisService, this.databaseService);
+        socket.data.verifiedUserId = payload.sub;
+        next();
+      } catch {
+        next(new Error('Unauthorized'));
+      }
+    });
+  }
+
 
   handleConnection(client: Socket) {
     try {
-      const token = (client.handshake.auth?.token || client.handshake.query?.token) as string;
-      if (!token) throw new Error('Missing token');
-
-      const payload = this.jwtService.verify(token, { secret: process.env.JWT_SECRET });
-      const userId = payload.sub;
+      const userId = (client.data).verifiedUserId;
+      if (!userId) throw new Error('Unverified');
       (client.data).userId = userId;
       (client.data).joinedConversations = new Set<string>();
       // Cached on join so `handleTyping`/`handleDisconnect` can resolve "who's
