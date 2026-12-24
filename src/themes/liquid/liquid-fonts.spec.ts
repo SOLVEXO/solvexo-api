@@ -42,3 +42,25 @@ describe('Shopify colour settings', () => {
     expect((list as any)['scheme-2'].settings.background.red).toBe(243);
   });
 });
+
+describe('Horizon palette settings', () => {
+  const files = [{ path: 'config/settings_schema.json', encoding: 'utf8', content: JSON.stringify([{ name: 'Colors', settings: [{ type: 'color_palette', id: 'color_palette', default: { background: '#ffffff' } }, { type: 'color', id: 'palette_input_border', default: '#000000' }] }]) }];
+
+  it('turns a color_palette into a list of colours that is also readable by name', () => {
+    const out: any = applyThemeSettingDefaults(files as never, { color_palette: { background: '#ffffff', foreground: '#000000', color3: '#dfdfdf' } });
+    expect(Array.isArray(out.color_palette)).toBe(true);
+    expect(out.color_palette.length).toBe(3);
+    expect(out.color_palette.color3.red).toBe(223);
+  });
+
+  it('resolves a setting that points at the palette ("{{ settings.color_palette.color3 }}")', () => {
+    const out: any = applyThemeSettingDefaults(files as never, { color_palette: { color3: '#dfdfdf' }, palette_input_border: '{{ settings.color_palette.color3 }}' });
+    expect(out.palette_input_border.green).toBe(223);
+  });
+
+  it('gives colour objects the rgb and rgba strings themes print', () => {
+    const c: any = liquidColor('#ff0000');
+    expect(c.rgb).toBe('255, 0, 0');
+    expect(c.rgba).toBe('255, 0, 0, 1.0');
+  });
+});
