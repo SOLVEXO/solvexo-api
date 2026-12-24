@@ -22,7 +22,7 @@ function setup(over: { creds?: any; pixel?: any; orders?: any[]; user?: any; dup
   const orders = over.orders ?? [{
     _id: ORDER, userId: 'u1', orderNumber: 'ORD-1001', currency: 'PKR', createdAt: now, isDelete: false,
     shippingAddress: { recipientName: 'Ali Raza', phoneNumber: '0300 1234567', city: 'Lahore', zipCode: '54000', country: 'PK' },
-    sellerOrders: [{ storeId: STORE, items: [{ productId: 'p1', quantity: 2, price: 500, totalPrice: 1000, status: 'processing' }], shippingFee: 0 }],
+    sellerOrders: [{ storeId: STORE, items: [{ productId: 'p1', variantId: 'v1', quantity: 2, price: 500, totalPrice: 1000, status: 'processing' }], shippingFee: 0 }],
     totalAmount: 1000, subtotal: 1000,
   }];
   const repos: any = {
@@ -62,7 +62,7 @@ describe('MetaCapiService.reportPurchase', () => {
     expect(ev.action_source).toBe('website');
     expect(ev.custom_data.value).toBe(1000);
     expect(ev.custom_data.currency).toBe('PKR');
-    expect(ev.custom_data.content_ids).toEqual(['p1']);
+    expect(ev.custom_data.content_ids).toEqual(['v1']); // the variant id = the catalog item id in our feeds
     expect(ev.user_data.client_ip_address).toBe('203.0.113.9');
     expect(ev.user_data.fbp).toBe('fb.1.1700000000000.1234567890');
     expect(created.length).toBe(1);

@@ -151,7 +151,7 @@ export class MetaCapiService {
         const so = (o.sellerOrders ?? []).find((s: any) => String(s.storeId) === storeId);
         const t = computeOrderDocumentTotals(o, so);
         value += t.total; currency = t.currency || currency;
-        for (const it of so?.items ?? []) if (it?.status !== 'cancelled' && it?.productId) items.push({ id: String(it.productId), quantity: Number(it.quantity) || 0, price: Number(it.price) || 0 });
+        for (const it of so?.items ?? []) if (it?.status !== 'cancelled' && it?.productId) items.push({ id: String(it.variantId || it.productId), quantity: Number(it.quantity) || 0, price: Number(it.price) || 0 });
       }
       const event = buildPurchaseEvent({
         eventId: String(body.eventId), eventTimeSec: Date.now() / 1000, sourceUrl,

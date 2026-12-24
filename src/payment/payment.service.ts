@@ -2369,6 +2369,9 @@ export class PaymentService {
   private formatOrder(order: any) {
     const allItems = order.sellerOrders.flatMap((so: any) =>
       so.items.map((item: any) => ({
+        // The ids ad pixels need: the VARIANT id is the catalog item id in our Meta / TikTok / Google feeds.
+        productId: item.productId ?? null,
+        variantId: item.variantId ?? null,
         name: item.name,
         image: item.image ?? null,
         sku: item.sku ?? null,
