@@ -65,6 +65,10 @@ export function lineBreakdown(lines: BreakdownInput[], discountMinor: number, ta
 export function cumulativeShare(totalMinor: number, soldQty: number, n: number): number {
   if (soldQty <= 0 || n <= 0) return 0;
   if (n >= soldQty) return totalMinor;
+  // weighed lines carry fractional kg (≤ 3 decimals): do the proration on integer grams so it rounds exactly like the app does
+  if (!Number.isInteger(soldQty) || !Number.isInteger(n)) {
+    return divRound(totalMinor * Math.round(n * 1000), Math.round(soldQty * 1000));
+  }
   return divRound(totalMinor * n, soldQty);
 }
 

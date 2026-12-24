@@ -63,6 +63,31 @@ describe('cumulativeShare', () => {
   });
 });
 
+describe('weighed lines (fractional kg)', () => {
+  // 1.234 kg at 750.00/kg → 925.50 → 92550 minor
+  const line = { grossMinor: 92550, discountMinor: 0, netMinor: 92550, taxMinor: 0, totalMinor: 92550 };
+  it('credit = unit price × returned weight, rounded half-up on grams', () => {
+    // 0.5 kg of 1.234 kg
+    expect(returnLineAmounts(line, 1.234, 0, 0.5).totalMinor).toBe(Math.round((92550 * 500) / 1234));
+    expect(returnLineAmounts(line, 1.234, 0, 0.5).totalMinor).toBe(37500);
+  });
+  it('two partial returns add up to the whole line, never a minor unit over or under', () => {
+    const a = returnLineAmounts(line, 1.234, 0, 0.4);
+    const b = returnLineAmounts(line, 1.234, 0.4, 0.834);
+    expect(a.totalMinor + b.totalMinor).toBe(92550);
+  });
+  it('floating noise in the weights does not move the rounding (0.1+0.2 kg)', () => {
+    const a = returnLineAmounts(line, 1.234, 0, 0.1);
+    const b = returnLineAmounts(line, 1.234, 0.1, 0.2);
+    const c = returnLineAmounts(line, 1.234, 0.1 + 0.2, 0.934);
+    expect(a.totalMinor + b.totalMinor + c.totalMinor).toBe(92550);
+  });
+  it('matches the whole-unit proration when the weights are whole', () => {
+    expect(cumulativeShare(1001, 7, 3)).toBe(Math.round((1001 * 3) / 7));
+    expect(cumulativeShare(1001, 7.0, 3.0)).toBe(cumulativeShare(1001, 7, 3));
+  });
+});
+
 describe('document numbers and approval rules', () => {
   it('formats', () => expect(formatDocNumber('INV', 42)).toBe('INV-000042'));
   it('whole days', () => expect(daysBetween(new Date('2026-01-01T10:00:00Z'), new Date('2026-01-04T09:00:00Z'))).toBe(2));
