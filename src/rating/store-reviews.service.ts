@@ -95,7 +95,7 @@ export class StoreReviewsService {
 
   /**
    * Is there a "Customer reviews" section on the site the visitors see? `live` = on a published page, `draft_only` = added but not
-   * published yet, `missing` = nowhere. Looks at the home page and the store's pages (not product or collection templates).
+   * published yet, `missing` = nowhere. Looks at the home page, the store's pages and the product / collection templates.
    */
   async siteCheck(storeId: string, sellerId: string) {
     await verifyStoreOwnershipStrict(this.r.storeModel, storeId, sellerId);
@@ -109,6 +109,12 @@ export class StoreReviewsService {
       const draft = has(p.draft?.sections) || (p.themeTemplates ?? []).some((t: any) => has(t.draftSections));
       if (live) where.push({ title, state: 'live' });
       else if (draft || has(p.sections)) where.push({ title, state: 'draft' });
+    }
+    const templates: any[] = await this.r.collectionTemplateModel.find({ storeId }).select('resourceType templateKey status sections draft.sections').lean().catch(() => []);
+    for (const t of templates) {
+      const title = `${t.resourceType === 'product' ? 'Product' : t.resourceType === 'collection' ? 'Collection' : String(t.resourceType)} page`;
+      if (t.status === 'published' && has(t.sections)) where.push({ title, state: 'live' });
+      else if (has(t.draft?.sections) || has(t.sections)) where.push({ title, state: 'draft' });
     }
     const status = where.some((w) => w.state === 'live') ? 'live' : where.length ? 'draft_only' : 'missing';
     return { success: true, data: { status, pages: where } };

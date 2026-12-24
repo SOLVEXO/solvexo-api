@@ -16,7 +16,7 @@ const chain = (value: any) => { const c: any = { select: () => c, sort: () => c,
 const msg = async (p: Promise<unknown>): Promise<string> => { try { await p; return ''; } catch (e: any) { return String(e?.message ?? e); } };
 
 /** Plain fakes (no jest API). */
-function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkReviews?: number; createError?: any; page?: any; pages?: any[]; ratings?: any[]; agg?: any[]; users?: any[]; storePages?: any } = {}) {
+function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkReviews?: number; createError?: any; page?: any; pages?: any[]; templates?: any[]; ratings?: any[]; agg?: any[]; users?: any[]; storePages?: any } = {}) {
   const created: any[] = [];
   const seen: { filter?: any } = {};
   const notified: any[] = [];
@@ -32,6 +32,7 @@ function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkRevi
       findOne: (q: any) => chain(products.find((p) => String(p._id) === String(q._id)) ?? null),
     },
     orderModel: { findOne: () => chain(opts.order ?? null) },
+    collectionTemplateModel: { find: () => chain(opts.templates ?? []) },
     storePageModel: { findOne: () => chain(opts.page ?? null), find: () => chain(opts.pages ?? []), updateOne: async () => ({}) },
     userModel: { findById: () => chain({ name: 'Bilal' }), find: () => chain(opts.users ?? []) },
     ratingModel: {
@@ -291,6 +292,16 @@ describe('StoreReviewsService.siteCheck', () => {
     const r: any = await svc.siteCheck(S, OWNER);
     expect(r.data.status).toBe('live');
     expect(r.data.pages[0].title).toBe('Home page');
+  });
+  it('live when a published product template holds the section', async () => {
+    const { svc } = setup({ templates: [{ resourceType: 'product', status: 'published', sections: sec('customer_reviews') }] });
+    const r: any = await svc.siteCheck(S, OWNER);
+    expect(r.data.status).toBe('live');
+    expect(r.data.pages[0].title).toBe('Product page');
+  });
+  it('a collection template with it only in the draft is draft_only', async () => {
+    const { svc } = setup({ templates: [{ resourceType: 'collection', status: 'published', sections: [], draft: { sections: sec('customer_reviews') } }] });
+    expect((await svc.siteCheck(S, OWNER) as any).data.status).toBe('draft_only');
   });
   it('draft only when it was added but not published', async () => {
     const { svc } = setup({ pages: [{ type: 'custom', title: 'About', status: 'published', sections: [], draft: { sections: sec('customer_reviews') } }] });
