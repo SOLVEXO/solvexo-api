@@ -360,6 +360,10 @@ export class Sale {
   @Prop({ type: Object, default: null })
   promotionDifference: Record<string, any> | null;
 
+  // FIX-6: lines whose automatic promotions took them below their (known) cost — flagged for the owner, never a refusal.
+  @Prop({ type: Object, default: null })
+  promotionBelowCost: { totalBelowByMinor: number; lines: Record<string, any>[] } | null;
+
   // L1: structured price-difference record (see pos-price-difference.util.ts); absent when sold price == server price.
   @Prop({ type: Object, default: null })
   priceDifference: Record<string, any> | null;

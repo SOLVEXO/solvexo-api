@@ -18,3 +18,14 @@ Existing admin routes (`api/discounts/:storeId…`, `AutomaticDiscount`) gain an
 
 Till cache: `GET api/pos/sync/:storeId/promotions?updatedSince=` → `{items[], removedIds[], cursor}` (capability `promotions`). Paused/deleted ones come as `removedIds`.
 The till applies them locally from the cache; the sold line carries the promotion name/amount, and the server's price-difference rules apply on sync.
+
+## FIX-6 — promotions that take an item below cost
+
+When a sale is created (live, offline replay or local-first sync) the server re-runs the store's automatic promotions. For every line whose **cost is known**
+(`unitCostMinor`), if the promotion discount on that line leaves it under `cost × qty`, the sale gets:
+
+- a `promotion_below_cost` flag (`detail: { totalBelowByMinor, lines: [{ variantId, sku, name, grossMinor, promoMinor, costMinor, belowByMinor }] }`) → the sale appears in **needs-review** (`GET /api/pos/sales/needs-review`);
+- `sale.promotionBelowCost` (same shape without the flag wrapper) → the sale is also listed by `GET /api/pos/reports/price-differences/:storeId` (also with `alertOnly=true`);
+- an activity-log entry `pos_promotion_below_cost` (category `security`) = the owner alert.
+
+The sale is **never refused** because of this. Lines without a known cost, and lines without a promotion discount, are never listed. Pure logic: `promotionsBelowCost` in `pos-promotion-engine.util.ts`.

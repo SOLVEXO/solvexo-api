@@ -122,3 +122,27 @@ export function tzParts(now: Date, tz: string): { dow: number; minutes: number }
     return { dow: dow < 0 ? now.getUTCDay() : dow, minutes: (Number(g('hour')) % 24) * 60 + Number(g('minute')) };
   } catch { return { dow: now.getUTCDay(), minutes: now.getUTCHours() * 60 + now.getUTCMinutes() }; }
 }
+
+export interface BelowCostLine { variantId: string | null; sku: string | null; name: string | null; grossMinor: number; promoMinor: number; costMinor: number; belowByMinor: number }
+
+/**
+ * FIX-6: the sale lines whose automatic promotions take them BELOW THEIR COST. Only a line whose cost is known (unitCostMinor not null) can be judged;
+ * a line with no promotion discount is never listed (selling under cost without a promotion is the price's business, not the promotion's).
+ * `perLine` is the engine's `perLine` allocation per line id (the line's index as a string), summed over the applied promotions.
+ */
+export function promotionsBelowCost(
+  lines: Array<{ variantId?: any; sku?: any; name?: any; unitMinor: number; qty: number; unitCostMinor: number | null | undefined }>,
+  applied: Array<{ perLine: Record<string, number> }>,
+): { lines: BelowCostLine[]; totalBelowByMinor: number } | null {
+  const out: BelowCostLine[] = [];
+  lines.forEach((l, i) => {
+    if (l.unitCostMinor == null || !Number.isFinite(l.unitCostMinor)) return;
+    const promo = applied.reduce((a, x) => a + (x.perLine?.[String(i)] ?? 0), 0);
+    if (promo <= 0) return;
+    const gross = Math.round(l.unitMinor * l.qty);
+    const cost = Math.round(l.unitCostMinor * l.qty);
+    const net = gross - promo;
+    if (net < cost) out.push({ variantId: l.variantId != null ? String(l.variantId) : null, sku: l.sku ?? null, name: l.name ?? null, grossMinor: gross, promoMinor: promo, costMinor: cost, belowByMinor: cost - net });
+  });
+  return out.length ? { lines: out, totalBelowByMinor: out.reduce((a, x) => a + x.belowByMinor, 0) } : null;
+}
