@@ -89,6 +89,11 @@ export class RegisterSession {
   cashSales: number;
   @Prop({ type: 'MinorMoney' }) cashSalesMinor?: number;
 
+  // Cash taken for gift cards sold / topped up at the till: NOT sales revenue, but it is in the drawer (added to Expected cash on its own line).
+  @Prop({ type: Number, default: 0 })
+  giftCardCash: number;
+  @Prop({ type: 'MinorMoney' }) giftCardCashMinor?: number;
+
   @Prop({ type: Number, default: 0 })
   cardSales: number;
   @Prop({ type: 'MinorMoney' }) cardSalesMinor?: number;

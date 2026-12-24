@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { Long } from 'mongodb';
 import { DatabaseService } from '@/database/databaseservice';
 import { PosAuthorizer } from './pos-authorizer.service';
 
@@ -46,6 +47,22 @@ export class PosGiftCardsService {
     return n;
   }
 
+  /**
+   * Cash taken for a card sold / topped up at the till goes into the shift's drawer (Expected cash line "Gift cards sold (cash)"). Not sales revenue.
+   * Only when the till names its open shift (`sessionId`) and pays in cash (the default); the ledger row remembers the shift so the daybook can list it.
+   */
+  private async cashIntoShift(storeId: string, body: any, value: number, txId: any): Promise<void> {
+    const sessionId = String(body?.sessionId ?? '').trim();
+    const method = String(body?.method ?? 'cash').toLowerCase();
+    if (!sessionId || method !== 'cash') return;
+    const sess: any = await this.r.registerSessionModel.findOne({ _id: sessionId, storeId, status: 'open' }).select('_id currencyExponent').lean();
+    if (!sess) return;
+    const exp = sess.currencyExponent ?? 2;
+    const minor = Math.round(value * 10 ** exp);
+    await this.r.registerSessionModel.updateOne({ _id: sessionId }, { $inc: { giftCardCash: value, giftCardCashMinor: Long.fromNumber(minor) } });
+    await this.r.giftCardTransactionModel.updateOne({ _id: txId }, { $set: { sessionId, cashMinor: minor } });
+  }
+
   private view(c: any) {
     const expired = !!c.expiresAt && new Date(c.expiresAt).getTime() <= Date.now();
     return { code: c.code, balance: c.balance, initialValue: c.initialValue, currency: c.currency, status: expired ? 'expired' : c.status, expiresAt: c.expiresAt ?? null };
@@ -88,7 +105,8 @@ export class PosGiftCardsService {
       }
     }
     if (!card) throw err(400, 'GIFT_CARD_CODE_FAILED', 'Could not generate a card code, try again');
-    await this.r.giftCardTransactionModel.create({ storeId, giftCardId: String(card._id), type: 'issue', amount: value, balanceAfter: card.balance, checkoutId: key || null, description: custom ? 'Activated at till' : 'Sold at till' });
+    const issued = await this.r.giftCardTransactionModel.create({ storeId, giftCardId: String(card._id), type: 'issue', amount: value, balanceAfter: card.balance, checkoutId: key || null, description: custom ? 'Activated at till' : 'Sold at till' });
+    await this.cashIntoShift(storeId, body, value, issued._id);
     return { success: true, data: this.view(card) };
   }
 
@@ -104,7 +122,8 @@ export class PosGiftCardsService {
     }
     const c: any = await this.r.giftCardModel.findOneAndUpdate({ storeId, code, status: 'active', isDelete: false }, { $inc: { balance: value } }, { new: true });
     if (!c) throw err(404, 'GIFT_CARD_NOT_FOUND', 'Gift card not found or not active');
-    await this.r.giftCardTransactionModel.create({ storeId, giftCardId: String(c._id), type: 'adjustment', amount: value, balanceAfter: c.balance, checkoutId: key || null, description: 'Top-up at till' });
+    const topped = await this.r.giftCardTransactionModel.create({ storeId, giftCardId: String(c._id), type: 'adjustment', amount: value, balanceAfter: c.balance, checkoutId: key || null, description: 'Top-up at till' });
+    await this.cashIntoShift(storeId, body, value, topped._id);
     return { success: true, data: this.view(c) };
   }
 
