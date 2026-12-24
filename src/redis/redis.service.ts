@@ -93,7 +93,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   ): Promise<'ran' | 'lock_not_acquired'> {
     if (!this._isConnected) return 'lock_not_acquired';
     const ttlSeconds = Math.ceil(ttlMs / 1000);
-    const acquired = await this.client.set(lockKey, '1', {
+    // Unique owner token: a lock that expired under a slow job must not be
+    // released by that job after another instance took it over.
+    const token = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+    const acquired = await this.client.set(lockKey, token, {
       NX: true,
       EX: ttlSeconds,
     });
@@ -102,7 +105,14 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       await fn();
       return 'ran';
     } finally {
-      await this.client.del(lockKey);
+      try {
+        await this.client.eval(
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+          { keys: [lockKey], arguments: [token] },
+        );
+      } catch {
+        /* lock expires by TTL anyway */
+      }
     }
   }
 }

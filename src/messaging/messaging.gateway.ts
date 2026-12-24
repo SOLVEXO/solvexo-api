@@ -12,6 +12,8 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '@/database/databaseservice';
+import { RedisService } from '@/redis/redis.service';
+import { verifySocketToken } from '@/common/socket-auth.util';
 
 const WHITELIST = [
   'http://localhost:3000',
@@ -43,21 +45,32 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
 
   private readonly logger = new Logger(MessagingGateway.name);
 
-  // In-memory online presence: userId -> number of live sockets
-  private readonly onlineCounts = new Map<string, number>();
-
   constructor(
     private readonly jwtService: JwtService,
     private readonly databaseService: DatabaseService,
+    private readonly redisService: RedisService,
   ) {}
+
+  // Verified BEFORE the socket connects (same rules as the HTTP guard), so a
+  // revoked/suspended/expired session never gets in and no event can race it.
+  afterInit(server: Server) {
+    server.use(async (socket, next) => {
+      try {
+        const token = (socket.handshake.auth?.token || socket.handshake.query?.token) as string;
+        const payload = await verifySocketToken(token, this.jwtService, this.redisService, this.databaseService);
+        socket.data.verifiedUserId = payload.sub;
+        next();
+      } catch {
+        next(new Error('Unauthorized'));
+      }
+    });
+  }
+
 
   handleConnection(client: Socket) {
     try {
-      const token = (client.handshake.auth?.token || client.handshake.query?.token) as string;
-      if (!token) throw new Error('Missing token');
-
-      const payload = this.jwtService.verify(token, { secret: process.env.JWT_SECRET });
-      const userId = payload.sub;
+      const userId = (client.data).verifiedUserId;
+      if (!userId) throw new Error('Unverified');
       (client.data).userId = userId;
       (client.data).joinedConversations = new Set<string>();
       // Cached on join so `handleTyping`/`handleDisconnect` can resolve "who's
@@ -66,11 +79,10 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
 
       client.join(`user:${userId}`);
 
-      const count = (this.onlineCounts.get(userId) || 0) + 1;
-      this.onlineCounts.set(userId, count);
-      if (count === 1) {
-        this.server.emit(`presence:${userId}`, { userId, online: true });
-      }
+      // Counted through the room, so it is correct across several API copies when the Redis adapter is on.
+      void this.socketCount(userId).then((count) => {
+        if (count === 1) this.server.emit(`presence:${userId}`, { userId, online: true });
+      }).catch(() => undefined);
     } catch {
       client.disconnect();
     }
@@ -80,18 +92,13 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     const userId = (client.data)?.userId;
     if (!userId) return;
 
-    const count = Math.max(0, (this.onlineCounts.get(userId) || 1) - 1);
-    this.onlineCounts.set(userId, count);
-    if (count === 0) {
-      // Grace period: a page refresh / mobile network blip reconnects within seconds
-      // and must not flash the person as offline.
-      setTimeout(() => {
-        if ((this.onlineCounts.get(userId) || 0) === 0) {
-          this.onlineCounts.delete(userId);
-          this.server?.emit(`presence:${userId}`, { userId, online: false, lastSeen: new Date() });
-        }
-      }, 5000);
-    }
+    // Grace period: a page refresh / mobile network blip reconnects within seconds
+    // and must not flash the person as offline.
+    setTimeout(() => {
+      void this.socketCount(userId).then((count) => {
+        if (count === 0) this.server?.emit(`presence:${userId}`, { userId, online: false, lastSeen: new Date() });
+      }).catch(() => undefined);
+    }, 5000);
 
     const joined: Set<string> = (client.data)?.joinedConversations || new Set();
     const meta: Map<string, { buyerId: string; sellerId: string }> = (client.data)?.conversationMeta || new Map();
@@ -107,8 +114,19 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
-  isOnline(userId: string) {
-    return (this.onlineCounts.get(userId) || 0) > 0;
+  /** Live sockets of one person (all API copies when the Redis adapter is on, this copy otherwise). */
+  private async socketCount(userId: string): Promise<number> {
+    if (!this.server) return 0;
+    const sockets = await this.server.in(`user:${userId}`).fetchSockets();
+    return sockets.length;
+  }
+
+  async isOnline(userId: string): Promise<boolean> {
+    try {
+      return (await this.socketCount(userId)) > 0;
+    } catch {
+      return false;
+    }
   }
 
   @SubscribeMessage('join-conversation')
@@ -127,7 +145,7 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     (client.data).conversationMeta.set(conversationId, { buyerId: conv.buyerId, sellerId: conv.sellerId });
 
     const otherUserId = conv.buyerId === userId ? conv.sellerId : conv.buyerId;
-    client.emit('messaging:joined', { conversationId, otherUserId, otherOnline: this.isOnline(otherUserId) });
+    client.emit('messaging:joined', { conversationId, otherUserId, otherOnline: await this.isOnline(otherUserId) });
   }
 
   @SubscribeMessage('leave-conversation')
@@ -166,9 +184,9 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   }
 
   @SubscribeMessage('presence:check')
-  handlePresenceCheck(@ConnectedSocket() client: Socket, @MessageBody() userIds: string[]) {
+  async handlePresenceCheck(@ConnectedSocket() client: Socket, @MessageBody() userIds: string[]) {
     if (!Array.isArray(userIds)) return;
-    const statuses = userIds.map((id) => ({ userId: id, online: this.isOnline(id) }));
+    const statuses = await Promise.all(userIds.slice(0, 200).map(async (id) => ({ userId: id, online: await this.isOnline(id) })));
     client.emit('presence:status', statuses);
   }
 

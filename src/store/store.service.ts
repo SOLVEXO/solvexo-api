@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
+import { buyerEmail } from '@/common/buyer-email.util';
 import { publicDigitalView } from '../products/digital-input.util';
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
 import { maxSavePct } from '../common/quantity-offers.util';
@@ -36,6 +37,7 @@ import {
   type BusinessType, type VerificationDocumentType, type VerificationDocument,
   type VerificationStatus,
 } from './schemas/store.schema';
+import { buildTrafficSetup } from './traffic-setup';
 import { buildSellerPersonalization, SELLER_PROFILES, CAPABILITIES, DEFAULT_DIGITAL_KINDS, normalizeDigitalKinds } from './seller-personalization';
 import { ProductType as CatalogProductType } from '../products/schemas/product.schema';
 import { getVerificationRequirements, isFieldSatisfied, VERIFICATION_DECLARATION_VERSION } from './verification-requirements.config';
@@ -371,6 +373,38 @@ export class StoreService {
       bookableServiceModel.countDocuments({ storeId, isDelete: false, status: 'active' }),
     ]);
     return { success: true, data: buildSellerPersonalization(store, { physicalProducts, digitalProducts, suppliers, licenseProducts, keyStockProducts, services }) };
+  }
+
+  /** "Get traffic" setup steps for the dashboard Setup Guide. Owner-scoped; each step's done-state is a real read of the
+   *  store's own data (see traffic-setup.ts). A read that fails counts as "not done", never as done. */
+  async getTrafficSetup(sellerId: string, storeId: string) {
+    const store = await this.findOwnedStoreOrThrow(sellerId, storeId);
+    const r = this.databaseService.repositories;
+    const safe = async <T>(p: Promise<T>, fallback: T): Promise<T> => { try { return await p; } catch { return fallback; } };
+    const [gsc, pixels, form, subscribers, campaignsSent, coupons, autoDiscounts, notif] = await Promise.all([
+      safe(r.seoIntegrationModel.countDocuments({ scope: 'store', storeId, provider: 'gsc', status: 'connected' }), 0),
+      safe(r.trackingPixelSettingsModel.findOne({ storeId, isDelete: { $ne: true } }).lean(), null),
+      safe(r.signupFormModel.findOne({ storeId }).select('enabled').lean(), null),
+      safe(r.newsletterSubscriberModel.countDocuments({ storeId, isActive: true }), 0),
+      safe(r.emailCampaignModel.countDocuments({ storeId, status: 'sent' }), 0),
+      safe(r.couponModel.countDocuments({ storeId, isActive: true, isDelete: { $ne: true } }), 0),
+      safe(r.automaticDiscountModel.countDocuments({ storeId, isActive: true, isDelete: { $ne: true } }), 0),
+      safe(r.storeNotificationSettingsModel.findOne({ storeId }).select('events').lean(), null),
+    ]);
+    const px: any = pixels;
+    const seo: any = (store as any).seo;
+    const data = buildTrafficSetup({
+      seoWritten: !!(seo?.metaTitle?.trim?.() || seo?.metaDescription?.trim?.()),
+      searchConsoleConnected: gsc > 0,
+      pixelConfigured: !!(px && (px.facebookPixelId || px.googleAnalyticsId || px.googleAdsId || px.tiktokPixelId)),
+      signupFormOn: (form as any)?.enabled === true,
+      subscribers,
+      campaignsSent,
+      activeDiscounts: coupons + autoDiscounts,
+      // review_request is OFF unless the seller switched it on (defaultEnabled:false in the email catalog).
+      reviewEmailsOn: (notif as any)?.events?.review_request?.enabled === true,
+    });
+    return { success: true, data };
   }
 
   /** Documents are stored as Cloudinary private-type publicIds (never a bare
@@ -3958,7 +3992,7 @@ export class StoreService {
 
     const { userModel, storeCustomerMetaModel, orderModel, ratingModel } = this.databaseService.repositories;
     const [user, meta, orders, reviews] = await Promise.all([
-      userModel.findById(customerId).select('name email phone createdAt').lean(),
+      userModel.findById(customerId).select('name email contactEmail isGuest phone createdAt').lean(),
       storeCustomerMetaModel.findOne({ storeId, userId: customerId }).lean(),
       orderModel.find({ userId: customerId, 'sellerOrders.storeId': storeId, isDelete: false })
         .select('orderNumber createdAt currency shippingAddress sellerOrders').lean(),
@@ -3970,7 +4004,7 @@ export class StoreService {
     return {
       exportedAt: new Date().toISOString(),
       storeId,
-      profile: { name: user.name, email: user.email, phone: user.phone ?? null, accountCreatedAt: (user as any).createdAt ?? null },
+      profile: { name: user.name, email: buyerEmail(user as any) ?? '', phone: user.phone ?? null, accountCreatedAt: (user as any).createdAt ?? null },
       storeSpecificData: {
         tags: meta?.tags ?? [],
         notes: meta?.notes ?? '',

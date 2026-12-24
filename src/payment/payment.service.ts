@@ -2369,6 +2369,9 @@ export class PaymentService {
   private formatOrder(order: any) {
     const allItems = order.sellerOrders.flatMap((so: any) =>
       so.items.map((item: any) => ({
+        // The ids ad pixels need: the VARIANT id is the catalog item id in our Meta / TikTok / Google feeds.
+        productId: item.productId ?? null,
+        variantId: item.variantId ?? null,
         name: item.name,
         image: item.image ?? null,
         sku: item.sku ?? null,
@@ -2453,6 +2456,9 @@ export class PaymentService {
   private async createOrder(userId: string, checkout: any, ...rest: any[]) {
     const checkoutModel = this.databaseService.repositories.checkoutModel;
     const orderModel = rest[0];
+    // A guest checkout must leave a real email: their login address is synthetic, so without it no order mail can ever reach them.
+    const placer: any = await this.databaseService.repositories.userModel?.findById?.(userId)?.select('isGuest contactEmail')?.lean?.();
+    if (placer?.isGuest && !String(placer.contactEmail ?? '').trim()) throw new BadRequestException('Enter your email address to place this order.');
     if (!checkoutModel) return this.createOrderUnclaimed(userId, checkout, ...(rest as [any, any]));
     const staleBefore = new Date(Date.now() - 2 * 60_000);
     const claim = await checkoutModel.updateOne(

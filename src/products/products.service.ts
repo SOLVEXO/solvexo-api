@@ -24,7 +24,7 @@ import { translatedHandleClause } from '../common/translated-handle.util';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types, isValidObjectId } from 'mongoose';
 import {
-  PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeOptionSwatches,
+  PRODUCT_LIMITS, assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeDescription, normalizeShortDescription, normalizeProductTabs, normalizeSizeChart, normalizeOptionSwatches,
   normalizeImages, normalizeImageAlts, normalizeName, normalizeSku, normalizeStatus, normalizeTags, resolveScheduledAt, normalizeVideoUrl, normalizeMoreVideos } from './product-input.util';
 import { reconcileVariantImages, removedImages } from './variant-images.util';
 import { softDeleteProducts } from './product-cascade.util';
@@ -1246,6 +1246,7 @@ export class ProductsService {
     const description = normalizeDescription(body.description);
     const shortDescription = normalizeShortDescription(body.shortDescription);
     const tabs = normalizeProductTabs(body.tabs);
+    const sizeChart = normalizeSizeChart(body.sizeChart);
     let images = normalizeImages(body.images);
     const tags = normalizeTags(body.tags);
     const status = normalizeStatus(body.status);
@@ -1300,6 +1301,7 @@ export class ProductsService {
             description,
             shortDescription,
             tabs,
+            ...(sizeChart ? { sizeChart } : {}),
             optionSwatches: normalizeOptionSwatches(body.optionSwatches),
             supplierId: await this.resolveSupplierId(storeId, body.supplierId),
             shippingProfileId,
@@ -1490,6 +1492,7 @@ export class ProductsService {
     const description = normalizeDescription(body.description);
     const shortDescription = normalizeShortDescription(body.shortDescription);
     const tabs = normalizeProductTabs(body.tabs);
+    const sizeChart = normalizeSizeChart(body.sizeChart);
     const images = normalizeImages(body.images);
     const tags = normalizeTags(body.tags);
     const status = normalizeStatus(body.status);
@@ -1544,6 +1547,7 @@ export class ProductsService {
             description,
             shortDescription,
             tabs,
+            ...(sizeChart ? { sizeChart } : {}),
             productType: finalProductType,
             type: 'digital',
             categoryId,
@@ -1749,6 +1753,7 @@ export class ProductsService {
     if (product.sellerId !== sellerId) throw new UnauthorizedException('You are not authorized to edit this product');
 
     const productUpdate: any = {};
+    const productUnset: Record<string, 1> = {};
     let renamedFrom: string | null = null;
 
     if (name !== undefined) {
@@ -1766,6 +1771,10 @@ export class ProductsService {
     if (description !== undefined) productUpdate.description = normalizeDescription(description);
     if (body.shortDescription !== undefined) productUpdate.shortDescription = normalizeShortDescription(body.shortDescription);
     if (body.tabs !== undefined) productUpdate.tabs = normalizeProductTabs(body.tabs);
+    if (body.sizeChart !== undefined) {
+      const sc = normalizeSizeChart(body.sizeChart);
+      if (sc) productUpdate.sizeChart = sc; else productUnset.sizeChart = 1;
+    }
     if (body.optionSwatches !== undefined) productUpdate.optionSwatches = normalizeOptionSwatches(body.optionSwatches);
     if (body.supplierId !== undefined) productUpdate.supplierId = await this.resolveSupplierId(String(product.storeId), body.supplierId);
     if (requestedCategoryId !== undefined) {
@@ -1872,11 +1881,14 @@ export class ProductsService {
     let updatedVariant: any;
     try {
       await this.withTransaction(async (session) => {
-        if (Object.keys(productUpdate).length > 0) {
+        if (Object.keys(productUpdate).length > 0 || Object.keys(productUnset).length > 0) {
           // Scoped by seller as well as id: the write itself can never touch someone else's product.
           updatedProduct = await productModel.findOneAndUpdate(
             { _id: productId, isDelete: false, sellerId },
-            { $set: productUpdate },
+            {
+              ...(Object.keys(productUpdate).length > 0 ? { $set: productUpdate } : {}),
+              ...(Object.keys(productUnset).length > 0 ? { $unset: productUnset } : {}),
+            },
             { new: true, session },
           );
           if (!updatedProduct) throw new ConflictException('This product was just deleted or changed — refresh and try again');

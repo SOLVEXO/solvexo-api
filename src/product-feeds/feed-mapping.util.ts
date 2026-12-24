@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-/** Pure mapping of products/variants to Google Merchant / Meta catalog feed items. No I/O. */
+/** Pure mapping of products/variants to Google Merchant / Meta / TikTok catalog feed items. No I/O. */
 
 export type Availability = 'in stock' | 'out of stock' | 'preorder' | 'backorder';
 export interface FeedItem {
@@ -67,5 +67,20 @@ const csvCell = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.te
 export function renderMetaCsv(items: FeedItem[]): string {
   const head = ['id', 'item_group_id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link', 'image_link', 'additional_image_link', 'brand', 'gtin', 'mpn', 'color', 'size'];
   const rows = items.map((i) => [i.id, i.itemGroupId, i.title, i.description, i.availability === 'preorder' ? 'preorder' : i.availability === 'backorder' ? 'available for order' : i.availability, i.condition, i.price, i.salePrice ?? '', i.link, i.imageLink, i.additionalImages.join(','), i.brand, i.gtin ?? '', i.mpn ?? '', i.color ?? '', i.size ?? '']);
+  return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+}
+
+/** TikTok catalog CSV (TikTok Ads Manager > Catalog > upload / scheduled fetch). Column names are TikTok's own: the 9 required ones come first
+ *  (sku_id, title, description, availability, condition, price, link, image_link, brand), then a few optional ones.
+ *  TikTok requires a brand, so a product with no vendor gets the store name. TikTok asks for no promotional text or emoji in titles. */
+const EMOJI = /[\p{Extended_Pictographic}\uFE0F\u200D]/gu;
+export function renderTiktokCsv(items: FeedItem[], storeName: string): string {
+  const head = ['sku_id', 'title', 'description', 'availability', 'condition', 'price', 'link', 'image_link', 'brand', 'item_group_id', 'sale_price', 'additional_image_link', 'color', 'size', 'gtin', 'mpn'];
+  const brandFallback = String(storeName ?? '').replace(/\s+/g, ' ').trim();
+  const rows = items.map((i) => [
+    i.id, i.title.replace(EMOJI, '').replace(/\s+/g, ' ').trim() || i.title, i.description,
+    i.availability === 'backorder' ? 'available for order' : i.availability, i.condition, i.price, i.link, i.imageLink, i.brand || brandFallback,
+    i.itemGroupId, i.salePrice ?? '', i.additionalImages.join(','), i.color ?? '', i.size ?? '', i.gtin ?? '', i.mpn ?? '',
+  ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

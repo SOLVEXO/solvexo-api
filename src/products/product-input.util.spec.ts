@@ -2,8 +2,36 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   assertMoney, assertStockQuantity, copySku, findDuplicateSku, generateSkus, normalizeBarcode, normalizeSku,
-  normalizeStatus, resolveScheduledAt,
+  normalizeStatus, resolveScheduledAt, normalizeSizeChart,
 } from './product-input.util';
+
+describe('normalizeSizeChart', () => {
+  const ok = { title: 'Tops', unit: 'cm', columns: ['Chest', 'Waist'], rows: [{ label: 'S', values: ['90', '70'] }, { label: 'M', values: ['96', '76'] }], note: 'Body measurements' };
+
+  it('keeps a valid chart', () => {
+    expect(normalizeSizeChart(ok)).toEqual(ok);
+  });
+  it('returns null for nothing, so the chart can be cleared', () => {
+    expect(normalizeSizeChart(undefined)).toBeNull();
+    expect(normalizeSizeChart(null)).toBeNull();
+    expect(normalizeSizeChart({ title: 'x', columns: [], rows: [] })).toBeNull();
+  });
+  it('drops empty rows and pads short rows to the column count', () => {
+    const r = normalizeSizeChart({ columns: ['A', 'B', 'C'], rows: [{ label: 'S', values: ['1'] }, { label: '', values: [] }] });
+    expect(r?.rows).toEqual([{ label: 'S', values: ['1', '', ''] }]);
+    expect(r?.title).toBe('Size chart');
+  });
+  it('rejects bad shapes and too many columns/rows', () => {
+    expect(() => normalizeSizeChart('x')).toThrow(BadRequestException);
+    expect(() => normalizeSizeChart({ columns: 'a', rows: [] })).toThrow(BadRequestException);
+    expect(() => normalizeSizeChart({ columns: Array(9).fill('c'), rows: [{ label: 'S', values: [] }] })).toThrow(BadRequestException);
+    expect(() => normalizeSizeChart({ columns: ['A'], rows: Array(31).fill({ label: 'S', values: ['1'] }) })).toThrow(BadRequestException);
+  });
+  it('rejects over-long text and ignores unknown units', () => {
+    expect(() => normalizeSizeChart({ title: 'x'.repeat(61), columns: ['A'], rows: [{ label: 'S', values: ['1'] }] })).toThrow(BadRequestException);
+    expect(normalizeSizeChart({ columns: ['A'], rows: [{ label: 'S', values: ['1'] }], unit: 'miles' })?.unit).toBe(undefined);
+  });
+});
 
 describe('product-input.util', () => {
   describe('assertMoney', () => {

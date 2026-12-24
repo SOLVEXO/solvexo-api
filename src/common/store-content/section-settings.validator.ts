@@ -1169,6 +1169,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     case 'blog_post_list':
     case 'article_content':
     case 'page_content':
+    case 'chrome_bar':
       break; // core/locked sections — no section-level settings, see SECTION_TYPES's comment
     case 'saved_section': {
       // Only a pointer: the content lives in the saved-sections library (the entry's own settings are checked when it is saved).
@@ -2130,5 +2131,6 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   blog_post_list: [],
   article_content: [],
   page_content: [],
+  chrome_bar: [],
   theme_section: ['theme_block'],
 };

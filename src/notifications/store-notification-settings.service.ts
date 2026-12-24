@@ -98,6 +98,7 @@ export class StoreNotificationSettingsService {
         replyToEmail: settings?.replyToEmail ?? null,
         staffOrderEmails: settings?.staffOrderEmails ?? [],
         accentColor: settings?.accentColor ?? null,
+        reviewRequestDelayDays: settings?.reviewRequestDelayDays ?? null,
         footerText: settings?.footerText ?? null,
         showLogo: settings?.showLogo !== false,
         storeLogo: (store as any).logo ?? null,
@@ -124,6 +125,7 @@ export class StoreNotificationSettingsService {
     if (dto.senderName !== undefined) $set.senderName = dto.senderName ? cleanName(dto.senderName) || null : null;
     if (dto.replyToEmail !== undefined) $set.replyToEmail = dto.replyToEmail ? String(dto.replyToEmail).trim().toLowerCase() : null;
     if (dto.accentColor !== undefined) $set.accentColor = dto.accentColor ? dto.accentColor.toLowerCase() : null;
+    if (dto.reviewRequestDelayDays !== undefined) $set.reviewRequestDelayDays = dto.reviewRequestDelayDays ?? null;
     if (dto.footerText !== undefined) $set.footerText = dto.footerText ? dto.footerText.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) || null : null;
     if (dto.showLogo !== undefined) $set.showLogo = dto.showLogo;
     if (dto.staffOrderEmails !== undefined) {

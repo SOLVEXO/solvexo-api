@@ -30,9 +30,10 @@ import { policyTemplate } from './policy-templates.util';
 // 'search' reserved for the navbar search box's results route.
 const RESERVED_CUSTOM_PAGE_SLUGS = ['home', 'blog', 'category', 'collections', 'product', 'search', 'cart', 'checkout', 'login', 'register', 'verify-otp', 'forgot-password', 'new-password', 'account', 'wishlist', 'loyalty', 'messages', 'notifications', 'returns', 'gift-cards', 'subscriptions', 'blogs', 'store-credit', 'orders', 'order-status', 'addresses', 'reviews', 'offline-catalog', 'book', 'tickets', 'en', 'ur', 'ar', 'fa', 'he', 'fr', 'de', 'es', 'hi'];
 
-export function validateSections(sections: { type: SectionType; settings: Record<string, any>; blocks: { type: string; settings: Record<string, any> }[] }[], previousCount = 0) {
+export function validateSections(sections: { type: SectionType; settings: Record<string, any>; blocks: { type: string; settings: Record<string, any> }[] }[], previousCount = 0, allowChromeBar = false) {
   assertSectionCount(sections.length, previousCount);
   for (const section of sections) {
+    if (section.type === 'chrome_bar' && !allowChromeBar) throw new BadRequestException('The header/footer bar marker can only be used in the header or footer');
     validateSectionSettings(section.type, section.settings ?? {});
     validateBlocksOfType(section.blocks ?? [], SECTION_ALLOWED_BLOCK_TYPES[section.type], sectionAcceptsAppBlocks(section.type));
   }

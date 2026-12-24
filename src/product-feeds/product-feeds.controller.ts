@@ -30,7 +30,7 @@ export class ProductFeedsController {
   @Get('health') @RequirePermission('products.view') async health(@Req() r: any, @Param('storeId') s: string) { await this.own(r, s); return this.svc.health(s); }
 }
 
-/** Public, tokenized, read-only feeds for Google Merchant Center and Meta catalog. No account or key of ours is needed. */
+/** Public, tokenized, read-only feeds for Google Merchant Center, Meta catalog and TikTok catalog. No account or key of ours is needed. */
 @ApiTags('Product feeds (public)')
 @Controller('api/public/feeds/:storeId/:token')
 export class PublicProductFeedsController {
@@ -40,4 +40,6 @@ export class PublicProductFeedsController {
   google(@Param('storeId') s: string, @Param('token') t: string, @Query('currency') c: string | undefined, @Res() res: Response) { return this.send(res, this.svc.publicFeed(s, t, 'google', c)); }
   @Get('meta.csv') @Throttle({ default: { limit: 30, ttl: 60_000 } })
   meta(@Param('storeId') s: string, @Param('token') t: string, @Query('currency') c: string | undefined, @Res() res: Response) { return this.send(res, this.svc.publicFeed(s, t, 'meta', c)); }
+  @Get('tiktok.csv') @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  tiktok(@Param('storeId') s: string, @Param('token') t: string, @Query('currency') c: string | undefined, @Res() res: Response) { return this.send(res, this.svc.publicFeed(s, t, 'tiktok', c)); }
 }

@@ -81,6 +81,11 @@ export class UpdateAutomaticDiscountDto {
   @IsMongoId()
   customerSegmentId?: string | null;
 
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  combinesWithCoupons?: boolean;
+
   @ApiProperty({ required: false, description: 'Till-only promotion rules — see PROMOTIONS_ADMIN_API.md (null clears)' })
   @IsOptional()
   @IsObject()

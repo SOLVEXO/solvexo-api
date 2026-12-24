@@ -378,7 +378,7 @@ export class MessagingService {
     // thread — avoids double-buzzing someone who already sees the message live via socket.
     const recipientId = iAmBuyer ? conv.sellerId : conv.buyerId;
     const recipientRole = iAmBuyer ? 'seller' : 'user';
-    if (!this.gateway.isOnline(recipientId)) {
+    if (!(await this.gateway.isOnline(recipientId))) {
       this.notificationsService.notify({
         recipientId,
         recipientRole,
@@ -633,7 +633,7 @@ export class MessagingService {
     // Notify only on a genuinely new reaction, only if the sender isn't
     // already looking at the thread — same "don't double-buzz someone
     // already watching live" rule sendMessage() follows.
-    if (action !== 'removed' && message.senderId !== userId && !this.gateway.isOnline(message.senderId)) {
+    if (action !== 'removed' && message.senderId !== userId && !(await this.gateway.isOnline(message.senderId))) {
       this.notificationsService.notify({
         recipientId: message.senderId,
         recipientRole: message.senderRole === 'user' ? 'user' : 'seller',

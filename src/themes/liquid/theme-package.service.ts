@@ -428,6 +428,7 @@ export class ThemePackageService {
       : undefined;
     const collectionPageSize = findPaginatePageSize(themeFiles, 'collection.products');
     let currentPage = getRequestedPage(path);
+    const requestedSort = COLLECTION_SORTS.find((option) => option.value === new URLSearchParams(path.split('?')[1] ?? '').get('sort_by'));
     const isPaginatedCollection = collectionPageSize !== null && pageType === 'collection';
     let collectionTotal = 0;
     let collectionProductFilter = productFilter;
@@ -459,7 +460,8 @@ export class ThemePackageService {
       ? { ...productFilter, _id: { $in: pagedManualIds } }
       : isPaginatedCollection ? collectionProductFilter : productFilter)
       .select('_id name slug description type templateKey images tags categoryId subCategoryId averageRating totalRatings isBundle bundleComponents')
-      .sort({ createdAt: -1 });
+      .sort(requestedSort && !isManualPaginatedCollection ? requestedSort.mongo : { createdAt: -1 })
+      .collation({ locale: 'en' });
     if (isPaginatedCollection) {
       if (!isManualPaginatedCollection) productQuery = productQuery.skip((currentPage - 1) * collectionPageSize!).limit(collectionPageSize!);
     } else {
@@ -567,6 +569,7 @@ export class ThemePackageService {
         templateKey: collection.templateKey ?? 'default',
         description: collection.description ?? '', url: `/collections/${encodeURIComponent(collection.slug)}`,
         image: collection.image ? { src: collection.image, alt: collection.name } : null,
+        ...collectionSortFields(collection.slug === collectionSlug ? requestedSort?.value : undefined),
         products: matchingProducts,
         products_count: isPaginatedCollection && collection.slug === collectionSlug ? collectionTotal : matchingProducts.length,
         all_products_count: isPaginatedCollection && collection.slug === collectionSlug ? collectionTotal : matchingProducts.length,
@@ -577,7 +580,7 @@ export class ThemePackageService {
       : undefined;
     const allProductsCollection = collectionSlug === 'all' ? {
       id: 'all', title: 'All products', handle: 'all', description: '',
-      url: '/collections/all', image: null, products,
+      url: '/collections/all', image: null, products, ...collectionSortFields(requestedSort?.value),
       products_count: isPaginatedCollection ? collectionTotal : products.length,
       all_products_count: isPaginatedCollection ? collectionTotal : products.length,
     } : undefined;
@@ -647,7 +650,9 @@ export class ThemePackageService {
         email: store.contactEmail ?? '',
         phone: store.contactPhone ?? '',
         money_format: `{{amount}} ${currency}`,
+        enabled_payment_types: ['visa', 'master', 'american_express', 'apple_pay', 'google_pay'],
       },
+      localization: singleMarketLocalization(currency, store.country),
       request: { page_type: pageType, origin: storeOrigin, path },
       page,
       product: currentProduct ?? null,
@@ -1378,10 +1383,10 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
         const type = String(params.type ?? '');
         const file = byPath.get('blocks/' + type + '.liquid');
         // The block tree (ordered, children as arrays) holds the template's own static blocks; blocks_by_id is the raw map (children as an object).
-        const findBlock = (list: any, wanted: string): any => { for (const b of Array.isArray(list) ? list : []) { if (b?.id === wanted) return b; const inner = findBlock(b?.blocks, wanted); if (inner) return inner; } return null; };
-        const saved = findBlock(section?.blocks, id) ?? section?.blocks_by_id?.[id];
+        const findBlock = (list: any, wanted: string): any => { for (const b of Array.isArray(list) ? list : []) { if (b?.id === wanted) return b; if (b?.static_blocks?.[wanted]) return b.static_blocks[wanted]; const inner = findBlock(b?.blocks, wanted) ?? findBlock(Object.values(b?.static_blocks ?? {}), wanted); if (inner) return inner; } return null; };
+        const saved = parentBlock?.static_blocks?.[id] ?? findBlock(section?.blocks, id) ?? section?.blocks_by_id?.[id];
         const defaults = file ? applySectionSettingDefaults(file.content, { settings: saved?.settings ?? {}, blocks: {} }).settings : (saved?.settings ?? {});
-        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: Array.isArray(saved?.blocks) ? saved.blocks : (saved?.blocks && typeof saved.blocks === 'object' ? buildBlockTree(saved.blocks, saved.block_order, (ctx.get(['__resources']) as any), byPath) : []), static: true });
+        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: Array.isArray(saved?.blocks) ? saved.blocks : (saved?.blocks && typeof saved.blocks === 'object' ? buildBlockTree(saved.blocks, saved.block_order, (ctx.get(['__resources']) as any), byPath) : []), static_blocks: saved?.static_blocks ?? (saved?.blocks && !Array.isArray(saved.blocks) && typeof saved.blocks === 'object' ? Object.fromEntries(buildBlockTree(Object.fromEntries(Object.entries(saved.blocks).filter(([, b]: [string, any]) => b?.static === true)), undefined, (ctx.get(['__resources']) as any), byPath).map((b: any) => [b.id, b])) : {}), static: true });
       }
     },
   } as any);
@@ -1465,6 +1470,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
 
   const context: Record<string, any> = {
     shop: { name: 'Store preview', currency: 'USD', money_format: '${{amount}}' },
+    localization: singleMarketLocalization('USD', 'US'),
     settings,
     request: { page_type: 'index', origin: '' },
     page: { title: 'Home' },
@@ -1490,6 +1496,8 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     const visible = { ...context, ...scope };
     return engine.parseAndRender(preprocessShopifyTags(source, productId, productType), visible, { globals: visible });
   };
+  // Font pickers set inside a section (not only theme-wide) also need their Google Fonts stylesheet.
+  const sectionFontSettings: Record<string, any>[] = [];
   const renderSection = async (key: string, section: any, group?: string) => {
     const type = String(section?.type ?? '');
     if (!/^[a-z0-9_-]+$/i.test(type)) return '';
@@ -1498,6 +1506,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     section = { ...(staticSections[key] ?? {}), ...(section ?? {}), type };
     const withDefaults = applySectionSettingDefaults(file.content, section);
     section = { ...section, settings: withDefaults.settings, blocks: withDefaults.blocks };
+    sectionFontSettings.push(withDefaults.settings);
     const resolvedBlocks = Object.fromEntries(Object.entries(section.blocks ?? {}).map(([blockId, block]: [string, any]) => [
       blockId, { ...block, settings: resolveLiquidResourceSettings(block.settings ?? {}, context.__resources) },
     ]));
@@ -1562,7 +1571,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     let rendered = await renderLiquid(layout);
     rendered = rendered.replace('<!-- SHOPIFY_CONTENT_FOR_LAYOUT -->', content);
     if (!/<html[\s>]/i.test(rendered)) rendered = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${rendered}</body></html>`;
-    const fontsHref = googleFontsHref([settings]);
+    const fontsHref = googleFontsHref([settings, ...sectionFontSettings]);
     if (fontsHref) rendered = rendered.replace(/<\/head>/i, () => `<link rel="stylesheet" href="${fontsHref}"></head>`);
     rendered = applyPreviewCsp(appendStorefrontBridge(rendered, String(context.__storefrontOrigin ?? '')));
     return dedupeInlineAssets(rendered);
@@ -1696,6 +1705,8 @@ function buildBlockTree(definitions: Record<string, any>, order: unknown, resour
         settings: resolveLiquidResourceSettings(withDefaults, resources),
         shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"',
         blocks: buildBlockTree(def.blocks ?? {}, def.block_order, resources, files),
+        // Static children ({% content_for "block", id: ... %}) are not in block_order but carry the settings the template gave them.
+        static_blocks: Object.fromEntries(buildBlockTree(Object.fromEntries(Object.entries(def.blocks ?? {}).filter(([, b]: [string, any]) => b?.static === true)), undefined, resources, files).map((b: any) => [b.id, b])),
       };
     });
 }
@@ -1782,7 +1793,7 @@ function toLiquidMenuLink(item: any, resources: Record<string, any>) {
 function appendStorefrontBridge(html: string, origin: string): string {
   const safeOrigin = escapeAttribute(origin);
   const base = `<base href="${safeOrigin}/">`;
-  const bridge = `<script>(function(){function send(data){parent.postMessage(data,'*');}var cartAjaxPending={};var cartAjaxReqId=0;var realFetch=window.fetch?window.fetch.bind(window):null;function parseAjaxBody(body){if(!body)return null;if(typeof body==='string'){try{return JSON.parse(body);}catch(e){var o={};try{new URLSearchParams(body).forEach(function(v,k){o[k]=v;});}catch(e2){}return o;}}if(typeof FormData!=='undefined'&&body instanceof FormData){var o2={};body.forEach(function(v,k){o2[k]=v;});return o2;}return null;}if(window.fetch){window.fetch=function(input,init){var url;try{url=new URL(typeof input==='string'?input:input.url,location.href);}catch(e){return realFetch(input,init);}var m=/^\\/cart\\/(add|change|update|clear)\\.js$/.exec(url.pathname)||(url.pathname==='/cart.js'?[null,'get']:null);if(m){var action=m[1];var payload=parseAjaxBody(init&&init.body);var id='ca'+(++cartAjaxReqId);return new Promise(function(resolve){cartAjaxPending[id]=resolve;send({type:'solvexo:cart-ajax',id:id,action:action,payload:payload});}).then(function(r){return new Response(JSON.stringify(r.body),{status:r.status,headers:{'Content-Type':'application/json'}});});}if(url.pathname==='/search/suggest.json'){var sid='sa'+(++cartAjaxReqId);var q={};url.searchParams.forEach(function(v,k){q[k]=v;});return new Promise(function(resolve){cartAjaxPending[sid]=resolve;send({type:'solvexo:store-ajax',id:sid,action:'predictive-search',query:q});}).then(function(r){return new Response(JSON.stringify(r.body),{status:r.status,headers:{'Content-Type':'application/json'}});});}if(url.pathname==='/recommendations/products.json'){var rid='ra'+(++cartAjaxReqId);var rq={};url.searchParams.forEach(function(v,k){rq[k]=v;});return new Promise(function(resolve){cartAjaxPending[rid]=resolve;send({type:'solvexo:store-ajax',id:rid,action:'recommendations',query:rq});}).then(function(r){return new Response(r.html||'',{status:r.status,headers:{'Content-Type':'text/html'}});});}return realFetch(input,init);};}function size(){send({type:'solvexo:resize',height:Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0)});}document.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;var u;try{u=new URL(a.getAttribute('href'),${JSON.stringify(origin)});}catch(_){return;}if(u.origin!==${JSON.stringify(origin)})return;if(u.pathname==='/cart/clear'){e.preventDefault();send({type:'solvexo:cart-clear'});return;}if(u.pathname==='/cart/change'){e.preventDefault();var variantId=u.searchParams.get('id');var line=Number(u.searchParams.get('line'));var quantity=Number(u.searchParams.get('quantity')||0);if(Number.isInteger(quantity)&&quantity>=0&&quantity<=999)send({type:'solvexo:cart-update',items:[variantId?{variantId:variantId,quantity:quantity}:{index:line-1,quantity:quantity}]});return;}e.preventDefault();send({type:'solvexo:navigate',path:u.pathname+u.search+u.hash});});document.addEventListener('submit',function(e){var f=e.target;if(!(f instanceof HTMLFormElement))return;var kind=f.dataset.shopifyForm;if(kind==='product'){e.preventDefault();var d=new FormData(f);send({type:'solvexo:add-to-cart',productId:f.dataset.productId,productType:f.dataset.productType,variantId:String(d.get('id')||''),quantity:Number(d.get('quantity')||1)});}else if(kind==='search'){e.preventDefault();var d=new FormData(f);send({type:'solvexo:navigate',path:'/search?q='+encodeURIComponent(String(d.get('q')||''))});}else if(kind==='cart'){e.preventDefault();if(f.action.indexOf('/cart/clear')!==-1){send({type:'solvexo:cart-clear'});return;}if(e.submitter&&e.submitter.name==='checkout'){send({type:'solvexo:checkout'});return;}var items=[];var index=0;new FormData(f).forEach(function(value,key){var match=/^updates\\[([^\\]]*)\\]$/.exec(key);if(!match)return;var quantity=Number(value);if(Number.isInteger(quantity)&&quantity>=0&&quantity<=999)items.push(match[1]?{variantId:match[1],quantity:quantity}:{index:index,quantity:quantity});index++;});send({type:'solvexo:cart-update',items:items});}else if(kind==='customer'){e.preventDefault();var d=new FormData(f);send({type:'solvexo:subscribe',email:String(d.get('contact[email]')||d.get('email')||'')});window.__solvexoForm=f;}else if(kind==='contact'){e.preventDefault();note(f,'Contact messages are not available on this store yet.',false);}else if(kind){e.preventDefault();send({type:'solvexo:navigate',path:f.getAttribute('action')||'/'});}},true);function note(f,text,ok){var n=f.querySelector('[data-solvexo-note]');if(!n){n=document.createElement('p');n.setAttribute('data-solvexo-note','');n.setAttribute('role',ok?'status':'alert');f.appendChild(n);}n.textContent=text;}window.addEventListener('message',function(ev){var m=ev.data;if(ev.source!==parent||!m)return;if((m.type==='solvexo:cart-ajax-reply'||m.type==='solvexo:store-ajax-reply')&&cartAjaxPending[m.id]){var resolve=cartAjaxPending[m.id];delete cartAjaxPending[m.id];resolve(m);return;}if(m.type==='solvexo:subscribed'&&window.__solvexoForm)note(window.__solvexoForm,String(m.message||''),!!m.ok);});new MutationObserver(size).observe(document.documentElement,{childList:true,subtree:true,attributes:true});window.addEventListener('load',size);window.addEventListener('resize',size);size();})();</script>`;
+  const bridge = `<script>(function(){function send(data){parent.postMessage(data,'*');}var cartAjaxPending={};var cartAjaxReqId=0;var realFetch=window.fetch?window.fetch.bind(window):null;function parseAjaxBody(body){if(!body)return null;if(typeof body==='string'){try{return JSON.parse(body);}catch(e){var o={};try{new URLSearchParams(body).forEach(function(v,k){o[k]=v;});}catch(e2){}return o;}}if(typeof FormData!=='undefined'&&body instanceof FormData){var o2={};body.forEach(function(v,k){o2[k]=v;});return o2;}return null;}if(window.fetch){window.fetch=function(input,init){var url;try{url=new URL(typeof input==='string'?input:input.url,location.href);}catch(e){return realFetch(input,init);}var m=/^\\/cart\\/(add|change|update|clear)\\.js$/.exec(url.pathname)||(url.pathname==='/cart.js'?[null,'get']:null);if(m){var action=m[1];var payload=parseAjaxBody(init&&init.body);var id='ca'+(++cartAjaxReqId);return new Promise(function(resolve){cartAjaxPending[id]=resolve;send({type:'solvexo:cart-ajax',id:id,action:action,payload:payload});}).then(function(r){return new Response(JSON.stringify(r.body),{status:r.status,headers:{'Content-Type':'application/json'}});});}if(url.pathname==='/search/suggest.json'){var sid='sa'+(++cartAjaxReqId);var q={};url.searchParams.forEach(function(v,k){q[k]=v;});return new Promise(function(resolve){cartAjaxPending[sid]=resolve;send({type:'solvexo:store-ajax',id:sid,action:'predictive-search',query:q});}).then(function(r){return new Response(JSON.stringify(r.body),{status:r.status,headers:{'Content-Type':'application/json'}});});}if(url.pathname==='/recommendations/products.json'){var rid='ra'+(++cartAjaxReqId);var rq={};url.searchParams.forEach(function(v,k){rq[k]=v;});return new Promise(function(resolve){cartAjaxPending[rid]=resolve;send({type:'solvexo:store-ajax',id:rid,action:'recommendations',query:rq});}).then(function(r){return new Response(r.html||'',{status:r.status,headers:{'Content-Type':'text/html'}});});}return realFetch(input,init);};}function size(){send({type:'solvexo:resize',height:Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0)});}document.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;var u;try{u=new URL(a.getAttribute('href'),${JSON.stringify(origin)});}catch(_){return;}if(u.origin!==${JSON.stringify(origin)})return;if(u.pathname==='/cart/clear'){e.preventDefault();send({type:'solvexo:cart-clear'});return;}if(u.pathname==='/cart/change'){e.preventDefault();var variantId=u.searchParams.get('id');var line=Number(u.searchParams.get('line'));var quantity=Number(u.searchParams.get('quantity')||0);if(Number.isInteger(quantity)&&quantity>=0&&quantity<=999)send({type:'solvexo:cart-update',items:[variantId?{variantId:variantId,quantity:quantity}:{index:line-1,quantity:quantity}]});return;}e.preventDefault();send({type:'solvexo:navigate',path:u.pathname+u.search+u.hash});});document.addEventListener('submit',function(e){var f=e.target;if(!(f instanceof HTMLFormElement))return;var kind=f.dataset.shopifyForm;if(kind==='product'){e.preventDefault();var d=new FormData(f);send({type:'solvexo:add-to-cart',productId:f.dataset.productId,productType:f.dataset.productType,variantId:String(d.get('id')||''),quantity:Number(d.get('quantity')||1),buyNow:!!(e.submitter&&e.submitter.name==='buy-now')});}else if(kind==='search'){e.preventDefault();var d=new FormData(f);send({type:'solvexo:navigate',path:'/search?q='+encodeURIComponent(String(d.get('q')||''))});}else if(kind==='cart'){e.preventDefault();if(f.action.indexOf('/cart/clear')!==-1){send({type:'solvexo:cart-clear'});return;}if(e.submitter&&e.submitter.name==='checkout'){send({type:'solvexo:checkout'});return;}var items=[];var index=0;new FormData(f).forEach(function(value,key){var match=/^updates\\[([^\\]]*)\\]$/.exec(key);if(!match)return;var quantity=Number(value);if(Number.isInteger(quantity)&&quantity>=0&&quantity<=999)items.push(match[1]?{variantId:match[1],quantity:quantity}:{index:index,quantity:quantity});index++;});send({type:'solvexo:cart-update',items:items});}else if(kind==='customer'){e.preventDefault();var d=new FormData(f);send({type:'solvexo:subscribe',email:String(d.get('contact[email]')||d.get('email')||'')});window.__solvexoForm=f;}else if(kind==='contact'){e.preventDefault();note(f,'Contact messages are not available on this store yet.',false);}else if(kind){e.preventDefault();send({type:'solvexo:navigate',path:f.getAttribute('action')||'/'});}},true);function note(f,text,ok){var n=f.querySelector('[data-solvexo-note]');if(!n){n=document.createElement('p');n.setAttribute('data-solvexo-note','');n.setAttribute('role',ok?'status':'alert');f.appendChild(n);}n.textContent=text;}window.addEventListener('message',function(ev){var m=ev.data;if(ev.source!==parent||!m)return;if((m.type==='solvexo:cart-ajax-reply'||m.type==='solvexo:store-ajax-reply')&&cartAjaxPending[m.id]){var resolve=cartAjaxPending[m.id];delete cartAjaxPending[m.id];resolve(m);return;}if(m.type==='solvexo:subscribed'&&window.__solvexoForm)note(window.__solvexoForm,String(m.message||''),!!m.ok);});new MutationObserver(size).observe(document.documentElement,{childList:true,subtree:true,attributes:true});window.addEventListener('load',size);window.addEventListener('resize',size);size();})();</script>`;
   let output = html;
   if (/<head(?:\s[^>]*)?>/i.test(output)) output = output.replace(/<head(?:\s[^>]*)?>/i, (tag) => `${tag}${base}`);
   else output = `${base}${output}`;
@@ -1962,6 +1973,32 @@ function buildImageTag(value: any, args: any[], themeAssetUrl: (name: string) =>
     out += v === true ? ` ${k}` : ` ${k}="${escapeAttribute(v)}"`;
   }
   return out + '>';
+}
+
+/** Sorting a collection page can offer: only orders the database can apply to a page of products (price needs variants, so it is not offered). */
+const COLLECTION_SORTS: { value: string; name: string; mongo: Record<string, 1 | -1> }[] = [
+  { value: 'title-ascending', name: 'Alphabetically, A-Z', mongo: { name: 1 } },
+  { value: 'title-descending', name: 'Alphabetically, Z-A', mongo: { name: -1 } },
+  { value: 'created-descending', name: 'Date, new to old', mongo: { createdAt: -1 } },
+  { value: 'created-ascending', name: 'Date, old to new', mongo: { createdAt: 1 } },
+];
+
+function collectionSortFields(active?: string) {
+  return {
+    sort_options: [{ name: 'Featured', value: 'manual' }, ...COLLECTION_SORTS.map(({ name, value }) => ({ name, value }))],
+    default_sort_by: 'manual',
+    sort_by: active ?? 'manual',
+    filters: [],
+  };
+}
+
+/** Shopify's `localization` object for a store with one language and one country, so themes hide their language / country selectors (they show them when there is more than one). */
+export function singleMarketLocalization(currency: string, countryCode?: string | null) {
+  const iso = String(countryCode || 'US').toUpperCase().slice(0, 2);
+  const cur = { iso_code: currency, name: currency, symbol: currency, unit_symbol: currency };
+  const language = { iso_code: 'en', name: 'English', endonym_name: 'English', primary: true, root_url: '/' };
+  const country = { iso_code: iso, name: iso, currency: cur, market: { handle: 'primary' }, 'popular?': false };
+  return { language, country, market: { handle: 'primary' }, available_languages: [language], available_countries: [country], available_currencies: [cur] };
 }
 
 /** What Shopify's content_for_header gives theme JavaScript: the `Shopify` global and a few analytics stubs, so theme scripts do not crash. */

@@ -5,6 +5,7 @@ import { parsePortalOrigins } from './common/portal-origins.util';
 import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { RedisIoAdapter } from './common/redis-io.adapter';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { operatorKeyGuard } from './common/operator-key-guard';
@@ -41,6 +42,11 @@ async function bootstrap() {
         ? ['error', 'warn']
         : ['error', 'warn', 'log', 'debug', 'verbose'],
   });
+
+  // Share socket.io rooms/events between API copies through Redis (no-op when Redis is not configured).
+  const redisIoAdapter = new RedisIoAdapter(app);
+  await redisIoAdapter.connectToRedis();
+  app.useWebSocketAdapter(redisIoAdapter);
 
   // A deploy sends SIGTERM: run the shutdown hooks so a move being worked on is handed back to the queue for the next
   // server (see ActiveMoveJobs) and queues/connections close, instead of the process just dying with its job locked.

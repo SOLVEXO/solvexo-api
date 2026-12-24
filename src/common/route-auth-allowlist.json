@@ -123,6 +123,7 @@
   "pos/public-receipt.controller.ts#PublicReceiptController.page",
   "product-feeds/product-feeds.controller.ts#PublicProductFeedsController.google",
   "product-feeds/product-feeds.controller.ts#PublicProductFeedsController.meta",
+  "product-feeds/product-feeds.controller.ts#PublicProductFeedsController.tiktok",
   "product-questions/product-questions.controller.ts#PublicProductQuestionsController.ask",
   "product-questions/product-questions.controller.ts#PublicProductQuestionsController.list",
   "products/products.controller.ts#productController.getEducationFacets",

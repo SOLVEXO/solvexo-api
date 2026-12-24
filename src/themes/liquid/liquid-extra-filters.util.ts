@@ -118,7 +118,7 @@ export function registerExtraShopifyFilters(engine: any, { files, assetUrl }: Op
     return '';
   });
   f('model_viewer_tag', () => '');
-  f('payment_button', () => '');
+  f('payment_button', () => '<div class="shopify-payment-button"><button type="submit" name="buy-now" value="1" class="shopify-payment-button__button shopify-payment-button__button--unbranded" style="width:100%;min-height:47px;border:0;cursor:pointer;font:inherit;font-size:1.5rem;font-weight:600;letter-spacing:.1rem;background:rgb(var(--color-button, 18 18 18));color:rgb(var(--color-button-text, 255 255 255));border-radius:var(--buttons-radius, 0)">Buy it now</button></div>');
   f('payment_terms', () => '');
   f('payment_type_img_url', () => '');
   f('payment_type_svg_tag', (type: any, ...args: any[]) => { const o = kwargs(args); const label = esc(String(type ?? '').replace(/_/g, ' ')); return `<svg xmlns="http://www.w3.org/2000/svg" class="${esc(o.class ?? 'icon')}" viewBox="0 0 38 24" width="38" height="24" role="img" aria-labelledby="pi-${label}"><title id="pi-${label}">${label}</title><rect width="38" height="24" rx="3" fill="#fff" stroke="#d9d9d9"/><text x="19" y="15" font-size="6" text-anchor="middle" fill="#555" font-family="sans-serif">${label.slice(0, 10)}</text></svg>`; });

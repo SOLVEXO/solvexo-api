@@ -595,7 +595,7 @@ export class OrdersService {
 
     const buyer = await userModel
       .findOne({ _id: order.userId })
-      .select('name email phone')
+      .select('name email contactEmail isGuest phone')
       .lean();
 
     return {
@@ -621,9 +621,11 @@ export class OrdersService {
         // Set when this order is the replacement order of an exchange (link back to the original).
         exchangeOf: (order as any).exchangeOf ?? null,
         buyer: {
-          name: (buyer as any)?.name ?? 'Unknown',
-          email: (buyer as any)?.email ?? '',
-          phone: (buyer as any)?.phone ?? '',
+          name: ((buyer as any)?.isGuest && String((order as any).shippingAddress?.recipientName ?? '').trim()) || (buyer as any)?.name || 'Unknown',
+          // A guest's login email is synthetic (…@guest.invalid): show their real contact email, or nothing.
+          email: buyerEmail(buyer as any) ?? '',
+          isGuest: (buyer as any)?.isGuest === true,
+          phone: (buyer as any)?.phone ?? (order as any).shippingAddress?.phone ?? '',
         },
         // This store's own portion only — items, rollup status, tracking,
         // fulfillment timestamps, return status. `subtotal` here is already
@@ -783,7 +785,7 @@ export class OrdersService {
         order.orderNumber,
         new Date(order.createdAt).toISOString().split('T')[0],
         user?.name ?? 'Unknown',
-        user?.email ?? '',
+        buyerEmail(user as any) ?? '',
         so.fulfillmentType,
         so.status,
         so.subtotal.toFixed(2),

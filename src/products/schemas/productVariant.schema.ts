@@ -236,6 +236,19 @@ ProductVariantSchema.index(
   { storeId: 1, sku: 1 },
   { unique: true, partialFilterExpression: { isDelete: false, storeId: { $type: 'string' }, sku: { $gt: '' } }, name: 'storeId_1_sku_1_unique_live' },
 );
+// Case-insensitive SKU rule (Shopify treats `sku-1` and `SKU-1` as the same SKU). CatalogIntegrityService first renames live SKUs that
+// differ only in case (`-D<n>` suffix, the older variant keeps its SKU) so this index can build. Switch off with SKU_CASE_INSENSITIVE=off.
+if (process.env.SKU_CASE_INSENSITIVE !== 'off') {
+  ProductVariantSchema.index(
+    { storeId: 1, sku: 1 },
+    {
+      unique: true,
+      collation: { locale: 'en', strength: 2 },
+      partialFilterExpression: { isDelete: false, storeId: { $type: 'string' }, sku: { $gt: '' } },
+      name: 'storeId_1_sku_1_unique_live_ci',
+    },
+  );
+}
 ProductVariantSchema.index({ barcode: 1 }, { sparse: true });
 // A barcode identifies ONE live variant inside a store (a scanner must resolve to one item). Partial like the SKU index: deleted variants release
 // the code, rows without storeId / barcode are not indexed. The existing duplicates (if any) must be cleaned BEFORE this index can build — run

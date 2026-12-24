@@ -186,11 +186,16 @@ function defaultsOf(settings: any): Record<string, unknown> {
 export class LiquidColor {
   readonly red: number; readonly green: number; readonly blue: number; readonly alpha: number;
   readonly hue: number; readonly saturation: number; readonly lightness: number;
+  /** Own fields on purpose: liquidjs only reads own properties. Strings are "r, g, b" and "r, g, b, a" (themes wrap them in rgb(...) / rgba(var(--x), .5)). */
+  readonly rgb: string; readonly rgba: string;
   constructor(private readonly text: string, c: RGBA) {
     this.red = c.r; this.green = c.g; this.blue = c.b; this.alpha = c.a;
+    this.rgb = `${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}`;
+    this.rgba = `${this.rgb}, ${Number.isInteger(c.a) ? c.a.toFixed(1) : +c.a.toFixed(3)}`;
     const hsl = rgbToHsl(c);
     this.hue = Math.round(hsl.h); this.saturation = Math.round(hsl.s * 100) / 100; this.lightness = Math.round(hsl.l * 100) / 100;
   }
+  /** Shopify colour object strings: "r, g, b" and "r, g, b, a" (themes wrap them in rgb(...) / rgba(var(--x), .5)). */
   toString() { return this.text; }
 }
 
@@ -202,6 +207,45 @@ export function liquidColor(value: unknown): unknown {
 
 function colorSettingIds(settings: any): string[] {
   return Array.isArray(settings) ? settings.filter((s) => s && s.type === 'color' && typeof s.id === 'string').map((s) => s.id) : [];
+}
+
+/** Horizon's `color_palette` setting: named colours (background, foreground, color1...) Liquid reads by name or loops over (a list that also has the names as properties). */
+function withColorPalettes(settings: Record<string, any>, groupSettings: any): Record<string, any> {
+  if (!Array.isArray(groupSettings)) return settings;
+  const out = { ...settings };
+  for (const def of groupSettings) {
+    if (!def || def.type !== 'color_palette' || typeof def.id !== 'string') continue;
+    const raw = out[def.id];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const list: any[] = [];
+    for (const [name, value] of Object.entries(raw as Record<string, any>)) {
+      const color = liquidColor(value);
+      list.push(color);
+      Object.defineProperty(list, name, { value: color, enumerable: false });
+    }
+    out[def.id] = list;
+  }
+  return out;
+}
+
+/** A setting whose value is exactly "{{ settings.a.b }}" (Horizon points many colours at its palette) takes the value it points to. */
+function resolveSettingRefs(settings: Record<string, any>): Record<string, any> {
+  const out = { ...settings };
+  const ref = /^\{\{\s*settings\.([A-Za-z0-9_.]+)\s*\}\}$/;
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false;
+    for (const key of Object.keys(out)) {
+      const v = out[key];
+      if (typeof v !== 'string') continue;
+      const m = ref.exec(v.trim());
+      if (!m) continue;
+      let cur: any = out;
+      for (const part of m[1].split('.')) { cur = cur == null ? undefined : cur[part]; }
+      if (cur !== undefined && cur !== v) { out[key] = cur; changed = true; }
+    }
+    if (!changed) break;
+  }
+  return out;
 }
 
 /** A `color_scheme_group` setting becomes what Shopify gives themes: a list of { id, settings } (also reachable by id) whose colours are colour objects. */
@@ -286,7 +330,10 @@ export function applyThemeSettingDefaults(files: PackageFileLike[], settings: Re
   let merged: Record<string, any> = {};
   const all = Array.isArray(groups) ? groups : [];
   for (const group of all) { Object.assign(defaults, defaultsOf(group?.settings)); fontIds.push(...fontSettingIds(group?.settings)); colorIds.push(...colorSettingIds(group?.settings)); }
-  merged = withFontObjects({ ...defaults, ...settings }, fontIds, colorIds);
+  merged = { ...defaults, ...settings };
+  for (const group of all) merged = withColorPalettes(merged, group?.settings);
+  merged = resolveSettingRefs(merged);
+  merged = withFontObjects(merged, fontIds, colorIds);
   for (const group of all) merged = withColorSchemes(merged, group?.settings);
   return merged;
 }

@@ -88,6 +88,15 @@ export class StoreController {
     return this.storeService.getSellerPersonalization(actingSellerId(req.user), storeId);
   }
 
+  // "Get traffic" steps for the Setup Guide. Same access as the rest of the dashboard guidance.
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('home.view')
+  @Get(':storeId/traffic-setup')
+  async getTrafficSetup(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.storeService.getTrafficSetup(actingSellerId(req.user), storeId);
+  }
+
   // seller ke saare stores
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')
