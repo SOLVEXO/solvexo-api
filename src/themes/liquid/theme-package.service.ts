@@ -1380,10 +1380,10 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
         const type = String(params.type ?? '');
         const file = byPath.get('blocks/' + type + '.liquid');
         // The block tree (ordered, children as arrays) holds the template's own static blocks; blocks_by_id is the raw map (children as an object).
-        const findBlock = (list: any, wanted: string): any => { for (const b of Array.isArray(list) ? list : []) { if (b?.id === wanted) return b; const inner = findBlock(b?.blocks, wanted); if (inner) return inner; } return null; };
-        const saved = findBlock(section?.blocks, id) ?? section?.blocks_by_id?.[id];
+        const findBlock = (list: any, wanted: string): any => { for (const b of Array.isArray(list) ? list : []) { if (b?.id === wanted) return b; if (b?.static_blocks?.[wanted]) return b.static_blocks[wanted]; const inner = findBlock(b?.blocks, wanted) ?? findBlock(Object.values(b?.static_blocks ?? {}), wanted); if (inner) return inner; } return null; };
+        const saved = parentBlock?.static_blocks?.[id] ?? findBlock(section?.blocks, id) ?? section?.blocks_by_id?.[id];
         const defaults = file ? applySectionSettingDefaults(file.content, { settings: saved?.settings ?? {}, blocks: {} }).settings : (saved?.settings ?? {});
-        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: Array.isArray(saved?.blocks) ? saved.blocks : (saved?.blocks && typeof saved.blocks === 'object' ? buildBlockTree(saved.blocks, saved.block_order, (ctx.get(['__resources']) as any), byPath) : []), static: true });
+        yield* renderBlock({ ...(saved ?? {}), id, type, settings: defaults, shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"', blocks: Array.isArray(saved?.blocks) ? saved.blocks : (saved?.blocks && typeof saved.blocks === 'object' ? buildBlockTree(saved.blocks, saved.block_order, (ctx.get(['__resources']) as any), byPath) : []), static_blocks: saved?.static_blocks ?? (saved?.blocks && !Array.isArray(saved.blocks) && typeof saved.blocks === 'object' ? Object.fromEntries(buildBlockTree(Object.fromEntries(Object.entries(saved.blocks).filter(([, b]: [string, any]) => b?.static === true)), undefined, (ctx.get(['__resources']) as any), byPath).map((b: any) => [b.id, b])) : {}), static: true });
       }
     },
   } as any);
@@ -1702,6 +1702,8 @@ function buildBlockTree(definitions: Record<string, any>, order: unknown, resour
         settings: resolveLiquidResourceSettings(withDefaults, resources),
         shopify_attributes: 'data-shopify-editor-block="' + escapeAttribute(id) + '"',
         blocks: buildBlockTree(def.blocks ?? {}, def.block_order, resources, files),
+        // Static children ({% content_for "block", id: ... %}) are not in block_order but carry the settings the template gave them.
+        static_blocks: Object.fromEntries(buildBlockTree(Object.fromEntries(Object.entries(def.blocks ?? {}).filter(([, b]: [string, any]) => b?.static === true)), undefined, resources, files).map((b: any) => [b.id, b])),
       };
     });
 }
