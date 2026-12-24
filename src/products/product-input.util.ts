@@ -65,6 +65,44 @@ export function normalizeProductTabs(raw: unknown): { title: string; content: st
   return out;
 }
 
+export const SIZE_CHART_LIMITS = { title: 60, columns: 8, column: 30, rows: 30, label: 40, value: 30, note: 300 };
+
+export interface SizeChart { title: string; unit?: 'cm' | 'in' | 'mixed'; columns: string[]; rows: { label: string; values: string[] }[]; note?: string }
+
+/** Size chart table. Returns null when empty (so it can be cleared). Values are padded/trimmed to the column count. */
+export function normalizeSizeChart(raw: unknown): SizeChart | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new BadRequestException('Size chart is not valid');
+  const r = raw as any;
+  const L = SIZE_CHART_LIMITS;
+  const clean = (v: unknown, max: number, what: string) => {
+    const t = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : typeof v === 'number' ? String(v) : '';
+    if (t.length > max) throw new BadRequestException(`${what} must be at most ${max} characters`);
+    return t;
+  };
+  const title = clean(r.title, L.title, 'Size chart title');
+  if (r.columns !== undefined && !Array.isArray(r.columns)) throw new BadRequestException('Size chart columns must be a list');
+  if (r.rows !== undefined && !Array.isArray(r.rows)) throw new BadRequestException('Size chart rows must be a list');
+  const columns: string[] = (r.columns ?? []).map((c: unknown) => clean(c, L.column, 'Size chart column'));
+  if (columns.length > L.columns) throw new BadRequestException(`At most ${L.columns} size chart columns`);
+  while (columns.length && !columns[columns.length - 1]) columns.pop();
+  const rows: { label: string; values: string[] }[] = [];
+  for (const row of (r.rows ?? []) as any[]) {
+    const label = clean(row?.label, L.label, 'Size chart row name');
+    const values: string[] = (Array.isArray(row?.values) ? row.values : []).map((v: unknown) => clean(v, L.value, 'Size chart value'));
+    if (!label && !values.some(Boolean)) continue;
+    rows.push({ label, values });
+  }
+  if (rows.length > L.rows) throw new BadRequestException(`At most ${L.rows} size chart rows`);
+  if (!columns.length || !rows.length) return null;
+  for (const row of rows) { row.values = row.values.slice(0, columns.length); while (row.values.length < columns.length) row.values.push(''); }
+  const note = clean(r.note, L.note, 'Size chart note');
+  const out: SizeChart = { title: title || 'Size chart', columns, rows };
+  if (r.unit === 'cm' || r.unit === 'in' || r.unit === 'mixed') out.unit = r.unit;
+  if (note) out.note = note;
+  return out;
+}
+
 /** Seller-chosen swatch colours of option values (Shopify: the colour entry behind a Color value).
  *  Rows without a colour are dropped; a colour must be a hex code (#rgb or #rrggbb). */
 export function normalizeOptionSwatches(raw: unknown): { option: string; value: string; color: string }[] {
