@@ -84,6 +84,11 @@ export class AutomaticDiscount {
   @Prop({ type: String, default: null })
   customerSegmentId: string | null;
 
+  // Shopify "Combinations": true (default, and every discount created before this field) = a discount code may also be used
+  // on the items this discount covers. false = those items are skipped by discount codes.
+  @Prop({ type: Boolean, default: true })
+  combinesWithCoupons: boolean;
+
   // L5 — till-only promotion rules (see PROMOTIONS_ADMIN_API.md): { kind: 'quantity_tier'|'bundle_price'|'time_window'|'standard', tiers, bundle*, days, fromTime, toTime,
   // exclusive, onlyPos }. null for every pre-existing discount. `onlyPos:true` hides it from the storefront checkout.
   @Prop({ type: Object, default: null })

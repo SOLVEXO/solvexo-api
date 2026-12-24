@@ -48,6 +48,7 @@ export class MarketingService {
       usageLimit: dto.usageLimit ?? null,
       minQuantity: dto.minQuantity ?? null,
       oncePerCustomer: dto.oncePerCustomer === true,
+      combinesWithAutomatic: dto.combinesWithAutomatic !== false,
       posEnabled: dto.posEnabled === true,
       customerSegmentId: dto.customerSegmentId ?? null,
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
@@ -118,6 +119,7 @@ export class MarketingService {
     if (dto.usageLimit !== undefined) update.usageLimit = dto.usageLimit;
     if (dto.minQuantity !== undefined) update.minQuantity = dto.minQuantity;
     if (dto.oncePerCustomer !== undefined) update.oncePerCustomer = dto.oncePerCustomer;
+    if (dto.combinesWithAutomatic !== undefined) update.combinesWithAutomatic = dto.combinesWithAutomatic;
     if (dto.posEnabled !== undefined) update.posEnabled = dto.posEnabled;
     if (dto.customerSegmentId !== undefined) {
       if (dto.customerSegmentId && !(await this.r.customerSegmentModel.exists({ _id: dto.customerSegmentId, storeId }))) {

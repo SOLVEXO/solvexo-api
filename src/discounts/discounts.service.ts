@@ -79,6 +79,7 @@ export class DiscountsService {
     const discount = await this.r.automaticDiscountModel.create({
       storeId,
       customerSegmentId: dto.customerSegmentId ?? null,
+      combinesWithCoupons: dto.combinesWithCoupons !== false,
       name: dto.name,
       discountType: dto.discountType,
       discountValue: dto.discountValue,
@@ -156,7 +157,7 @@ export class DiscountsService {
     const allowedFields = [
       'name', 'discountType', 'discountValue', 'buyQuantity', 'getQuantity',
       'getDiscountPercent', 'target', 'categoryIds', 'productIds',
-      'minOrderAmount', 'startsAt', 'endsAt', 'isActive', 'customerSegmentId',
+      'minOrderAmount', 'startsAt', 'endsAt', 'isActive', 'customerSegmentId', 'combinesWithCoupons',
     ] as const;
     await this.assertSegmentBelongsToStore(storeId, dto.customerSegmentId);
     const patch: any = {};
@@ -202,6 +203,14 @@ export class DiscountsService {
     });
 
     return { success: true, message: 'Discount deleted' };
+  }
+
+  /** Of these automatic-discount ids, the ones whose seller said "a discount code may NOT be used on these items". */
+  async idsNotCombinableWithCoupons(ids: string[]): Promise<Set<string>> {
+    const clean = [...new Set(ids.map(String).filter(Boolean))];
+    if (clean.length === 0) return new Set();
+    const rows = await this.r.automaticDiscountModel.find({ _id: { $in: clean }, combinesWithCoupons: false }).select('_id').lean();
+    return new Set(rows.map((r: any) => String(r._id)));
   }
 
   /** One query for any number of stores, mirroring

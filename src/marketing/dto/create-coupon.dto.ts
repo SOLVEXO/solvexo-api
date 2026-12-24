@@ -46,6 +46,11 @@ export class CreateCouponDto {
   @IsBoolean()
   oncePerCustomer?: boolean;
 
+  @ApiProperty({ required: false, description: 'Can be used on items that already have an automatic discount (default true)' })
+  @IsOptional()
+  @IsBoolean()
+  combinesWithAutomatic?: boolean;
+
   @ApiProperty({ required: false, description: 'Saved customer segment id — only its members can redeem (null = everyone)' })
   @IsOptional()
   @IsMongoId()

@@ -44,6 +44,7 @@ import { EntitlementsService, trimToMarketsLimit } from '@/platform-plans/entitl
 import { StripeConnectService } from '@/stripe-connect/stripe-connect.service';
 import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { shouldShowDutiesNotice } from '@/shipping-rates/customs.util';
+import { selectCouponEligibleItems } from './coupon-eligibility.util';
 import { MarketsService, isProductAvailableInMarket } from '@/markets/markets.service';
 import { MarketPricingService, fixedPriceFor, type FixedMarketPrice } from '@/markets/market-pricing.service';
 import {
@@ -1915,12 +1916,19 @@ export class CheckoutService {
     // twice down toward/below $0. minOrderAmount above still checks the
     // buyer's full spend at the store, but the coupon itself only ever comes
     // out of the non-sale portion.
-    const eligibleItems = storeItems.filter(
-      (i) => !(i.campaignDiscountUSD > 0),
-    );
+    // Shopify "Combinations": the code and/or an automatic discount can say they are not to be used together; the default is
+    // to combine, so a store that never touched the setting behaves exactly as before.
+    const autoIdsOnItems = [...new Set(storeItems.filter((i) => i.autoDiscountUSD > 0 && i.autoDiscountId).map((i) => String(i.autoDiscountId)))];
+    const blockedAutoIds = autoIdsOnItems.length ? await this.discountsService.idsNotCombinableWithCoupons(autoIdsOnItems) : new Set<string>();
+    const { eligible: eligibleItems, blockedByAutomatic } = selectCouponEligibleItems(storeItems, {
+      couponCombinesWithAutomatic: (coupon as any).combinesWithAutomatic !== false,
+      blockedAutoIds,
+    });
     if (eligibleItems.length === 0) {
       throw new BadRequestException(
-        "This coupon can't be combined with the active sale on these items.",
+        blockedByAutomatic
+          ? "This code can't be combined with the automatic discount on these items."
+          : "This coupon can't be combined with the active sale on these items.",
       );
     }
     // Minimum quantity of items (counted on the items the coupon can actually discount).
