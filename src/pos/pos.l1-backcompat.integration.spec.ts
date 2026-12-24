@@ -85,7 +85,7 @@ describe('capabilities only ADD', () => {
     expect(POS_CAPABILITIES.release).toBe(2);
     const now = [...POS_CAPABILITIES.features] as string[];
     for (const f of PROD_FEATURES) expect(now).toContain(f);
-    expect(now.filter((f) => !PROD_FEATURES.includes(f)).sort()).toEqual(['courierOrders', 'customerDisplay', 'customersSync', 'deltaSync', 'exchanges', 'fleet', 'giftCards', 'homeGrid', 'insights', 'insightsEmail', 'localFirstSales', 'offlineApproval', 'onlineOrders', 'priceDifferences', 'pricingSync', 'promotions', 'restaurant', 'returnedSync', 'salesBatch', 'scale', 'tillPush']);
+    expect(now.filter((f) => !PROD_FEATURES.includes(f)).sort()).toEqual(['courierOrders', 'customerDisplay', 'customersSync', 'deltaSync', 'exchanges', 'fleet', 'giftCards', 'homeGrid', 'insights', 'insightsEmail', 'localFirstSales', 'offlineApproval', 'onlineOrders', 'priceDifferences', 'pricingSync', 'promotions', 'restaurant', 'restaurantVoid', 'returnedSync', 'salesBatch', 'scale', 'tillPush']);
   });
 });
 

@@ -198,6 +198,7 @@ export const POS_ROUTE_TIERS: Readonly<Record<string, PosTier>> = {
   'PUT /api/pos/store/scale/:storeId': 'manager-with-limit', // L7: replace the scale rules (catalog.edit), audited
   'GET /api/pos/store/restaurant/:storeId': 'cashier', // L8: floor plan + kitchen stations (read-only)
   'PUT /api/pos/store/restaurant/:storeId': 'owner', // L8: restaurant setup (settings.store.edit), audited
+  'POST /api/pos/store/restaurant/:storeId/kitchen-void': 'manager-with-limit', // FIX-4: audit of a void of a line the kitchen already had (a manager's approver token is required)
   'GET /api/pos/store/branding/:storeId': 'cashier', // store name + logo as the web storefront shows them (read-only)
   'GET /api/pos/store/time-zone/:storeId': 'cashier',
   'PATCH /api/pos/store/time-zone/:storeId': 'owner',
