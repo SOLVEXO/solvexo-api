@@ -647,6 +647,7 @@ export class ThemePackageService {
         email: store.contactEmail ?? '',
         phone: store.contactPhone ?? '',
         money_format: `{{amount}} ${currency}`,
+        enabled_payment_types: ['visa', 'master', 'american_express', 'apple_pay', 'google_pay'],
       },
       request: { page_type: pageType, origin: storeOrigin, path },
       page,
