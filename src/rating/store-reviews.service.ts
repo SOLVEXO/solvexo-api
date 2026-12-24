@@ -52,7 +52,7 @@ export class StoreReviewsService {
     const store: any = await verifyStoreOwnershipStrict(this.r.storeModel, storeId, sellerId);
     const form = await this.loadForm(storeId);
     const page: any = await this.r.storePageModel.findOne({ storeId, slug: REVIEW_PAGE_SLUG, isDelete: false }).select('status').lean();
-    return { success: true, data: { form, link: { url: `${storefrontOrigin(store)}/${REVIEW_PAGE_SLUG}` }, page: { exists: !!page, published: page?.status === 'published' } } };
+    return { success: true, data: { form, link: { url: `${storefrontOrigin(store)}/${REVIEW_PAGE_SLUG}` }, page: { exists: !!page, published: page?.status === 'published', pageId: page ? String(page._id) : null } } };
   }
 
   /**
