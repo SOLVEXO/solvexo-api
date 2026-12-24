@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ISeoSearchProvider, SeoCoverageResult, SeoPerformanceRow } from './seo-search-provider.interface';
+import { ISeoSearchProvider, SeoConnectChoice, SeoCoverageResult, SeoPerformanceRow } from './seo-search-provider.interface';
 import { GoogleOAuthProviderBase, toDateString } from './google-oauth-provider.base';
 
 const API_BASE = 'https://www.googleapis.com/webmasters/v3';
@@ -21,6 +21,18 @@ export class GoogleSearchConsoleProvider extends GoogleOAuthProviderBase impleme
 
   constructor(config: ConfigService) {
     super(config);
+  }
+
+  async listChoices(accessToken: string): Promise<SeoConnectChoice[]> {
+    const res = await fetch(`${API_BASE}/sites`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) {
+      this.logger.warn(`Search Console site list failed: ${res.status}`);
+      return [];
+    }
+    const data = await res.json();
+    return ((data.siteEntry ?? []) as Array<{ siteUrl?: string; permissionLevel?: string }>)
+      .filter((s) => !!s.siteUrl && s.permissionLevel && s.permissionLevel !== 'siteUnverifiedUser')
+      .map((s) => ({ id: s.siteUrl as string, label: (s.siteUrl as string).replace(/^sc-domain:/, '') }));
   }
 
   async verifyOwnership(accessToken: string, siteUrl: string): Promise<boolean> {

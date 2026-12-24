@@ -7,6 +7,14 @@ export interface SeoOAuthTokens {
   expiresAt: Date;
 }
 
+export interface SeoConnectChoice {
+  /** The value stored as the site identifier (a site address, or "properties/123"). */
+  id: string;
+  label: string;
+  /** Secondary line, e.g. the Analytics account name. */
+  hint?: string;
+}
+
 export interface SeoCoverageResult {
   indexedCount: number;
   excludedCount: number;
@@ -46,6 +54,9 @@ export interface ISeoSearchProvider {
   exchangeCodeForTokens(code: string, redirectUri: string): Promise<SeoOAuthTokens>;
 
   refreshAccessToken(refreshToken: string): Promise<{ accessToken: string; expiresAt: Date }>;
+
+  /** Lists the sites / properties this account can use, so the seller picks one instead of typing it. Optional: a provider without it keeps the typed field. */
+  listChoices?(accessToken: string): Promise<SeoConnectChoice[]>;
 
   /** Confirms the connected account actually owns/manages the given site/property identifier before we trust it. */
   verifyOwnership(accessToken: string, siteIdentifier: string): Promise<boolean>;

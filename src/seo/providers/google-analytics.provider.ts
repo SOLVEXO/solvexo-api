@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ISeoSearchProvider, SeoCoverageResult, SeoPerformanceRow } from './seo-search-provider.interface';
+import { ISeoSearchProvider, SeoConnectChoice, SeoCoverageResult, SeoPerformanceRow } from './seo-search-provider.interface';
 import { GoogleOAuthProviderBase, toDateString } from './google-oauth-provider.base';
 
 const DATA_API_BASE = 'https://analyticsdata.googleapis.com/v1beta';
@@ -21,6 +21,29 @@ export class GoogleAnalyticsProvider extends GoogleOAuthProviderBase implements 
 
   constructor(config: ConfigService) {
     super(config);
+  }
+
+  async listChoices(accessToken: string): Promise<SeoConnectChoice[]> {
+    const out: SeoConnectChoice[] = [];
+    let pageToken = '';
+    for (let page = 0; page < 5; page += 1) {
+      const res = await fetch(`${ADMIN_API_BASE}/accountSummaries?pageSize=200${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) {
+        this.logger.warn(`GA4 account list failed: ${res.status}`);
+        return out;
+      }
+      const data = await res.json();
+      for (const account of (data.accountSummaries ?? []) as Array<{ displayName?: string; propertySummaries?: Array<{ property?: string; displayName?: string }> }>) {
+        for (const prop of account.propertySummaries ?? []) {
+          if (prop.property) out.push({ id: prop.property, label: prop.displayName || prop.property, hint: account.displayName });
+        }
+      }
+      pageToken = data.nextPageToken ?? '';
+      if (!pageToken) break;
+    }
+    return out;
   }
 
   async verifyOwnership(accessToken: string, propertyId: string): Promise<boolean> {

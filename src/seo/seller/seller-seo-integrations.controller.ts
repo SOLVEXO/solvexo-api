@@ -11,7 +11,7 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { actingSellerId } from '@/common/acting-seller-id.util';
 import { SeoIntegrationsService } from '../services/seo-integrations.service';
-import { ConnectIntegrationDto, GetAuthUrlDto, assertValidProvider } from '../dto/connect-integration.dto';
+import { ConnectIntegrationDto, GetAuthUrlDto, PrepareIntegrationDto, assertValidProvider } from '../dto/connect-integration.dto';
 import { SeoResponseInterceptor } from '../seo-response.interceptor';
 
 // Per-store GSC/Bing connection — realistically only meaningful once a store
@@ -51,6 +51,15 @@ export class SellerSeoIntegrationsController {
   }
 
   @RequirePermission('seo.manage')
+  @Post(':provider/options')
+  async options(@Req() req: any, @Param('storeId') storeId: string, @Param('provider') provider: string, @Body() dto: PrepareIntegrationDto) {
+    const sellerId = actingSellerId(req.user);
+    await this.assertAccess(storeId, sellerId);
+    assertValidProvider(provider);
+    return this.integrations.prepare({ scope: 'store', storeId, sellerId }, provider, dto.code, dto.redirectUri);
+  }
+
+  @RequirePermission('seo.manage')
   @Post(':provider/connect')
   async connect(@Req() req: any, @Param('storeId') storeId: string, @Param('provider') provider: string, @Body() dto: ConnectIntegrationDto) {
     const sellerId = actingSellerId(req.user);
@@ -60,6 +69,7 @@ export class SellerSeoIntegrationsController {
       { scope: 'store', storeId, sellerId },
       provider, dto.code, dto.redirectUri, dto.siteIdentifier,
       { id: req.user.userId, role: req.user.role },
+      dto.handle,
     );
   }
 

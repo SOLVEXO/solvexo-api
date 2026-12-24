@@ -1,13 +1,15 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { DatabaseService } from '@/database/databaseservice';
+import { RedisService } from '@/redis/redis.service';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { encryptSeoCredential, decryptSeoCredential } from '@/common/seo-token-encryption.util';
 import { GoogleSearchConsoleProvider } from '../providers/google-search-console.provider';
 import { GoogleAnalyticsProvider } from '../providers/google-analytics.provider';
 import { GoogleMerchantCenterProvider } from '../providers/google-merchant-center.provider';
 import { BingWebmasterProvider } from '../providers/bing-webmaster.provider';
-import { ISeoSearchProvider, SeoCoverageResult, SeoPerformanceRow } from '../providers/seo-search-provider.interface';
+import { ISeoSearchProvider, SeoConnectChoice, SeoCoverageResult, SeoOAuthTokens, SeoPerformanceRow } from '../providers/seo-search-provider.interface';
 import { SeoIntegrationProvider } from '../schemas/seo-integration.schema';
 
 /** "123456789" or "properties/123456789" → "properties/123456789" (null when it isn't a GA4 property id). */
@@ -39,6 +41,7 @@ export class SeoIntegrationsService {
     ga4: GoogleAnalyticsProvider,
     merchantCenter: GoogleMerchantCenterProvider,
     bing: BingWebmasterProvider,
+    private readonly redis: RedisService,
   ) {
     this.providers = { gsc, ga4, merchant_center: merchantCenter, bing };
   }
@@ -61,16 +64,56 @@ export class SeoIntegrationsService {
     return this.model.find({ scope: scope.scope, storeId: scope.storeId }).select('-accessTokenEncrypted -refreshTokenEncrypted').lean();
   }
 
+  private pendingKey(handle: string) { return `seo-connect-pending:${handle}`; }
+
+  /**
+   * Google's sign-in code works once. To let the seller PICK a site / property from a list, the code is exchanged here first, the
+   * tokens are kept (encrypted, 10 minutes, Redis only) behind a random handle, and the list is returned. `connect` then takes the
+   * handle instead of the code. A provider with no list, or a list that fails, returns no options: the page falls back to the typed field.
+   */
+  async prepare(scope: SeoIntegrationScope, provider: SeoIntegrationProvider, authCode: string, redirectUri: string): Promise<{ handle: string; options: SeoConnectChoice[] }> {
+    const impl = this.getProvider(provider);
+    const tokens = await impl.exchangeCodeForTokens(authCode, redirectUri);
+    let options: SeoConnectChoice[] = [];
+    try { options = impl.listChoices ? await impl.listChoices(tokens.accessToken) : []; } catch { options = []; }
+    const handle = randomBytes(24).toString('hex');
+    await this.redis.set(this.pendingKey(handle), JSON.stringify({
+      provider, scope: scope.scope, storeId: scope.storeId,
+      accessToken: encryptSeoCredential(tokens.accessToken),
+      refreshToken: tokens.refreshToken ? encryptSeoCredential(tokens.refreshToken) : null,
+      expiresAt: tokens.expiresAt.toISOString(),
+    }), 600);
+    return { handle, options };
+  }
+
+  private async readPending(handle: string, scope: SeoIntegrationScope, provider: SeoIntegrationProvider): Promise<SeoOAuthTokens> {
+    const raw = await this.redis.get(this.pendingKey(handle));
+    if (!raw) throw new BadRequestException('This Google sign-in has expired. Press Connect again to start a new one.');
+    const data = JSON.parse(raw);
+    if (data.provider !== provider || data.scope !== scope.scope || (data.storeId ?? null) !== (scope.storeId ?? null)) {
+      throw new BadRequestException('This Google sign-in belongs to a different connection. Press Connect again.');
+    }
+    return {
+      accessToken: decryptSeoCredential(data.accessToken),
+      refreshToken: data.refreshToken ? decryptSeoCredential(data.refreshToken) : null,
+      expiresAt: new Date(data.expiresAt),
+    };
+  }
+
   async connect(
     scope: SeoIntegrationScope,
     provider: SeoIntegrationProvider,
-    authCode: string,
+    authCode: string | undefined,
     redirectUri: string,
     siteIdentifier: string,
     actor: { id: string; name?: string; role?: string },
+    handle?: string,
   ) {
     const impl = this.getProvider(provider);
-    const tokens = await impl.exchangeCodeForTokens(authCode, redirectUri);
+    let tokens: SeoOAuthTokens;
+    if (handle) tokens = await this.readPending(handle, scope, provider);
+    else if (authCode) tokens = await impl.exchangeCodeForTokens(authCode, redirectUri);
+    else throw new BadRequestException('Press Connect again to start a new Google sign-in.');
 
     const owns = await impl.verifyOwnership(tokens.accessToken, siteIdentifier);
     if (!owns) {
@@ -95,6 +138,8 @@ export class SeoIntegrationsService {
       },
       { upsert: true, new: true },
     );
+
+    if (handle) await this.redis.del(this.pendingKey(handle));
 
     await this.activityLog.log({
       storeId: scope.storeId ?? undefined,
