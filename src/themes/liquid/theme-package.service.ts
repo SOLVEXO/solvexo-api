@@ -649,6 +649,7 @@ export class ThemePackageService {
         money_format: `{{amount}} ${currency}`,
         enabled_payment_types: ['visa', 'master', 'american_express', 'apple_pay', 'google_pay'],
       },
+      localization: singleMarketLocalization(currency, store.country),
       request: { page_type: pageType, origin: storeOrigin, path },
       page,
       product: currentProduct ?? null,
@@ -1466,6 +1467,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
 
   const context: Record<string, any> = {
     shop: { name: 'Store preview', currency: 'USD', money_format: '${{amount}}' },
+    localization: singleMarketLocalization('USD', 'US'),
     settings,
     request: { page_type: 'index', origin: '' },
     page: { title: 'Home' },
@@ -1966,6 +1968,15 @@ function buildImageTag(value: any, args: any[], themeAssetUrl: (name: string) =>
     out += v === true ? ` ${k}` : ` ${k}="${escapeAttribute(v)}"`;
   }
   return out + '>';
+}
+
+/** Shopify's `localization` object for a store with one language and one country, so themes hide their language / country selectors (they show them when there is more than one). */
+export function singleMarketLocalization(currency: string, countryCode?: string | null) {
+  const iso = String(countryCode || 'US').toUpperCase().slice(0, 2);
+  const cur = { iso_code: currency, name: currency, symbol: currency, unit_symbol: currency };
+  const language = { iso_code: 'en', name: 'English', endonym_name: 'English', primary: true, root_url: '/' };
+  const country = { iso_code: iso, name: iso, currency: cur, market: { handle: 'primary' }, 'popular?': false };
+  return { language, country, market: { handle: 'primary' }, available_languages: [language], available_countries: [country], available_currencies: [cur] };
 }
 
 /** What Shopify's content_for_header gives theme JavaScript: the `Shopify` global and a few analytics stubs, so theme scripts do not crash. */
