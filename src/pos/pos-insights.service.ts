@@ -31,7 +31,9 @@ export function computeInsights(sold: SoldAgg[], variants: StockVariant[], days:
     const perDay = velocity(v.id);
     const belowPoint = v.reorderPoint != null && v.stock <= v.reorderPoint;
     const cover = perDay > 0 ? v.stock / perDay : null;
-    const need = perDay > 0 ? Math.ceil(perDay * (LEAD_DAYS + COVER_DAYS) - v.stock) : (belowPoint ? Math.max(1, (v.reorderPoint ?? 0) * 2 - v.stock) : 0);
+    const byVelocity = perDay > 0 ? Math.ceil(perDay * (LEAD_DAYS + COVER_DAYS) - v.stock) : 0;
+    // at / below its reorder point an item is ALWAYS suggested (back up to twice the point, at least 1), even when its sales leave plenty of cover
+    const need = belowPoint ? Math.max(1, byVelocity, (v.reorderPoint ?? 0) * 2 - v.stock) : byVelocity;
     return { v, perDay, belowPoint, cover, need };
   }).filter((x) => x.need > 0 && (x.belowPoint || (x.cover != null && x.cover < LEAD_DAYS)))
     .sort((a, b) => (a.cover ?? 0) - (b.cover ?? 0))
@@ -51,7 +53,9 @@ export function computeInsights(sold: SoldAgg[], variants: StockVariant[], days:
     .filter((x) => x.pct < MARGIN_ALERT_PERCENT).sort((a, b) => a.pct - b.pct).slice(0, 20)
     .map((x) => ({ variantId: x.s.variantId, name: x.s.name, qty: x.s.qty, marginPercent: Math.round(x.pct * 10) / 10, belowCost: x.pct < 0 }));
 
-  return { bestSellers, reorder, slowMovers, deadStock, marginAlerts };
+  // FIX-10 / item 7: WHY the list may be empty — an item is suggested only when it is at/below its reorder point, or its recent sales leave under `leadDays` of cover.
+  const reorderInfo = { leadDays: LEAD_DAYS, coverDays: COVER_DAYS, considered: variants.length, withReorderPoint: variants.filter((v) => v.reorderPoint != null).length, selling: variants.filter((v) => velocity(v.id) > 0).length };
+  return { bestSellers, reorder, reorderInfo, slowMovers, deadStock, marginAlerts };
 }
 
 /** The owner's end-of-day text (used by the daily summary card and, later, the WhatsApp / e-mail send). */

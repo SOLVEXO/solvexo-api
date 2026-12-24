@@ -85,7 +85,7 @@ export class PosProductEditService {
             id: String(v._id), sku: v.sku ?? null, barcode: v.barcode ?? null, options: v.options ?? [], hsCode: v.hsCode ?? null, isDefault: !!v.isDefault, status: v.status ?? 'active',
             priceMinor: v.priceMinor ?? Math.round((v.price ?? 0) * 10 ** exp),
             ...(seesCost ? { costMinor: v.costPriceMinor ?? null } : {}),
-            stock: v.stock ?? 0, unlimitedStock: !!v.unlimitedStock, reorderPoint: v.reorderPoint ?? null, trackLots: !!v.trackLots,
+            stock: v.stock ?? 0, unlimitedStock: !!v.unlimitedStock, reorderPoint: v.reorderPoint ?? null, trackLots: !!v.trackLots, soldByWeight: !!v.soldByWeight,
           })),
           stockByLocation: (locs as any[]).map((l) => ({ locationId: l._id ? String(l._id) : null, name: l._id ? names.get(String(l._id)) ?? 'Location' : 'Unassigned', stock: l.stock ?? 0 })),
         },
@@ -146,6 +146,11 @@ export class PosProductEditService {
       const rp = body.reorderPoint;
       if (rp !== null && !(Number.isInteger(rp) && rp >= 0)) throw err(400, 'REORDER_INVALID', 'reorderPoint must be a whole number (0 or more), or null');
       if ((v.reorderPoint ?? null) !== rp) { set.reorderPoint = rp; before.reorderPoint = v.reorderPoint ?? null; after.reorderPoint = rp; }
+    }
+    // FIX-10 / N1: sold per kg (fractional quantity at the till; the variant's price is then the price PER KG). Syncs to the storefront with the variant.
+    if (body?.soldByWeight !== undefined) {
+      if (typeof body.soldByWeight !== 'boolean') throw err(400, 'SOLD_BY_WEIGHT_INVALID', 'soldByWeight must be true or false');
+      if (!!v.soldByWeight !== body.soldByWeight) { set.soldByWeight = body.soldByWeight; before.soldByWeight = !!v.soldByWeight; after.soldByWeight = body.soldByWeight; }
     }
     if (Object.keys(set).length) {
       await this.r.productVariantModel.updateOne({ _id: variantId }, { $set: set });
