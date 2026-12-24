@@ -313,7 +313,7 @@ export class PosCashService {
     for (const s of sessions) for (const ad of (s.cashAdjustments ?? []) as any[]) if (ad.employeeId) lineEmp.add(ad.employeeId);
     const empName = await this.names(storeId, [...lineEmp]);
     const shifts: any[] = [];
-    const totals = { cashSalesMinor: 0, cashRefundsMinor: 0, cashInMinor: 0, cashOutMinor: 0, expensesMinor: 0, supplierPaymentsMinor: 0, varianceMinor: 0 };
+    const totals = { cashSalesMinor: 0, giftCardCashMinor: 0, cashRefundsMinor: 0, cashInMinor: 0, cashOutMinor: 0, expensesMinor: 0, supplierPaymentsMinor: 0, varianceMinor: 0 };
     for (const s of sessions) {
       const sid = String(s._id);
       const lines: { at: Date; sort: number; type: string; label: string; refType: string | null; refId: string | null; saleId?: string | null; amountMinor: number; employeeId: string | null }[] = [];
@@ -329,6 +329,9 @@ export class PosCashService {
         const cash = (rf.tenders ?? []).filter((x: any) => x.method === 'cash').reduce((n: number, x: any) => n + (x.amountMinor ?? toMinor(x.amount ?? 0, exp)), 0);
         if (cash > 0) lines.push({ at: rf.createdAt, sort: 1, type: 'cash_refund', label: `Refund ${rf.reference ?? ''}`.trim(), refType: 'refund', refId: String(rf._id), saleId: rf.saleId ?? null, amountMinor: -cash, employeeId: rf.employeeId ?? null });
       }
+      // cash taken for gift cards sold / topped up on this shift: in the drawer, not sales revenue
+      const giftTx: any[] = this.r.giftCardTransactionModel ? await this.r.giftCardTransactionModel.find({ storeId, sessionId: sid, cashMinor: { $gt: 0 } }).sort({ createdAt: 1 }).lean() : [];
+      for (const g of giftTx) lines.push({ at: g.createdAt, sort: 1, type: 'gift_card_cash', label: g.type === 'issue' ? 'Gift card sold (cash)' : 'Gift card top-up (cash)', refType: 'gift_card', refId: String(g.giftCardId), amountMinor: g.cashMinor, employeeId: null });
       const voids: any[] = await this.r.posCreditNoteModel.find({ storeId, sessionId: sid, kind: 'void', backfill: null }).sort({ createdAt: 1 }).lean();
       for (const v of voids) {
         const cash = (v.tenders ?? []).filter((x: any) => x.method === 'cash').reduce((n: number, x: any) => n + (x.amountMinor ?? 0), 0);
@@ -348,15 +351,15 @@ export class PosCashService {
       const counted = closed ? (s.closingCashMinor ?? (s.closingCash != null ? toMinor(s.closingCash, exp) : null)) : null;
       const variance = closed && counted != null ? counted - (reportExpected ?? expectedMinor) : null;
       // what the shift's own counters say the drawer should hold right now (the same arithmetic the close report uses)
-      const counterExpected = (s.openingCashMinor ?? toMinor(s.openingCash ?? 0, exp)) + (s.cashSalesMinor ?? toMinor(s.cashSales ?? 0, exp))
+      const counterExpected = (s.openingCashMinor ?? toMinor(s.openingCash ?? 0, exp)) + (s.cashSalesMinor ?? toMinor(s.cashSales ?? 0, exp)) + (s.giftCardCashMinor ?? toMinor(s.giftCardCash ?? 0, exp))
         + ((s.cashAdjustments ?? []) as any[]).reduce((n, ad) => n + (ad.type === 'cash_in' ? 1 : -1) * (ad.amountMinor ?? toMinor(ad.amount ?? 0, exp)), 0);
       const unreconciled = counterExpected - expectedMinor;
       const sumOf = (types: string[]) => out.filter((l) => types.includes(l.type)).reduce((n, l) => n + l.amountMinor, 0);
       const sh = { sessionId: sid, registerId: s.registerId ?? null, registerName: regName.get(String(s.registerId)) ?? null, employeeId: s.employeeId ?? null, employeeName: empName.get(String(s.employeeId)) ?? null, status: s.status, openedAt: s.openedAt, closedAt: s.closedAt ?? null,
-        openingMinor, cashSalesMinor: sumOf(['cash_sale']), cashRefundsMinor: -sumOf(['cash_refund']), cashInMinor: sumOf(['cash_in']), cashOutMinor: -sumOf(['cash_out']), expensesMinor: -sumOf(['expense']), supplierPaymentsMinor: -sumOf(['supplier_payment']),
+        openingMinor, cashSalesMinor: sumOf(['cash_sale']), giftCardCashMinor: sumOf(['gift_card_cash']), cashRefundsMinor: -sumOf(['cash_refund']), cashInMinor: sumOf(['cash_in']), cashOutMinor: -sumOf(['cash_out']), expensesMinor: -sumOf(['expense']), supplierPaymentsMinor: -sumOf(['supplier_payment']),
         expectedCashMinor: expectedMinor, shiftExpectedCashMinor: counterExpected, countedMinor: counted, varianceMinor: variance, reconciled: unreconciled === 0, unreconciledMinor: unreconciled, lines: out };
       shifts.push(sh);
-      totals.cashSalesMinor += sh.cashSalesMinor; totals.cashRefundsMinor += sh.cashRefundsMinor; totals.cashInMinor += sh.cashInMinor; totals.cashOutMinor += sh.cashOutMinor; totals.expensesMinor += sh.expensesMinor; totals.supplierPaymentsMinor += sh.supplierPaymentsMinor; totals.varianceMinor += variance ?? 0;
+      totals.cashSalesMinor += sh.cashSalesMinor; totals.giftCardCashMinor += sh.giftCardCashMinor; totals.cashRefundsMinor += sh.cashRefundsMinor; totals.cashInMinor += sh.cashInMinor; totals.cashOutMinor += sh.cashOutMinor; totals.expensesMinor += sh.expensesMinor; totals.supplierPaymentsMinor += sh.supplierPaymentsMinor; totals.varianceMinor += variance ?? 0;
     }
     return { success: true, data: { currency, currencyExponent: exp, timeZone: tz, date: localDay(from, tz).key, from, to, ownShiftsOnly: a.role === 'cashier', shifts, totals } };
   }

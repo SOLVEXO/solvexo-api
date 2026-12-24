@@ -900,7 +900,7 @@ export class PosService {
     const cashOut = adjustments.filter((a: any) => a.type === 'cash_out').reduce((s: number, a: any) => s + a.amount, 0);
 
     const { exp: closeExp } = await this.docMoney(session);
-    const expectedCash = roundMoney(session.openingCash + session.cashSales + cashIn - cashOut, closeExp);
+    const expectedCash = this.expectedCashOf(session, cashIn, cashOut, closeExp);
     const closingCash = roundMoney(dto.closingCash, closeExp);
     const cashDifference = roundMoney(closingCash - expectedCash, closeExp);
     const expectedCashMinor = toMinor(expectedCash, closeExp);
@@ -997,6 +997,14 @@ export class PosService {
     };
   }
 
+  /**
+   * The ONE Expected-cash arithmetic (close, force close, live report): opening float + cash sales (already NET of cash refunds and voids; exchange credit is never cash)
+   * + cash in + cash taken for gift cards sold / topped up (a liability, not revenue, but physically in the drawer) − cash out. Redeeming a gift card is not cash.
+   */
+  private expectedCashOf(session: any, cashIn: number, cashOut: number, exp: number): number {
+    return roundMoney((session.openingCash || 0) + (session.cashSales || 0) + (session.giftCardCash || 0) + cashIn - cashOut, exp);
+  }
+
   async getSessionReport(sellerId: string, sessionId: string) {
     const session = await this.r.registerSessionModel.findById(sessionId).lean();
     if (!session) throw new NotFoundException('Session not found');
@@ -1032,7 +1040,11 @@ export class PosService {
     const cashIn = adjustments.filter((a: any) => a.type === 'cash_in').reduce((s: number, a: any) => s + a.amount, 0);
     const cashOut = adjustments.filter((a: any) => a.type === 'cash_out').reduce((s: number, a: any) => s + a.amount, 0);
     const openLive = (session as any).status === 'open';
-    const liveExpected = roundMoney(((session as any).openingCash || 0) + ((session as any).cashSales || 0) + cashIn - cashOut, exp);
+    const liveExpected = this.expectedCashOf(session, cashIn, cashOut, exp);
+    // Breakdown for the close dialog / Session Report: cash paid back (refund records + voids on THIS shift); `cashSales` is already net of them.
+    const cashRefundDocs: any[] = await this.r.posRefundModel.find({ sessionId: String(sessionId) }).select('tenders').lean();
+    const cashVoidDocs: any[] = this.r.posCreditNoteModel ? await this.r.posCreditNoteModel.find({ sessionId: String(sessionId), kind: 'void', backfill: null }).select('tenders').lean() : [];
+    const cashRefundsMinor = [...cashRefundDocs, ...cashVoidDocs].reduce((n: number, d: any) => n + (d.tenders ?? []).filter((x: any) => x.method === 'cash').reduce((m: number, x: any) => m + (x.amountMinor ?? toMinor(x.amount ?? 0, exp)), 0), 0);
     const refundsTotal = roundMoney(refunded.reduce((s: number, r: any) => s + r.total, 0) + sales.reduce((s: number, r: any) => s + (r.refundedAmount || 0), 0), exp);
 
     return {
@@ -1065,6 +1077,11 @@ export class PosService {
           cashFlow: {
             openingCash: (session as any).openingCash,
             cashSales: (session as any).cashSales,
+            // gross cash sales = the net counter + the cash that went back out; both shown so a cashier can follow every line
+            cashSalesGrossMinor: ((session as any).cashSalesMinor ?? toMinor((session as any).cashSales || 0, exp)) + cashRefundsMinor,
+            cashRefundsMinor,
+            giftCardCash: (session as any).giftCardCash ?? 0,
+            giftCardCashMinor: (session as any).giftCardCashMinor ?? toMinor((session as any).giftCardCash || 0, exp),
             cashIn,
             cashOut,
             // While the shift is open the stored figure does not exist yet (it is saved at close): show the live one — the SAME arithmetic the close uses
@@ -3597,7 +3614,7 @@ export class PosService {
     const cashIn = adjustments.filter((a: any) => a.type === 'cash_in').reduce((s: number, a: any) => s + a.amount, 0);
     const cashOut = adjustments.filter((a: any) => a.type === 'cash_out').reduce((s: number, a: any) => s + a.amount, 0);
     const { exp: forceExp } = await this.docMoney(session);
-    const expectedCash = roundMoney(session.openingCash + session.cashSales + cashIn - cashOut, forceExp);
+    const expectedCash = this.expectedCashOf(session, cashIn, cashOut, forceExp);
 
     // status-guarded like closeSession: a force close racing the cashier's own close must not overwrite the counted cash
     const updated = await this.r.registerSessionModel.findOneAndUpdate(

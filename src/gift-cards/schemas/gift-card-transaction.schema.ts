@@ -32,6 +32,14 @@ export class GiftCardTransaction {
 
   @Prop({ type: String, default: null })
   description: string | null;
+
+  // Till sale / top-up paid in CASH: the register shift that took the money and the amount in minor units. A card sold for cash is a liability, not
+  // revenue, but the cash is physically in the drawer, so Expected cash includes it (shown as its own line "Gift cards sold (cash)").
+  @Prop({ type: String, default: null })
+  sessionId: string | null;
+
+  @Prop({ type: Number, default: null })
+  cashMinor: number | null;
 }
 
 export const GiftCardTransactionSchema = SchemaFactory.createForClass(GiftCardTransaction);
