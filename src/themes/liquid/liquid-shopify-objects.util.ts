@@ -92,6 +92,11 @@ export function enrichLiquidObjects(root: any, depth = 0, seen = new WeakSet<obj
   if (!root || typeof root !== 'object' || depth > 6 || seen.has(root)) return;
   seen.add(root);
   if (Array.isArray(root)) { for (const item of root) enrichLiquidObjects(item, depth + 1, seen); return; }
+  // Shopify: `cart == empty` is true for a cart with no items. liquidjs only treats an object with no own keys as empty, so an empty cart hides its keys (still readable) to match.
+  if (depth === 0 && root.cart && typeof root.cart === 'object' && !Array.isArray(root.cart) && Number(root.cart.item_count) === 0) {
+    for (const k of Object.keys(root.cart)) Object.defineProperty(root.cart, k, { value: root.cart[k], enumerable: false, writable: true, configurable: true });
+  }
+
   if (Array.isArray(root.variants) && (root.handle || root.url) && ('images' in root || 'featured_image' in root)) enrichProduct(root);
   for (const key of Object.keys(root)) {
     if (key.startsWith('__')) continue;
