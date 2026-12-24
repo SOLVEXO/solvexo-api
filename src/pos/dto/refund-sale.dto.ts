@@ -20,8 +20,8 @@ export class RefundItemDto {
 
   @ApiProperty({ example: 1 })
   @Type(() => Number)
-  @IsNumber()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
   qty: number;
 
   @ApiProperty({ required: false, default: true, description: 'G2.5: put these units back in stock? false needs `restockReason` (damaged, opened…)' })

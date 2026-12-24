@@ -85,6 +85,9 @@ function businessConflict(code: string, message: string): ConflictException {
 const POS_PIN_MAX_ATTEMPTS = 5;
 const POS_PIN_LOCK_MS = 15 * 60 * 1000;
 
+/** quantities are kept to 3 decimals (grams), so repeated partial returns never drift (0.2 + 0.15 === 0.35) */
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
 @Injectable()
 export class PosService {
   constructor(
@@ -1845,6 +1848,13 @@ export class PosService {
     };
   }
 
+  /** L7: only a weighed variant may come back in fractions (kg). */
+  private async variantSoldByWeight(variantId: any): Promise<boolean> {
+    if (!variantId) return false;
+    const v: any = await this.r.productVariantModel.findById(variantId).select('soldByWeight').lean();
+    return v?.soldByWeight === true;
+  }
+
   async refundSale(sellerId: string, saleId: string, dto: RefundSaleDto | undefined, employeeToken: string | undefined, idempotencyKey?: string, opts: { exchangeId?: string; preflight?: boolean; exchange?: { offsetMinor: number; source: Array<{ method: string; amount: number; approvalCodeRef?: string }> } } = {}) {
     let sale: any;
     if (saleId.startsWith('key:')) {
@@ -1915,7 +1925,7 @@ export class PosService {
     const wanted: Array<{ idx: number; qty: number; restock: boolean; restockReason: string | null }> = [];
     if (!isPartial) {
       saleItems.forEach((item: any, idx: number) => {
-        const left = item.qty - (item.refundedQty || 0);
+        const left = r3(item.qty - (item.refundedQty || 0));
         if (left > 0) wanted.push({ idx, qty: left, restock: !item.isCustom, restockReason: null });
       });
     } else {
@@ -1927,7 +1937,9 @@ export class PosService {
         const idx = saleItems.findIndex((i: any) => i._id.toString() === refundItem.saleItemId);
         if (idx < 0) throw new BadRequestException(`Sale item not found: ${refundItem.saleItemId}`);
         const saleItem = saleItems[idx];
-        const available = saleItem.qty - (saleItem.refundedQty || 0);
+        const available = r3(saleItem.qty - (saleItem.refundedQty || 0));
+        refundItem.qty = r3(refundItem.qty);
+        if (!Number.isInteger(refundItem.qty) && !(await this.variantSoldByWeight(saleItem.variantId))) throw moneyError('FRACTIONAL_QTY_NOT_ALLOWED', `"${saleItem.name}" is not sold by weight: return whole units`);
         if (refundItem.qty > available) {
           throw new BadRequestException(`Cannot refund ${refundItem.qty} of "${saleItem.name}" — only ${available} unreturned`);
         }
@@ -1942,7 +1954,7 @@ export class PosService {
     const itemUpdates: Array<{ variantId: string; qtyToRestore: number; saleItemId: string; restock: boolean }> = wanted.map((w) => ({
       variantId: saleItems[w.idx].variantId ? String(saleItems[w.idx].variantId) : '', qtyToRestore: w.qty, saleItemId: String(saleItems[w.idx]._id), restock: w.restock,
     }));
-    const completesSale = saleItems.every((item: any, idx: number) => (item.refundedQty || 0) + (wanted.find((w) => w.idx === idx)?.qty || 0) >= item.qty);
+    const completesSale = saleItems.every((item: any, idx: number) => r3((item.refundedQty || 0) + (wanted.find((w) => w.idx === idx)?.qty || 0)) >= r3(item.qty));
     const newStatus: 'refunded' | 'partially_refunded' = completesSale ? 'refunded' : 'partially_refunded';
 
     // The amount. A sale issued under G2.5 (it has an invoice) is fully on the new proration. An older sale had its earlier
@@ -2047,7 +2059,7 @@ export class PosService {
       const inc: Record<string, number> = {};
       arrayFilters = [];
       itemUpdates.forEach((u, idx) => {
-        inc[`items.$[line${idx}].refundedQty`] = u.qtyToRestore;
+        inc[`items.$[line${idx}].refundedQty`] = r3(u.qtyToRestore);
         arrayFilters!.push({ [`line${idx}._id`]: new Types.ObjectId(u.saleItemId) });
       });
       update.$inc = inc;
