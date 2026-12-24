@@ -428,6 +428,7 @@ export class ThemePackageService {
       : undefined;
     const collectionPageSize = findPaginatePageSize(themeFiles, 'collection.products');
     let currentPage = getRequestedPage(path);
+    const requestedSort = COLLECTION_SORTS.find((option) => option.value === new URLSearchParams(path.split('?')[1] ?? '').get('sort_by'));
     const isPaginatedCollection = collectionPageSize !== null && pageType === 'collection';
     let collectionTotal = 0;
     let collectionProductFilter = productFilter;
@@ -459,7 +460,8 @@ export class ThemePackageService {
       ? { ...productFilter, _id: { $in: pagedManualIds } }
       : isPaginatedCollection ? collectionProductFilter : productFilter)
       .select('_id name slug description type templateKey images tags categoryId subCategoryId averageRating totalRatings isBundle bundleComponents')
-      .sort({ createdAt: -1 });
+      .sort(requestedSort && !isManualPaginatedCollection ? requestedSort.mongo : { createdAt: -1 })
+      .collation({ locale: 'en' });
     if (isPaginatedCollection) {
       if (!isManualPaginatedCollection) productQuery = productQuery.skip((currentPage - 1) * collectionPageSize!).limit(collectionPageSize!);
     } else {
@@ -567,6 +569,7 @@ export class ThemePackageService {
         templateKey: collection.templateKey ?? 'default',
         description: collection.description ?? '', url: `/collections/${encodeURIComponent(collection.slug)}`,
         image: collection.image ? { src: collection.image, alt: collection.name } : null,
+        ...collectionSortFields(collection.slug === collectionSlug ? requestedSort?.value : undefined),
         products: matchingProducts,
         products_count: isPaginatedCollection && collection.slug === collectionSlug ? collectionTotal : matchingProducts.length,
         all_products_count: isPaginatedCollection && collection.slug === collectionSlug ? collectionTotal : matchingProducts.length,
@@ -577,7 +580,7 @@ export class ThemePackageService {
       : undefined;
     const allProductsCollection = collectionSlug === 'all' ? {
       id: 'all', title: 'All products', handle: 'all', description: '',
-      url: '/collections/all', image: null, products,
+      url: '/collections/all', image: null, products, ...collectionSortFields(requestedSort?.value),
       products_count: isPaginatedCollection ? collectionTotal : products.length,
       all_products_count: isPaginatedCollection ? collectionTotal : products.length,
     } : undefined;
@@ -1970,6 +1973,23 @@ function buildImageTag(value: any, args: any[], themeAssetUrl: (name: string) =>
     out += v === true ? ` ${k}` : ` ${k}="${escapeAttribute(v)}"`;
   }
   return out + '>';
+}
+
+/** Sorting a collection page can offer: only orders the database can apply to a page of products (price needs variants, so it is not offered). */
+const COLLECTION_SORTS: { value: string; name: string; mongo: Record<string, 1 | -1> }[] = [
+  { value: 'title-ascending', name: 'Alphabetically, A-Z', mongo: { name: 1 } },
+  { value: 'title-descending', name: 'Alphabetically, Z-A', mongo: { name: -1 } },
+  { value: 'created-descending', name: 'Date, new to old', mongo: { createdAt: -1 } },
+  { value: 'created-ascending', name: 'Date, old to new', mongo: { createdAt: 1 } },
+];
+
+function collectionSortFields(active?: string) {
+  return {
+    sort_options: [{ name: 'Featured', value: 'manual' }, ...COLLECTION_SORTS.map(({ name, value }) => ({ name, value }))],
+    default_sort_by: 'manual',
+    sort_by: active ?? 'manual',
+    filters: [],
+  };
 }
 
 /** Shopify's `localization` object for a store with one language and one country, so themes hide their language / country selectors (they show them when there is more than one). */
