@@ -13,6 +13,17 @@ class ReviewComment {
 }
 const ReviewCommentSchema = SchemaFactory.createForClass(ReviewComment);
 
+/** One answer to a question the seller added to the review-link form. */
+@Schema({ _id: false })
+class ExtraAnswer {
+  @Prop({ required: true })
+  question!: string;
+
+  @Prop({ required: true })
+  answer!: string;
+}
+const ExtraAnswerSchema = SchemaFactory.createForClass(ExtraAnswer);
+
 @Schema({ _id: false })
 class SellerReply {
   @Prop({ required: true })
@@ -28,11 +39,39 @@ const SellerReplySchema = SchemaFactory.createForClass(SellerReply);
 
 @Schema({ timestamps: true })
 export class Rating {
-  @Prop({ required: true })
-  userId!: string;
+  // Null for a review that came in through a review link (no account, see `source`).
+  @Prop({ type: String, default: null })
+  userId!: string | null;
 
-  @Prop({ required: true })
-  productId!: string;
+  // Null for a review of the whole store (`kind: 'store'`).
+  @Prop({ type: String, default: null })
+  productId!: string | null;
+
+  // 'product' = about one product (the only kind that existed before), 'store' = about the shop itself.
+  @Prop({ type: String, enum: ['product', 'store'], default: 'product' })
+  kind!: 'product' | 'store';
+
+  // Where it came from: the product page / order page (account holder), the store's common review link, or a link made for one order.
+  @Prop({ type: String, enum: ['product_page', 'link', 'order_link'], default: 'product_page' })
+  source!: 'product_page' | 'link' | 'order_link';
+
+  // Link reviews have no account: the name and contact the person typed (the contact is only for the seller, never shown on the site).
+  @Prop({ type: String, default: null })
+  reviewerName!: string | null;
+
+  @Prop({ type: String, default: null })
+  reviewerContact!: string | null;
+
+  // Normalised contact (lower-case email / digits of the phone, or "order:<id>"): one review per person per target.
+  @Prop({ type: String, default: null, select: false })
+  contactKey!: string | null;
+
+  @Prop({ type: [ExtraAnswerSchema], default: [] })
+  extraAnswers!: ExtraAnswer[];
+
+  // The seller's own switch: show this review in the "Customer reviews" section of the site (needs to be published too).
+  @Prop({ default: false })
+  showOnSite!: boolean;
 
   @Prop({ type: String, default: null })
   storeId!: string | null;
@@ -90,3 +129,9 @@ RatingSchema.index({ productId: 1 });
 RatingSchema.index({ userId: 1 });
 RatingSchema.index({ storeId: 1 });
 RatingSchema.index({ userId: 1, productId: 1 });
+RatingSchema.index({ storeId: 1, kind: 1, status: 1, showOnSite: 1, isDelete: 1, createdAt: -1 });
+// A person (by contact) reviews a product, or the store, once. Only link reviews carry a contactKey, so older rows never enter this index.
+RatingSchema.index(
+  { storeId: 1, kind: 1, productId: 1, contactKey: 1 },
+  { unique: true, partialFilterExpression: { contactKey: { $type: 'string' }, isDelete: false } },
+);

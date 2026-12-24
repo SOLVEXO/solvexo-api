@@ -55,7 +55,9 @@ export class RatingService {
   // edits/deletes and keeps Product.averageRating/ratingSum always correct.
   // Only 'published' reviews count — a pending review (moderation-enabled
   // stores) hasn't earned public trust yet, and a rejected one never should.
-  private async recalcProductRating(productId: string) {
+  private async recalcProductRating(productId: string | null | undefined) {
+    // A review of the whole store (kind 'store') has no product.
+    if (!productId) return;
     const { productModel, ratingModel } = this.r;
 
     const agg = await ratingModel.aggregate([
@@ -532,6 +534,13 @@ export class RatingService {
       filter.productId = query.productId;
     if (query.status && query.status !== 'all')
       filter.status = query.status;
+    // Rows written before reviews could come from a link have no kind / source: they are product-page reviews.
+    if (query.kind === 'store') filter.kind = 'store';
+    else if (query.kind === 'product') filter.kind = { $ne: 'store' };
+    if (query.source === 'link') filter.source = { $in: ['link', 'order_link'] };
+    else if (query.source === 'product_page') filter.source = { $nin: ['link', 'order_link'] };
+    if (query.showOnSite === 'yes') filter.showOnSite = true;
+    if (query.verified === 'yes') filter.isVerifiedPurchase = true;
     if (query.replyStatus === 'replied') filter.sellerReply = { $ne: null };
     else if (query.replyStatus === 'unreplied') filter.sellerReply = null;
     else if (query.replyStatus === 'flagged') filter.isFlagged = true;
@@ -628,17 +637,27 @@ export class RatingService {
 
     const list = await Promise.all(
       reviews.map(async (r: any) => {
-        const user = await userModel
-          .findById(r.userId)
-          .select('name email')
-          .lean();
+        // A review that came through a link has no account: the name and contact the person typed.
+        const user = r.userId
+          ? await userModel.findById(r.userId).select('name email').lean()
+          : null;
         return {
           reviewId: r._id,
+          kind: r.kind ?? 'product',
+          source: r.source ?? 'product_page',
+          showOnSite: !!r.showOnSite,
+          extraAnswers: r.extraAnswers ?? [],
           customer: {
             name: r.isAnonymous
               ? 'Anonymous'
-              : (user as any)?.name || 'Unknown',
-            email: r.isAnonymous ? null : (user as any)?.email || null,
+              : r.userId
+                ? (user as any)?.name || 'Unknown'
+                : r.reviewerName || 'Unknown',
+            email: r.isAnonymous
+              ? null
+              : r.userId
+                ? (user as any)?.email || null
+                : r.reviewerContact || null,
           },
           productId: r.productId,
           productVariantId: r.productVariantId || null,
@@ -757,6 +776,23 @@ export class RatingService {
     await ratingModel.findByIdAndUpdate(reviewId, { status: 'rejected' });
 
     return { success: true, message: 'Review rejected' };
+  }
+
+  /**
+   * The seller's own switch: show this review in the "Customer reviews" section of the site.
+   * Separate from approval on purpose: an approved review always counts in the rating, the seller may still keep it off the page.
+   */
+  async setShowOnSite(sellerId: string, role: string, reviewId: string, showOnSite: boolean) {
+    const review = await this.findReviewOrThrow(reviewId);
+    await this.verifyStoreAccess(review.storeId as string, sellerId, role);
+
+    await this.r.ratingModel.findByIdAndUpdate(reviewId, { showOnSite: !!showOnSite });
+
+    return {
+      success: true,
+      message: showOnSite ? 'This review can now appear on your website' : 'This review is hidden from your website',
+      data: { showOnSite: !!showOnSite, status: review.status },
+    };
   }
 
   async flagReview(sellerId: string, role: string, reviewId: string) {

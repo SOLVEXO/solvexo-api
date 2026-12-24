@@ -21,6 +21,7 @@ import { RatingService } from './rating.service';
 import { AddReviewDto } from './dto/add-review.dto';
 import { EditReviewDto } from './dto/edit-review.dto';
 import { SellerReplyDto } from './dto/seller-reply.dto';
+import { SetReviewVisibilityDto } from './dto/store-review.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -163,6 +164,17 @@ export class RatingController {
     const { role } = req.user;
     const sellerId = actingSellerId(req.user);
     return this.ratingService.rejectReview(sellerId, role, reviewId);
+  }
+
+  /** Show (or hide) one review in the site's "Customer reviews" section. */
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+  @Roles('seller', 'admin', 'staff')
+  @RequirePermission('reviews.manage')
+  @Patch('show-on-site/:reviewId')
+  async setShowOnSite(@Req() req: any, @Param('reviewId') reviewId: string, @Body() body: SetReviewVisibilityDto) {
+    const { role } = req.user;
+    const sellerId = actingSellerId(req.user);
+    return this.ratingService.setShowOnSite(sellerId, role, reviewId, body.showOnSite);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
