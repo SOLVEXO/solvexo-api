@@ -2453,6 +2453,9 @@ export class PaymentService {
   private async createOrder(userId: string, checkout: any, ...rest: any[]) {
     const checkoutModel = this.databaseService.repositories.checkoutModel;
     const orderModel = rest[0];
+    // A guest checkout must leave a real email: their login address is synthetic, so without it no order mail can ever reach them.
+    const placer: any = await this.databaseService.repositories.userModel?.findById?.(userId)?.select('isGuest contactEmail')?.lean?.();
+    if (placer?.isGuest && !String(placer.contactEmail ?? '').trim()) throw new BadRequestException('Enter your email address to place this order.');
     if (!checkoutModel) return this.createOrderUnclaimed(userId, checkout, ...(rest as [any, any]));
     const staleBefore = new Date(Date.now() - 2 * 60_000);
     const claim = await checkoutModel.updateOne(

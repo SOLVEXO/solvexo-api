@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { buyerEmail } from '@/common/buyer-email.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { UploadService } from '@/upload/upload.service';
 import { PaymentService } from '@/payment/payment.service';
@@ -177,14 +178,14 @@ export class ManualPaymentsService {
     ]);
 
     const userIds = [...new Set((proofs as any[]).map((p) => p.userId))];
-    const users = await this.db.repositories.userModel.find({ _id: { $in: userIds } }).select('name email').lean();
+    const users = await this.db.repositories.userModel.find({ _id: { $in: userIds } }).select('name email contactEmail isGuest').lean();
     const userMap = new Map(users.map((u: any) => [u._id.toString(), u]));
 
     return {
       proofs: (proofs as any[]).map((p) => ({
         ...p,
         buyerName: userMap.get(p.userId)?.name ?? 'Unknown buyer',
-        buyerEmail: userMap.get(p.userId)?.email ?? '',
+        buyerEmail: buyerEmail(userMap.get(p.userId) as any) ?? '',
       })),
       total, page, limit, pages: Math.ceil(total / limit),
     };

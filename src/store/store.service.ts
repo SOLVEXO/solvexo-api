@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
+import { buyerEmail } from '@/common/buyer-email.util';
 import { publicDigitalView } from '../products/digital-input.util';
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
 import { maxSavePct } from '../common/quantity-offers.util';
@@ -3991,7 +3992,7 @@ export class StoreService {
 
     const { userModel, storeCustomerMetaModel, orderModel, ratingModel } = this.databaseService.repositories;
     const [user, meta, orders, reviews] = await Promise.all([
-      userModel.findById(customerId).select('name email phone createdAt').lean(),
+      userModel.findById(customerId).select('name email contactEmail isGuest phone createdAt').lean(),
       storeCustomerMetaModel.findOne({ storeId, userId: customerId }).lean(),
       orderModel.find({ userId: customerId, 'sellerOrders.storeId': storeId, isDelete: false })
         .select('orderNumber createdAt currency shippingAddress sellerOrders').lean(),
@@ -4003,7 +4004,7 @@ export class StoreService {
     return {
       exportedAt: new Date().toISOString(),
       storeId,
-      profile: { name: user.name, email: user.email, phone: user.phone ?? null, accountCreatedAt: (user as any).createdAt ?? null },
+      profile: { name: user.name, email: buyerEmail(user as any) ?? '', phone: user.phone ?? null, accountCreatedAt: (user as any).createdAt ?? null },
       storeSpecificData: {
         tags: meta?.tags ?? [],
         notes: meta?.notes ?? '',
