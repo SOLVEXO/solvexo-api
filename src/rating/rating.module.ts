@@ -8,13 +8,14 @@ import { RedisModule } from '../redis/redis.module';
 import { MongooseModule } from '@nestjs/mongoose';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UploadModule } from '../upload/upload.module';
+import { StorePagesModule } from '../store-pages/store-pages.module';
 import { StoreReviewsService } from './store-reviews.service';
 import { StoreReviewsController, PublicStoreReviewsController } from './store-reviews.controller';
 import { StoreReviewSettings, StoreReviewSettingsSchema } from './schema/store-review-settings.schema';
 
 @Module({
   imports: [
-    AuthModule, DatabaseModule, RedisModule, NotificationsModule, UploadModule,
+    AuthModule, DatabaseModule, RedisModule, NotificationsModule, UploadModule, StorePagesModule,
     MongooseModule.forFeature([{ name: StoreReviewSettings.name, schema: StoreReviewSettingsSchema }]),
   ],
   controllers: [RatingController, StoreReviewsController, PublicStoreReviewsController],

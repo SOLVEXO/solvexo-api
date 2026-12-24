@@ -55,6 +55,7 @@ const oid = () => new mongoose.Types.ObjectId();
     productModel: conn.model('ProductX', new mongoose.Schema({}, { strict: false }), 'products'),
     userModel: conn.model('UserX', new mongoose.Schema({}, { strict: false }), 'users'),
     orderModel: conn.model('OrderX', new mongoose.Schema({}, { strict: false }), 'orders'),
+    storePageModel: conn.model('StorePageX', new mongoose.Schema({}, { strict: false }), 'storepages'),
   };
   const db: any = { repositories };
   const notified: any[] = [];
@@ -154,9 +155,41 @@ const oid = () => new mongoose.Types.ObjectId();
   storeDoc = await repositories.storeModel.findById(storeId).lean();
   check('deleting a store review recalculates without a product', storeDoc.reviewCount === 4 || storeDoc.reviewCount === 3, String(storeDoc.reviewCount));
 
+  // 7b. The reviews a "Customer reviews" section shows: approved only, the seller's own switch by default, no contact details.
+  await rating.setShowOnSite(sellerId, 'seller', String(ay.reviewId), true);
+  const pub1: any = await svc.publicList(storeId, {});
+  check('public list (default) = only the review the seller switched on', pub1.data.reviews.length === 1 && pub1.data.reviews[0].name === 'Ayesha', JSON.stringify(pub1.data.reviews.map((r: any) => r.name)));
+  check('public list never carries the contact', !JSON.stringify(pub1).includes('ayesha@example.com'));
+  const pubAll: any = await svc.publicList(storeId, { mode: 'all' });
+  check('mode=all shows every APPROVED review, no pending ones', pubAll.data.reviews.length >= 3 && pubAll.data.reviews.every((r: any) => r.rating >= 1), String(pubAll.data.reviews.length));
+  const pendingId = String((await ratingModel.findOne({ storeId, status: 'pending' }).lean() as any)._id);
+  check('a pending review is not in mode=all', !pubAll.data.reviews.some((r: any) => r.id === pendingId));
+  const pubProd: any = await svc.publicList(storeId, { mode: 'all', kind: 'product' });
+  check('kind=product leaves store reviews out and names the product', pubProd.data.reviews.every((r: any) => r.productName !== undefined) && pubProd.data.reviews.some((r: any) => r.productName === 'Tee'));
+  const pubMin: any = await svc.publicList(storeId, { mode: 'all', minRating: '5' });
+  check('minRating=5 keeps only five-star reviews', pubMin.data.reviews.length >= 1 && pubMin.data.reviews.every((r: any) => r.rating === 5));
+  check('summary counts the same set', pubAll.data.stats.count === (await ratingModel.countDocuments({ storeId, status: 'published', isDelete: false, rating: { $ne: null } })));
+  const lim: any = await svc.publicList(storeId, { mode: 'all', limit: '1' });
+  check('limit is applied', lim.data.reviews.length === 1);
+  await throws('public list of a store that does not exist is a 404', svc.publicList(oid().toHexString(), {}), /not found/i);
+
+  // 7c. Is the section on the live site?
+  const check0: any = await svc.siteCheck(storeId, sellerId);
+  check('site check: missing when no page has the section', check0.data.status === 'missing');
+  const pages = repositories.storePageModel;
+  const draftPage = await pages.create({ storeId, type: 'custom', title: 'About', slug: 'about', status: 'published', isDelete: false, sections: [], draft: { sections: [{ type: 'customer_reviews' }] } });
+  check('site check: draft_only when added but not published', (await svc.siteCheck(storeId, sellerId) as any).data.status === 'draft_only');
+  await pages.updateOne({ _id: draftPage._id }, { $set: { sections: [{ type: 'customer_reviews' }] } });
+  const live: any = await svc.siteCheck(storeId, sellerId);
+  check('site check: live once the page holds it', live.data.status === 'live' && live.data.pages[0].title === 'About');
+  await pages.updateOne({ _id: draftPage._id }, { $set: { status: 'draft' } });
+  check('site check: an unpublished page is not live', (await svc.siteCheck(storeId, sellerId) as any).data.status === 'draft_only');
+  await throws('site check: another seller is refused', svc.siteCheck(storeId, oid().toHexString()), /denied|Forbidden|not/i);
+
   // 8. Seller settings.
   const s1: any = await svc.getSettings(storeId, sellerId);
   check('defaults before anything is saved', s1.data.form.enabled === true && s1.data.link.url === 'https://amara.solvexo.store/review');
+  check('settings say there is no review page yet', s1.data.page.exists === false);
   await svc.saveSettings(storeId, sellerId, { contactMode: 'email', extraQuestions: [{ label: 'How did you find us?', required: true }], thankYouTitle: 'Shukriya' });
   const s2: any = await svc.getSettings(storeId, sellerId);
   check('saved settings are read back', s2.data.form.contactMode === 'email' && s2.data.form.extraQuestions.length === 1 && s2.data.form.thankYouTitle === 'Shukriya');

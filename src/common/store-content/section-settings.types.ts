@@ -362,6 +362,23 @@ export interface RelatedProductsSectionSettings extends BaseSectionSettings {
   /** How many related products (2-12). */
   limit?: number;
 }
+export interface ReviewFormSectionSettings extends BaseSectionSettings {
+  /** Text under the heading. What the form asks is the seller's "Review form" setting (Reviews page), not this section. */
+  intro?: string;
+}
+export interface CustomerReviewsSectionSettings extends BaseSectionSettings {
+  /** 'selected' = only reviews the seller switched on ("Show on website"), 'all' = every approved review. */
+  source?: 'selected' | 'all';
+  kind?: 'all' | 'store' | 'product';
+  minRating?: number;
+  limit?: number;
+  layout?: 'grid' | 'list';
+  showSummary?: boolean;
+  showVerified?: boolean;
+  showProduct?: boolean;
+  showDate?: boolean;
+  showReply?: boolean;
+}
 export interface BookingSectionSettings extends BaseSectionSettings {
   intro?: string;
   /** How the services are laid out; each theme draws every one of them in its own style. */
@@ -666,6 +683,8 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   contact_form: ContactFormSectionSettings;
   contact_info: ContactInfoSectionSettings;
   booking: BookingSectionSettings;
+  review_form: ReviewFormSectionSettings;
+  customer_reviews: CustomerReviewsSectionSettings;
   related_products: RelatedProductsSectionSettings;
   product_main: ProductMainSectionSettings;
   search_results: SearchResultsSectionSettings;

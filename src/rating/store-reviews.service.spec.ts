@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { ConflictException } from '@nestjs/common';
 import { StoreReviewsService } from './store-reviews.service';
 import { signReviewOrderToken } from './review-link-token.util';
 import { reviewUploadFolder } from './review-link-submit.util';
@@ -15,8 +16,9 @@ const chain = (value: any) => { const c: any = { select: () => c, sort: () => c,
 const msg = async (p: Promise<unknown>): Promise<string> => { try { await p; return ''; } catch (e: any) { return String(e?.message ?? e); } };
 
 /** Plain fakes (no jest API). */
-function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkReviews?: number; createError?: any } = {}) {
+function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkReviews?: number; createError?: any; page?: any; pages?: any[]; ratings?: any[]; agg?: any[]; users?: any[]; storePages?: any } = {}) {
   const created: any[] = [];
+  const seen: { filter?: any } = {};
   const notified: any[] = [];
   const saved: any[] = [];
   const products = opts.products ?? [{ _id: P1, name: 'Tee', images: ['t.jpg'] }, { _id: P2, name: 'Mug', images: [] }];
@@ -30,10 +32,12 @@ function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkRevi
       findOne: (q: any) => chain(products.find((p) => String(p._id) === String(q._id)) ?? null),
     },
     orderModel: { findOne: () => chain(opts.order ?? null) },
-    userModel: { findById: () => chain({ name: 'Bilal' }) },
+    storePageModel: { findOne: () => chain(opts.page ?? null), find: () => chain(opts.pages ?? []), updateOne: async () => ({}) },
+    userModel: { findById: () => chain({ name: 'Bilal' }), find: () => chain(opts.users ?? []) },
     ratingModel: {
       countDocuments: async () => opts.recentLinkReviews ?? 0,
-      find: () => chain([]),
+      find: (flt: any) => { seen.filter = flt; return chain(opts.ratings ?? []); },
+      aggregate: async () => opts.agg ?? [],
       create: async (d: any) => { if (opts.createError) throw opts.createError; created.push(d); return { _id: 'R1', ...d }; },
     },
   };
@@ -42,8 +46,8 @@ function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkRevi
     findOneAndUpdate: async (f: any, u: any) => { saved.push(u.$set); return {}; },
   };
   const notifications: any = { notify: async (n: any) => { notified.push(n); } };
-  const svc = new StoreReviewsService({ repositories: repos } as any, settingsModel, notifications, undefined);
-  return { svc, created, notified, saved };
+  const svc = new StoreReviewsService({ repositories: repos } as any, settingsModel, notifications, undefined, opts.storePages);
+  return { svc, created, notified, saved, seen };
 }
 
 const base = { name: 'Ayesha', contact: 'ayesha@x.com', rating: 5, comment: 'Great shop' };
@@ -224,5 +228,121 @@ describe('StoreReviewsService.uploadPhoto', () => {
   });
   it('keeps this store\'s photos in its own folder', () => {
     expect(reviewUploadFolder(S)).toBe(`uploads/review-link/${S}`);
+  });
+});
+
+describe('StoreReviewsService.ensureReviewPage', () => {
+  const fakePages = (over: any = {}) => {
+    const calls: any = { create: [], sections: [], publish: [] };
+    return {
+      calls,
+      svc: {
+        createPage: async (...a: any[]) => { calls.create.push(a); if (over.conflict) throw new ConflictException('exists'); return { data: { _id: 'PG1' } }; },
+        updateSections: async (...a: any[]) => { calls.sections.push(a); },
+        publish: async (...a: any[]) => { calls.publish.push(a); if (over.publishFails) throw new Error('boom'); },
+      },
+    };
+  };
+
+  it('makes the review page once: a published page with a Review form section', async () => {
+    const p = fakePages();
+    const { svc } = setup({ storePages: p.svc });
+    const r: any = await svc.ensureReviewPage(S, OWNER);
+    expect(r.created).toBe(true);
+    expect(r.data.url).toBe('https://amara.solvexo.store/review');
+    expect(p.calls.create[0][2].slug).toBe('review');
+    expect(p.calls.sections[0][3].sections[0].type).toBe('review_form');
+    expect(p.calls.publish.length).toBe(1);
+  });
+
+  it('leaves an existing page with that address alone', async () => {
+    const p = fakePages();
+    const { svc } = setup({ storePages: p.svc, page: { _id: 'OLD', status: 'published' } });
+    const r: any = await svc.ensureReviewPage(S, OWNER);
+    expect(r.created).toBe(false);
+    expect(r.data.pageId).toBe('OLD');
+    expect(p.calls.create.length).toBe(0);
+  });
+
+  it('two clicks at once: the loser finds the page the winner made', async () => {
+    const p = fakePages({ conflict: true });
+    let calls = 0;
+    const { svc } = setup({ storePages: p.svc });
+    (svc as any).r.storePageModel.findOne = () => chain(calls++ === 0 ? null : { _id: 'WIN', status: 'published' });
+    const r: any = await svc.ensureReviewPage(S, OWNER);
+    expect(r.created).toBe(false);
+    expect(r.data.pageId).toBe('WIN');
+  });
+
+  it('removes the half-made page when publishing fails', async () => {
+    const p = fakePages({ publishFails: true });
+    const { svc } = setup({ storePages: p.svc });
+    const updates: any[] = [];
+    (svc as any).r.storePageModel.updateOne = async (...a: any[]) => { updates.push(a); return {}; };
+    expect(await msg(svc.ensureReviewPage(S, OWNER))).toContain('boom');
+    expect(updates.some((u) => u[1]?.$set?.isDelete === true)).toBe(true);
+  });
+});
+
+describe('StoreReviewsService.siteCheck', () => {
+  const sec = (type: string) => [{ type, enabled: true }];
+  it('live when a published page holds the section', async () => {
+    const { svc } = setup({ pages: [{ type: 'home', sections: sec('customer_reviews') }] });
+    const r: any = await svc.siteCheck(S, OWNER);
+    expect(r.data.status).toBe('live');
+    expect(r.data.pages[0].title).toBe('Home page');
+  });
+  it('draft only when it was added but not published', async () => {
+    const { svc } = setup({ pages: [{ type: 'custom', title: 'About', status: 'published', sections: [], draft: { sections: sec('customer_reviews') } }] });
+    expect((await svc.siteCheck(S, OWNER) as any).data.status).toBe('draft_only');
+  });
+  it('a section on a page that is not published does not count as live', async () => {
+    const { svc } = setup({ pages: [{ type: 'custom', title: 'Hidden', status: 'draft', sections: sec('customer_reviews') }] });
+    expect((await svc.siteCheck(S, OWNER) as any).data.status).toBe('draft_only');
+  });
+  it('missing when no page has it', async () => {
+    const { svc } = setup({ pages: [{ type: 'home', sections: sec('hero') }] });
+    expect((await svc.siteCheck(S, OWNER) as any).data.status).toBe('missing');
+  });
+  it('a section switched off does not count', async () => {
+    const { svc } = setup({ pages: [{ type: 'home', sections: [{ type: 'customer_reviews', enabled: false }] }] });
+    expect((await svc.siteCheck(S, OWNER) as any).data.status).toBe('missing');
+  });
+});
+
+describe('StoreReviewsService.publicList', () => {
+  const rows = [
+    { _id: 'R1', userId: null, productId: null, reviewerName: 'Ayesha', reviewerContact: 'ayesha@x.com', rating: 5, comments: [{ text: 'Lovely' }], media: [], isVerifiedPurchase: false, isAnonymous: false, createdAt: new Date('2026-12-01'), sellerReply: { text: 'Thanks!' } },
+    { _id: 'R2', userId: 'U1', productId: P1, rating: 4, comments: [], media: ['a.jpg'], isVerifiedPurchase: true, isAnonymous: false, createdAt: new Date('2026-11-01') },
+    { _id: 'R3', userId: 'U2', productId: null, rating: 3, comments: [{ text: 'ok' }], media: [], isAnonymous: true, createdAt: new Date('2026-10-01') },
+  ];
+  const ctx = () => setup({ ratings: rows, agg: [{ sum: 12, count: 3 }], users: [{ _id: 'U1', name: 'Bilal' }, { _id: 'U2', name: 'Zed' }] });
+
+  it('shows only what is safe: no contact, names by source, anonymous stays anonymous', async () => {
+    const { svc } = ctx();
+    const r: any = await svc.publicList(S, {});
+    const json = JSON.stringify(r);
+    expect(json.includes('ayesha@x.com')).toBe(false);
+    expect(r.data.reviews[0]).toEqual({ id: 'R1', name: 'Ayesha', rating: 5, comment: 'Lovely', media: [], verified: false, createdAt: rows[0].createdAt, productName: null, reply: 'Thanks!' });
+    expect(r.data.reviews[1].name).toBe('Bilal');
+    expect(r.data.reviews[1].productName).toBe('Tee');
+    expect(r.data.reviews[2].name).toBe('');
+    expect(r.data.stats).toEqual({ count: 3, average: 4 });
+  });
+
+  it('by default only the reviews the seller switched on, and only approved ones', async () => {
+    const { svc, seen } = ctx();
+    await svc.publicList(S, {});
+    expect(seen.filter.showOnSite).toBe(true);
+    expect(seen.filter.status).toBe('published');
+    expect(seen.filter.isDelete).toBe(false);
+  });
+
+  it('mode=all drops the switch; kind, minimum stars and limit are applied and clamped', async () => {
+    const { svc, seen } = ctx();
+    await svc.publicList(S, { mode: 'all', kind: 'store', minRating: '4', limit: '500' });
+    expect(seen.filter.showOnSite).toBe(undefined);
+    expect(seen.filter.kind).toBe('store');
+    expect(seen.filter.rating).toEqual({ $gte: 4 });
   });
 });

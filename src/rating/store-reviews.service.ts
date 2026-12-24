@@ -14,8 +14,12 @@ import { ReviewFormSettings, resolveReviewForm, validateReviewFormPatch } from '
 import { signReviewOrderToken, verifyReviewOrderToken } from './review-link-token.util';
 import { cleanSubmission, reviewUploadFolder } from './review-link-submit.util';
 import { SubmitLinkReviewDto } from './dto/store-review.dto';
+import { StorePagesService } from '../store-pages/store-pages.service';
+import type { SectionType } from '../common/schemas/section.schema';
 
 const DELIVERED = ['delivered', 'completed'];
+/** The page the common review link opens: an ordinary store page (slug `review`) holding a Review form section. */
+export const REVIEW_PAGE_SLUG = 'review';
 /** A flood of link reviews into one store (a bot that gets past the other checks) stops here. */
 const MAX_LINK_REVIEWS_PER_HOUR = 100;
 const MAX_PHOTOS_PER_STORE_PER_HOUR = 200;
@@ -29,6 +33,7 @@ export class StoreReviewsService {
     @InjectModel(StoreReviewSettings.name) private readonly settingsModel: Model<StoreReviewSettingsDocument>,
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly uploadService?: UploadService,
+    @Optional() private readonly storePages?: StorePagesService,
   ) {}
 
   private static readonly photoCounts = new Map<string, { at: number; n: number }>();
@@ -46,7 +51,67 @@ export class StoreReviewsService {
   async getSettings(storeId: string, sellerId: string) {
     const store: any = await verifyStoreOwnershipStrict(this.r.storeModel, storeId, sellerId);
     const form = await this.loadForm(storeId);
-    return { success: true, data: { form, link: { url: `${storefrontOrigin(store)}/review` } } };
+    const page: any = await this.r.storePageModel.findOne({ storeId, slug: REVIEW_PAGE_SLUG, isDelete: false }).select('status').lean();
+    return { success: true, data: { form, link: { url: `${storefrontOrigin(store)}/${REVIEW_PAGE_SLUG}` }, page: { exists: !!page, published: page?.status === 'published' } } };
+  }
+
+  /**
+   * Makes the page the common link opens (`/review`) once: an ordinary, published store page with a Review form section, so the seller
+   * edits its look in Customize like any other page. An existing page with that address is left untouched.
+   */
+  async ensureReviewPage(storeId: string, sellerId: string) {
+    const store: any = await verifyStoreOwnershipStrict(this.r.storeModel, storeId, sellerId);
+    const url = `${storefrontOrigin(store)}/${REVIEW_PAGE_SLUG}`;
+    const find = () => this.r.storePageModel.findOne({ storeId, slug: REVIEW_PAGE_SLUG, isDelete: false }).select('status').lean() as Promise<any>;
+    const existing = await find();
+    if (existing) return { success: true, created: false, data: { pageId: String(existing._id), published: existing.status === 'published', url } };
+    if (!this.storePages) throw new BadRequestException('Pages are not available right now');
+
+    let pageId: string;
+    try {
+      const created: any = await this.storePages.createPage(storeId, sellerId, { title: 'Write a review', slug: REVIEW_PAGE_SLUG } as any);
+      pageId = String(created.data._id);
+    } catch (e) {
+      if (e instanceof ConflictException) { // two clicks at once: the other one made it
+        const now = await find();
+        if (now) return { success: true, created: false, data: { pageId: String(now._id), published: now.status === 'published', url } };
+      }
+      throw e;
+    }
+    try {
+      await this.storePages.updateSections(storeId, sellerId, pageId, {
+        sections: [{ type: 'review_form' as SectionType, settings: { heading: 'Tell us how we did', intro: 'It takes a minute. Your review helps other shoppers.' }, blocks: [] }],
+      } as any);
+      await this.storePages.publish(storeId, sellerId, pageId);
+      // A form page has nothing to offer a search engine.
+      await this.r.storePageModel.updateOne({ _id: pageId, storeId }, { $set: { 'seo.noindex': true } }).catch(() => undefined);
+    } catch (e) {
+      // Never leave a half-made page behind: the next click would find it and show a blank page.
+      await this.r.storePageModel.updateOne({ _id: pageId, storeId }, { $set: { isDelete: true } }).catch(() => undefined);
+      throw e;
+    }
+    return { success: true, created: true, data: { pageId, published: true, url } };
+  }
+
+  /**
+   * Is there a "Customer reviews" section on the site the visitors see? `live` = on a published page, `draft_only` = added but not
+   * published yet, `missing` = nowhere. Looks at the home page and the store's pages (not product or collection templates).
+   */
+  async siteCheck(storeId: string, sellerId: string) {
+    await verifyStoreOwnershipStrict(this.r.storeModel, storeId, sellerId);
+    const pages: any[] = await this.r.storePageModel.find({ storeId, isDelete: false }).select('type title status sections draft.sections themeTemplates.sections themeTemplates.draftSections').lean();
+    const has = (list: any) => Array.isArray(list) && list.some((s: any) => s?.type === 'customer_reviews' && s?.enabled !== false);
+    const where: { title: string; state: 'live' | 'draft' }[] = [];
+    for (const p of pages) {
+      const title = p.type === 'home' ? 'Home page' : String(p.title ?? 'Page');
+      const published = p.type === 'home' || p.status === 'published';
+      const live = published && (has(p.sections) || (p.themeTemplates ?? []).some((t: any) => has(t.sections)));
+      const draft = has(p.draft?.sections) || (p.themeTemplates ?? []).some((t: any) => has(t.draftSections));
+      if (live) where.push({ title, state: 'live' });
+      else if (draft || has(p.sections)) where.push({ title, state: 'draft' });
+    }
+    const status = where.some((w) => w.state === 'live') ? 'live' : where.length ? 'draft_only' : 'missing';
+    return { success: true, data: { status, pages: where } };
   }
 
   async saveSettings(storeId: string, sellerId: string, body: unknown) {
@@ -122,7 +187,54 @@ export class StoreReviewsService {
     };
   }
 
-  /** One photo for a review. Only an image, checked by its bytes, small, and limited per store per hour. */
+  /**
+   * The reviews a "Customer reviews" section shows. Only approved reviews; by default only the ones the seller switched on
+   * (`mode=selected`), or every approved one (`mode=all`). Never the contact the person typed.
+   */
+  async publicList(storeId: string, query: { mode?: string; kind?: string; minRating?: string; limit?: string }) {
+    await this.publicStore(storeId);
+    const filter: any = { storeId, isDelete: false, status: 'published', rating: { $ne: null } };
+    if (query.mode !== 'all') filter.showOnSite = true;
+    if (query.kind === 'store') filter.kind = 'store';
+    else if (query.kind === 'product') filter.kind = { $ne: 'store' };
+    const min = Number(query.minRating);
+    if (Number.isInteger(min) && min >= 1 && min <= 5) filter.rating = { $gte: min };
+    const limit = Math.min(24, Math.max(1, Math.floor(Number(query.limit)) || 6));
+    const { ratingModel, userModel, productModel } = this.r;
+
+    const [rows, agg] = await Promise.all([
+      ratingModel.find(filter).sort({ createdAt: -1 }).limit(limit).lean() as Promise<any[]>,
+      ratingModel.aggregate([{ $match: filter }, { $group: { _id: null, sum: { $sum: '$rating' }, count: { $sum: 1 } } }]),
+    ]);
+    const userIds = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
+    const productIds = [...new Set(rows.map((r) => r.productId).filter(Boolean))];
+    const [users, products] = await Promise.all([
+      userIds.length ? (userModel.find({ _id: { $in: userIds } }).select('name').lean() as Promise<any[]>) : [],
+      productIds.length ? (productModel.find({ _id: { $in: productIds } }).select('name').lean() as Promise<any[]>) : [],
+    ]);
+    const userName = new Map<string, string>(users.map((u): [string, string] => [String(u._id), String(u.name ?? '')]));
+    const productName = new Map<string, string>(products.map((p): [string, string] => [String(p._id), String(p.name ?? '')]));
+    const count = agg[0]?.count ?? 0;
+    return {
+      success: true,
+      data: {
+        stats: { count, average: count ? Math.round((agg[0].sum / count) * 10) / 10 : 0 },
+        reviews: rows.map((r) => ({
+          id: String(r._id),
+          name: r.isAnonymous ? '' : (r.userId ? userName.get(String(r.userId)) : r.reviewerName) || '',
+          rating: r.rating,
+          comment: r.comments?.[0]?.text ?? '',
+          media: r.media ?? [],
+          verified: !!r.isVerifiedPurchase,
+          createdAt: r.createdAt,
+          productName: r.productId ? productName.get(String(r.productId)) ?? null : null,
+          reply: r.sellerReply?.text ?? null,
+        })),
+      },
+    };
+  }
+
+  /** One photo for a review: only an image, checked by its bytes, small, and limited per store per hour. */
   async uploadPhoto(storeId: string, file: any) {
     await this.publicStore(storeId);
     const form = await this.loadForm(storeId);

@@ -924,6 +924,24 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
       validateContactFormLook(settings);
       break;
     }
+    case 'review_form':
+      maxLen(settings.intro, 300, 'settings.intro');
+      break;
+    case 'customer_reviews': {
+      oneOf(settings.source, ['selected', 'all'] as const, 'settings.source');
+      oneOf(settings.kind, ['all', 'store', 'product'] as const, 'settings.kind');
+      oneOf(settings.layout, ['grid', 'list'] as const, 'settings.layout');
+      if (settings.minRating !== undefined && (!Number.isInteger(settings.minRating) || settings.minRating < 1 || settings.minRating > 5)) {
+        throw new BadRequestException('settings.minRating must be a whole number from 1 to 5');
+      }
+      if (settings.limit !== undefined && (!Number.isInteger(settings.limit) || settings.limit < 1 || settings.limit > 24)) {
+        throw new BadRequestException('settings.limit must be a whole number from 1 to 24');
+      }
+      for (const k of ['showSummary', 'showVerified', 'showProduct', 'showDate', 'showReply'] as const) {
+        if (settings[k] !== undefined && typeof settings[k] !== 'boolean') throw new BadRequestException(`settings.${k} must be true or false`);
+      }
+      break;
+    }
     case 'contact_info':
       validateContactCardSettings(settings);
       break;
@@ -2122,6 +2140,8 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   store_locations: ['location_item'],
   contact_form: ['info_item', 'social_link'],
   contact_info: ['info_item', 'social_link'],
+  review_form: [],
+  customer_reviews: [],
   booking: [],
   related_products: [],
   product_main: ['product_media', 'product_title', 'product_price', 'product_variant_picker', 'product_quantity', 'product_buy_buttons', 'product_description', 'product_rating', 'product_sku', 'product_wishlist', 'product_share', 'product_specs', 'product_buy_now', 'product_collapsible_tab', 'product_size_chart', 'product_text', 'product_pickup', 'product_trust_badges', 'product_questions', 'product_frequently_bought'],

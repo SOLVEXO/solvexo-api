@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req, UploadedFile, UseGuards, UseInterceptors, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, Req, UploadedFile, UseGuards, UseInterceptors, UsePipes, ValidationPipe } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -13,6 +13,8 @@ import { RequirePermission } from '../auth/decorators/require-permission.decorat
 import { actingSellerId } from '../common/acting-seller-id.util';
 import { StoreReviewsService } from './store-reviews.service';
 import { SubmitLinkReviewDto } from './dto/store-review.dto';
+import { PublicCache, PublicCacheInterceptor } from '../storefront/public-cache.interceptor';
+import { PUBLIC_BROWSE_LIMIT } from '../storefront/public-throttle';
 
 /** Seller side of the review link: the form settings, the common link, and a link for one order. */
 @ApiTags('Store reviews (review link)')
@@ -37,6 +39,19 @@ export class StoreReviewsController {
     return this.service.saveSettings(storeId, actingSellerId(req.user), body);
   }
 
+  /** Makes the page the common link opens (once). */
+  @Post(':storeId/page')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  ensurePage(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.service.ensureReviewPage(storeId, actingSellerId(req.user));
+  }
+
+  /** Is there a Customer reviews section on the live site? */
+  @Get(':storeId/site-check')
+  siteCheck(@Req() req: any, @Param('storeId') storeId: string) {
+    return this.service.siteCheck(storeId, actingSellerId(req.user));
+  }
+
   /** A signed link for one order. */
   @Get(':storeId/order-link/:orderId')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
@@ -57,6 +72,15 @@ export class PublicStoreReviewsController {
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   form(@Param('storeId') storeId: string, @Query('o') orderToken?: string) {
     return this.service.publicForm(storeId, orderToken);
+  }
+
+  /** The reviews a Customer reviews section shows (approved ones; the seller's own "Show on website" picks by default). */
+  @Get(':storeId/list')
+  @UseInterceptors(PublicCacheInterceptor)
+  @Throttle(PUBLIC_BROWSE_LIMIT)
+  @PublicCache(15)
+  list(@Param('storeId') storeId: string, @Query() query: { mode?: string; kind?: string; minRating?: string; limit?: string }) {
+    return this.service.publicList(storeId, query);
   }
 
   /** One photo for the review about to be sent. */

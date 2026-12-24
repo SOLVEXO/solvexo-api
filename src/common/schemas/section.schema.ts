@@ -77,6 +77,9 @@ export const SECTION_TYPES = [
   'contact_info',
   'booking',
   'related_products',
+  // The review-link form (a customer reviews the store or a product without an account) and the reviews the seller chose to show.
+  'review_form',
+  'customer_reviews',
   // Core/locked sections — Phase 4 of the Online Store theme-editor rebuild.
   // Every one of these is ALWAYS pre-seeded into its owning
   // `CollectionTemplate` (see `collection-template/core-sections.util.ts`)
