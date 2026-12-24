@@ -6,7 +6,7 @@ import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { ProductFeedConfig, ProductFeedConfigDocument } from './feed.schema';
-import { FeedIssue, FeedItem, mapVariant, renderGoogleXml, renderMetaCsv } from './feed-mapping.util';
+import { FeedIssue, FeedItem, mapVariant, renderGoogleXml, renderMetaCsv, renderTiktokCsv } from './feed-mapping.util';
 
 const MAX_PRODUCTS = 5000;
 const eq = (a: string, b: string) => { const x = Buffer.from(a); const y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
@@ -26,7 +26,7 @@ export class ProductFeedsService {
   }
   urls(storeId: string, token: string) {
     const b = `${API()}/api/public/feeds/${storeId}/${token}`;
-    return { googleXml: `${b}/google.xml`, metaCsv: `${b}/meta.csv` };
+    return { googleXml: `${b}/google.xml`, metaCsv: `${b}/meta.csv`, tiktokCsv: `${b}/tiktok.csv` };
   }
   async getSettings(storeId: string) { const c = await this.config(storeId); return { enabled: c.enabled, currencies: c.currencies, lastFetchedAt: c.lastFetchedAt, fetchCount: c.fetchCount, urls: this.urls(storeId, c.token) }; }
   async update(storeId: string, body: any) {
@@ -75,7 +75,7 @@ export class ProductFeedsService {
   }
 
   /** Public fetch: the token must match and the feed be switched on. Same error either way, so tokens cannot be probed. */
-  async publicFeed(storeId: string, token: string, kind: 'google' | 'meta', currency?: string) {
+  async publicFeed(storeId: string, token: string, kind: 'google' | 'meta' | 'tiktok', currency?: string) {
     const c: any = await this.cfg.findOne({ storeId }).lean();
     if (!c || !c.enabled || !eq(String(token), c.token)) throw new NotFoundException('Feed not found');
     if (currency) {
@@ -85,7 +85,9 @@ export class ProductFeedsService {
     }
     const f = await this.build(storeId, currency);
     await this.cfg.updateOne({ storeId }, { $set: { lastFetchedAt: new Date() }, $inc: { fetchCount: 1 } });
-    return kind === 'google' ? { type: 'application/xml; charset=utf-8', body: renderGoogleXml(f.store, f.items) } : { type: 'text/csv; charset=utf-8', body: renderMetaCsv(f.items) };
+    if (kind === 'google') return { type: 'application/xml; charset=utf-8', body: renderGoogleXml(f.store, f.items) };
+    if (kind === 'tiktok') return { type: 'text/csv; charset=utf-8', body: renderTiktokCsv(f.items, f.store.name) };
+    return { type: 'text/csv; charset=utf-8', body: renderMetaCsv(f.items) };
   }
 
   async health(storeId: string) {
