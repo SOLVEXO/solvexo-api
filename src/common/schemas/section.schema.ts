@@ -100,6 +100,9 @@ export const SECTION_TYPES = [
   // The fixed form/list of a customer page (login, register, account, orders, checkout ...): the theme's own page
   // renders it; the seller can only add sections above and below it. One generic marker for all those pages.
   'page_content',
+  // Header / footer only: marks where the theme's own header bar (or footer panel) sits among the group's sections.
+  // Sections before it render above the bar, sections after it below. No settings; at most one per group.
+  'chrome_bar',
   // Carrier for a section the ACTIVE THEME declares in its own manifest (`settings.sectionKey` picks which one,
   // the rest of `settings` are that section's fields). Lets a theme add sections without a backend change.
   'theme_section',

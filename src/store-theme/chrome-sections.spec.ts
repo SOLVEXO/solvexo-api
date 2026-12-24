@@ -35,3 +35,21 @@ describe('assertChromeSections', () => {
     expect(() => assertChromeSections(Array.from({ length: 7 }, () => strip) as any)).toThrow(/at most 6/);
   });
 });
+
+describe('header/footer bar marker (chrome_bar)', () => {
+  const bar = { type: 'chrome_bar', settings: {}, blocks: [] };
+  const strip = { type: 'marquee', settings: { speed: 'medium', direction: 'left', pauseOnHover: true }, blocks: [] };
+
+  it('is accepted once, before or after the content strips, and does not count against the limit of 6', () => {
+    expect(() => assertChromeSections([strip, bar, strip] as any)).not.toThrow();
+    expect(() => assertChromeSections([bar, ...Array.from({ length: 6 }, () => strip)] as any)).not.toThrow();
+  });
+
+  it('refuses a second marker', () => {
+    expect(() => assertChromeSections([bar, strip, bar] as any)).toThrow(BadRequestException);
+  });
+
+  it('is refused in pages and templates', () => {
+    expect(() => validateSections([bar] as any)).toThrow(BadRequestException);
+  });
+});

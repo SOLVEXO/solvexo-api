@@ -38,13 +38,15 @@ function validateBlocks(blocks: { type: string; settings: Record<string, any> }[
 }
 
 /** Section types allowed in the header/footer groups (content strips only: nothing that needs a product, cart or page context). */
-const CHROME_SECTION_TYPES = new Set(['newsletter', 'trust_badges', 'image_banner', 'rich_text', 'testimonials', 'marquee', 'logo_list', 'multicolumn', 'custom_html', 'divider', 'image_with_text', 'multirow', 'gallery_grid', 'faq']);
+const CHROME_SECTION_TYPES = new Set(['chrome_bar', 'newsletter', 'trust_badges', 'image_banner', 'rich_text', 'testimonials', 'marquee', 'logo_list', 'multicolumn', 'custom_html', 'divider', 'image_with_text', 'multirow', 'gallery_grid', 'faq']);
 const MAX_CHROME_SECTIONS = 6;
 export function assertChromeSections(sections: { type: any; settings: Record<string, any>; blocks: { type: string; settings: Record<string, any> }[] }[]) {
-  if (sections.length > MAX_CHROME_SECTIONS) throw new BadRequestException(`Header and footer can each have at most ${MAX_CHROME_SECTIONS} sections`);
+  const bars = sections.filter(sec => sec.type === 'chrome_bar').length;
+  if (bars > 1) throw new BadRequestException('The header and footer can each have only one bar marker');
+  if (sections.length - bars > MAX_CHROME_SECTIONS) throw new BadRequestException(`Header and footer can each have at most ${MAX_CHROME_SECTIONS} sections`);
   const bad = sections.find(sec => !CHROME_SECTION_TYPES.has(sec.type));
   if (bad) throw new BadRequestException(`Section "${bad.type}" cannot be used in the header or footer`);
-  validateSections(sections);
+  validateSections(sections, 0, true);
 }
 
 @Injectable()

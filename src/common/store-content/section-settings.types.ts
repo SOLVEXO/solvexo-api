@@ -604,6 +604,7 @@ export interface BlogPostListSectionSettings {}
 // eslint-disable-next-line @typescript-eslint/no-empty-interface
 export interface ArticleContentSectionSettings {}
 export interface PageContentSectionSettings {}
+export interface ChromeBarSectionSettings {}
 
 // Compile-time-only helper — `T`'s keys must cover every member of `K` (extra
 // keys on `T` are still allowed; TS's structural typing can't cheaply forbid
@@ -673,6 +674,7 @@ export type SectionSettingsMap = RequireAllKeys<SectionType, {
   blog_post_list: BlogPostListSectionSettings;
   article_content: ArticleContentSectionSettings;
   page_content: PageContentSectionSettings;
+  chrome_bar: ChromeBarSectionSettings;
   theme_section: ThemeSectionSettings;
   saved_section: SavedSectionSettings;
 }>;
