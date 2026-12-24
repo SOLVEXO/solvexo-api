@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { PosPromotionsService } from './pos-promotions.service';
-import { applyPromotions, tzParts } from './pos-promotion-engine.util';
+import { applyPromotions, promotionsBelowCost, tzParts } from './pos-promotion-engine.util';
 import { offlineLinkBaseOf } from './pos-receipt-link.util';
 import { productCoverImage } from './pos-cover-image.util';
 import { localDay, localHour, localKey, localRange } from './pos-day.util';
@@ -743,12 +743,12 @@ export class PosService {
     await this.verifyStoreOwnership(storeId, sellerId);
     const page = Math.max(parseInt(String(query.page)) || 1, 1);
     const limit = Math.min(Math.max(parseInt(String(query.limit)) || 30, 1), 100);
-    const filter: any = { storeId, priceDifference: { $ne: null } };
+    const filter: any = { storeId, $or: [{ priceDifference: { $ne: null } }, { promotionBelowCost: { $ne: null } }] }; // FIX-6: promotions that took an item below cost are listed too
     if (query.from || query.to) { filter.createdAt = {}; if (query.from) filter.createdAt.$gte = new Date(query.from); if (query.to) filter.createdAt.$lte = new Date(query.to); }
-    if (String(query.alertOnly) === 'true') filter['priceDifference.alert'] = true;
+    if (String(query.alertOnly) === 'true') filter.$or = [{ 'priceDifference.alert': true }, { promotionBelowCost: { $ne: null } }];
     const [total, rows] = await Promise.all([
       this.r.saleModel.countDocuments(filter),
-      this.r.saleModel.find(filter).select('saleNumber provisionalNumber invoice.number createdAt employeeName total currency currencyExponent priceDifference needsReview reviewedAt').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      this.r.saleModel.find(filter).select('saleNumber provisionalNumber invoice.number createdAt employeeName total currency currencyExponent priceDifference promotionBelowCost needsReview reviewedAt').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     ]);
     return { success: true, data: { pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, sales: rows } };
   }
@@ -1334,6 +1334,14 @@ export class PosService {
     const flags: Array<{ type: string; detail: Record<string, any> }> = [];
     const promoCheck = promoClaim && !isHeld ? await this.verifyPromotions(dto.storeId, saleItems, money, off.isOffline ? off.at : new Date(), promoClaim, off.isOffline, !!dto.couponCode) : null;
     if (promoCheck?.difference) flags.push({ type: 'promotion_difference', detail: promoCheck.difference });
+    // FIX-6: a promotion that takes an item below its cost (cost known) is flagged for the owner — NEVER a reason to refuse the sale
+    let promotionBelowCost: ReturnType<typeof promotionsBelowCost> = null;
+    try {
+      if (promoCheck?.applied?.length) {
+        promotionBelowCost = promotionsBelowCost(saleItems.map((it) => ({ variantId: it.variantId, sku: it.sku, name: it.name, unitMinor: toMinor(it.price, money.exp), qty: it.qty, unitCostMinor: it.unitCostMinor })), promoCheck.applied);
+        if (promotionBelowCost) flags.push({ type: 'promotion_below_cost', detail: { totalBelowByMinor: promotionBelowCost.totalBelowByMinor, lines: promotionBelowCost.lines } });
+      }
+    } catch { promotionBelowCost = null; }
     const unverified = saleItems.filter((it) => it.priceVerified === false);
     if (unverified.length) {
       flags.push({ type: 'unverified_price', detail: { lines: unverified.map((it) => ({ variantId: it.variantId, sku: it.sku, charged: it.price, listPrice: it.listPrice })) } });
@@ -1484,7 +1492,7 @@ export class PosService {
             payments: settled ? this.paymentLinesMinor(settled.lines, money.exp) : [],
             changeGiven: settled ? settled.change : 0,
             paymentShortfall: settled ? settled.shortBy : 0,
-            ...(promoClaim && !isHeld ? { promotions: promoClaim.lines, promotionDifference: promoCheck?.difference ?? null } : {}),
+            ...(promoClaim && !isHeld ? { promotions: promoClaim.lines, promotionDifference: promoCheck?.difference ?? null, promotionBelowCost } : {}),
             ...(couponUsed ? { couponCode: couponUsed.code, couponId: String(couponUsed._id), couponDiscountMinor: couponStackMinor ?? totals.minor.discount } : {}),
             employeeName: (employee as any).name ?? null,
             settingsVersion: money.settingsVersion,
@@ -1581,6 +1589,13 @@ export class PosService {
       await this.recordPosSaleInLedger(sale);
     }
 
+    if (promotionBelowCost) {
+      void this.activityLogService.log({
+        storeId: dto.storeId, category: 'security', action: 'pos_promotion_below_cost',
+        description: `Sale ${sale.saleNumber}: a promotion took ${promotionBelowCost.lines.length} item(s) below cost (${promotionBelowCost.totalBelowByMinor} minor units under)`,
+        actorId: dto.employeeId, actorRole: 'pos_employee', targetId: String(sale._id), targetType: 'sale', metadata: { saleId: String(sale._id), totalBelowByMinor: promotionBelowCost.totalBelowByMinor, skus: promotionBelowCost.lines.map((l) => l.sku) },
+      });
+    }
     if (priceDifference?.alert) {
       void this.activityLogService.log({
         storeId: dto.storeId, category: 'security', action: 'pos_price_difference_alert',
@@ -2822,9 +2837,9 @@ export class PosService {
     const res = await this.serverPromotions(storeId, saleItems, money.exp, at);
     if (res.blocksCoupon && hasCoupon && !offline) throw moneyError('COUPON_BLOCKED_BY_PROMOTION', 'An exclusive promotion applies to this sale — it cannot be combined with a coupon');
     const tolerance = saleItems.length; // one minor unit of rounding per line
-    if (claim.sumMinor <= res.totalMinor + tolerance) return { serverMinor: res.totalMinor, difference: null as Record<string, any> | null };
+    if (claim.sumMinor <= res.totalMinor + tolerance) return { serverMinor: res.totalMinor, difference: null as Record<string, any> | null, applied: res.applied };
     if (!offline) throw moneyError('PROMOTION_NOT_VALID', 'These promotions no longer apply to this sale — the till will re-price it', { serverPromotionsMinor: res.totalMinor });
-    return { serverMinor: res.totalMinor, difference: { clientMinor: claim.sumMinor, serverMinor: res.totalMinor, differenceMinor: claim.sumMinor - res.totalMinor, lines: claim.lines, recordedAt: new Date() } };
+    return { serverMinor: res.totalMinor, difference: { clientMinor: claim.sumMinor, serverMinor: res.totalMinor, differenceMinor: claim.sumMinor - res.totalMinor, lines: claim.lines, recordedAt: new Date() }, applied: res.applied };
   }
 
   /** What discount the request asks for: the new type+value form, else the legacy flat `discount`, else (completing/editing a held sale) what's already on it. */
