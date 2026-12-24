@@ -14,7 +14,7 @@ import { isoExponent } from '@/common/money-minor.util';
 export const providerUsable = (p: object | null): boolean => !!p && !(p instanceof NotConfiguredFiscalProvider) && !(p instanceof NotConfiguredCardGateway);
 
 type Req = any;
-interface Tokens { employee?: string }
+interface Tokens { employee?: string; approver?: string }
 /** A finite number with at most one decimal (label sizes are in mm with 0.1 mm precision). */
 const isTenthMm = (v: any) => typeof v === 'number' && Number.isFinite(v) && Math.abs(Math.round(v * 10) - v * 10) < 1e-9;
 const bad = (code: string, message: string, extra: object = {}) => new BadRequestException({ statusCode: 400, code, message, ...extra });
@@ -232,6 +232,25 @@ export class PosStoreSettingsService {
     await this.r.posSettingsModel.updateOne({ storeId }, { $set: { restaurant: cleaned, restaurantUpdatedAt: now }, $setOnInsert: { storeId } }, { upsert: true });
     await this.r.posAuditLogModel.create([{ storeId, employeeId: a.employeeId ?? null, action: 'restaurant_setup_updated', targetId: null, targetType: 'settings', metadata: { enabled: cleaned.enabled, floors: cleaned.floors.length, stations: cleaned.stations.length } }]);
     return { success: true, data: { ...cleaned, updatedAt: now.toISOString() } };
+  }
+
+  /** A kitchen void: the till already removed the line; this records who approved it and why. A manager's approval is REQUIRED (never trusted from the till alone). */
+  async kitchenVoid(req: Req, storeId: string, body: any, t: Tokens) {
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    const at = body?.at && !isNaN(new Date(body.at).getTime()) ? new Date(body.at) : new Date();
+    const approver = await this.pos.verifyEmployeeToken(t.approver, storeId, at);
+    if (!approver || (approver.role !== 'manager' && approver.role !== 'owner')) throw bad('APPROVAL_REQUIRED', 'A manager must approve voiding something the kitchen already has.');
+    const reasonCode = String(body?.reasonCode ?? '').trim().slice(0, 40);
+    if (!reasonCode) throw bad('REASON_REQUIRED', 'Say why it is being voided.');
+    const qty = Math.round(Number(body?.qty));
+    if (!Number.isFinite(qty) || qty < 1 || qty > 999) throw bad('VOID_INVALID', 'Quantity must be a whole number of at least 1.');
+    const clean = (v: any, n: number) => String(v ?? '').slice(0, n);
+    const requester = await this.pos.verifyEmployeeToken(t.employee, storeId).catch(() => null);
+    await this.r.posAuditLogModel.create([{
+      storeId, employeeId: approver.employeeId ?? null, action: 'restaurant_kitchen_void', targetId: clean(body?.ticketId, 80) || null, targetType: 'restaurant_ticket',
+      metadata: { item: clean(body?.item, 80), qty, reasonCode, reason: clean(body?.reason, 200), table: clean(body?.table, 40), station: clean(body?.station, 40), requestedBy: requester?.employeeId ?? null, approvedBy: approver.employeeId ?? null, at: at.toISOString() },
+    }]);
+    return { success: true, data: { recorded: true } };
   }
 
   async getLabelTemplates(req: Req, storeId: string) {

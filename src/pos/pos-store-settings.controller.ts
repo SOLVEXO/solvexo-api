@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Controller, Get, Param, Req, UseGuards, UseInterceptors } from '@nestjs/common';
-import { Body, Headers, Put } from '@nestjs/common';
+import { Body, Headers, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -54,4 +54,8 @@ export class PosStoreSettingsController {
 
   @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Put('restaurant/:storeId')
   putRestaurant(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string) { return this.settings.putRestaurant(req, s, b, { employee: e }); }
+
+  // FIX-4: a line already sent to the kitchen was voided on the till with a manager's approval — the server keeps the audit entry (reason required).
+  @UseGuards(PosAuthGuard, RolesGuard) @Roles('seller') @Post('restaurant/:storeId/kitchen-void')
+  kitchenVoid(@Req() req: any, @Param('storeId') s: string, @Body() b: any, @Headers('x-pos-employee-token') e?: string, @Headers('x-pos-approver-token') a?: string) { return this.settings.kitchenVoid(req, s, b, { employee: e, approver: a }); }
 }
