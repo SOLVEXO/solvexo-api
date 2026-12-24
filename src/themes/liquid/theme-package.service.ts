@@ -1491,6 +1491,8 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     const visible = { ...context, ...scope };
     return engine.parseAndRender(preprocessShopifyTags(source, productId, productType), visible, { globals: visible });
   };
+  // Font pickers set inside a section (not only theme-wide) also need their Google Fonts stylesheet.
+  const sectionFontSettings: Record<string, any>[] = [];
   const renderSection = async (key: string, section: any, group?: string) => {
     const type = String(section?.type ?? '');
     if (!/^[a-z0-9_-]+$/i.test(type)) return '';
@@ -1499,6 +1501,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     section = { ...(staticSections[key] ?? {}), ...(section ?? {}), type };
     const withDefaults = applySectionSettingDefaults(file.content, section);
     section = { ...section, settings: withDefaults.settings, blocks: withDefaults.blocks };
+    sectionFontSettings.push(withDefaults.settings);
     const resolvedBlocks = Object.fromEntries(Object.entries(section.blocks ?? {}).map(([blockId, block]: [string, any]) => [
       blockId, { ...block, settings: resolveLiquidResourceSettings(block.settings ?? {}, context.__resources) },
     ]));
@@ -1563,7 +1566,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     let rendered = await renderLiquid(layout);
     rendered = rendered.replace('<!-- SHOPIFY_CONTENT_FOR_LAYOUT -->', content);
     if (!/<html[\s>]/i.test(rendered)) rendered = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${rendered}</body></html>`;
-    const fontsHref = googleFontsHref([settings]);
+    const fontsHref = googleFontsHref([settings, ...sectionFontSettings]);
     if (fontsHref) rendered = rendered.replace(/<\/head>/i, () => `<link rel="stylesheet" href="${fontsHref}"></head>`);
     rendered = applyPreviewCsp(appendStorefrontBridge(rendered, String(context.__storefrontOrigin ?? '')));
     return dedupeInlineAssets(rendered);
