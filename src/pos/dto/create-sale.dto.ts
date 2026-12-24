@@ -75,6 +75,18 @@ export class SaleItemDto {
   @IsOptional()
   // no strict validation on purpose: a malformed twin must never reject a sale — the server records it as a mismatch and uses its own values
   unitPriceMinor?: number;
+
+  @ApiProperty({ required: false, enum: ['weight', 'unit'], description: 'FIX-2b: what the till meant — informational only. The SERVER decides from the variant (soldByWeight) and stamps soldBy / weightGrams / pricePerKgMinor on the stored line.' })
+  @IsOptional()
+  soldBy?: 'weight' | 'unit';
+
+  @ApiProperty({ required: false, description: 'FIX-2b: exact grams of a weighed line (informational; the server derives it from qty).' })
+  @IsOptional()
+  weightGrams?: number;
+
+  @ApiProperty({ required: false, description: 'FIX-2b: unit price per kg in minor units (informational).' })
+  @IsOptional()
+  pricePerKgMinor?: number;
 }
 
 export class CreateSaleDto {
