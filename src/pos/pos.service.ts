@@ -1270,6 +1270,7 @@ export class PosService {
         listPrice,
         priceVerified,
         qty: item.qty,
+        _weighed: !!(variant as any).soldByWeight,
         hsCode: (variant as any).hsCode ?? null, // G2.5: PCT/HS code snapshot at sale time
         // G3.1 (D5): the cost at the moment of sale — the minor twin when the variant has one, else its decimal converted below (once the currency exponent is known)
         unitCostMinor: (variant as any).costPriceMinor ?? null,
@@ -1288,6 +1289,9 @@ export class PosService {
     for (const it of saleItems as any[]) {
       if (it.unitCostMinor == null && it._costDecimal != null) it.unitCostMinor = toMinor(Number(it._costDecimal), money.exp);
       delete it._costDecimal;
+      // FIX-2b: the unit marker (server-decided from the variant, never trusted from the till)
+      if (it._weighed) { it.soldBy = 'weight'; it.weightGrams = Math.round(it.qty * 1000); it.pricePerKgMinor = toMinor(it.price, money.exp); } else it.soldBy = 'unit';
+      delete it._weighed;
     }
     // custom items: manager approval above the store's limit (judged as of the sale's time for an offline replay)
     const customApproval = await this.approveCustomItems(dto.storeId, saleItems, money.exp, employeeToken, off.isOffline ? off.at : undefined);
@@ -1954,7 +1958,7 @@ export class PosService {
         const saleItem = saleItems[idx];
         const available = r3(saleItem.qty - (saleItem.refundedQty || 0));
         refundItem.qty = r3(refundItem.qty);
-        if (!Number.isInteger(refundItem.qty) && !(await this.variantSoldByWeight(saleItem.variantId))) throw moneyError('FRACTIONAL_QTY_NOT_ALLOWED', `"${saleItem.name}" is not sold by weight: return whole units`);
+        if (!Number.isInteger(refundItem.qty) && saleItem.soldBy !== 'weight' && !(await this.variantSoldByWeight(saleItem.variantId))) throw moneyError('FRACTIONAL_QTY_NOT_ALLOWED', `"${saleItem.name}" is not sold by weight: return whole units`);
         if (refundItem.qty > available) {
           throw new BadRequestException(`Cannot refund ${refundItem.qty} of "${saleItem.name}" — only ${available} unreturned`);
         }

@@ -37,6 +37,17 @@ export class SaleItem {
   @Prop({ type: Number, required: true })
   qty: number;
 
+  // FIX-2b: an explicit unit marker. 'weight' = sold by weight (qty is kilograms, weightGrams the exact grams, pricePerKgMinor the unit price per kg);
+  // 'unit' = counted pieces. ABSENT on lines sold before this marker existed — those keep the old reading (a fractional qty means weight).
+  @Prop({ type: String, enum: ['weight', 'unit'], default: undefined })
+  soldBy?: 'weight' | 'unit';
+
+  @Prop({ type: Number, default: undefined })
+  weightGrams?: number;
+
+  @Prop({ type: Number, default: undefined })
+  pricePerKgMinor?: number;
+
   @Prop({ type: Number, required: true })
   lineTotal: number;
 
