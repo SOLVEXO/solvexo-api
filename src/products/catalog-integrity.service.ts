@@ -114,7 +114,7 @@ export class CatalogIntegrityService implements OnModuleInit {
     const groups: any[] = await this.r.productVariantModel.aggregate([
       { $match: { isDelete: false, storeId: { $type: 'string' }, sku: { $gt: '' } } },
       // With the case-insensitive rule on, `sku-1` and `SKU-1` are the same SKU.
-      { $group: { _id: { storeId: '$storeId', sku: process.env.SKU_CASE_INSENSITIVE === 'on' ? { $toLower: '$sku' } : '$sku' }, ids: { $push: { id: '$_id', at: '$createdAt' } }, n: { $sum: 1 } } },
+      { $group: { _id: { storeId: '$storeId', sku: process.env.SKU_CASE_INSENSITIVE !== 'off' ? { $toLower: '$sku' } : '$sku' }, ids: { $push: { id: '$_id', at: '$createdAt', sku: '$sku' } }, n: { $sum: 1 } } },
       { $match: { n: { $gt: 1 } } },
       { $limit: MAX_DUP_GROUPS },
     ]);
@@ -124,7 +124,7 @@ export class CatalogIntegrityService implements OnModuleInit {
       for (let k = 1; k < ordered.length; k++) {
         let n = k;
         for (let attempt = 0; attempt < 20; attempt++, n++) {
-          const candidate = `${String(g._id.sku).slice(0, 56)}-D${n}`;
+          const candidate = `${String(ordered[k].sku ?? g._id.sku).slice(0, 56)}-D${n}`;
           const taken = await this.r.productVariantModel
             .exists({ storeId: g._id.storeId, sku: candidate, isDelete: false })
             .collation({ locale: 'en', strength: 2 });

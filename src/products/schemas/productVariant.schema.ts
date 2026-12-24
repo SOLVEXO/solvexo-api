@@ -236,10 +236,9 @@ ProductVariantSchema.index(
   { storeId: 1, sku: 1 },
   { unique: true, partialFilterExpression: { isDelete: false, storeId: { $type: 'string' }, sku: { $gt: '' } }, name: 'storeId_1_sku_1_unique_live' },
 );
-// Case-insensitive SKU rule (Shopify treats `sku-1` and `SKU-1` as the same SKU). OPT-IN with env SKU_CASE_INSENSITIVE=on because it
-// makes CatalogIntegrityService rename live SKUs that differ only in case (`-D<n>` suffix) before this index can build; the exact-case
-// index above stays until the rule is switched on everywhere.
-if (process.env.SKU_CASE_INSENSITIVE === 'on') {
+// Case-insensitive SKU rule (Shopify treats `sku-1` and `SKU-1` as the same SKU). CatalogIntegrityService first renames live SKUs that
+// differ only in case (`-D<n>` suffix, the older variant keeps its SKU) so this index can build. Switch off with SKU_CASE_INSENSITIVE=off.
+if (process.env.SKU_CASE_INSENSITIVE !== 'off') {
   ProductVariantSchema.index(
     { storeId: 1, sku: 1 },
     {
