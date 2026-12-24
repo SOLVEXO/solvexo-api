@@ -28,6 +28,40 @@ function videoMedia(rawUrl: unknown, poster: any, alt: string) {
   return null;
 }
 
+/** One value of a product option the way Shopify gives it to themes (Dawn reads .available, .selected, .id, .product_url and prints the object as its name). */
+class LiquidOptionValue {
+  id: number;
+  constructor(public name: string, public available: boolean, public selected: boolean, public product_url: string, public variant: any, key: string) {
+    let h = 7; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0; this.id = h;
+  }
+  swatch = null;
+  toString() { return this.name; }
+  valueOf() { return this.name; }
+  toJSON() { return this.name; }
+}
+
+/** options_with_values as Shopify product_option objects: values are option-value objects, selected_value follows the selected variant. */
+function shopifyOptions(product: any) {
+  const list: any[] = Array.isArray(product.options_with_values) ? product.options_with_values : [];
+  const variants: any[] = Array.isArray(product.variants) ? product.variants : [];
+  const selected = product.selected_or_first_available_variant ?? variants[0] ?? null;
+  const url = String(product.url ?? "");
+  product.options_with_values = list.map((opt: any, index: number) => {
+    const raw: any[] = Array.isArray(opt.values) ? opt.values : [];
+    const values = raw.map((v: any) => {
+      if (v instanceof LiquidOptionValue) return v;
+      const name = String(v?.name ?? v ?? "");
+      const key = "option" + (index + 1);
+      const match = variants.filter((variant) => String(variant?.[key] ?? variant?.options?.[index] ?? "") === name);
+      const first = match.find((variant) => variant?.available) ?? match[0] ?? null;
+      const isSel = !!selected && String(selected[key] ?? selected.options?.[index] ?? "") === name;
+      return new LiquidOptionValue(name, match.some((variant) => variant?.available), isSel, url, first, String(product.id ?? product.handle ?? "") + key + name);
+    });
+    const selectedValue = values.find((v: LiquidOptionValue) => v.selected) ?? values[0] ?? null;
+    return { ...opt, name: opt.name, position: opt.position ?? index + 1, values, selected_value: selectedValue };
+  });
+}
+
 function enrichProduct(product: any) {
   if (product.__shopifyEnriched) return;
   const alt = String(product.title ?? product.name ?? '');
@@ -43,6 +77,7 @@ function enrichProduct(product: any) {
   product.image = product.image ?? featured;
   product.media = Array.isArray(product.media) && product.media.length ? product.media : media;
   product.featured_media = product.featured_media ?? (product.media[0] ?? null);
+  shopifyOptions(product);
   if (Array.isArray(product.variants)) {
     for (const variant of product.variants) {
       if (!variant || typeof variant !== 'object') continue;
