@@ -12,6 +12,8 @@ import { toDecryptedPaymentConfig } from './integration-credentials.helper';
 import { StoreIntegrationProvider } from './schemas/store-integration.schema';
 import { StuckGatewayPaymentsService } from './stuck-gateway-payments.service';
 import { catalogEntry, gatewayChargeCurrency } from './payment-provider-catalog';
+import { classifyPaymentRail } from '../commission-rules/payment-rail';
+import { hasOverdueFeeBill } from '../platform-plans/fee-bill-standing.util';
 
 /**
  * Buyer-facing payment-method resolution for checkout — Phase 2 design doc
@@ -85,8 +87,13 @@ export class CheckoutPaymentMethodsService {
       isEnabledForCheckout: true,
     });
 
+    // A transaction-fee bill still unpaid 30 days after it was made switches the seller's own (fee-bearing) gateways off at
+    // checkout; Solvexo Payments, COD, bank transfer and manual methods stay. Back on as soon as the bill is paid.
+    const feesOverdue = await hasOverdueFeeBill(this.repos.transactionFeeBillModel, storeId).catch(() => false);
+
     const methods = integrations
       .filter((integration) => this.registry.isSupported(integration.provider))
+      .filter((integration) => !(feesOverdue && classifyPaymentRail(integration.provider) === 'third_party'))
       .map((integration) => {
         const provider = this.registry.resolve(integration.provider);
         const checkoutCurrency = (checkout as any).currency ?? currency;
@@ -171,6 +178,11 @@ export class CheckoutPaymentMethodsService {
     }
     if ((store as any)?.status && (store as any).status !== 'active') {
       throw new BadRequestException('This store is not currently accepting payments');
+    }
+    // Same rule as listPaymentMethods, enforced on the server too (a buyer must not reach it by calling initiate directly).
+    // The buyer is only told the method is unavailable; the seller's unpaid bill is not their business.
+    if (classifyPaymentRail(integration.provider) === 'third_party' && await hasOverdueFeeBill(this.repos.transactionFeeBillModel, storeId).catch(() => false)) {
+      throw new BadRequestException({ message: 'This payment method is currently unavailable. Please choose another one.', code: 'GATEWAY_UNAVAILABLE' });
     }
 
     const provider = this.registry.resolve(integration.provider);

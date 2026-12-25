@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { SellerPlatformSubscriptionsService, PAST_DUE_LOCK_DAYS } from './seller-platform-subscriptions.service';
+import { SellerPlatformSubscriptionsService, PAST_DUE_LOCK_DAYS, PAST_DUE_HARD_LOCK_DAYS } from './seller-platform-subscriptions.service';
 
 /**
  * Unpaid renewal -> 'past_due' must turn into 'locked' after PAST_DUE_LOCK_DAYS
@@ -60,6 +60,54 @@ describe('SellerPlatformSubscriptionsService — lockOverduePastDue', () => {
     expect(sub.status).toBe('past_due');
     expect(sub.save).not.toHaveBeenCalled();
     expect(notifications.sendStoreLocked).not.toHaveBeenCalled();
+  });
+
+  it('gives a store 5 days, not 1', () => {
+    expect(PAST_DUE_LOCK_DAYS).toBe(5);
+  });
+
+  it('does NOT lock a Stripe-billed store while Stripe still has a retry scheduled', async () => {
+    const sub = doc({
+      ...base, _id: 'g', paymentProvider: 'stripe',
+      pastDueSince: new Date(NOW.getTime() - (PAST_DUE_LOCK_DAYS + 2) * DAY),
+      nextBillingDate: new Date(NOW.getTime() + 2 * DAY), // Stripe's real next attempt
+    });
+    const { service, notifications } = make([sub]);
+    const res = await service.lockOverduePastDue(NOW);
+    expect(res.locked).toBe(0);
+    expect(sub.status).toBe('past_due');
+    expect(notifications.sendStoreLocked).not.toHaveBeenCalled();
+  });
+
+  it('locks a Stripe-billed store once Stripe has no retry left', async () => {
+    const sub = doc({
+      ...base, _id: 'h', paymentProvider: 'stripe',
+      pastDueSince: new Date(NOW.getTime() - (PAST_DUE_LOCK_DAYS + 2) * DAY),
+      nextBillingDate: new Date(NOW.getTime() - 3 * DAY), // the old, passed date: nothing new scheduled
+    });
+    const { service } = make([sub]);
+    expect((await service.lockOverduePastDue(NOW)).locked).toBe(1);
+    expect(sub.status).toBe('locked');
+  });
+
+  it('still locks a Stripe-billed store after the hard limit even if Stripe keeps a retry date', async () => {
+    const sub = doc({
+      ...base, _id: 'i', paymentProvider: 'stripe',
+      pastDueSince: new Date(NOW.getTime() - (PAST_DUE_HARD_LOCK_DAYS + 1) * DAY),
+      nextBillingDate: new Date(NOW.getTime() + 2 * DAY),
+    });
+    const { service } = make([sub]);
+    expect((await service.lockOverduePastDue(NOW)).locked).toBe(1);
+  });
+
+  it('a bank-transfer store is not held back by the Stripe-retry rule', async () => {
+    const sub = doc({
+      ...base, _id: 'j', paymentProvider: 'bank_transfer',
+      pastDueSince: new Date(NOW.getTime() - (PAST_DUE_LOCK_DAYS + 1) * DAY),
+      nextBillingDate: new Date(NOW.getTime() + 2 * DAY),
+    });
+    const { service } = make([sub]);
+    expect((await service.lockOverduePastDue(NOW)).locked).toBe(1);
   });
 
   it('falls back to currentPeriodEnd for rows that became past_due before pastDueSince existed (the Oct 30 case)', async () => {

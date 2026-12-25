@@ -550,6 +550,8 @@ export class StoreIntegrationsService implements OnModuleInit {
       webhookSecretLabel: entry.webhookSecretLabel ?? null,
       webhookHelp: entry.webhookHelp ?? null,
       refunds: entry.refunds,
+      amountVerified: entry.amountVerified !== false,
+      warning: entry.warning ?? null,
       currencies: entry.currencies,
       chargeCurrency: gatewayChargeCurrency(provider, store.baseCurrency),
       docsUrl: entry.docsUrl ?? null,
@@ -587,7 +589,40 @@ export class StoreIntegrationsService implements OnModuleInit {
       { new: true, upsert: true },
     );
     await this.logChange(storeId, sellerId, 'integration.connect', doc, { provider, mode });
-    return { success: true, data: { ...this.toPublicView(doc), catalog: this.catalogView(provider, store) } };
+    const checked = await this.autoVerify(doc);
+    return { success: true, data: { ...this.toPublicView(checked.doc), catalog: this.catalogView(provider, store), verification: checked.result } };
+  }
+
+  /**
+   * Right after the keys are saved, ask the gateway once with them (the same call the "Test" button makes) so the seller learns
+   * at once whether they are right, and a live-mode gateway can be enabled without a second manual step. A failed check only
+   * records the reason (`lastError`): it never switches anything on, and it does not change the status, because a few gateways'
+   * check endpoints are not confirmed against their documentation and must not lock out valid keys. Never throws.
+   */
+  private async autoVerify(doc: StoreIntegrationDocument): Promise<{ doc: StoreIntegrationDocument; result: { ok: boolean; message: string } }> {
+    let result: { ok: boolean; message: string };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      if (!this.registry.isSupported(doc.provider)) return { doc, result: { ok: false, message: 'This gateway cannot be checked automatically' } };
+      const timeout = new Promise<{ ok: boolean; message: string }>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, message: 'The gateway did not answer in time. Press Test to try again.' }), 15_000);
+      });
+      const res = await Promise.race([this.registry.resolve(doc.provider).testConnection(toDecryptedPaymentConfig(doc)), timeout]);
+      result = { ok: !!res.ok, message: String(res.message ?? '') };
+    } catch (err: any) {
+      result = { ok: false, message: `The keys could not be checked: ${err?.message ?? 'unknown error'}` };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    let updated: StoreIntegrationDocument | null = null;
+    try {
+      updated = await this.repos.storeIntegrationModel.findOneAndUpdate(
+        { _id: doc._id },
+        result.ok ? { $set: { lastVerifiedAt: new Date(), lastError: null } } : { $set: { lastError: `Connection check failed: ${result.message}`.slice(0, 300) } },
+        { new: true },
+      );
+    } catch { /* the keys are saved either way; the seller can press Test */ }
+    return { doc: updated ?? doc, result };
   }
 
   private async connectPayment(storeId: string, sellerId: string, provider: StoreIntegrationProvider, body: Record<string, any>) {
@@ -631,7 +666,8 @@ export class StoreIntegrationsService implements OnModuleInit {
       );
 
       await this.logChange(storeId, sellerId, 'integration.connect', doc, { provider, mode });
-      return { success: true, data: this.toPublicView(doc) };
+      const checked = await this.autoVerify(doc);
+      return { success: true, data: { ...this.toPublicView(checked.doc), verification: checked.result } };
     }
 
     if (provider === 'jazzcash' || provider === 'payfast' || provider === 'easypaisa') {
@@ -673,7 +709,8 @@ export class StoreIntegrationsService implements OnModuleInit {
         { new: true, upsert: true },
       );
       await this.logChange(storeId, sellerId, 'integration.connect', doc, { provider, mode });
-      return { success: true, data: this.toPublicView(doc) };
+      const checked = await this.autoVerify(doc);
+      return { success: true, data: { ...this.toPublicView(checked.doc), verification: checked.result } };
     }
 
     if (provider === 'bank_transfer') {

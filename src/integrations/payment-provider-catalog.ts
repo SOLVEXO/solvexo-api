@@ -55,6 +55,13 @@ export interface GatewayCatalogEntry {
   docsUrl?: string;
   /** True = the adapter exists but was never checked against the provider's official docs or sandbox: it cannot be connected. */
   unverified?: boolean;
+  /**
+   * False = the gateway's confirmation does not carry the paid amount, so Solvexo cannot compare it with what it charged
+   * (PayFast). Such a payment still creates the order, but the order gets a note and the seller sees `warning` next to the gateway.
+   */
+  amountVerified?: boolean;
+  /** Plain-language caution shown to the seller next to the gateway. */
+  warning?: string;
 }
 
 const PK = ['PK'];
@@ -73,7 +80,11 @@ const EUROPE_MOLLIE = [
 export const PAYMENT_PROVIDER_CATALOG: Record<string, GatewayCatalogEntry> = {
   // ── Pakistan (own connect forms, see StoreIntegrationsService.connectPayment) ──
   safepay: { key: 'safepay', label: 'Safepay', countries: PK, currencies: ['PKR'], fields: [], generic: false, webhook: 'secret', webhookSecretLabel: 'Webhook secret', refunds: 'api' },
-  payfast: { key: 'payfast', label: 'PayFast', countries: PK, currencies: ['PKR'], fields: [], generic: false, webhook: 'url', refunds: 'manual' },
+  payfast: {
+    key: 'payfast', label: 'PayFast', countries: PK, currencies: ['PKR'], fields: [], generic: false, webhook: 'url', refunds: 'manual',
+    amountVerified: false,
+    warning: 'PayFast does not tell us the amount that was paid, so Solvexo cannot check it against the order. Before you ship a PayFast order, check its amount in your PayFast account. PayFast refunds are also done by you in the PayFast portal.',
+  },
   jazzcash: { key: 'jazzcash', label: 'JazzCash', countries: PK, currencies: ['PKR'], fields: [], generic: false, webhook: 'url', refunds: 'manual' },
   easypaisa: { key: 'easypaisa', label: 'Easypaisa', countries: PK, currencies: ['PKR'], fields: [], generic: false, webhook: 'none', refunds: 'manual', walletAccount: true },
   bank_transfer: { key: 'bank_transfer', label: 'Bank transfer', countries: PK, currencies: '*', fields: [], generic: false, webhook: 'none', refunds: 'manual' },

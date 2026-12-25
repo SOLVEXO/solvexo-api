@@ -62,6 +62,40 @@ describe('StoreIntegrationsService — global gateways with the seller\'s own ke
       expect(c.storeIntegrationModel.findOneAndUpdate.mock.calls[0][1].$set.mode).toBe('sandbox');
     });
 
+    it('checks the keys with the gateway right after saving them and records that they were verified', async () => {
+      const { service, storeIntegrationModel, registry } = build();
+      const testConnection = jest.fn().mockResolvedValue({ ok: true, message: 'Mollie accepted the key' });
+      registry.resolve = jest.fn().mockReturnValue({ testConnection });
+      const res: any = await service.connect(STORE_ID, SELLER_ID, 'payment', 'mollie' as any, { apiKey: 'test_abc123' });
+      expect(testConnection).toHaveBeenCalledTimes(1);
+      expect(res.data.verification).toEqual({ ok: true, message: 'Mollie accepted the key' });
+      const second = storeIntegrationModel.findOneAndUpdate.mock.calls[1][1];
+      expect(second.$set.lastVerifiedAt).toBeInstanceOf(Date);
+      expect(second.$set.lastError).toBeNull();
+    });
+
+    it('wrong keys: the reason is saved on the integration, nothing is switched on, the status is not touched', async () => {
+      const { service, storeIntegrationModel, registry } = build();
+      registry.resolve = jest.fn().mockReturnValue({ testConnection: jest.fn().mockResolvedValue({ ok: false, message: 'Invalid API key' }) });
+      const res: any = await service.connect(STORE_ID, SELLER_ID, 'payment', 'mollie' as any, { apiKey: 'test_bad' });
+      expect(res.success).toBe(true);
+      expect(res.data.verification.ok).toBe(false);
+      const second = storeIntegrationModel.findOneAndUpdate.mock.calls[1][1];
+      expect(second.$set.lastError).toContain('Invalid API key');
+      expect(second.$set.lastVerifiedAt).toBeUndefined();
+      expect(second.$set.status).toBeUndefined();
+      expect(second.$set.isEnabledForCheckout).toBeUndefined();
+    });
+
+    it('a gateway whose check throws still connects (the seller can press Test later)', async () => {
+      const { service, registry } = build();
+      registry.resolve = jest.fn().mockReturnValue({ testConnection: jest.fn().mockRejectedValue(new Error('network down')) });
+      const res: any = await service.connect(STORE_ID, SELLER_ID, 'payment', 'mollie' as any, { apiKey: 'test_abc123' });
+      expect(res.success).toBe(true);
+      expect(res.data.verification.ok).toBe(false);
+      expect(res.data.verification.message).toContain('network down');
+    });
+
     it('names every missing field', async () => {
       const { service } = build({ country: 'US', baseCurrency: 'USD' });
       await expect(service.connect(STORE_ID, SELLER_ID, 'payment', 'paypal' as any, { clientId: 'c' })).rejects.toThrow('Client secret is required');

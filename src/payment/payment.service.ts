@@ -1688,6 +1688,24 @@ export class PaymentService {
     await checkoutModel.findByIdAndUpdate(checkout._id, { status: 'completed' });
     await this.removeCheckedOutItemsFromCart(transaction.userId, checkout, cartModel);
 
+    // A gateway that cannot tell us the paid amount (PayFast): the order is placed, but the seller is told on the order
+    // to check the amount in the gateway account before shipping. Best effort: never undoes a placed order.
+    const gatewayEntry = catalogEntry(paymentType);
+    if (gatewayEntry?.amountVerified === false) {
+      try {
+        await orderModel.updateMany(
+          { _id: { $in: orders.map((o: any) => o._id) } },
+          { $push: { timeline: {
+            type: 'payment',
+            message: `Paid with ${gatewayEntry.label}. ${gatewayEntry.label} does not confirm the amount to us: please check that the amount in your ${gatewayEntry.label} account matches this order before you ship.`,
+            actorId: null, actorRole: 'system', createdAt: new Date(),
+          } } },
+        );
+      } catch (err: any) {
+        console.error('Could not add the unverified-amount note to the order:', err?.message);
+      }
+    }
+
     // Seller notifications are already sent inside `createOrder()` above —
     // no need to duplicate that here (same as `finalizePaymentIntent`).
     return { orderIds: orders.map((o: any) => o._id.toString()) };

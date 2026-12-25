@@ -23,6 +23,14 @@ describe('payment provider catalog', () => {
     }
   });
 
+  it('PayFast says plainly that its confirmation carries no amount; every other gateway is amount-verified', () => {
+    expect(PAYMENT_PROVIDER_CATALOG.payfast.amountVerified).toBe(false);
+    expect(PAYMENT_PROVIDER_CATALOG.payfast.warning).toContain('amount');
+    for (const [key, e] of Object.entries(PAYMENT_PROVIDER_CATALOG)) {
+      if (key !== 'payfast') expect(e.amountVerified).not.toBe(false);
+    }
+  });
+
   it('payment transaction/order types cover every gateway so none can fail the schema enum', () => {
     for (const key of ['safepay', 'jazzcash', 'easypaisa', 'payfast', 'stripe', ...GENERIC_GATEWAY_KEYS]) expect(GATEWAY_PAYMENT_TYPES).toContain(key);
   });

@@ -316,6 +316,18 @@ export class SchedulerService {
     });
   }
 
+  /** Every day, 09:20 UTC — unpaid transaction-fee bills: retry a failed card payment (3 times, 3 days apart, then the bill
+   *  becomes a manual one) and send the 7 / 14 / 30 day reminders (see fee-bill-standing.util.ts). */
+  @Cron('20 9 * * *')
+  async careForUnpaidFeeBills() {
+    await this.runLocked('transaction-fee-bill-care', 30 * 60_000, async () => {
+      const r = await this.transactionFeeBillingService.careForUnpaidBills();
+      if (r.checked > 0 || r.reminders > 0) {
+        this.logger.log(`careForUnpaidFeeBills: ${r.checked} retried (${r.paid} paid, ${r.movedToManual} moved to manual), ${r.reminders} reminder(s)`);
+      }
+    });
+  }
+
   @Cron('0 9 * * *')
   async processWinBackEmails() {
     await this.runLocked('automation-win-back', 60 * 60_000, async () => {

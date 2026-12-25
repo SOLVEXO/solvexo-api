@@ -74,7 +74,7 @@ describe('StoreIntegrationsService', () => {
     it('stores webhookSecret as null when omitted, and returns the webhookToken so the seller can actually register the webhook URL', async () => {
       let savedUpdate: any;
       storeIntegrationModel.findOneAndUpdate.mockImplementation((_filter: any, update: any) => {
-        savedUpdate = update;
+        if (!savedUpdate) savedUpdate = update;
         return Promise.resolve({ _id: 'int-1', ...update.$set, webhookToken: 'generated-token-abc', config: update.$set.config ?? {} });
       });
 

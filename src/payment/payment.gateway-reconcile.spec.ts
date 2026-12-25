@@ -222,6 +222,47 @@ describe('PaymentService.finalizeGatewayPayment — out of stock after the buyer
   });
 });
 
+describe('PaymentService.finalizeGatewayPayment — gateway that cannot confirm the paid amount (PayFast)', () => {
+  beforeEach(() => { process.env = { ...ORIGINAL_ENV, INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY: 'test-key-do-not-use-in-prod' }; });
+  afterAll(() => { process.env = ORIGINAL_ENV; });
+
+  function setupPaid(txnType: string) {
+    const ctx = makeService();
+    const txn = razorTxn({ paymentType: txnType, userId: 'u1', checkoutId: 'c1', orderIds: [] });
+    ctx.paymentTransactionModel.findOneAndUpdate.mockResolvedValue(txn);
+    ctx.checkoutModel.findOne.mockResolvedValue({ _id: 'c1', status: 'pending', currency: 'PKR', items: [{ storeId: STORE }] });
+    const orderModel = { updateMany: jest.fn().mockResolvedValue({}) };
+    (ctx.service as any).databaseService.repositories.orderModel = orderModel;
+    jest.spyOn(ctx.service as any, 'createOrder').mockResolvedValue([{ _id: 'o1' }]);
+    jest.spyOn(ctx.service as any, 'removeCheckedOutItemsFromCart').mockResolvedValue(undefined);
+    return { ...ctx, orderModel };
+  }
+
+  it('the order is placed, and the seller gets a note on it to check the amount in the PayFast account', async () => {
+    const { service, orderModel } = setupPaid('payfast');
+    const res = await service.finalizeGatewayPayment('plink_1', 'payfast');
+    expect(res).toEqual({ orderIds: ['o1'] });
+    expect(orderModel.updateMany).toHaveBeenCalledTimes(1);
+    const entry = orderModel.updateMany.mock.calls[0][1].$push.timeline;
+    expect(entry.type).toBe('payment');
+    expect(entry.message).toContain('PayFast does not confirm the amount');
+    expect(entry.actorRole).toBe('system');
+  });
+
+  it('an amount-verified gateway gets no such note', async () => {
+    const { service, orderModel } = setupPaid('razorpay');
+    await service.finalizeGatewayPayment('plink_1', 'razorpay', 'pay_1');
+    expect(orderModel.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a failure while writing the note never undoes the placed order', async () => {
+    const { service, orderModel } = setupPaid('payfast');
+    orderModel.updateMany.mockRejectedValue(new Error('db hiccup'));
+    const res = await service.finalizeGatewayPayment('plink_1', 'payfast');
+    expect(res).toEqual({ orderIds: ['o1'] });
+  });
+});
+
 describe('PaymentService — Stripe Standard connected-account webhook events', () => {
   beforeEach(() => { process.env = { ...ORIGINAL_ENV, INTEGRATIONS_CREDENTIALS_ENCRYPTION_KEY: 'test-key-do-not-use-in-prod' }; });
   afterAll(() => { process.env = ORIGINAL_ENV; });

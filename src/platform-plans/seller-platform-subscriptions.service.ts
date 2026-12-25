@@ -23,10 +23,16 @@ import { getInvoiceSubscriptionId, getInvoicePaymentIntentId } from '@/common/st
 // Shopify retries a failed subscription bill about every 4 days, 8 times over ~28 days, and only then freezes the store.
 const MAX_RENEWAL_ATTEMPTS = 8;
 const RETRY_INTERVAL_DAYS = 4;
-/** Days a store may stay 'past_due' (unpaid renewal) before it is locked, like Shopify freezing an unpaid store. */
-export const PAST_DUE_LOCK_DAYS = 1;
-/** Human wording for the overdue period in messages ("1 day" / "3+ days"). */
-const OVERDUE_LABEL = PAST_DUE_LOCK_DAYS === 1 ? '1 day' : `${PAST_DUE_LOCK_DAYS}+ days`;
+/**
+ * Days a store may stay 'past_due' (unpaid renewal) before it is locked, like Shopify freezing an unpaid store.
+ * A Stripe-billed store is NOT locked while Stripe still has a retry scheduled (its own Smart Retries may collect the
+ * payment), but never later than PAST_DUE_HARD_LOCK_DAYS. Locking is reversible: a paid invoice reactivates the plan.
+ */
+export const PAST_DUE_LOCK_DAYS = 5;
+/** Upper bound for the Stripe-retry wait above, so a store can never stay open and unpaid for ever. */
+export const PAST_DUE_HARD_LOCK_DAYS = 21;
+/** Human wording for the overdue period in messages ("5+ days"). */
+const OVERDUE_LABEL = `${PAST_DUE_LOCK_DAYS}+ days`;
 // Fallback grace period (days a locked/trial-ended store's storefront stays
 // browsable before Store.privacyMode gates it — see expireGracePeriods())
 // for the one case with no PlatformPlan to read gracePeriodDays from: a
@@ -2475,6 +2481,12 @@ export class SellerPlatformSubscriptionsService {
       try {
         const since: Date | null = (sub as any).pastDueSince ?? (sub as any).currentPeriodEnd ?? null;
         if (!since || now.getTime() - new Date(since).getTime() < limitMs) continue;
+        // Stripe is still going to retry this invoice (its real next attempt is kept in nextBillingDate by
+        // applyDunningFailure): give it that chance, up to the hard limit.
+        const overdueMs = now.getTime() - new Date(since).getTime();
+        const stripeStillRetrying = (sub as any).paymentProvider === 'stripe' && !!(sub as any).nextBillingDate
+          && new Date((sub as any).nextBillingDate).getTime() > now.getTime();
+        if (stripeStillRetrying && overdueMs < PAST_DUE_HARD_LOCK_DAYS * 24 * 60 * 60 * 1000) continue;
 
         // Legacy (grandfathered) stores have a free plan to fall back to; everyone else is locked.
         // No active free plan configured (e.g. production has none): a legacy store cannot be downgraded, so it is locked

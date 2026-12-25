@@ -30,6 +30,7 @@ describe('CheckoutPaymentMethodsService', () => {
   let orderModel: any;
   let paymentTransactionModel: any;
   let storeModel: any;
+  let transactionFeeBillModel: any;
   let registry: PaymentProviderRegistry;
   let paymentService: PaymentService;
   let activityLogService: ActivityLogService;
@@ -40,9 +41,10 @@ describe('CheckoutPaymentMethodsService', () => {
     orderModel = { find: jest.fn().mockResolvedValue([]) };
     paymentTransactionModel = { create: jest.fn().mockResolvedValue({}) };
     storeModel = { findById: jest.fn().mockReturnValue({ select: jest.fn().mockResolvedValue({ baseCurrency: 'PKR' }) }) };
+    transactionFeeBillModel = { exists: jest.fn().mockResolvedValue(null) };
     const db = {
       repositories: {
-        checkoutModel, storeIntegrationModel, orderModel, paymentTransactionModel, storeModel,
+        checkoutModel, storeIntegrationModel, orderModel, paymentTransactionModel, storeModel, transactionFeeBillModel,
         userModel: { findById: () => ({ select: () => ({ lean: () => Promise.resolve({ email: 'b@x.com', phone: '03001234567' }) }) }) },
         manualPaymentMethodModel: { find: () => ({ sort: () => ({ lean: () => Promise.resolve([]) }) }) },
         addressModel: { findById: () => ({ select: () => ({ lean: () => Promise.resolve(null) }) }) },
@@ -119,6 +121,27 @@ describe('CheckoutPaymentMethodsService', () => {
       expect(result.data.methods).toEqual([]);
     });
 
+    it('hides the seller\'s own gateways (Safepay, PayPal...) when a transaction-fee bill is 30+ days unpaid, but keeps the fee-free ones', async () => {
+      checkoutModel.findOne.mockResolvedValue(checkout([{ storeId: 'store-A', totalPrice: 100 }]));
+      storeIntegrationModel.find.mockResolvedValue([
+        { provider: 'safepay', config: {} },
+        { provider: 'stripe_own', config: {} },
+        { provider: 'stripe_standard', config: {} },
+        { provider: 'bank_transfer', config: {} },
+      ]);
+      transactionFeeBillModel.exists.mockResolvedValue({ _id: 'bill-1' });
+      const result = await service.listPaymentMethods('checkout-1', USER_ID);
+      expect(result.data.methods.map((m: any) => m.provider)).toEqual(['stripe_standard', 'bank_transfer']);
+      expect(transactionFeeBillModel.exists).toHaveBeenCalledWith(expect.objectContaining({ storeId: 'store-A', isDelete: false }));
+    });
+
+    it('keeps every gateway when no bill is overdue', async () => {
+      checkoutModel.findOne.mockResolvedValue(checkout([{ storeId: 'store-A', totalPrice: 100 }]));
+      storeIntegrationModel.find.mockResolvedValue([{ provider: 'safepay', config: {} }, { provider: 'stripe_own', config: {} }]);
+      const result = await service.listPaymentMethods('checkout-1', USER_ID);
+      expect(result.data.methods.map((m: any) => m.provider)).toEqual(['safepay', 'stripe_own']);
+    });
+
     it("resolves the store's own currency even when nothing is connected yet — the client needs this to gate its OTHER payment options by region too", async () => {
       checkoutModel.findOne.mockResolvedValue(checkout([{ storeId: 'store-A', totalPrice: 100 }]));
       storeIntegrationModel.find.mockResolvedValue([]);
@@ -143,6 +166,29 @@ describe('CheckoutPaymentMethodsService', () => {
         service.initiatePayment('checkout-1', USER_ID, 'safepay', 'https://x.com/r', 'https://x.com/c'),
       ).rejects.toThrow('only accepts PKR');
       expect(paymentService.computeGatewayCharge).not.toHaveBeenCalled();
+    });
+
+    it('refuses a seller gateway on the server too when a fee bill is 30+ days unpaid (calling initiate directly does not get around the hidden button)', async () => {
+      checkoutModel.findOne.mockResolvedValue(checkout([{ storeId: 'store-A', totalPrice: 100 }], 100));
+      storeIntegrationModel.findOne.mockResolvedValue({ provider: 'safepay', credentialsEncrypted: null, config: {}, mode: 'sandbox', webhookToken: null });
+      transactionFeeBillModel.exists.mockResolvedValue({ _id: 'bill-1' });
+      const initiatePayment = jest.fn();
+      (registry.resolve as jest.Mock).mockReturnValue({ initiatePayment });
+      await expect(
+        service.initiatePayment('checkout-1', USER_ID, 'safepay', 'https://x.com/r', 'https://x.com/c'),
+      ).rejects.toThrow('currently unavailable');
+      expect(initiatePayment).not.toHaveBeenCalled();
+      expect(paymentTransactionModel.create).not.toHaveBeenCalled();
+    });
+
+    it('does not apply that rule to a fee-free rail (Stripe Standard)', async () => {
+      checkoutModel.findOne.mockResolvedValue({ ...checkout([{ storeId: 'store-A', totalPrice: 100 }], 100), currency: 'USD' });
+      storeIntegrationModel.findOne.mockResolvedValue({ provider: 'stripe_standard', credentialsEncrypted: null, config: {}, mode: 'sandbox', webhookToken: null });
+      transactionFeeBillModel.exists.mockResolvedValue({ _id: 'bill-1' });
+      const initiatePayment = jest.fn().mockResolvedValue({ redirectUrl: 'https://checkout', sessionId: 'cs_1' });
+      (registry.resolve as jest.Mock).mockReturnValue({ initiatePayment });
+      await service.initiatePayment('checkout-1', USER_ID, 'stripe_standard', 'https://x.com/r', 'https://x.com/c');
+      expect(initiatePayment).toHaveBeenCalled();
     });
 
     it('refuses a multi-store checkout rather than routing through one store\'s gateway for another store\'s items', async () => {

@@ -43,6 +43,11 @@ export class TransactionFeeBill {
   /** The seller pressed "I have paid" (bank transfer sent). Only a signal for the admin; the bill is closed by the admin. */
   @Prop({ type: Date, default: null }) sellerReportedPaidAt: Date | null;
   @Prop({ type: String, default: null }) sellerPaymentNote: string | null;
+  /** Our own retries of a failed card payment (Stripe's automatic retries are not counted) and when the last one ran. */
+  @Prop({ type: Number, default: 0 }) retryCount: number;
+  @Prop({ type: Date, default: null }) lastRetryAt: Date | null;
+  /** Reminder days (7 / 14 / 30 after the bill was made) already sent for a bill that is still unpaid. */
+  @Prop({ type: [Number], default: [] }) remindersSent: number[];
   @Prop({ type: String, default: null }) stripeInvoiceId: string | null;
   @Prop({ type: String, default: null }) hostedInvoiceUrl: string | null;
   @Prop({ type: Date, default: null }) paidAt: Date | null;
