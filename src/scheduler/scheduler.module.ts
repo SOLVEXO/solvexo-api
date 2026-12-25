@@ -24,6 +24,7 @@ import { DraftOrdersModule } from '../draft-orders/draft-orders.module';
 import { OrdersModule } from '../orders/orders.module';
 import { MarketingAutomationsModule } from '../marketing-automations/marketing-automations.module';
 import { AdminAnnouncementsModule } from '../admin-announcements/admin-announcements.module';
+import { MarketingFlowsModule } from '../marketing-flows/marketing-flows.module';
 import { AuthModule } from '../auth/auth.module';
 import { FbrDiModule } from '../fbr-di/fbr-di.module';
 import { StoreModule } from '../store/store.module';
@@ -33,7 +34,7 @@ import { SellerTrustModule } from '../seller-trust/seller-trust.module';
 import { KycRetentionModule } from '../seller-trust/kyc-retention.module';
 
 @Module({
-  imports: [ScheduleModule.forRoot(), MerchandisingModule, SubscriptionsModule, FinanceModule, RedisModule, SeoModule, PromotionsModule, ExchangeRateModule, AdminFinanceModule, BookingsModule, IntegrationsModule, AbandonedCartModule, AnalyticsModule, EmailCampaignsModule, InventoryModule, PurchaseOrdersModule, DraftOrdersModule, OrdersModule, MarketingAutomationsModule, AdminAnnouncementsModule, AuthModule, StoreModule, StorePagesModule, GiftCardsModule, MembershipsModule, FbrDiModule, SellerTrustModule, KycRetentionModule, WooMigrationModule, ShopifyMigrationModule],
+  imports: [ScheduleModule.forRoot(), MerchandisingModule, SubscriptionsModule, FinanceModule, RedisModule, SeoModule, PromotionsModule, ExchangeRateModule, AdminFinanceModule, BookingsModule, IntegrationsModule, AbandonedCartModule, AnalyticsModule, EmailCampaignsModule, InventoryModule, PurchaseOrdersModule, DraftOrdersModule, OrdersModule, MarketingAutomationsModule, MarketingFlowsModule, AdminAnnouncementsModule, AuthModule, StoreModule, StorePagesModule, GiftCardsModule, MembershipsModule, FbrDiModule, SellerTrustModule, KycRetentionModule, WooMigrationModule, ShopifyMigrationModule],
   providers: [SchedulerService],
 })
 export class SchedulerModule {}

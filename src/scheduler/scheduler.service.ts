@@ -49,6 +49,7 @@ import { PurchaseOrdersService } from '@/purchase-orders/purchase-orders.service
 import { DraftOrdersService } from '@/draft-orders/draft-orders.service';
 import { OrdersService } from '@/orders/orders.service';
 import { MarketingAutomationsService } from '@/marketing-automations/marketing-automations.service';
+import { MarketingFlowsService } from '@/marketing-flows/marketing-flows.service';
 import { AdminAnnouncementsService } from '@/admin-announcements/admin-announcements.service';
 import { AuthVisualService } from '@/common/auth-visual.service';
 import { ScheduledReportsService } from '@/analytics/scheduled-reports.service';
@@ -96,6 +97,7 @@ export class SchedulerService {
     private readonly draftOrdersService: DraftOrdersService,
     private readonly ordersService: OrdersService,
     private readonly marketingAutomationsService: MarketingAutomationsService,
+    private readonly marketingFlowsService: MarketingFlowsService,
     private readonly adminAnnouncementsService: AdminAnnouncementsService,
     private readonly transactionFeeBillingService: TransactionFeeBillingService,
     private readonly stuckGatewayPaymentsService: StuckGatewayPaymentsService,
@@ -252,6 +254,15 @@ export class SchedulerService {
     await this.runLocked('automation-back-in-stock', 9 * 60_000, async () => {
       const result = await this.marketingAutomationsService.processBackInStock();
       if (result.notified > 0) this.logger.log(`Back-in-stock: ${result.notified} alert(s) sent`);
+    });
+  }
+
+  /** Seller-built email flows: let new people in and send every step that is due (MarketingFlowsService.tick). */
+  @Cron('*/10 * * * *')
+  async processMarketingFlows() {
+    await this.runLocked('marketing-flows', 9 * 60_000, async () => {
+      const r = await this.marketingFlowsService.tick();
+      if (r.enrolled > 0 || r.sent > 0) this.logger.log(`Flows: ${r.enrolled} person(s) entered, ${r.sent} email(s) sent`);
     });
   }
 
