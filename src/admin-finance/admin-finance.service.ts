@@ -84,6 +84,80 @@ export class AdminFinanceService {
    * The monthly third-party transaction-fee bills sellers owe Solvexo (USD) — so the platform owner can see WHO has not
    * paid, why, and open the Stripe invoice, instead of only a total. Newest first.
    */
+  /**
+   * "Payments needing attention": the four kinds of money problem that no seller screen shows the platform owner,
+   * all in USD. Each list is capped at 50 (newest/oldest-first as noted) with its true `count`.
+   *  - stuckPayments: gateway payments still pending after 1 hour (the hourly sweep already asked the gateway once)
+   *  - feeBills: transaction-fee bills not paid (card failed, awaiting transfer), oldest first
+   *  - failedRefunds: gateway refunds the gateway rejected in the last 30 days (activity log `gateway_refund_failed`)
+   *  - plans: seller plans past due or locked for non-payment
+   */
+  async getPaymentsNeedingAttention() {
+    const now = Date.now();
+    const rates = await this.getUsdRates();
+    const usd = (amount: number, currency: string) => {
+      const v = this.toUsd(Number(amount) || 0, currency || 'USD', rates);
+      return v == null ? null : round(v);
+    };
+    const hourAgo = new Date(now - 60 * 60_000);
+    const weekAgo = new Date(now - 7 * 86_400_000);
+    const monthAgo = new Date(now - 30 * 86_400_000);
+    const stuckFilter = { isDelete: false, status: 'pending', providerSessionId: { $ne: null }, paymentType: { $nin: ['cash_on_delivery', 'manual_bank_transfer', 'manual', 'store_credit', 'free', 'b2b_terms', 'stripe'] }, createdAt: { $gte: weekAgo, $lte: hourAgo } };
+    const billFilter = { isDelete: false, status: { $in: ['payment_failed', 'failed', 'awaiting_payment'] } };
+    const refundFilter: Record<string, any> = { category: 'finance', action: 'gateway_refund_failed', createdAt: { $gte: monthAgo } };
+    const planFilter = { isDelete: false, status: { $in: ['past_due', 'locked'] } };
+
+    const [stuck, stuckCount, bills, billCount, refunds, refundCount, plans, planCount] = await Promise.all([
+      this.r.paymentTransactionModel.find(stuckFilter).sort({ createdAt: 1 }).limit(50).select('paymentType amount currency checkoutId createdAt stuckAlertSentAt').lean(),
+      this.r.paymentTransactionModel.countDocuments(stuckFilter),
+      this.r.transactionFeeBillModel.find(billFilter).sort({ createdAt: 1 }).limit(50).lean(),
+      this.r.transactionFeeBillModel.countDocuments(billFilter),
+      this.r.activityLogModel.find(refundFilter).sort({ createdAt: -1 }).limit(50).select('storeId description createdAt targetId').lean(),
+      this.r.activityLogModel.countDocuments(refundFilter),
+      this.r.sellerPlatformSubscriptionModel.find(planFilter).sort({ pastDueSince: 1 }).limit(50).select('storeId status amountUSD pastDueSince lockedAt failedPaymentAttempts lastBillingError').lean(),
+      this.r.sellerPlatformSubscriptionModel.countDocuments(planFilter),
+    ]);
+
+    // Store of a stuck payment = the first item of its checkout (same rule the hourly sweep uses).
+    const checkouts: any[] = await this.r.checkoutModel.find({ _id: { $in: (stuck as any[]).map((t) => t.checkoutId) } }).select('items.storeId').lean();
+    const storeOfCheckout = new Map(checkouts.map((c) => [String(c._id), c.items?.[0]?.storeId ? String(c.items[0].storeId) : '']));
+    const storeIds = [...new Set([
+      ...storeOfCheckout.values(), ...(bills as any[]).map((b) => String(b.storeId)),
+      ...(refunds as any[]).map((l) => String(l.storeId)), ...(plans as any[]).map((p) => String(p.storeId)),
+    ].filter((id) => /^[a-f0-9]{24}$/i.test(id)))];
+    const stores: any[] = await this.r.storeModel.find({ _id: { $in: storeIds } }).select('name').lean();
+    const storeName = new Map(stores.map((s) => [String(s._id), s.name as string]));
+    const nameOf = (id: string) => storeName.get(String(id)) ?? 'Unknown store';
+    const hoursSince = (d: any) => Math.floor((now - new Date(d).getTime()) / 3_600_000);
+
+    return {
+      success: true,
+      data: {
+        currency: 'USD',
+        total: stuckCount + billCount + refundCount + planCount,
+        stuckPayments: {
+          count: stuckCount,
+          items: (stuck as any[]).map((t) => {
+            const storeId = storeOfCheckout.get(String(t.checkoutId)) ?? '';
+            return { id: String(t._id), storeId, storeName: nameOf(storeId), gateway: t.paymentType, amountUSD: usd(t.amount, t.currency), hoursPending: hoursSince(t.createdAt), sellerAlerted: !!t.stuckAlertSentAt };
+          }),
+        },
+        feeBills: {
+          count: billCount,
+          items: (bills as any[]).map((b) => ({ id: String(b._id), storeId: b.storeId, storeName: nameOf(b.storeId), periodKey: b.periodKey, amountUSD: round((b.amountUSD ?? 0) + (b.taxAmountUSD ?? 0)), status: b.status, collectionMode: b.collectionMode ?? 'stripe', daysOld: Math.floor(hoursSince(b.createdAt) / 24), retryCount: b.retryCount ?? 0, sellerReportedPaid: !!b.sellerReportedPaidAt, failureReason: b.failureReason ?? null })),
+        },
+        failedRefunds: {
+          count: refundCount,
+          items: (refunds as any[]).map((l) => ({ id: String(l._id), storeId: l.storeId, storeName: nameOf(l.storeId), paymentId: l.targetId ?? null, message: String(l.description ?? '').slice(0, 300), at: l.createdAt })),
+        },
+        plans: {
+          count: planCount,
+          items: (plans as any[]).map((p) => ({ id: String(p._id), storeId: p.storeId, storeName: nameOf(p.storeId), status: p.status, amountUSD: round(p.amountUSD ?? 0), since: p.pastDueSince ?? p.lockedAt ?? null, failedAttempts: p.failedPaymentAttempts ?? 0, lastError: p.lastBillingError ?? null })),
+        },
+      },
+    };
+  }
+
   async getTransactionFeeBills(query: any) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));

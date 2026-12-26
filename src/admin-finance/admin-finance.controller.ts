@@ -141,6 +141,13 @@ export class AdminFinanceController {
 
   // ─── Payout queue & lifecycle ────────────────────────────────────────────
 
+  /** One list of money problems that need a human: stuck gateway payments, unpaid fee bills, failed refunds, plans past due (USD). */
+  @RequirePermission('finance.view')
+  @Get('attention')
+  getPaymentsNeedingAttention() {
+    return this.adminFinanceService.getPaymentsNeedingAttention();
+  }
+
   @RequirePermission('finance.view')
   @Get('transaction-fee-bills')
   getTransactionFeeBills(@Query() query: TransactionFeeBillsQueryDto) {
