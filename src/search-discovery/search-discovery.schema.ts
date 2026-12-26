@@ -40,3 +40,19 @@ export type SearchMissDocument = HydratedDocument<SearchMiss>;
 export const SearchMissSchema = SchemaFactory.createForClass(SearchMiss);
 SearchMissSchema.index({ storeId: 1, query: 1 }, { unique: true });
 SearchMissSchema.index({ lastAt: 1 }, { expireAfterSeconds: 90 * 86_400 });
+
+/** One search a consenting visitor made in one visit, with what they opened from the results. Kept 90 days. */
+@Schema({ timestamps: false, collection: 'search_events' })
+export class SearchEvent {
+  @Prop({ required: true }) storeId: string;
+  @Prop({ required: true }) sessionId: string;
+  @Prop({ required: true }) query: string;
+  @Prop({ type: Number, default: 0 }) results: number;
+  @Prop({ type: [String], default: [] }) clicked: string[];
+  @Prop({ type: Date, default: Date.now }) createdAt: Date;
+}
+export type SearchEventDocument = HydratedDocument<SearchEvent>;
+export const SearchEventSchema = SchemaFactory.createForClass(SearchEvent);
+SearchEventSchema.index({ storeId: 1, sessionId: 1, query: 1 }, { unique: true });
+SearchEventSchema.index({ storeId: 1, createdAt: -1 });
+SearchEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 86_400 });

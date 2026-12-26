@@ -136,6 +136,7 @@
   "sales-ops/sales-ops.controller.ts#SalesPublicController.demoRequest",
   "sales-ops/sales-ops.controller.ts#SalesPublicController.startChat",
   "search-discovery/search-discovery.controller.ts#PublicSearchConfigController.filters",
+  "search-discovery/search-discovery.controller.ts#PublicSearchEventsController.record",
   "search/public-search.controller.ts#PublicSearchController.content",
   "search/public-search.controller.ts#PublicSearchController.suggest",
   "search/search.controller.ts#SearchController.searchStores",

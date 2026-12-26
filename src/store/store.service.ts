@@ -2670,7 +2670,7 @@ export class StoreService {
     }
 
     // A search that found nothing is counted for the seller's "no results" report (first page only, fire-and-forget).
-    if (total === 0 && query.search && (Number(query.page) || 1) === 1) void this.searchDiscovery?.recordMiss(storeId, String(query.search));
+    if (total === 0 && query.search && !query.preview && (Number(query.page) || 1) === 1) void this.searchDiscovery?.recordMiss(storeId, String(query.search));
 
     // Cheapest active variant per product — powers the card price and, when
     // the buyer has an active subscription to this store, the member price.
