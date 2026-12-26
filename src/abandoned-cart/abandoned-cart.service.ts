@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, Logger, ForbiddenException, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, NotFoundException, BadRequestException, Optional, Inject, forwardRef } from '@nestjs/common';
 import { buyerEmail } from '../common/buyer-email.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
@@ -45,7 +45,7 @@ export class AbandonedCartService {
     private readonly activityLogService: ActivityLogService,
     private readonly emailService: EmailService,
     private readonly entitlementsService: EntitlementsService,
-    @Optional() private readonly segments?: CustomerSegmentsService,
+    @Optional() @Inject(forwardRef(() => CustomerSegmentsService)) private readonly segments?: CustomerSegmentsService,
   ) {}
 
   /** Marketing emails each store may still send this month, worked out once per cron tick (see processAbandonedCarts). */

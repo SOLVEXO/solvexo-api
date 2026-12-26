@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { AbandonedCartController } from './abandoned-cart.controller';
 import { AbandonedCartService } from './abandoned-cart.service';
 import { AuthModule } from '../auth/auth.module';
@@ -13,7 +13,7 @@ import { CustomerSegmentsModule } from '../customer-segments/customer-segments.m
 // the exact failure this avoids). PlatformPlansModule for EntitlementsService
 // — processAbandonedCarts() gates sending on abandonedCartRecoveryAllowed.
 @Module({
-  imports: [AuthModule, RedisModule, PlatformPlansModule, CustomerSegmentsModule],
+  imports: [AuthModule, RedisModule, PlatformPlansModule, forwardRef(() => CustomerSegmentsModule)],
   controllers: [AbandonedCartController],
   providers: [AbandonedCartService, EmailService],
   exports: [AbandonedCartService],

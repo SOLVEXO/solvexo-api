@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
 import { isEmail } from 'class-validator';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
@@ -25,8 +25,8 @@ export class PopupsBannersService {
   constructor(
     @InjectModel(StoreCampaign.name) private readonly model: Model<StoreCampaignDocument>,
     private readonly databaseService: DatabaseService,
-    @Optional() private readonly segments?: CustomerSegmentsService,
-    @Optional() private readonly newsletter?: NewsletterService,
+    @Optional() @Inject(forwardRef(() => CustomerSegmentsService)) private readonly segments?: CustomerSegmentsService,
+    @Optional() @Inject(forwardRef(() => NewsletterService)) private readonly newsletter?: NewsletterService,
   ) {}
 
   /** A discount code shown after sign-up must be a real, live code of THIS store (a typo is never put in front of shoppers). */
