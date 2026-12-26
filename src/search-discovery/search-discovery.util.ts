@@ -170,3 +170,27 @@ export function sortValues<T extends { value: string; count: number }>(rows: T[]
     return a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: 'base' });
   });
 }
+
+/** Sold-out products in search: after all other matches (Shopify's default), mixed in, or left out. */
+export const OUT_OF_STOCK_MODES = ['last', 'show', 'hide'] as const;
+export type OutOfStockMode = (typeof OUT_OF_STOCK_MODES)[number];
+/** What the search results page can list besides products (products are the page itself). */
+export const RESULT_TYPES = ['page', 'article'] as const;
+/** What the header's suggestions can list. */
+export const PREDICTIVE_TYPES = ['query', 'product', 'collection', 'article', 'page'] as const;
+export interface SearchBehaviour { outOfStock: OutOfStockMode; resultTypes: string[]; predictiveTypes: string[] }
+export const cleanTypes = (input: unknown, allowed: readonly string[]): string[] => {
+  if (!Array.isArray(input)) throw new Error('Result types must be a list');
+  return allowed.filter((t) => input.includes(t));
+};
+/** A store that never saved the lists gets everything it has today. */
+export const searchBehaviour = (c: any): SearchBehaviour => ({
+  outOfStock: (OUT_OF_STOCK_MODES as readonly string[]).includes(c?.outOfStock) ? c.outOfStock : 'last',
+  resultTypes: Array.isArray(c?.resultTypes) ? c.resultTypes : [...RESULT_TYPES],
+  predictiveTypes: Array.isArray(c?.predictiveTypes) ? c.predictiveTypes : [...PREDICTIVE_TYPES],
+});
+
+/** Keeps the order, moving what is not in stock to the end. */
+export function soldOutLast<T>(rows: T[], inStock: (row: T) => boolean): T[] {
+  return [...rows.filter(inStock), ...rows.filter((r) => !inStock(r))];
+}

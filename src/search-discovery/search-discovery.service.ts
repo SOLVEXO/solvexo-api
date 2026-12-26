@@ -4,7 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { SearchConfig, SearchConfigDocument, SearchMiss, SearchMissDocument } from './search-discovery.schema';
-import { EMPTY_VALUE_MODES, EmptyValueMode, FILTERABLE_FIELD_TYPES, ValueSetting, cleanValueSettings, fieldValues, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { OUT_OF_STOCK_MODES, PREDICTIVE_TYPES, RESULT_TYPES, SearchBehaviour, cleanTypes, searchBehaviour, EMPTY_VALUE_MODES, EmptyValueMode, FILTERABLE_FIELD_TYPES, ValueSetting, cleanValueSettings, fieldValues, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
 
 const CACHE_MS = 30_000;
 
@@ -56,6 +56,11 @@ export class SearchDiscoveryService {
     } catch { return []; }
   }
 
+  /** Sold-out handling and result types. Never throws: search must work without this feature. */
+  async behaviour(storeId: string): Promise<SearchBehaviour> {
+    try { return searchBehaviour(await this.load(storeId)); } catch { return searchBehaviour(null); }
+  }
+
   /** How filter values are shown. Never throws. */
   async valueSettings(storeId: string): Promise<{ byFilter: Map<string, ValueSetting>; empty: EmptyValueMode }> {
     try {
@@ -85,7 +90,7 @@ export class SearchDiscoveryService {
     try { await this.missModel.updateOne({ storeId, query: q }, { $inc: { count: 1 }, $set: { lastAt: new Date() }, $setOnInsert: { storeId, query: q } }, { upsert: true }); } catch { /* a report must never break a search */ }
   }
 
-  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []), values: c.values ?? [], emptyValues: c.emptyValues ?? 'hide', availableValues: await this.eligibleFields(storeId).then((f) => this.availableValues(storeId, f)).catch(() => ({})) }; }
+  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []), ...searchBehaviour(c), values: c.values ?? [], emptyValues: c.emptyValues ?? 'hide', availableValues: await this.eligibleFields(storeId).then((f) => this.availableValues(storeId, f)).catch(() => ({})) }; }
 
   async save(storeId: string, body: any) {
     const set: any = {};
@@ -100,6 +105,12 @@ export class SearchDiscoveryService {
       }
       if (body?.filters !== undefined) set.filters = cleanFilters(body.filters);
       if (body?.sorts !== undefined) set.sorts = cleanSorts(body.sorts);
+      if (body?.outOfStock !== undefined) {
+        if (!(OUT_OF_STOCK_MODES as readonly string[]).includes(body.outOfStock)) throw new Error('Choose how to show sold-out products');
+        set.outOfStock = body.outOfStock;
+      }
+      if (body?.resultTypes !== undefined) set.resultTypes = cleanTypes(body.resultTypes, RESULT_TYPES);
+      if (body?.predictiveTypes !== undefined) set.predictiveTypes = cleanTypes(body.predictiveTypes, PREDICTIVE_TYPES);
       if (body?.values !== undefined) set.values = cleanValueSettings(body.values);
       if (body?.emptyValues !== undefined) {
         if (!(EMPTY_VALUE_MODES as readonly string[]).includes(body.emptyValues)) throw new Error('Choose what to do with empty values');

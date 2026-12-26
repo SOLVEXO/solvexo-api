@@ -1,6 +1,8 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException, Controller, Get, Optional, Query } from '@nestjs/common';
 import { SearchDiscoveryService } from '@/search-discovery/search-discovery.service';
+import { searchBehaviour, soldOutLast } from '@/search-discovery/search-discovery.util';
+import { availableStock } from '@/common/stock-availability.util';
 import { DatabaseService } from '@/database/databaseservice';
 
 const MIN_QUERY = 2;
@@ -60,11 +62,15 @@ export class PublicSearchController {
     // Seller synonyms widen the product match (a typed word also finds its synonyms).
     const rx = new RegExp((await this.discovery?.regexSource(storeId, q)) ?? escapeRegex(q), 'i');
     const { productModel, productVariantModel, collectionModel } = this.db.repositories;
+    const how = (await this.discovery?.behaviour(storeId)) ?? { ...searchBehaviour(null), outOfStock: 'show' as const };
+    const wants = (type: string) => how.predictiveTypes.includes(type);
+    // Sold-out products are moved or dropped after matching, so more candidates than shown are read.
+    const read = how.outOfStock === 'show' ? limit : limit * 10;
 
     // A variant SKU also finds its product (SKUs live on the variants).
     const skuProductIds: string[] = await productVariantModel.distinct('productId', { storeId, isDelete: false, sku: rx });
     const [products, collections, content, tagRows] = await Promise.all([
-      productModel.find({ storeId, isDelete: false, status: 'active', $or: [{ name: rx }, { vendor: rx }, { productType: rx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 200) } }] : [])] }).select('name slug images').sort({ createdAt: -1 }).limit(limit).lean(),
+      productModel.find({ storeId, isDelete: false, status: 'active', $or: [{ name: rx }, { vendor: rx }, { productType: rx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 200) } }] : [])] }).select('name slug images').sort({ createdAt: -1 }).limit(read).lean(),
       collectionModel.find({ storeId, isDelete: false, status: 'active', name: rx }).select('name slug image').limit(limit).lean(),
       this.contentMatches(storeId, rx, limit),
       productModel.aggregate([
@@ -76,10 +82,13 @@ export class PublicSearchController {
 
     const productIds = (products as any[]).map((p) => String(p._id));
     const variants: any[] = productIds.length
-      ? await productVariantModel.find({ productId: { $in: productIds }, status: 'active', isDelete: false }).select('productId price compareAtPrice').sort({ price: 1 }).lean()
+      ? await productVariantModel.find({ productId: { $in: productIds }, status: 'active', isDelete: false }).select('productId price compareAtPrice stock committedStock damagedStock inTransitStock expiredStock expiryBuckets unlimitedStock allowBackorder').sort({ price: 1 }).lean()
       : [];
     const cheapest = new Map<string, any>();
     for (const v of variants) if (!cheapest.has(v.productId)) cheapest.set(v.productId, v);
+    const buyable = new Set(variants.filter((v) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0).map((v) => String(v.productId)));
+    const inStock = (p: any) => buyable.has(String(p._id));
+    const shown = (how.outOfStock === 'hide' ? (products as any[]).filter(inStock) : how.outOfStock === 'last' ? soldOutLast(products as any[], inStock) : (products as any[])).slice(0, limit);
 
     // Query suggestions: matching tags + the title words/phrases that start with what was typed.
     const lower = q.toLowerCase();
@@ -100,17 +109,17 @@ export class PublicSearchController {
       success: true,
       data: {
         query: q,
-        products: (products as any[]).map((p) => {
+        products: (wants('product') ? shown : []).map((p: any) => {
           const v = cheapest.get(String(p._id));
           return {
             id: String(p._id), name: p.name, slug: p.slug, image: p.images?.[0] ?? null,
             price: v?.price ?? null, compareAtPrice: v?.compareAtPrice ?? null,
           };
         }),
-        collections: (collections as any[]).map((c) => ({ id: String(c._id), name: c.name, slug: c.slug, image: c.image ?? null })),
-        articles: content.articles,
-        pages: content.pages,
-        queries: [...queries].slice(0, 5),
+        collections: (wants('collection') ? (collections as any[]) : []).map((c) => ({ id: String(c._id), name: c.name, slug: c.slug, image: c.image ?? null })),
+        articles: wants('article') ? content.articles : [],
+        pages: wants('page') ? content.pages : [],
+        queries: wants('query') ? [...queries].slice(0, 5) : [],
       },
     };
   }
@@ -123,6 +132,9 @@ export class PublicSearchController {
     const limit = Math.min(30, Math.max(1, parseInt(limitRaw as string) || 12));
     const page = Math.max(1, parseInt(pageRaw as string) || 1);
     const data = await this.contentMatches(storeId, new RegExp(escapeRegex(q), 'i'), limit, (page - 1) * limit);
+    const { resultTypes } = (await this.discovery?.behaviour(storeId)) ?? searchBehaviour(null);
+    if (!resultTypes.includes('article')) { data.articles = []; data.totals.articles = 0; }
+    if (!resultTypes.includes('page')) { data.pages = []; data.totals.pages = 0; }
     return { success: true, data: { ...data, page, limit } };
   }
 }

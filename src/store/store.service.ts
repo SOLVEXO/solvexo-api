@@ -15,7 +15,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { SearchDiscoveryService } from '../search-discovery/search-discovery.service';
-import { fieldValues, groupValues, sortValues } from '../search-discovery/search-discovery.util';
+import { fieldValues, groupValues, soldOutLast, sortValues } from '../search-discovery/search-discovery.util';
 import { cleanCheckoutBranding } from './checkout-branding.util';
 import { availableStock, AVAILABLE_STOCK_EXPR } from '@/common/stock-availability.util';
 import { importCustomersCsv } from './customer-bulk-import';
@@ -2479,9 +2479,11 @@ export class StoreService {
       const values = csv(query[key]);
       if (name && values.length) optionFilters[name] = values;
     }
+    // How search treats sold-out products (collections and other lists are not affected).
+    const soldOut = String(query.search ?? '').trim() ? (await this.searchDiscovery?.behaviour(storeId))?.outOfStock ?? 'show' : 'show';
     const wantFacets = query.facets === true || query.facets === 'true' || query.facets === '1';
     const needsVariantInfo = priceSort || hasMin || hasMax || !!availability || tagsFilter.length > 0 || vendorFilter.length > 0
-      || productTypeFilter.length > 0 || Object.keys(optionFilters).length > 0 || wantFacets;
+      || productTypeFilter.length > 0 || Object.keys(optionFilters).length > 0 || wantFacets || soldOut !== 'show';
 
     let total: number;
     let products: any[];
@@ -2553,6 +2555,7 @@ export class StoreService {
       const matches = (id: string, skipGroup?: Group, skipOption?: string): boolean => {
         const p = byId.get(id);
         const i = info.get(id);
+        if (soldOut === 'hide' && !i?.inStock) return false;
         if (skipGroup !== 'tags' && tagsFilter.length) {
           const have = grouped('tags', p.tags ?? []);
           if (isAnd('tags') ? !tagsFilter.every((t) => have.includes(t)) : !have.some((t) => tagsFilter.includes(t))) return false;
@@ -2591,6 +2594,7 @@ export class StoreService {
           .lean();
         ids = ordered.map((p: any) => p._id.toString());
       }
+      if (soldOut === 'last') ids = soldOutLast(ids, (id) => !!info.get(id)?.inStock);
       total = ids.length;
       const pageIds = ids.slice(skip, skip + limit);
       const docs = await productModel.find({ _id: { $in: pageIds } }).lean();
