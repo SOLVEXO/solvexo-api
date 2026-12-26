@@ -297,6 +297,10 @@ export class Product {
   @Prop({ type: String, default: '', trim: true, maxlength: 100 })
   vendor: string;
 
+  /** The seller's own product type ("Shirt", "Sofa"); not the physical / digital `productType`. */
+  @Prop({ type: String, default: '', trim: true, maxlength: 100 })
+  merchantType: string;
+
   // Optional label the seller puts on this product's card ("New", "Grade-3", "Bestseller"). Empty = no badge.
   @Prop({ type: String, default: '', trim: true, maxlength: 30 })
   cardBadgeText: string;

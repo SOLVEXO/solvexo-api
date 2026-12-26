@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 export interface SellingOptions {
   vendor: string;
+  merchantType: string;
   cardBadgeText: string;
   cardBadgeColor: string;
   orderMinQuantity: number;
@@ -29,6 +30,11 @@ export function parseSellingOptions(body: any, current?: Partial<SellingOptions>
     const v = String(body.vendor ?? '').trim();
     if (v.length > 100) throw new BadRequestException('Vendor / brand must be 100 characters or less');
     out.vendor = v;
+  }
+  if (body?.merchantType !== undefined) {
+    const v = String(body.merchantType ?? '').trim();
+    if (v.length > 100) throw new BadRequestException('Product type must be 100 characters or less');
+    out.merchantType = v;
   }
   if (body?.cardBadgeText !== undefined) {
     const t = String(body.cardBadgeText ?? '').trim();

@@ -14,6 +14,10 @@ export class SearchConfig {
   @Prop({ type: [{ _id: false, key: String, enabled: Boolean }], default: [] }) sorts: { key: string; enabled: boolean }[];
   /** Show "(12)" product counts next to each filter value. */
   @Prop({ type: Boolean, default: true }) showCounts: boolean;
+  /** Per filter: value groups, order, swatches, AND matching (cleaned by `cleanValueSettings`). */
+  @Prop({ type: [Object], default: [] }) values: Record<string, unknown>[];
+  /** A value with no matching product: 'hide' it, show it at the 'end', or keep the 'default' order. */
+  @Prop({ type: String, default: 'hide' }) emptyValues: string;
 }
 export type SearchConfigDocument = HydratedDocument<SearchConfig>;
 export const SearchConfigSchema = SchemaFactory.createForClass(SearchConfig);

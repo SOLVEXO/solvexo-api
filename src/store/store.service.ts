@@ -15,7 +15,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { SearchDiscoveryService } from '../search-discovery/search-discovery.service';
-import { fieldValues } from '../search-discovery/search-discovery.util';
+import { fieldValues, groupValues, sortValues } from '../search-discovery/search-discovery.util';
 import { cleanCheckoutBranding } from './checkout-branding.util';
 import { availableStock, AVAILABLE_STOCK_EXPR } from '@/common/stock-availability.util';
 import { importCustomersCsv } from './customer-bulk-import';
@@ -2387,7 +2387,7 @@ export class StoreService {
       const searchRx = { $regex: (await this.searchDiscovery?.regexSource(storeId, String(query.search))) ?? String(query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
       // ...and a variant SKU (SKUs live on the variants, so look the products up through them).
       const skuProductIds = await this.databaseService.repositories.productVariantModel.distinct('productId', { storeId, isDelete: false, sku: searchRx });
-      filter.$and = [...(filter.$and ?? []), { $or: [{ name: searchRx }, { vendor: searchRx }, { productType: searchRx }, { tags: searchRx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 500) } }] : [])] }];
+      filter.$and = [...(filter.$and ?? []), { $or: [{ name: searchRx }, { vendor: searchRx }, { productType: searchRx }, { merchantType: searchRx }, { tags: searchRx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 500) } }] : [])] }];
     }
     // Collection membership — resolved via CollectionsService (manual: the
     // seller's own ordered pick; automatic: category/tag rule, evaluated
@@ -2492,7 +2492,7 @@ export class StoreService {
       // resolved per product up front — before pagination — so that
       // `total`/skip/limit agree with what's actually returned. A product's
       // price is its cheapest active variant's, same as the card shows.
-      const candidates: any[] = await productModel.find(filter).select('_id tags productType vendor').limit(5000).lean();
+      const candidates: any[] = await productModel.find(filter).select('_id tags productType vendor merchantType').limit(5000).lean();
       const candidateIds = candidates.map((p: any) => p._id.toString());
       // Prices the buyer SEES (market rule / fixed prices / FX) when the storefront sent its currency + market;
       // otherwise null and the catalogue (store currency) prices are used as before.
@@ -2517,11 +2517,16 @@ export class StoreService {
       const fieldByName = new Map(fields.map((f) => [`m.${f.key}`, f]));
       // A shared link may name a filter the seller has since removed: it is ignored, not matched against nothing.
       for (const name of Object.keys(optionFilters)) if (name.startsWith('m.') && !fieldByName.has(name)) delete optionFilters[name];
+      // The seller's Search & discovery choices for values: groups, order, swatches, AND matching, empty values.
+      const shownAs = (await this.searchDiscovery?.valueSettings(storeId)) ?? { byFilter: new Map(), empty: 'hide' as const };
+      const settingKey = (name: string) => (name === 'p.type' ? 'type' : name.startsWith('m.') ? `mf:${name.slice(2)}` : `opt:${name}`);
+      const grouped = (key: string, values: string[]) => groupValues(values, shownAs.byFilter.get(key));
+      const isAnd = (key: string) => shownAs.byFilter.get(key)?.logic === 'and';
       for (const a of agg as any[]) {
         const opts = new Map<string, Set<string>>();
         for (const list of a.options ?? []) {
           for (const o of list ?? []) {
-            if (!o?.name || o.value == null || o.value === '') continue;
+            if (!o?.name || o.value == null || o.value === '' || /^[mp]\./.test(o.name)) continue;
             if (!opts.has(o.name)) opts.set(o.name, new Set());
             opts.get(o.name)!.add(String(o.value));
           }
@@ -2536,9 +2541,11 @@ export class StoreService {
         for (const row of rows) {
           const name = `m.${row.key}`;
           const values = fieldValues(fieldByName.get(name)!.type, row.value);
-          if (values.length) info.get(row.ownerId)?.options.set(name, new Set(values));
+          if (values.length) info.get(row.ownerId)?.options.set(name, new Set(grouped(settingKey(name), values)));
         }
       }
+      for (const i of info.values()) for (const [name, set] of i.options) if (!name.startsWith('m.')) i.options.set(name, new Set(grouped(settingKey(name), [...set])));
+      for (const p of candidates as any[]) if (p.merchantType) info.get(p._id.toString())?.options.set('p.type', new Set(grouped('type', [p.merchantType])));
       type Group = 'tags' | 'vendor' | 'productType' | 'availability' | 'price' | 'options';
       const byId = new Map<string, any>(candidates.map((p: any) => [p._id.toString(), p]));
       // `skip` leaves one facet group out so its own counts stay disjunctive
@@ -2546,8 +2553,11 @@ export class StoreService {
       const matches = (id: string, skipGroup?: Group, skipOption?: string): boolean => {
         const p = byId.get(id);
         const i = info.get(id);
-        if (skipGroup !== 'tags' && tagsFilter.length && !(p.tags ?? []).some((t: string) => tagsFilter.includes(t))) return false;
-        if (skipGroup !== 'vendor' && vendorFilter.length && !vendorFilter.includes(p.vendor ?? '')) return false;
+        if (skipGroup !== 'tags' && tagsFilter.length) {
+          const have = grouped('tags', p.tags ?? []);
+          if (isAnd('tags') ? !tagsFilter.every((t) => have.includes(t)) : !have.some((t) => tagsFilter.includes(t))) return false;
+        }
+        if (skipGroup !== 'vendor' && vendorFilter.length && !vendorFilter.includes(grouped('vendor', [p.vendor ?? ''])[0])) return false;
         if (skipGroup !== 'productType' && productTypeFilter.length && !productTypeFilter.includes(p.productType)) return false;
         if (skipGroup !== 'availability' && availability) {
           if (!i) return availability === 'out_of_stock'; // no active variant → can't be bought
@@ -2561,7 +2571,7 @@ export class StoreService {
         for (const [name, values] of Object.entries(optionFilters)) {
           if (skipGroup === 'options' && skipOption === name) continue;
           const have = i?.options.get(name);
-          if (!have || !values.some((v) => have.has(v))) return false;
+          if (!have || !(isAnd(settingKey(name)) ? values.every((v) => have.has(v)) : values.some((v) => have.has(v)))) return false;
         }
         return true;
       };
@@ -2591,13 +2601,20 @@ export class StoreService {
         const tally = (skipGroup: Group, read: (id: string) => string[], skipOption?: string) => {
           const counts = new Map<string, number>();
           for (const id of candidateIds) {
-            if (!matches(id, skipGroup, skipOption)) continue;
-            for (const v of new Set(read(id))) counts.set(v, (counts.get(v) ?? 0) + 1);
+            const hit = matches(id, skipGroup, skipOption);
+            // Shown-but-empty values: every value of the listing is kept, with a zero count when nothing matches it.
+            if (!hit && shownAs.empty === 'hide') continue;
+            for (const v of new Set(read(id))) if (v) counts.set(v, (counts.get(v) ?? 0) + (hit ? 1 : 0));
           }
           return counts;
         };
-        const toList = (m: Map<string, number>) =>
-          [...m.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+        const toList = (m: Map<string, number>, key: string) => {
+          const setting = shownAs.byFilter.get(key);
+          const swatch = new Map((setting?.swatches ?? []).map((s: { value: string; color: string }) => [s.value, s.color]));
+          return sortValues([...m.entries()].map(([value, count]) => ({ value, count, ...(swatch.has(value) ? { swatch: swatch.get(value) } : {}) })), setting, shownAs.empty);
+        };
+        // With AND matching the counts narrow with the shopper's own choice; otherwise the group ignores itself.
+        const own = (key: string, g: Group): Group | undefined => (isAnd(key) ? undefined : g);
         const optionNames = new Set<string>(Object.keys(optionFilters));
         for (const i of info.values()) for (const n of i.options.keys()) optionNames.add(n);
         const priceIds = candidateIds.filter((id) => matches(id, 'price') && info.get(id));
@@ -2610,16 +2627,18 @@ export class StoreService {
         facets = {
           availability: availCounts,
           price: { min: prices.length ? Math.min(...prices) : null, max: prices.length ? Math.max(...prices) : null, currency: pricing ? pricing.buyerCurrency : ((store as any).baseCurrency ?? null) },
-          productTypes: toList(tally('productType', (id) => [byId.get(id).productType])),
-          vendors: toList(tally('vendor', (id) => (byId.get(id).vendor ? [byId.get(id).vendor] : []))).slice(0, 100),
-          tags: toList(tally('tags', (id) => byId.get(id).tags ?? [])).slice(0, 100),
+          // A store that filters by its own product types does not also show the physical / digital group under the same title.
+          productTypes: candidates.some((p: any) => p.merchantType) ? [] : toList(tally('productType', (id) => [byId.get(id).productType]), 'productType'),
+          vendors: toList(tally('vendor', (id) => grouped('vendor', byId.get(id).vendor ? [byId.get(id).vendor] : [])), 'vendor').slice(0, 100),
+          tags: toList(tally(own('tags', 'tags') as Group, (id) => grouped('tags', byId.get(id).tags ?? [])), 'tags').slice(0, 100),
           options: [
-            ...[...optionNames].filter((n) => !n.startsWith('m.')).sort().slice(0, 10),
+            ...(optionNames.has('p.type') ? ['p.type'] : []),
+            ...[...optionNames].filter((n) => !/^[mp]\./.test(n)).sort().slice(0, 10),
             ...fields.map((f) => `m.${f.key}`),
           ].map((name) => ({
             name,
-            ...(fieldByName.has(name) ? { label: fieldByName.get(name)!.label } : {}),
-            values: toList(tally('options', (id) => [...(info.get(id)?.options.get(name) ?? [])], name)).slice(0, 100),
+            ...(fieldByName.has(name) ? { label: fieldByName.get(name)!.label } : name === 'p.type' ? { label: 'Product type' } : {}),
+            values: toList(tally(own(settingKey(name), 'options') as Group, (id) => [...(info.get(id)?.options.get(name) ?? [])], name), settingKey(name)).slice(0, 100),
           })).filter((o) => o.values.length > 0),
         };
       }

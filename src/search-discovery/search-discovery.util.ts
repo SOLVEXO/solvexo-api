@@ -61,7 +61,7 @@ export function pinnedFor(pinned: { query: string; productIds: string[] }[], ter
   return out;
 }
 
-export const FILTER_KEYS = ['availability', 'price', 'categories', 'vendor', 'tags', 'options'] as const;
+export const FILTER_KEYS = ['availability', 'price', 'categories', 'vendor', 'type', 'tags', 'options'] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 /** `label` = the seller's own name for the filter on the storefront (empty = the theme's default). */
 export interface FilterSetting { key: string; enabled: boolean; label?: string }
@@ -110,3 +110,63 @@ export function cleanSorts(input: unknown): SortSetting[] {
 
 /** A search worth reporting: 2+ characters, not just digits/punctuation noise. */
 export const reportableQuery = (q: unknown): string | null => { const n = norm(q).slice(0, 80); return n.length >= 2 && /[\p{L}\p{N}]/u.test(n) ? n : null; };
+
+/** How the values of one filter are shown: grouped, ordered, with colour swatches, and (tags / custom fields) matched with AND. */
+export interface ValueSetting {
+  /** 'vendor' | 'type' | 'tags' | 'opt:<option name>' | 'mf:<field key>' */
+  filter: string;
+  logic?: 'and';
+  order: string[];
+  groups: { label: string; values: string[] }[];
+  swatches: { value: string; color: string }[];
+}
+export const EMPTY_VALUE_MODES = ['hide', 'end', 'default'] as const;
+export type EmptyValueMode = (typeof EMPTY_VALUE_MODES)[number];
+export const supportsAnd = (filter: string) => filter === 'tags' || filter.startsWith('mf:');
+
+const text = (v: unknown, max = 100) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
+
+export function cleanValueSettings(input: unknown): ValueSetting[] {
+  if (!Array.isArray(input)) throw new Error('Filter values must be a list');
+  const out: ValueSetting[] = [];
+  for (const raw of input.slice(0, 40) as any[]) {
+    const filter = text(raw?.filter, 80);
+    if (!(filter === 'vendor' || filter === 'type' || filter === 'tags' || filter.startsWith('opt:') || CUSTOM_FILTER_RX.test(filter))) continue;
+    if (out.some((o) => o.filter === filter)) continue;
+    const order = [...new Set(list(raw.order, 200).map((v) => text(v)).filter(Boolean))];
+    const taken = new Set<string>();
+    const groups = list(raw.groups, 50).map((g: any) => ({
+      label: text(g?.label),
+      values: [...new Set(list(g?.values, 100).map((v) => text(v)))].filter((v) => v && !taken.has(v) && taken.add(v)),
+    })).filter((g) => g.label && g.values.length);
+    const swatches = list(raw.swatches, 200)
+      .map((s: any) => ({ value: text(s?.value), color: text(s?.color, 7) }))
+      .filter((s) => s.value && /^#[0-9a-f]{6}$/i.test(s.color));
+    const logic = raw.logic === 'and' && supportsAnd(filter) ? { logic: 'and' as const } : {};
+    if (order.length || groups.length || swatches.length || logic.logic) out.push({ filter, ...logic, order, groups, swatches });
+  }
+  return out;
+}
+
+/** A product's own values as the shopper sees them (grouped values collapse into the group's name). */
+export function groupValues(values: string[], setting?: ValueSetting): string[] {
+  if (!setting?.groups?.length) return values;
+  const to = new Map(setting.groups.flatMap((g) => g.values.map((v) => [v, g.label] as const)));
+  return [...new Set(values.map((v) => to.get(v) ?? v))];
+}
+
+const SIZES = ['xxxs', 'xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl', '2xl', 'xxxl', '3xl', '4xl', '5xl'];
+/** Shopify's automatic order: ascending, with a size order for clothing sizes; a seller's manual order wins. */
+export function sortValues<T extends { value: string; count: number }>(rows: T[], setting: ValueSetting | undefined, empty: EmptyValueMode): T[] {
+  const manual = new Map((setting?.order ?? []).map((v, i) => [v, i] as const));
+  const size = (v: string) => SIZES.indexOf(v.toLowerCase());
+  return [...rows].sort((a, b) => {
+    if (empty === 'end' && (a.count === 0) !== (b.count === 0)) return a.count === 0 ? 1 : -1;
+    const ma = manual.get(a.value); const mb = manual.get(b.value);
+    if (ma !== undefined || mb !== undefined) return (ma ?? Infinity) - (mb ?? Infinity);
+    const sa = size(a.value); const sb = size(b.value);
+    if (sa >= 0 && sb >= 0) return sa - sb;
+    return a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}

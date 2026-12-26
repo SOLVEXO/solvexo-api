@@ -4,7 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { SearchConfig, SearchConfigDocument, SearchMiss, SearchMissDocument } from './search-discovery.schema';
-import { FILTERABLE_FIELD_TYPES, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { EMPTY_VALUE_MODES, EmptyValueMode, FILTERABLE_FIELD_TYPES, ValueSetting, cleanValueSettings, fieldValues, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
 
 const CACHE_MS = 30_000;
 
@@ -56,12 +56,36 @@ export class SearchDiscoveryService {
     } catch { return []; }
   }
 
+  /** How filter values are shown. Never throws. */
+  async valueSettings(storeId: string): Promise<{ byFilter: Map<string, ValueSetting>; empty: EmptyValueMode }> {
+    try {
+      const c: any = await this.load(storeId);
+      return { byFilter: new Map(((c.values ?? []) as ValueSetting[]).map((v) => [v.filter, v])), empty: c.emptyValues ?? 'hide' };
+    } catch { return { byFilter: new Map(), empty: 'hide' }; }
+  }
+
+  /** The values the store's live products really have, per filter (what the seller can group, order and colour). */
+  private async availableValues(storeId: string, fields: { key: string; type: string }[]): Promise<Record<string, string[]>> {
+    const repo = this.db.repositories as any;
+    const products: any[] = await repo.productModel.find({ storeId, isDelete: false, status: 'active' }).select('_id vendor merchantType tags').limit(5000).lean();
+    const ids = products.map((p) => String(p._id));
+    const out = new Map<string, Set<string>>();
+    const add = (key: string, v: unknown) => { const s = String(v ?? '').trim(); if (!s) return; if (!out.has(key)) out.set(key, new Set()); if (out.get(key)!.size < 200) out.get(key)!.add(s); };
+    for (const p of products) { add('vendor', p.vendor); add('type', p.merchantType); for (const t of p.tags ?? []) add('tags', t); }
+    const variants: any[] = await repo.productVariantModel.find({ productId: { $in: ids }, status: 'active', isDelete: false }).select('options').lean();
+    for (const v of variants) for (const o of v.options ?? []) if (o?.name) add(`opt:${o.name}`, o.value);
+    const rows: any[] = fields.length ? await repo.metafieldValueModel.find({ storeId, ownerResource: 'product', namespace: 'custom', ownerId: { $in: ids }, key: { $in: fields.map((f) => f.key) } }).select('key value').lean() : [];
+    const types = new Map(fields.map((f) => [f.key, f.type]));
+    for (const r of rows) for (const v of fieldValues(types.get(r.key)!, r.value)) add(`mf:${r.key}`, v);
+    return Object.fromEntries([...out].map(([k, set]) => [k, [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))]));
+  }
+
   async recordMiss(storeId: string, query: string): Promise<void> {
     const q = reportableQuery(query); if (!q) return;
     try { await this.missModel.updateOne({ storeId, query: q }, { $inc: { count: 1 }, $set: { lastAt: new Date() }, $setOnInsert: { storeId, query: q } }, { upsert: true }); } catch { /* a report must never break a search */ }
   }
 
-  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []) }; }
+  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []), values: c.values ?? [], emptyValues: c.emptyValues ?? 'hide', availableValues: await this.eligibleFields(storeId).then((f) => this.availableValues(storeId, f)).catch(() => ({})) }; }
 
   async save(storeId: string, body: any) {
     const set: any = {};
@@ -76,6 +100,11 @@ export class SearchDiscoveryService {
       }
       if (body?.filters !== undefined) set.filters = cleanFilters(body.filters);
       if (body?.sorts !== undefined) set.sorts = cleanSorts(body.sorts);
+      if (body?.values !== undefined) set.values = cleanValueSettings(body.values);
+      if (body?.emptyValues !== undefined) {
+        if (!(EMPTY_VALUE_MODES as readonly string[]).includes(body.emptyValues)) throw new Error('Choose what to do with empty values');
+        set.emptyValues = body.emptyValues;
+      }
       if (body?.showCounts !== undefined) {
         if (typeof body.showCounts !== 'boolean') throw new Error('showCounts must be true or false');
         set.showCounts = body.showCounts;

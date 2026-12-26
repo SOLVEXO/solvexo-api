@@ -1594,7 +1594,7 @@ export class ProductsService {
             videoFirst: body.videoFirst === true,
             tags,
             digital: digitalPayload,
-            ...parseSellingOptions({ vendor: body.vendor }),
+            ...parseSellingOptions({ vendor: body.vendor, merchantType: body.merchantType }),
             requiresPlan: body.requiresPlan === undefined ? null : await this.resolveRequiresPlan(String(storeId), body.requiresPlan),
             quantityOffers: normalizeQuantityTiers(body.quantityOffers),
             payWhatYouWant: normalizePayWhatYouWant(body.payWhatYouWant),
