@@ -1,3 +1,4 @@
+import { PDFDocument } from 'pdf-lib';
 import { DigitalAccessService } from './digital-access.service';
 import { DigitalDeliveryService } from './digital-delivery.service';
 import { DeliveryLog, DigitalAccess } from './digital-access.schema';
@@ -144,5 +145,35 @@ describe('IP anomaly modes', () => {
     s.productModel.rows[0].digital.downloadLimit = 'unlimited';
     for (let i = 0; i < 8; i++) await download(s, '7.7.7.7');
     expect(!!s.accessModel.rows[0].flagged).toBe(false);
+  });
+});
+
+describe('library download stamping', () => {
+  const pdfBytes = async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage();
+    return Buffer.from(await doc.save());
+  };
+  const serve = (bytes: Buffer) => {
+    (global as any).fetch = async () => ({ ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+  };
+
+  it('stamps a file that has "Stamp buyer name" ticked', async () => {
+    const s = setup();
+    s.productModel.rows[0].digital.files[0].stampPdf = true;
+    const original = await pdfBytes();
+    const t = await s.delivery.mintToken('s1', 'c1', 'p1', 0, ctx());
+    serve(original);
+    const file = await s.delivery.redeem(t.token, ctx());
+    expect(file.buffer.length > original.length).toBe(true);
+  });
+
+  it('never serves the original when stamping fails, and gives the download back', async () => {
+    const s = setup();
+    s.productModel.rows[0].digital.pdfStampingEnabled = true;
+    const t = await s.delivery.mintToken('s1', 'c1', 'p1', 0, ctx());
+    serve(Buffer.from('broken'));
+    await expect(s.delivery.redeem(t.token, ctx())).rejects.toThrow('could not be prepared');
+    expect(s.accessModel.rows[0].downloadCount).toBe(0);
   });
 });

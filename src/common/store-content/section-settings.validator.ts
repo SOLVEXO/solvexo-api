@@ -1804,6 +1804,13 @@ export function validateBlockSettings(blockType: string, settings: Record<string
     case 'product_pickup':
       maxLen(settings.heading, 60, 'settings.heading');
       break;
+    case 'product_preview':
+      maxLen(settings.heading, 80, 'settings.heading');
+      maxLen(settings.label, 60, 'settings.label');
+      if (settings.open !== undefined && typeof settings.open !== 'boolean') {
+        throw new BadRequestException('settings.open must be true or false');
+      }
+      break;
     case 'product_text':
       maxLen(settings.text, 1000, 'settings.text');
       oneOf(settings.size, ['small', 'medium', 'large'] as const, 'settings.size');
@@ -2144,7 +2151,7 @@ export const SECTION_ALLOWED_BLOCK_TYPES: AllowedBlockTypesMap = {
   customer_reviews: [],
   booking: [],
   related_products: [],
-  product_main: ['product_media', 'product_title', 'product_price', 'product_variant_picker', 'product_quantity', 'product_buy_buttons', 'product_description', 'product_rating', 'product_sku', 'product_wishlist', 'product_share', 'product_specs', 'product_buy_now', 'product_collapsible_tab', 'product_size_chart', 'product_text', 'product_pickup', 'product_trust_badges', 'product_questions', 'product_frequently_bought'],
+  product_main: ['product_media', 'product_title', 'product_price', 'product_variant_picker', 'product_quantity', 'product_buy_buttons', 'product_description', 'product_rating', 'product_sku', 'product_wishlist', 'product_share', 'product_specs', 'product_buy_now', 'product_collapsible_tab', 'product_size_chart', 'product_text', 'product_pickup', 'product_trust_badges', 'product_questions', 'product_frequently_bought', 'product_preview'],
   search_results: [],
   cart_items: [],
   cart_summary: [],

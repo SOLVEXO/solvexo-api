@@ -3,6 +3,7 @@ import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
 import { normalizeDigital, publicDigitalView } from './digital-input.util';
+import { PREVIEW_PDF_PAGE_COUNT, PREVIEW_WATERMARK_MAX_LENGTH } from './constants/preview.constants';
 import { parseDigitalVersions, VERSION_OPTION_NAME } from './digital-versions.util';
 import { DigitalKeyStock, type DigitalKeyStockDocument } from '../licenses/key-stock.schema';
 import { copiesLeft } from '../common/digital-copies.util';
@@ -184,15 +185,21 @@ export class ProductsService {
           sourceFileIndex: null,
           previewSourcePublicId: null,
           previewSourceResourceType: null,
+          previewSourceFileUrl: null,
         },
       };
     }
 
-    const sourceFileIndex = digital.preview.sourceFileIndex ?? 0;
-    const file = digital.files?.[sourceFileIndex];
+    // The chosen file, or else the first one a preview can be made from (not a removed one, not a ZIP or document).
+    const canPreview = (f: any) =>
+      !!f && !f.archived && /^(application\/pdf$|image\/|video\/|audio\/)/.test(f.mimeType || this.uploadService.resolveMimeType(f.name, ''));
+    const files: any[] = digital.files ?? [];
+    const asked = digital.preview.sourceFileIndex ?? 0;
+    const sourceFileIndex = canPreview(files[asked]) ? asked : files.findIndex(canPreview);
+    const file = files[sourceFileIndex];
     if (!file)
       throw new BadRequestException(
-        'preview.sourceFileIndex does not match any uploaded file',
+        'A preview needs a PDF, image, video or audio file. Add one or switch Preview off.',
       );
 
     const mimeType =
@@ -200,6 +207,7 @@ export class ProductsService {
     const unchanged =
       existingPreview?.enabled &&
       existingPreview?.sourceFileIndex === sourceFileIndex &&
+      existingPreview?.previewSourceFileUrl === file.url &&
       existingPreview?.previewSourcePublicId;
 
     let previewSourcePublicId: string | null = unchanged
@@ -246,8 +254,26 @@ export class ProductsService {
         sourceFileIndex,
         previewSourcePublicId,
         previewSourceResourceType,
+        previewSourceFileUrl: file.url,
+        pageCount: digital.preview.pageCount ?? null,
+        watermarkText: digital.preview.watermarkText ?? null,
       },
     };
+  }
+
+  /** A new version of the previewed file needs a new preview. A failure never blocks publishing the version: the preview is switched off. */
+  private async refreshDigitalPreview(productId: string, fileIndex: number): Promise<void> {
+    const { productModel } = this.databaseService.repositories;
+    const product: any = await productModel.findOne({ _id: productId }).select('digital').lean();
+    const preview = product?.digital?.preview;
+    if (!preview?.enabled || (preview.sourceFileIndex ?? 0) !== fileIndex) return;
+    let next: any;
+    try {
+      next = (await this.prepareDigitalPreview(preview, product.digital)).preview;
+    } catch {
+      next = { enabled: false, sourceFileIndex: null, previewSourcePublicId: null, previewSourceResourceType: null, previewSourceFileUrl: null };
+    }
+    await productModel.updateOne({ _id: productId }, { $set: { 'digital.preview': next } });
   }
 
   /** Public, pre-purchase preview of a digital product — always a watermarked/trimmed derivative, never the original file. */
@@ -295,6 +321,9 @@ export class ProductsService {
     const mimeType =
       file.mimeType || this.uploadService.resolveMimeType(file.name, '');
     const expiresAt = Math.floor(Date.now() / 1000) + 300;
+    // Watermarked with the seller's own words, else the store's name (never the platform's).
+    const store: any = product.digital.preview.watermarkText ? null : await this.databaseService.repositories.storeModel.findOne({ _id: product.storeId }).select('name').lean();
+    const watermark = String(product.digital.preview.watermarkText || store?.name || 'PREVIEW').slice(0, PREVIEW_WATERMARK_MAX_LENGTH);
 
     if (mimeType === 'application/pdf') {
       if (!product.digital.preview.previewSourcePublicId)
@@ -303,6 +332,8 @@ export class ProductsService {
         );
       const pages = this.uploadService.generatePreviewPdfPageUrls(
         product.digital.preview.previewSourcePublicId,
+        watermark,
+        product.digital.preview.pageCount ?? PREVIEW_PDF_PAGE_COUNT,
       );
       return { success: true, data: { type: 'pdf', pages, expiresAt } };
     }
@@ -311,7 +342,7 @@ export class ProductsService {
         success: true,
         data: {
           type: 'image',
-          url: this.uploadService.generatePreviewImageUrl(file.url),
+          url: this.uploadService.generatePreviewImageUrl(file.url, watermark),
           expiresAt,
         },
       };
@@ -321,7 +352,7 @@ export class ProductsService {
         success: true,
         data: {
           type: 'video',
-          url: this.uploadService.generatePreviewVideoUrl(file.url),
+          url: this.uploadService.generatePreviewVideoUrl(file.url, watermark),
           expiresAt,
         },
       };
@@ -1398,6 +1429,7 @@ export class ProductsService {
       [`digital.files.${fileIndex}.history`]: history,
     };
     await productModel.updateOne({ _id: productId, sellerId }, { $set: set });
+    await this.refreshDigitalPreview(productId, fileIndex);
     return { success: true, data: { fileIndex, version, name: next.name, storeId: String(product.storeId), productName: product.name, changelog } };
   }
 

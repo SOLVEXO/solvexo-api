@@ -1021,6 +1021,7 @@ export const BLOCK_TYPES = [
   'product_trust_badges',
   'product_questions',
   'product_frequently_bought',
+  'product_preview',
   'theme_block',
 ] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -1083,6 +1084,7 @@ export type BlockSettingsMap = RequireAllKeys<BlockType, {
   product_size_chart: { label?: string; title?: string; content?: string; imageUrl?: string };
   product_text: { text?: string; size?: 'small' | 'medium' | 'large' };
   product_pickup: { heading?: string };
+  product_preview: { heading?: string; label?: string; open?: boolean };
   product_questions: { heading?: string; showForm?: boolean };
   product_frequently_bought: { heading?: string; maxItems?: number; buttonLabel?: string };
   product_trust_badges: { heading?: string; layout?: 'row' | 'column' | 'grid'; style?: 'plain' | 'boxed'; items?: { icon?: string; title?: string; text?: string }[] };

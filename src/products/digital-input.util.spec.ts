@@ -84,3 +84,20 @@ describe('access links', () => {
     expect(v.previewAvailable).toBe(true);
   });
 });
+
+describe('digital preview choices', () => {
+  const f = (name: string, id: string) => ({ name, url: `private/digital-products/${id}`, mimeType: 'application/pdf' });
+  const files = [f('a.pdf', 'a'), f('b.pdf', 'b')];
+
+  it('picks the source by storage id and keeps pages and watermark', () => {
+    const r = normalizeDigital({ files, preview: { enabled: true, sourceFileUrl: 'private/digital-products/b', pageCount: 5, watermarkText: '  My Shop ' } });
+    expect(r.preview.sourceFileIndex).toBe(1);
+    expect(r.preview.pageCount).toBe(5);
+    expect(r.preview.watermarkText).toBe('My Shop');
+  });
+
+  it('refuses a page count outside 1-10', () => {
+    expect(() => normalizeDigital({ files, preview: { enabled: true, pageCount: 11 } })).toThrow('from 1 to 10');
+    expect(() => normalizeDigital({ files, preview: { enabled: true, pageCount: 0 } })).toThrow('from 1 to 10');
+  });
+});

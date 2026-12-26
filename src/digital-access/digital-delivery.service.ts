@@ -7,6 +7,7 @@ import { DigitalAccessService } from './digital-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { DigitalMailerService } from './digital-mailer.service';
 import { fileInScope } from '../common/digital-file-scope.util';
+import { stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
 import { isStreamableMime, signDigitalStreamToken, verifyDigitalStreamToken } from '../common/digital-stream-token.util';
 
 export const TOKEN_TTL_SECONDS = 300;
@@ -178,6 +179,18 @@ export class DigitalDeliveryService {
     return JSON.parse(raw);
   }
 
+  private async stamp(buffer: Buffer, storeId: string, customerId: string, orderId: string | null): Promise<Buffer> {
+    const { userModel, orderModel } = this.db.repositories as any;
+    const user: any = await userModel.findOne({ _id: customerId }).select('email contactEmail').lean();
+    const order: any = orderId ? await orderModel.findOne({ _id: orderId }).select('orderNumber').lean() : null;
+    try {
+      return await stampPdfBuffer(buffer, stampIdentity(user, customerId), order?.orderNumber ?? '');
+    } catch (e: any) {
+      this.logger.warn(`pdf stamp failed for store ${storeId}: ${e?.message}`);
+      throw new Error('pdf_stamp_failed');
+    }
+  }
+
   /** Step 2 (token only, no JWT): single use. Re-checks can(), concurrency, limit, anomalies. */
   async redeem(token: string, ctx: Ctx): Promise<{ buffer: Buffer; fileName: string; mimeType: string }> {
     if (!token || typeof token !== 'string' || token.length > 200) throw new BadRequestException('Invalid link');
@@ -242,13 +255,15 @@ export class DigitalDeliveryService {
       try {
         const res = await fetch(this.upload.generateSignedUrl(file.url, resourceType, 300));
         if (!res.ok) throw new Error(`storage ${res.status}`);
-        const buffer = Buffer.from(await res.arrayBuffer());
+        let buffer: Buffer = Buffer.from(await res.arrayBuffer());
+        if (wantsPdfStamp(product.digital, file, mimeType)) buffer = await this.stamp(buffer, storeId, customerId, gate.access.sourceOrderId);
         await this.log(storeId, customerId, productId, fileIndex, 'ok', '', ctx, flagged);
         return { buffer, fileName: file.name, mimeType };
       } catch (e: any) {
         // give the unused download back
         await this.access.accessModel.updateOne({ _id: accessId, downloadCount: { $gt: 0 } }, { $inc: { downloadCount: -1 } });
         await this.log(storeId, customerId, productId, fileIndex, 'failed', String(e?.message ?? 'storage_error').slice(0, 100), ctx, flagged);
+        if (e?.message === 'pdf_stamp_failed') throw new BadRequestException('This PDF could not be prepared, please contact the store');
         throw new BadRequestException('Failed to fetch file from storage');
       }
     } finally {

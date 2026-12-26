@@ -1736,6 +1736,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "prevPhoto": "Previous photo",
   "preview": "Preview",
   "previewBefore": "Preview before you buy",
+  "previewFailed": "The preview could not be loaded. Please try again.",
   "qaAsk": "Ask a question",
   "qaEmail": "Email (optional, never shown)",
   "qaEmpty": "No questions yet. Be the first to ask.",

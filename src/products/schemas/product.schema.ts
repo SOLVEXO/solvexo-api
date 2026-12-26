@@ -114,6 +114,18 @@ export class DigitalPreview {
 
   @Prop({ type: String, enum: ['image', 'video'], default: null })
   previewSourceResourceType: 'image' | 'video' | null;
+
+  // The file the preview was made from: a replaced file (new version) must be prepared again.
+  @Prop({ type: String, default: null })
+  previewSourceFileUrl: string | null;
+
+  /** PDF pages a visitor sees (1-10); null = the platform default. */
+  @Prop({ type: Number, default: null })
+  pageCount: number | null;
+
+  /** Written across the preview; null = the store's name. */
+  @Prop({ type: String, default: null })
+  watermarkText: string | null;
 }
 export const DigitalPreviewSchema = SchemaFactory.createForClass(DigitalPreview);
 

@@ -3,12 +3,11 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary } from 'cloudinary';
 import * as streamifier from 'streamifier';
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { stampPdfBuffer } from '../common/pdf-stamp.util';
 import {
   PREVIEW_PDF_PAGE_COUNT,
   PREVIEW_CLIP_SECONDS,
   PREVIEW_IMAGE_MAX_WIDTH,
-  PREVIEW_WATERMARK_TEXT,
   PREVIEW_URL_TTL_SECONDS,
   PREVIEW_SOURCE_FOLDER,
 } from '../products/constants/preview.constants';
@@ -230,41 +229,7 @@ export class UploadService {
 
   // ── PDF Stamping ──
   async stampPdf(publicId: string, userEmail: string, orderNumber: string): Promise<Buffer> {
-    const pdfBuffer = await this.downloadPrivatePdfBuffer(publicId);
-
-    const pdfDoc = await PDFDocument.load(pdfBuffer);
-    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-    const pages = pdfDoc.getPages();
-
-    const stampText = `Licensed to: ${userEmail} | Order: ${orderNumber}`;
-
-    for (const page of pages) {
-      const { width, height } = page.getSize();
-
-      // bottom stamp
-      page.drawText(stampText, {
-        x: 20,
-        y: 15,
-        size: 8,
-        font,
-        color: rgb(0.5, 0.5, 0.5),
-        opacity: 0.6,
-      });
-
-      // diagonal watermark (center)
-      page.drawText(userEmail, {
-        x: width / 2 - 100,
-        y: height / 2,
-        size: 30,
-        font,
-        color: rgb(0.85, 0.85, 0.85),
-        opacity: 0.15,
-        rotate: { type: 'degrees' as any, angle: 45 },
-      });
-    }
-
-    const stampedBytes = await pdfDoc.save();
-    return Buffer.from(stampedBytes);
+    return stampPdfBuffer(await this.downloadPrivatePdfBuffer(publicId), userEmail, orderNumber);
   }
 
   // ── Preview: signed, transformation-scoped URLs (never the original file) ──
@@ -287,13 +252,13 @@ export class UploadService {
     });
   }
 
-  private previewWatermarkOverlay(fontSize: number) {
+  private previewWatermarkOverlay(fontSize: number, text: string) {
     return {
       overlay: {
         font_family: 'Arial',
         font_size: fontSize,
         font_weight: 'bold',
-        text: PREVIEW_WATERMARK_TEXT,
+        text,
       },
       gravity: 'center',
       color: '#FFFFFF',
@@ -324,11 +289,11 @@ export class UploadService {
     });
   }
 
-  generatePreviewImageUrl(publicId: string, expirySeconds: number = PREVIEW_URL_TTL_SECONDS): string {
+  generatePreviewImageUrl(publicId: string, watermark: string, expirySeconds: number = PREVIEW_URL_TTL_SECONDS): string {
     return this.signedTransformUrl(
       publicId,
       'image',
-      [{ width: PREVIEW_IMAGE_MAX_WIDTH, crop: 'limit' }, this.previewWatermarkOverlay(48)],
+      [{ width: PREVIEW_IMAGE_MAX_WIDTH, crop: 'limit' }, this.previewWatermarkOverlay(48, watermark)],
       expirySeconds,
       { format: 'jpg' },
     );
@@ -336,6 +301,7 @@ export class UploadService {
 
   generatePreviewPdfPageUrls(
     publicId: string,
+    watermark: string,
     pageCount: number = PREVIEW_PDF_PAGE_COUNT,
     expirySeconds: number = PREVIEW_URL_TTL_SECONDS,
   ): string[] {
@@ -343,20 +309,20 @@ export class UploadService {
       this.signedTransformUrl(
         publicId,
         'image',
-        [{ page: i + 1 }, { width: PREVIEW_IMAGE_MAX_WIDTH, crop: 'limit' }, this.previewWatermarkOverlay(48)],
+        [{ page: i + 1 }, { width: PREVIEW_IMAGE_MAX_WIDTH, crop: 'limit' }, this.previewWatermarkOverlay(48, watermark)],
         expirySeconds,
         { format: 'jpg' },
       ),
     );
   }
 
-  generatePreviewVideoUrl(publicId: string, clipSeconds: number = PREVIEW_CLIP_SECONDS, expirySeconds: number = PREVIEW_URL_TTL_SECONDS): string {
+  generatePreviewVideoUrl(publicId: string, watermark: string, clipSeconds: number = PREVIEW_CLIP_SECONDS, expirySeconds: number = PREVIEW_URL_TTL_SECONDS): string {
     return this.signedTransformUrl(
       publicId,
       'video',
       [
         { start_offset: 0, end_offset: clipSeconds },
-        { overlay: { font_family: 'Arial', font_size: 32, font_weight: 'bold', text: PREVIEW_WATERMARK_TEXT }, gravity: 'south_east', x: 20, y: 20, color: '#FFFFFF', opacity: 60 },
+        { overlay: { font_family: 'Arial', font_size: 32, font_weight: 'bold', text: watermark }, gravity: 'south_east', x: 20, y: 20, color: '#FFFFFF', opacity: 60 },
       ],
       expirySeconds,
     );

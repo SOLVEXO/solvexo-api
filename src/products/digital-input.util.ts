@@ -1,4 +1,5 @@
 import { normalizeSeatSections, type SeatSection } from '../tickets/seat-map.util';
+import { PREVIEW_PDF_PAGE_MAX, PREVIEW_WATERMARK_MAX_LENGTH } from './constants/preview.constants';
 import { isStreamableMime } from '../common/digital-stream-token.util';
 import { BadRequestException } from '@nestjs/common';
 const DOWNLOAD_LIMITS = ['unlimited', '1', '3', '5'];
@@ -209,10 +210,22 @@ export function normalizeDigital(input: any, existing?: any): any {
 
   // Preview: only the flag + source index come from the client
   const prev = input.preview ?? existing?.preview ?? {};
-  const idx = prev.sourceFileIndex === undefined || prev.sourceFileIndex === null ? null : Number(prev.sourceFileIndex);
-  if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= files.length || files[idx].archived)) {
+  let idx = prev.sourceFileIndex === undefined || prev.sourceFileIndex === null ? null : Number(prev.sourceFileIndex);
+  if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= files.length)) {
     throw new BadRequestException('preview.sourceFileIndex does not match any file');
   }
+  // The chosen file was removed since: the server picks another one (see ProductsService.prepareDigitalPreview).
+  if (idx !== null && files[idx].archived) idx = null;
+  // The seller picks the file by its storage id: the row order in the form is not the stored index.
+  if (typeof prev.sourceFileUrl === 'string') {
+    const found = files.findIndex((f) => !f.archived && f.url === prev.sourceFileUrl);
+    idx = found >= 0 ? found : null;
+  }
+  const pages = prev.pageCount === undefined || prev.pageCount === null || prev.pageCount === '' ? null : Number(prev.pageCount);
+  if (pages !== null && (!Number.isInteger(pages) || pages < 1 || pages > PREVIEW_PDF_PAGE_MAX)) {
+    throw new BadRequestException(`Preview pages must be a whole number from 1 to ${PREVIEW_PDF_PAGE_MAX}`);
+  }
+  const watermark = clean(prev.watermarkText, PREVIEW_WATERMARK_MAX_LENGTH);
 
   return {
     files,
@@ -225,7 +238,7 @@ export function normalizeDigital(input: any, existing?: any): any {
     pdfStampingEnabled: input.pdfStampingEnabled === undefined ? !!existing?.pdfStampingEnabled : !!input.pdfStampingEnabled,
     licenseType: input.licenseType ?? existing?.licenseType ?? undefined,
     buyerDeliveryMessage: input.buyerDeliveryMessage === undefined ? existing?.buyerDeliveryMessage ?? null : clean(input.buyerDeliveryMessage, 2000),
-    preview: { enabled: !!prev.enabled, sourceFileIndex: idx },
+    preview: { enabled: !!prev.enabled, sourceFileIndex: idx, ...(pages ? { pageCount: pages } : {}), ...(watermark ? { watermarkText: watermark } : {}) },
     licenseKeys: normalizeLicenseKeys(input.licenseKeys, existing?.licenseKeys),
     ticket: normalizeTicket(input.ticket, existing?.ticket),
   };

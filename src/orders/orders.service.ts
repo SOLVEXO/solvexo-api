@@ -1,4 +1,5 @@
 import { assertPreorderShippable } from '../common/preorder.util';
+import { stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
 import { fileInScope, scopeForOrderLines } from '../common/digital-file-scope.util';
 import { creditReceivable } from '../b2b/b2b-order.util';
 import { assertCodConfirmedForFulfilment } from '../cod-protection/cod-protection.service';
@@ -901,7 +902,6 @@ export class OrdersService {
 
     // 7. generate tokens for the files of the bought version (all files when the product has no versions)
     const files = product.digital.files;
-    const isPdfStamping = product.digital.pdfStampingEnabled;
     const fileScope = await this.digitalFileScope(order, productId);
 
     const result = files.map((file: any, index: number) => ({ file, index })).filter(({ file, index }) => fileInScope(fileScope, index) && !file.streamOnly).map(({ file, index }) => {
@@ -909,7 +909,7 @@ export class OrdersService {
         file.name,
         file.mimeType ?? 'application/octet-stream',
       );
-      const isPdf = resolvedMimeType === 'application/pdf';
+      const stamped = wantsPdfStamp(product.digital, file, resolvedMimeType);
 
       const token = this.jwtService.sign(
         { userId, orderId, productId, fileIndex: index },
@@ -924,9 +924,9 @@ export class OrdersService {
         fileName: file.name,
         mimeType: resolvedMimeType,
         size: file.size,
-        type: isPdf && isPdfStamping ? 'stamped' : 'download',
+        type: stamped ? 'stamped' : 'download',
         endpoint:
-          isPdf && isPdfStamping
+          stamped
             ? '/api/orders/stream-pdf-token'
             : '/api/orders/download-file',
         token,
@@ -2737,9 +2737,15 @@ export class OrdersService {
       throw new BadRequestException('Failed to fetch file from storage');
 
     const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const buffer = await this.stampIfWanted(Buffer.from(arrayBuffer), product.digital, file, mimeType, order);
 
     return { buffer, fileName: file.name, mimeType };
+  }
+
+  private async stampIfWanted(buffer: Buffer, digital: any, file: any, mimeType: string, order: any): Promise<Buffer> {
+    if (!wantsPdfStamp(digital, file, mimeType)) return buffer;
+    const user = await this.databaseService.repositories.userModel.findOne({ _id: order.userId }).select('email contactEmail').lean();
+    return stampPdfBuffer(buffer, stampIdentity(user, order.userId), order.orderNumber);
   }
 
   async streamStampedPdfByToken(token: string) {
@@ -2804,9 +2810,9 @@ export class OrdersService {
 
     const user = await userModel
       .findOne({ _id: userId })
-      .select('email')
+      .select('email contactEmail')
       .lean();
-    const userEmail = (user as any)?.email || userId;
+    const userEmail = stampIdentity(user, userId);
 
     const stampedBuffer = await this.uploadService.stampPdf(
       file.url,
@@ -2860,9 +2866,7 @@ export class OrdersService {
       file.name,
       file.mimeType ?? 'application/octet-stream',
     );
-    const isPdfStamped =
-      resolvedMimeType === 'application/pdf' &&
-      product.digital?.pdfStampingEnabled;
+    const isPdfStamped = wantsPdfStamp(product.digital, file, resolvedMimeType);
 
     return {
       success: true,
@@ -3989,7 +3993,9 @@ export class OrdersService {
       throw new BadRequestException('Failed to fetch file from storage');
 
     const arrayBuffer = await response.arrayBuffer();
-    return { buffer: Buffer.from(arrayBuffer), fileName: file.name, mimeType };
+    // The download-file route serves this token, so it has to stamp too.
+    const buffer = await this.stampIfWanted(Buffer.from(arrayBuffer), product.digital, file, mimeType, order);
+    return { buffer, fileName: file.name, mimeType };
   }
 
   /** Called once daily by SchedulerService (`runLocked`) — real automated
