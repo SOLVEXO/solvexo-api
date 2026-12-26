@@ -4,7 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { SearchConfig, SearchConfigDocument, SearchMiss, SearchMissDocument } from './search-discovery.schema';
-import { cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { FILTERABLE_FIELD_TYPES, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
 
 const CACHE_MS = 30_000;
 
@@ -39,12 +39,29 @@ export class SearchDiscoveryService {
     try { return pinnedFor((await this.load(storeId)).pinned, await this.terms(storeId, query)); } catch { return []; }
   }
 
+  /** Product custom fields a filter can be made from. Only fields shown on the storefront: a filter makes their values public. */
+  private async eligibleFields(storeId: string): Promise<{ key: string; name: string; type: string }[]> {
+    const defs: any[] = await (this.db.repositories as any).metafieldDefinitionModel
+      .find({ storeId, ownerResource: 'product', namespace: 'custom', storefrontAccess: true, type: { $in: FILTERABLE_FIELD_TYPES } })
+      .select('key name type').sort({ position: 1, createdAt: 1 }).lean();
+    return defs.map((d) => ({ key: d.key, name: d.name, type: d.type }));
+  }
+
+  /** The custom-field filters shoppers get right now: switched on by the seller and still public. Never throws. */
+  async filterFields(storeId: string): Promise<{ key: string; label: string; type: string }[]> {
+    try {
+      const on = new Map<string, any>(((await this.load(storeId)).filters ?? []).filter((f: any) => f.enabled !== false && String(f.key).startsWith('mf:')).map((f: any) => [String(f.key).slice(3), f]));
+      if (!on.size) return [];
+      return (await this.eligibleFields(storeId)).filter((d) => on.has(d.key)).map((d) => ({ key: d.key, label: on.get(d.key).label || d.name, type: d.type }));
+    } catch { return []; }
+  }
+
   async recordMiss(storeId: string, query: string): Promise<void> {
     const q = reportableQuery(query); if (!q) return;
     try { await this.missModel.updateOne({ storeId, query: q }, { $inc: { count: 1 }, $set: { lastAt: new Date() }, $setOnInsert: { storeId, query: q } }, { upsert: true }); } catch { /* a report must never break a search */ }
   }
 
-  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false }; }
+  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []) }; }
 
   async save(storeId: string, body: any) {
     const set: any = {};

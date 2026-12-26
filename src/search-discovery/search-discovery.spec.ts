@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import mongoose, { Connection, Types } from 'mongoose';
-import { cleanFilters, cleanPinned, cleanSorts, defaultSorts, cleanSynonymGroups, expandQuery, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { cleanFilters, cleanPinned, fieldValues, cleanSorts, defaultSorts, cleanSynonymGroups, expandQuery, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
 import { SearchConfigSchema, SearchMissSchema } from './search-discovery.schema';
 import { SearchDiscoveryService } from './search-discovery.service';
 
@@ -129,5 +129,21 @@ d('SearchDiscoveryService on a real MongoDB', () => {
     expect((await svc.publicFilters(S2)).filters.every((f: any) => f.enabled)).toBe(true);
     await svc.save(S1, { filters: [{ key: 'vendor', enabled: false }] });
     const f = (await svc.getConfig(S1)).filters; expect(f[0]).toEqual({ key: 'vendor', enabled: false });
+  });
+});
+
+describe('custom field filters', () => {
+  it('keeps an added field filter with its place and name, and drops bad keys', () => {
+    const out = cleanFilters([{ key: 'mf:material', label: ' Fabric ' }, { key: 'mf:bad key' }, { key: 'price', enabled: false }]);
+    expect(out[0]).toEqual({ key: 'mf:material', enabled: true, label: 'Fabric' });
+    expect(out.some((f) => f.key === 'mf:bad key')).toBe(false);
+  });
+  it('refuses more than 25 filters', () => {
+    expect(() => cleanFilters(Array.from({ length: 20 }, (_, i) => ({ key: 'mf:f' + i })))).toThrow();
+  });
+  it('splits text values, words yes/no, ignores empty', () => {
+    expect(fieldValues('single_line_text_field', 'Cotton, Linen, Cotton')).toEqual(['Cotton', 'Linen']);
+    expect(fieldValues('boolean', 'false')).toEqual(['No']);
+    expect(fieldValues('number_integer', '')).toEqual([]);
   });
 });

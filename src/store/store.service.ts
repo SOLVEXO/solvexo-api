@@ -15,6 +15,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { SearchDiscoveryService } from '../search-discovery/search-discovery.service';
+import { fieldValues } from '../search-discovery/search-discovery.util';
 import { cleanCheckoutBranding } from './checkout-branding.util';
 import { availableStock, AVAILABLE_STOCK_EXPR } from '@/common/stock-availability.util';
 import { importCustomersCsv } from './customer-bulk-import';
@@ -2511,6 +2512,11 @@ export class StoreService {
         },
       ]);
       const info = new Map<string, { minPrice: number; shown: number; inStock: boolean; options: Map<string, Set<string>> }>();
+      // Filters made from product custom fields: they behave like option filters under the name `m.<field key>`.
+      const fields = (await this.searchDiscovery?.filterFields(storeId)) ?? [];
+      const fieldByName = new Map(fields.map((f) => [`m.${f.key}`, f]));
+      // A shared link may name a filter the seller has since removed: it is ignored, not matched against nothing.
+      for (const name of Object.keys(optionFilters)) if (name.startsWith('m.') && !fieldByName.has(name)) delete optionFilters[name];
       for (const a of agg as any[]) {
         const opts = new Map<string, Set<string>>();
         for (const list of a.options ?? []) {
@@ -2522,6 +2528,16 @@ export class StoreService {
         }
         const shown = pricing ? browseDisplayPrice(a.minPrice, a._id, a.cheapestVariantId ? String(a.cheapestVariantId) : null, pricing) : a.minPrice;
         info.set(a._id, { minPrice: a.minPrice, shown, inStock: a.inStock === 1, options: opts });
+      }
+      if (fields.length) {
+        const rows: any[] = await this.databaseService.repositories.metafieldValueModel
+          .find({ storeId, ownerResource: 'product', namespace: 'custom', ownerId: { $in: candidateIds }, key: { $in: fields.map((f) => f.key) } })
+          .select('ownerId key value').lean();
+        for (const row of rows) {
+          const name = `m.${row.key}`;
+          const values = fieldValues(fieldByName.get(name)!.type, row.value);
+          if (values.length) info.get(row.ownerId)?.options.set(name, new Set(values));
+        }
       }
       type Group = 'tags' | 'vendor' | 'productType' | 'availability' | 'price' | 'options';
       const byId = new Map<string, any>(candidates.map((p: any) => [p._id.toString(), p]));
@@ -2597,8 +2613,12 @@ export class StoreService {
           productTypes: toList(tally('productType', (id) => [byId.get(id).productType])),
           vendors: toList(tally('vendor', (id) => (byId.get(id).vendor ? [byId.get(id).vendor] : []))).slice(0, 100),
           tags: toList(tally('tags', (id) => byId.get(id).tags ?? [])).slice(0, 100),
-          options: [...optionNames].sort().slice(0, 10).map((name) => ({
+          options: [
+            ...[...optionNames].filter((n) => !n.startsWith('m.')).sort().slice(0, 10),
+            ...fields.map((f) => `m.${f.key}`),
+          ].map((name) => ({
             name,
+            ...(fieldByName.has(name) ? { label: fieldByName.get(name)!.label } : {}),
             values: toList(tally('options', (id) => [...(info.get(id)?.options.get(name) ?? [])], name)).slice(0, 100),
           })).filter((o) => o.values.length > 0),
         };

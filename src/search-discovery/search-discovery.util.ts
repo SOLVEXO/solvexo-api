@@ -64,18 +64,32 @@ export function pinnedFor(pinned: { query: string; productIds: string[] }[], ter
 export const FILTER_KEYS = ['availability', 'price', 'categories', 'vendor', 'tags', 'options'] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 /** `label` = the seller's own name for the filter on the storefront (empty = the theme's default). */
-export interface FilterSetting { key: FilterKey; enabled: boolean; label?: string }
-export const defaultFilters = (): FilterSetting[] => FILTER_KEYS.map((key) => ({ key, enabled: true }));
+export interface FilterSetting { key: string; enabled: boolean; label?: string }
+export const defaultFilters = (): { key: string; enabled: boolean }[] => FILTER_KEYS.map((key) => ({ key, enabled: true }));
+/** Shopify's limit: standard and custom filters together. */
+export const MAX_FILTERS = 25;
+/** A filter made from a product custom field (metafield): `mf:<field key>`. */
+export const CUSTOM_FILTER_RX = /^mf:[a-z0-9_-]{1,64}$/i;
+/** Field types a filter can be made from (the ones with a short, repeatable value). */
+export const FILTERABLE_FIELD_TYPES = ['single_line_text_field', 'number_integer', 'number_decimal', 'boolean'];
+/** The values one product has for a filter field: text may list several, separated by commas; yes/no fields read as Yes / No. */
+export function fieldValues(type: string, raw: unknown): string[] {
+  const v = String(raw ?? '').trim();
+  if (!v) return [];
+  if (type === 'boolean') return [v === 'true' ? 'Yes' : 'No'];
+  return [...new Set(v.split(',').map((x) => x.trim()).filter(Boolean))].slice(0, 20);
+}
 
 /** Seller order + on/off; unknown keys are dropped and missing ones appended enabled (so a new filter never disappears). */
 export function cleanFilters(input: unknown): FilterSetting[] {
   if (!Array.isArray(input)) throw new Error('Filters must be a list');
   const out: FilterSetting[] = [];
-  for (const f of input) { const key = (f as any)?.key; if ((FILTER_KEYS as readonly string[]).includes(key) && !out.some((o) => o.key === key)) {
+  for (const f of input) { const key = (f as any)?.key; if (typeof key === 'string' && ((FILTER_KEYS as readonly string[]).includes(key) || CUSTOM_FILTER_RX.test(key)) && !out.some((o) => o.key === key)) {
     const label = typeof (f as any)?.label === 'string' ? (f as any).label.replace(/\s+/g, ' ').trim().slice(0, 30) : '';
     out.push(label ? { key, enabled: (f as any)?.enabled !== false, label } : { key, enabled: (f as any)?.enabled !== false });
   } }
   for (const key of FILTER_KEYS) if (!out.some((o) => o.key === key)) out.push({ key, enabled: true });
+  if (out.length > MAX_FILTERS) throw new Error(`You can have at most ${MAX_FILTERS} filters`);
   return out;
 }
 
