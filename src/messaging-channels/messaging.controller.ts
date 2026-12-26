@@ -14,10 +14,12 @@ import { MessagingConsentService } from './messaging-consent.service';
 import { WhatsAppTemplatesService } from './whatsapp-templates.service';
 import { MessagingCampaignsService } from './messaging-campaigns.service';
 import { SmsGatewayService } from './sms-gateway.service';
+import { messagingAnyEnabled, messagingChannelEnabled } from './messaging-enabled.util';
+import type { Channel } from './messaging-rules.util';
 
 /**
- * Seller: WhatsApp marketing (consent list, templates, campaigns). OFF until the platform owner sets MESSAGING_CAMPAIGNS_ENABLED=true:
- * it talks to Meta's WhatsApp Cloud API, whose field mapping has not been verified against a live account. Permission: marketing.manage.
+ * Seller: SMS + WhatsApp marketing (consent list, SMS gateway, templates, campaigns). SMS is on by default (seller's own tested gateway); WhatsApp stays OFF
+ * until the platform owner sets MESSAGING_CAMPAIGNS_ENABLED=true (Meta's WhatsApp Cloud API mapping has not been verified on a live account). Permission: marketing.manage.
  */
 @ApiTags('Messaging channels (seller)')
 @ApiBearerAuth()
@@ -34,50 +36,52 @@ export class MessagingController {
     private readonly db: DatabaseService,
   ) {}
 
-  private async own(req: any, storeId: string) {
-    if (process.env.MESSAGING_CAMPAIGNS_ENABLED !== 'true') throw new ForbiddenException('Messaging campaigns are not available yet.');
+  /** `channel` given: that channel must be switched on. Not given (list/stats of existing campaigns): at least one channel must be on. */
+  private async own(req: any, storeId: string, channel?: Channel) {
+    const ok = channel ? messagingChannelEnabled(channel) : messagingAnyEnabled();
+    if (!ok) throw new ForbiddenException(channel === 'whatsapp' ? 'WhatsApp campaigns are not available yet.' : 'Messaging campaigns are not available yet.');
     await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel as any, storeId, actingSellerId(req.user));
     return { id: String(req.user.userId ?? req.user.sub ?? req.user.id ?? ''), role: String(req.user.role) };
   }
 
   // consent
   @Get('consents') @RequirePermission('marketing.manage')
-  async consents(@Req() req: any, @Param('storeId') s: string, @Query() q: any) { await this.own(req, s); return this.consent.list(s, q); }
+  async consents(@Req() req: any, @Param('storeId') s: string, @Query() q: any) { await this.own(req, s, q?.channel === 'sms' ? 'sms' : 'whatsapp'); return this.consent.list(s, q); }
   @Post('consents/opt-in') @RequirePermission('marketing.manage')
-  async optIn(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s); return this.consent.optIn(s, b?.channel === 'sms' ? 'sms' : 'whatsapp', b?.phone, { source: 'manual', name: b?.name }); }
+  async optIn(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s, b?.channel === 'sms' ? 'sms' : 'whatsapp'); return this.consent.optIn(s, b?.channel === 'sms' ? 'sms' : 'whatsapp', b?.phone, { source: 'manual', name: b?.name }); }
   @Post('consents/opt-out') @RequirePermission('marketing.manage')
-  async optOut(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s); return this.consent.optOut(s, b?.channel === 'sms' ? 'sms' : 'whatsapp', b?.phone, 'seller'); }
+  async optOut(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s, b?.channel === 'sms' ? 'sms' : 'whatsapp'); return this.consent.optOut(s, b?.channel === 'sms' ? 'sms' : 'whatsapp', b?.phone, 'seller'); }
   @AuditStoreWrites('sms_consent', 'marketing')
   @Post('consents/import') @RequirePermission('marketing.manage')
-  async importConsents(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s); return this.consent.importOptIns(s, b?.channel === 'sms' ? 'sms' : 'whatsapp', b?.rows, b?.attested); }
+  async importConsents(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s, b?.channel === 'sms' ? 'sms' : 'whatsapp'); return this.consent.importOptIns(s, b?.channel === 'sms' ? 'sms' : 'whatsapp', b?.rows, b?.attested); }
 
   // SMS gateway
   @Get('sms-gateway') @RequirePermission('marketing.manage')
-  async smsGet(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s); return this.sms.get(s); }
+  async smsGet(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s, 'sms'); return this.sms.get(s); }
   @Put('sms-gateway') @RequirePermission('marketing.manage')
-  async smsSave(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.sms.save(s, await this.own(req, s), b); }
+  async smsSave(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.sms.save(s, await this.own(req, s, 'sms'), b); }
   @Post('sms-gateway/test') @RequirePermission('marketing.manage')
-  async smsTest(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.sms.test(s, await this.own(req, s), b?.phone); }
+  async smsTest(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.sms.test(s, await this.own(req, s, 'sms'), b?.phone); }
   @Post('sms-gateway/enable') @RequirePermission('marketing.manage')
-  async smsEnable(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s); return this.sms.setEnabled(s, b?.enabled === true); }
+  async smsEnable(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s, 'sms'); return this.sms.setEnabled(s, b?.enabled === true); }
   @Post('sms-gateway/webhook-secret') @RequirePermission('marketing.manage')
-  async smsSecret(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s); return this.sms.rotateWebhookSecret(s); }
+  async smsSecret(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s, 'sms'); return this.sms.rotateWebhookSecret(s); }
 
   // templates
   @Get('templates') @RequirePermission('marketing.manage')
-  async listTemplates(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s); return this.templates.list(s); }
+  async listTemplates(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s, 'whatsapp'); return this.templates.list(s); }
   @Post('templates/sync') @RequirePermission('marketing.manage')
-  async sync(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s); return this.templates.sync(s); }
+  async sync(@Req() req: any, @Param('storeId') s: string) { await this.own(req, s, 'whatsapp'); return this.templates.sync(s); }
   @Post('templates') @RequirePermission('marketing.manage')
-  async submit(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s); return this.templates.submit(s, b); }
+  async submit(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { await this.own(req, s, 'whatsapp'); return this.templates.submit(s, b); }
   @Delete('templates/:id') @RequirePermission('marketing.manage')
-  async removeTemplate(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string) { await this.own(req, s); return this.templates.remove(s, id); }
+  async removeTemplate(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string) { await this.own(req, s, 'whatsapp'); return this.templates.remove(s, id); }
 
   // campaigns
   @Get('campaigns') @RequirePermission('marketing.manage')
   async listCampaigns(@Req() req: any, @Param('storeId') s: string, @Query() q: any) { await this.own(req, s); return this.campaigns.list(s, q); }
   @Post('campaigns') @RequirePermission('marketing.manage')
-  async create(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.campaigns.create(s, await this.own(req, s), b); }
+  async create(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.campaigns.create(s, await this.own(req, s, b?.channel === 'sms' ? 'sms' : 'whatsapp'), b); }
   @Patch('campaigns/:id') @RequirePermission('marketing.manage')
   async update(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string, @Body() b: any) { return this.campaigns.update(s, await this.own(req, s), id, b); }
   @Delete('campaigns/:id') @RequirePermission('marketing.manage')

@@ -14,7 +14,9 @@ import { MessagingConsentService } from './messaging-consent.service';
 import { SmsGatewayService } from './sms-gateway.service';
 import { Channel, CHANNELS } from './messaging-rules.util';
 
-const enabled = () => process.env.MESSAGING_CAMPAIGNS_ENABLED === 'true';
+import { messagingAnyEnabled, messagingChannelEnabled } from './messaging-enabled.util';
+
+const enabled = () => messagingAnyEnabled();
 
 /**
  * Storefront (signed-in customer): the customer's OWN messaging consent for this store. An opt-in is an explicit action (a box ticked with a
@@ -37,11 +39,12 @@ export class MessagingStorefrontController {
   /** Which channels this store really offers (feature on + WhatsApp connected / SMS gateway tested and on). */
   private async available(storeId: string) {
     if (!enabled()) return { whatsapp: false, sms: false };
+    const waOn = messagingChannelEnabled('whatsapp'); const smsOn = messagingChannelEnabled('sms');
     const [wa, sms] = await Promise.all([
       this.db.repositories.storeIntegrationModel.exists({ storeId, type: 'whatsapp', provider: 'whatsapp_cloud', status: 'connected' }),
       this.sms.activeConfig(storeId),
     ]);
-    return { whatsapp: !!wa, sms: !!sms };
+    return { whatsapp: waOn && !!wa, sms: smsOn && !!sms };
   }
 
   private async realCustomer(storeId: string, userId: string) {

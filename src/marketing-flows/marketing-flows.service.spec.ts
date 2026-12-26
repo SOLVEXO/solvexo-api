@@ -23,15 +23,16 @@ function setup(opts: { room?: number; segment?: { emails: string[] } | null; sen
   const orders = new FakeModel();
   const users = new FakeModel();
   const stores = new FakeModel();
+  const checkouts = new FakeModel();
   stores.rows.push({ _id: 's1', name: 'Shop', slug: 'shop', contactEmail: 'owner@shop.test', isDelete: false });
   const sent: { to: string; subject: string; headers: any }[] = [];
   const email = { sendMail: async (to: string, subject: string, _h: string, _r: any, headers: any) => { if (opts.sendOk === false) return false; sent.push({ to, subject, headers }); return true; } };
   let room = opts.room ?? 100;
   const ent = { getEmailRoom: async () => room, assertFeatureAllowed: async () => undefined };
   const segs = { resolveMembers: async () => (opts.segment === undefined ? null : opts.segment ? { ids: new Set<string>(), emails: new Set(opts.segment.emails) } : null) };
-  const db: any = { repositories: { storeModel: stores, newsletterSubscriberModel: subs, orderModel: orders, userModel: users, automationSendLogModel: logs, couponModel: new FakeModel() } };
+  const db: any = { repositories: { storeModel: stores, newsletterSubscriberModel: subs, orderModel: orders, userModel: users, checkoutModel: checkouts, automationSendLogModel: logs, couponModel: new FakeModel() } };
   const svc = new MarketingFlowsService(flows as any, runs as any, db, email as any, ent as any, segs as any);
-  return { svc, flows, runs, logs, subs, orders, users, sent, setRoom: (n: number) => { room = n; } };
+  return { svc, flows, runs, logs, subs, orders, users, checkouts, sent, setRoom: (n: number) => { room = n; } };
 }
 
 const UID = '64b7f0f0f0f0f0f0f0f0f0a1';
@@ -195,6 +196,54 @@ describe('MarketingFlowsService engine', () => {
     expect(every.runs.rows.length).toBe(2);
     await every.svc.tick();
     expect(every.runs.rows.length).toBe(2);
+  });
+
+  it('abandoned cart: an idle cart of this store enters once; a fresh cart, another store, or one from before activation does not', async () => {
+    const t = setup();
+    t.users.rows.push({ _id: UID, email: 'shopper@x.test', name: 'Sam' });
+    const idle = new Date(Date.now() - 1_800_000 * 2); // 1 h idle is the minimum
+    const mkCart = (id: string, over: any = {}) => t.checkouts.rows.push({ _id: id, userId: UID, isDelete: false, status: 'pending', recoveredAt: null, items: [{ storeId: 's1' }], createdAt: AFTER, updatedAt: idle, ...over });
+    mkCart('c1');
+    mkCart('c2', { updatedAt: new Date(Date.now() - 600_000) }); // still being edited
+    mkCart('c3', { items: [{ storeId: 's2' }] });
+    mkCart('c4', { createdAt: BEFORE, updatedAt: new Date(Date.now() - 2_400_000) }); // started before the flow was switched on
+    addSub(t, 'shopper@x.test', BEFORE);
+    await addFlow(t, [em('aaaaaaa1', 'You left something')], { trigger: 'abandoned_cart', exitOnOrder: true });
+    await t.svc.tick();
+    expect(t.runs.rows.map((r) => r.refKey)).toEqual(['checkout:c1']);
+    expect(t.sent.map((s) => s.subject)).toEqual(['You left something']);
+    await t.svc.tick();
+    expect(t.runs.rows.length).toBe(1);
+    expect(t.sent.length).toBe(1);
+  });
+
+  it('exit on order: a person who buys after entering is dropped before the next email', async () => {
+    const t = setup();
+    t.users.rows.push({ _id: UID, email: 'shopper@x.test', name: 'Sam' });
+    addSub(t, 'shopper@x.test', AFTER);
+    await addFlow(t, [wait('bbbbbbb1', 1, 'days'), em('aaaaaaa1')], { exitOnOrder: true });
+    await t.svc.tick();
+    expect(t.runs.rows[0].status).toBe('active');
+    t.runs.rows[0].userId = UID;
+    t.runs.rows[0].nextRunAt = new Date(Date.now() - 1000);
+    t.orders.rows.push({ _id: 'o9', userId: UID, orderNumber: '1009', isDelete: false, createdAt: new Date(), sellerOrders: [{ storeId: 's1', status: 'pending' }] });
+    await t.svc.tick();
+    expect(t.sent.length).toBe(0);
+    expect(t.runs.rows[0].status).toBe('exited');
+    expect(t.runs.rows[0].exitReason).toBe('ordered');
+  });
+
+  it('without exitOnOrder the same buyer still gets the email', async () => {
+    const t = setup();
+    t.users.rows.push({ _id: UID, email: 'shopper@x.test', name: 'Sam' });
+    addSub(t, 'shopper@x.test', AFTER);
+    await addFlow(t, [wait('bbbbbbb1', 1, 'days'), em('aaaaaaa1')], { exitOnOrder: false });
+    await t.svc.tick();
+    t.runs.rows[0].userId = UID;
+    t.runs.rows[0].nextRunAt = new Date(Date.now() - 1000);
+    t.orders.rows.push({ _id: 'o9', userId: UID, orderNumber: '1009', isDelete: false, createdAt: new Date(), sellerOrders: [{ storeId: 's1', status: 'pending' }] });
+    await t.svc.tick();
+    expect(t.sent.length).toBe(1);
   });
 
   it('a buyer who is not subscribed enters but is never mailed', async () => {

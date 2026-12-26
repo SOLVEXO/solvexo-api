@@ -60,3 +60,13 @@ describe('normalizeFlowInput', () => {
     expect(waitMs({ amount: 1, unit: 'days' })).toBe(86_400_000);
   });
 });
+
+describe('flow exitOnOrder / abandoned_cart', () => {
+  const steps = [{ type: 'email', subject: 's', message: 'm' }];
+  it('defaults: on for an abandoned-cart flow, off for the others, explicit value wins', () => {
+    expect(normalizeFlowInput({ name: 'a', trigger: 'abandoned_cart', steps }).exitOnOrder).toBe(true);
+    expect(normalizeFlowInput({ name: 'a', trigger: 'subscribed', steps }).exitOnOrder).toBe(false);
+    expect(normalizeFlowInput({ name: 'a', trigger: 'abandoned_cart', steps, exitOnOrder: false }).exitOnOrder).toBe(false);
+    expect(normalizeFlowInput({ name: 'a', trigger: 'order_placed', steps, exitOnOrder: true }).exitOnOrder).toBe(true);
+  });
+});

@@ -17,6 +17,8 @@ import { FlowStep, MAX_FLOWS_PER_STORE, normalizeFlowInput, waitMs } from './mar
 const BATCH = 500;
 const RUNS_PER_TICK = 300;
 const LEASE_MS = 15 * 60_000;
+/** A cart counts as abandoned after this long without any change. */
+const ABANDON_IDLE_MS = 60 * 60_000;
 
 type StoreLite = { _id: any; name: string; slug?: string; customDomain?: string | null; customDomainStatus?: string; contactEmail?: string | null; mailingAddress?: string | null };
 type Outcome = 'sent' | 'skipped' | 'unsubscribed' | 'no_room' | 'failed';
@@ -63,7 +65,7 @@ export class MarketingFlowsService {
 
   private view(f: any, counts?: Record<string, number>) {
     return {
-      id: String(f._id), name: f.name, status: f.status, trigger: f.trigger, steps: f.steps ?? [],
+      id: String(f._id), name: f.name, status: f.status, trigger: f.trigger, steps: f.steps ?? [], exitOnOrder: f.exitOnOrder === true,
       activatedAt: f.activatedAt ?? null, sent: f.sentCount ?? 0,
       people: { active: counts?.active ?? 0, completed: counts?.completed ?? 0, exited: counts?.exited ?? 0 },
       createdAt: f.createdAt, updatedAt: f.updatedAt,
@@ -130,7 +132,7 @@ export class MarketingFlowsService {
     const f = await this.owned(storeId, id);
     if (status === 'active') {
       await this.assertPlan(storeId);
-      const input = normalizeFlowInput({ name: f.name, trigger: f.trigger, steps: f.steps }); // still valid as stored
+      const input = normalizeFlowInput({ name: f.name, trigger: f.trigger, steps: f.steps, exitOnOrder: f.exitOnOrder === true }); // still valid as stored
       await this.checkReferences(storeId, input.steps);
       const now = new Date();
       // First time on: only events from now on enter. Switching back on after a pause keeps the original scan position.
@@ -165,7 +167,7 @@ export class MarketingFlowsService {
     return { success: true, message: `Test email sent to ${email}` };
   }
 
-  private buildEmail(store: StoreLite, step: FlowStep, who: { customerName: string; orderNumber: string }, unsubscribeUrl: string | null, reasonText?: string) {
+  private buildEmail(store: StoreLite, step: FlowStep, who: { customerName: string; orderNumber: string; toCart?: boolean }, unsubscribeUrl: string | null, reasonText?: string) {
     const shopUrl = storePublicUrl(store) ?? '';
     const vars = { customerName: who.customerName || 'there', storeName: store.name, shopUrl, orderNumber: who.orderNumber, discountCode: step.discountCode ?? '' };
     const subject = renderMergeTags(step.subject ?? '', vars);
@@ -175,7 +177,7 @@ export class MarketingFlowsService {
       heading: subject,
       bodyHtml: textToHtml(renderMergeTags(step.message ?? '', vars)),
       extraHtml: step.discountCode ? discountCodeHtml(step.discountCode) : '',
-      cta: shopUrl ? { url: shopUrl, label: step.ctaLabel || 'Shop now' } : null,
+      cta: shopUrl ? { url: who.toCart ? `${shopUrl.replace(/\/+$/, '')}/cart` : shopUrl, label: step.ctaLabel || (who.toCart ? 'Back to my cart' : 'Shop now') } : null,
       reason,
       unsubscribeUrl,
     });
@@ -233,6 +235,24 @@ export class MarketingFlowsService {
         if (joined >= activatedAt) candidates.push({ email: normalizeEmail(s.email), userId: s.userId ?? null, orderNumber: '', refKey: `sub:${normalizeEmail(s.email)}` });
       }
       if (rows.length) newCursor = new Date(rows[rows.length - 1].updatedAt);
+    } else if (flow.trigger === 'abandoned_cart') {
+      const idleBefore = new Date(Date.now() - ABANDON_IDLE_MS);
+      const carts: any[] = await this.r.checkoutModel
+        .find({
+          isDelete: false, status: { $in: ['pending', 'payment_pending'] }, recoveredAt: null, 'items.storeId': storeId,
+          createdAt: { $gte: activatedAt }, updatedAt: { $gte: cursor, $lte: idleBefore },
+        })
+        .select('userId updatedAt').sort({ updatedAt: 1 }).limit(BATCH).lean();
+      const ids = [...new Set(carts.map((c) => String(c.userId)))].filter((x) => isValidObjectId(x));
+      const users: any[] = ids.length ? await this.r.userModel.find({ _id: { $in: ids } }).select('email contactEmail isGuest').lean() : [];
+      const byId = new Map(users.map((u) => [String(u._id), u]));
+      for (const c of carts) {
+        const u = byId.get(String(c.userId));
+        const email = normalizeEmail(u?.contactEmail || (u?.isGuest ? '' : u?.email) || '');
+        if (!email || !email.includes('@')) continue;
+        candidates.push({ email, userId: String(c.userId), orderNumber: '', refKey: `checkout:${c._id}` });
+      }
+      if (carts.length) newCursor = new Date(carts[carts.length - 1].updatedAt);
     } else {
       const orders: any[] = await this.r.orderModel
         .find({ isDelete: false, createdAt: { $gte: cursor }, sellerOrders: { $elemMatch: { storeId, status: { $ne: 'cancelled' } } } })
@@ -300,6 +320,8 @@ export class MarketingFlowsService {
       await this.runModel.updateOne({ _id: run._id }, { $set: { status: 'exited', exitReason: reason, stepIndex: at } });
     };
 
+    if (flow.exitOnOrder === true && (await this.hasBought(storeId, run))) { await exit('ordered', i); return sent; }
+
     for (let guard = 0; i < steps.length && guard < steps.length + 1; guard++) {
       const step = steps[i];
       if (step.type === 'wait') {
@@ -333,6 +355,21 @@ export class MarketingFlowsService {
     return sent;
   }
 
+  /** True once the person ordered from this store after entering the flow (or, for a cart flow, that very cart was paid / recovered). */
+  private async hasBought(storeId: string, run: any): Promise<boolean> {
+    try {
+      if (String(run.refKey).startsWith('checkout:')) {
+        const cid = String(run.refKey).slice('checkout:'.length);
+        if (isValidObjectId(cid) && (await this.r.checkoutModel.exists({ _id: cid, $or: [{ status: 'completed' }, { recoveredAt: { $ne: null } }] }))) return true;
+      }
+      if (!run.userId) return false;
+      return !!(await this.r.orderModel.exists({
+        isDelete: false, userId: String(run.userId), createdAt: { $gte: run.createdAt },
+        sellerOrders: { $elemMatch: { storeId, status: { $ne: 'cancelled' } } },
+      }));
+    } catch { return false; } // a failed lookup must not drop anyone from the flow
+  }
+
   private async sendEmailStep(storeId: string, flow: any, run: any, step: FlowStep): Promise<Outcome> {
     const sub: any = await this.r.newsletterSubscriberModel.findOne({ storeId, email: run.email, isActive: true }).select('unsubscribeToken').lean();
     if (!sub) return 'unsubscribed'; // marketing mail only ever reaches people who are subscribed right now
@@ -353,7 +390,7 @@ export class MarketingFlowsService {
     let name = '';
     if (run.userId && isValidObjectId(run.userId)) name = String(((await this.r.userModel.findById(run.userId).select('name').lean()) as any)?.name ?? '');
     const unsubscribeUrl = newsletterUnsubscribeUrl(sub.unsubscribeToken);
-    const built = this.buildEmail(store, step, { customerName: name, orderNumber: run.orderNumber ?? '' }, unsubscribeUrl);
+    const built = this.buildEmail(store, step, { customerName: name, orderNumber: run.orderNumber ?? '', toCart: String(run.refKey).startsWith('checkout:') }, unsubscribeUrl);
     const ok = await this.emailService.sendMail(run.email, built.subject, built.html, store.contactEmail ?? null, unsubscribeHeaders(unsubscribeUrl), undefined, store.name);
     if (!ok) {
       await this.r.automationSendLogModel.deleteOne({ _id: logId }); // drop the claim so the retry can send

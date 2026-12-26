@@ -29,6 +29,10 @@ export class AbandonedCartSettings {
   @Prop({ type: String, enum: ['subscribed', 'all'], default: 'subscribed' })
   audience: 'subscribed' | 'all';
 
+  // Optional: only customers inside this saved segment of the store get the reminder (null = no extra narrowing).
+  @Prop({ type: String, default: null })
+  customerSegmentId: string | null;
+
   @Prop({ type: String, default: "You left something in your cart" })
   subject: string;
 

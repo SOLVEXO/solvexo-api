@@ -3,7 +3,7 @@ import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
 import { Body, Controller, Delete, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsArray, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { JwtAuthGuard } from '@/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@/auth/guards/roles.guard';
 import { PermissionsGuard } from '@/auth/guards/permissions.guard';
@@ -18,6 +18,7 @@ class FlowDto {
   @IsString() @MaxLength(80) name: string;
   @IsIn([...FLOW_TRIGGERS]) trigger: string;
   @IsArray() steps: unknown[];
+  @IsOptional() @IsBoolean() exitOnOrder?: boolean;
 }
 class StatusDto { @IsIn(['active', 'paused']) status: 'active' | 'paused'; }
 class TestDto {

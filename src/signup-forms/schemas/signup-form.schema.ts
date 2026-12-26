@@ -35,6 +35,9 @@ export class SignupForm {
   @Prop({ type: Boolean, default: true }) teaser: boolean;
   @Prop({ type: String, default: 'Get 10% off', maxlength: 40 }) teaserText: string;
 
+  // Set once this form was turned into a popup of Popups & banners (the form is switched off at the same moment).
+  @Prop({ type: Date, default: null }) migratedToPopupsAt: Date | null;
+
   @Prop({ type: Number, default: 0 }) views: number;
   @Prop({ type: Number, default: 0 }) submissions: number;
 

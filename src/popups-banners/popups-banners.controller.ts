@@ -12,6 +12,7 @@ import { actingSellerId } from '../common/acting-seller-id.util';
 import { PublicCache, PublicCacheInterceptor } from '../storefront/public-cache.interceptor';
 import { PUBLIC_BROWSE_LIMIT } from '../storefront/public-throttle';
 import { resolveCountryFromIp } from '../common/geo-locate.util';
+import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { PopupsBannersService } from './popups-banners.service';
 
 /** Seller / staff side. Bodies are validated by `cleanCampaignInput` (allow-lists), not by class-validator DTOs. */
@@ -59,6 +60,21 @@ export class PublicPopupsBannersController {
   @PublicCache(15, (req: any) => resolveCountryFromIp(req.ip) ?? 'xx', { cdn: false })
   @Get(':storeId')
   list(@Req() req: any, @Param('storeId') storeId: string) { return this.service.listPublic(storeId, resolveCountryFromIp(req.ip)); }
+
+  /** Signed-in customer only: which segment-targeted popups of this store the customer qualifies for (never the member list itself). */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get(':storeId/my-segments')
+  mySegments(@Req() req: any, @Param('storeId') storeId: string) {
+    const s = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.service.mySegmentMatches(s, String(req.user.userId ?? req.user.sub ?? ''));
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post(':storeId/:id/subscribe')
+  subscribe(@Param('storeId') storeId: string, @Param('id') id: string, @Body() body: { email?: string }) { return this.service.subscribe(storeId, id, body?.email); }
 
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
   @HttpCode(200)

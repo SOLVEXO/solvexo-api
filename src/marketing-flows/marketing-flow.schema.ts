@@ -19,6 +19,8 @@ export class MarketingFlow {
   @Prop({ type: String, required: true }) trigger: string;
   // Normalised by marketing-flow.util.ts (never trusted as sent by the browser).
   @Prop({ type: [Object], default: [] }) steps: any[];
+  // A person leaves the flow as soon as they place an order in this store (checked before every step).
+  @Prop({ type: Boolean, default: false }) exitOnOrder: boolean;
 
   // People are only enrolled for events that happen AFTER the flow was first switched on.
   @Prop({ type: Date, default: null }) activatedAt: Date | null;

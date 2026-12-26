@@ -6,6 +6,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { MessagingConsentService } from '../messaging-channels/messaging-consent.service';
 import { SmsGatewayService } from '../messaging-channels/sms-gateway.service';
 import { contactKey } from '../messaging-channels/messaging-rules.util';
+import { messagingChannelEnabled } from '../messaging-channels/messaging-enabled.util';
 import { KhataAccount, KhataAccountDocument } from './khata.schema';
 import { round2 } from './khata-rules.util';
 
@@ -33,7 +34,7 @@ export class KhataRemindersService {
   ) {}
 
   async remind(storeId: string, accountId: string) {
-    if (process.env.MESSAGING_CAMPAIGNS_ENABLED !== 'true') throw new ForbiddenException('Messaging is not available yet');
+    if (!messagingChannelEnabled('sms')) throw new ForbiddenException('Messaging is not available yet');
     const acc: any = await this.accounts.findOne({ _id: accountId, storeId, archived: false }).lean();
     if (!acc) throw new NotFoundException('Account not found');
     if (!(acc.balance > 0)) throw new BadRequestException('This customer owes nothing');

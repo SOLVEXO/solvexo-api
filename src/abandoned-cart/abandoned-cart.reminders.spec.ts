@@ -185,3 +185,34 @@ describe('settings: discount code', () => {
     expect(r.data.discountCode).toBeNull();
   });
 });
+
+describe('segment targeting', () => {
+  const withSegment = (isMember: (store: string, seg: string, user: string) => Promise<boolean>) => {
+    const k = setup({ settings: { enabled: true, delayMinutes: 5, subject: 'Hi', message: 'Back {{cartUrl}}', customerSegmentId: oid(77) } });
+    const svc = new AbandonedCartService({ repositories: k.m } as any, { log: () => undefined } as any,
+      { sendMail: async (to: string, subject: string, html: string, _r: any, headers: any) => { k.sent.push({ to, subject, html, headers }); return true; } } as any,
+      { getLimits: async () => ({ abandonedCartRecoveryAllowed: true }), getEmailRoom: async () => 100, assertFeatureAllowed: async () => undefined } as any,
+      { isMember } as any);
+    return { ...k, svc };
+  };
+  it('mails a member of the chosen segment', async () => {
+    const k = withSegment(async (s, seg, u) => s === 's1' && seg === oid(77) && u === 'u1');
+    k.m.checkoutModel.rows.push(cart());
+    await k.svc.processAbandonedCarts();
+    expect(k.sent.length).toBe(1);
+  });
+  it('skips (and never mails later) a shopper outside the segment', async () => {
+    const k = withSegment(async () => false);
+    k.m.checkoutModel.rows.push(cart());
+    await k.svc.processAbandonedCarts();
+    expect(k.sent.length).toBe(0);
+    expect(k.m.checkoutModel.rows[0].abandonedEmailSuppressedAt).toBeTruthy();
+  });
+  it('a failed segment lookup mails nobody and retries on the next tick', async () => {
+    const k = withSegment(async () => { throw new Error('db down'); });
+    k.m.checkoutModel.rows.push(cart());
+    await k.svc.processAbandonedCarts();
+    expect(k.sent.length).toBe(0);
+    expect(k.m.checkoutModel.rows[0].abandonedEmailSuppressedAt).toBeFalsy();
+  });
+});

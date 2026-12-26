@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Cron } from '@nestjs/schedule';
@@ -18,6 +18,7 @@ import { WhatsAppTemplatesService } from './whatsapp-templates.service';
 import { SmsGatewayService } from './sms-gateway.service';
 import { MAX_SMS_TEXT, smsSegments, withStopFooter } from './sms.util';
 import type { Channel } from './messaging-rules.util';
+import { messagingChannelEnabled } from './messaging-enabled.util';
 import { MessagingConsentService } from './messaging-consent.service';
 import { canSendTemplate, chunk, contactKey, countsFromStatuses, DEFAULT_DAILY_LIMIT, isTransientSendError, MAX_BATCH, remainingToday } from './messaging-rules.util';
 
@@ -129,6 +130,7 @@ export class MessagingCampaignsService {
   async launch(storeId: string, actor: { id: string; role: string }, id: string) {
     const campaign = await this.find(storeId, id);
     if (campaign.status !== 'draft') throw new BadRequestException('This campaign was already started');
+    if (!messagingChannelEnabled(campaign.channel)) throw new ForbiddenException('This messaging channel is not available yet.');
     if (campaign.channel === 'sms') {
       if (!(await this.sms.activeConfig(storeId))) throw new BadRequestException('Set up, test and switch on your SMS gateway first.');
     } else {

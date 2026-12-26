@@ -67,7 +67,7 @@ const BLOCK_PROPS: Record<(typeof CAMPAIGN_BLOCK_TYPES)[number], Record<string, 
     expiredText: str(200), showLabels: bool, hideWhenDone: bool, align: en(['left', 'center', 'right']), labelDays: str(20), labelHours: str(20), labelMinutes: str(20), labelSeconds: str(20),
   },
   coupon: { code: str(60), label: str(80), bg: col, color: col, borderColor: col, dashed: bool, copyLabel: str(30), copiedLabel: str(30), size: num(10, 80), align: en(['left', 'center', 'right']), radius: num(0, 999) },
-  email_form: { placeholder: str(80), buttonLabel: str(60), successText: str(300), consentText: str(300), bg: col, color: col, inputBg: col, inputColor: col, radius: num(0, 999), layout: en(['inline', 'stack']) },
+  email_form: { placeholder: str(80), buttonLabel: str(60), successText: str(300), successCode: str(40), consentText: str(300), bg: col, color: col, inputBg: col, inputColor: col, radius: num(0, 999), layout: en(['inline', 'stack']) },
   float_card: { icon: en(['', ...ICON_NAMES] as unknown as string[]), title: str(120), subtitle: str(200), bg: col, color: col, subColor: col, iconBg: col, iconColor: col, radius: num(0, 99), shadow: bool, href: link, size: num(10, 40), floatMotion: bool },
   shape: { shape: en(['circle', 'blob', 'arch', 'ring', 'dots', 'stripes', 'wave', 'square', 'triangle', 'star', 'diamond', 'cross']), color: col, color2: col, size: num(10, 1600), opacity: num(0, 100), rotate: num(-360, 360), blur: num(0, 80) },
   divider: { look: en(['line', 'dashed', 'dots', 'ornament']), color: col, thickness: num(1, 20), width: num(5, 100), align: en(['left', 'center', 'right']) },
@@ -203,6 +203,7 @@ export function cleanRules(raw: unknown): Record<string, unknown> {
   out.audience = cleanObject(r.audience, 'rules.audience', {
     visitor: en(['all', 'new', 'returning']), auth: en(['all', 'guest', 'logged_in']), cart: en(['any', 'empty', 'has_items']), devices: en(['all', 'desktop', 'mobile']),
     countries: listOf(countryCode, 250), languages: listOf(langCode, 30), cartMinValue: num(0, 100000000),
+    segmentId: (v, p) => { if (typeof v !== 'string' || !/^[a-f0-9]{24}$/i.test(v)) bad(p, 'must be a saved customer segment'); return v; },
   });
   out.schedule = cleanObject(r.schedule, 'rules.schedule', {
     startAt: isoDate, endAt: isoDate, days: listOf((v, p) => { if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 6) bad(p, 'must be 0 (Sunday) to 6'); return v; }, 7), fromTime: timeHm, toTime: timeHm,

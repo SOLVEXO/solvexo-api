@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { isValidObjectId } from 'mongoose';
 
-export const FLOW_TRIGGERS = ['subscribed', 'first_order', 'order_placed'] as const;
+export const FLOW_TRIGGERS = ['subscribed', 'first_order', 'order_placed', 'abandoned_cart'] as const;
 export type FlowTrigger = (typeof FLOW_TRIGGERS)[number];
 
 export const MAX_FLOW_STEPS = 12;
@@ -26,7 +26,7 @@ export interface FlowStep {
   mode?: 'in' | 'not_in';
 }
 
-export interface FlowInput { name: string; trigger: FlowTrigger; steps: FlowStep[] }
+export interface FlowInput { name: string; trigger: FlowTrigger; steps: FlowStep[]; exitOnOrder: boolean }
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -81,5 +81,7 @@ export function normalizeFlowInput(input: unknown): FlowInput {
   if (total > MAX_TOTAL_WAIT_MS) throw new BadRequestException('The waits add up to more than a year');
   if (!steps.some((s) => s.type === 'email')) throw new BadRequestException('A flow needs at least one email step');
   if (steps[steps.length - 1].type !== 'email') throw new BadRequestException('End the flow with an email (a wait or condition at the end does nothing)');
-  return { name, trigger: input.trigger as FlowTrigger, steps };
+  // Leave the flow once the person buys from this store. Default ON for an abandoned-cart flow (stop nagging a buyer), OFF for the others.
+  const exitOnOrder = typeof input.exitOnOrder === 'boolean' ? input.exitOnOrder : input.trigger === 'abandoned_cart';
+  return { name, trigger: input.trigger as FlowTrigger, steps, exitOnOrder };
 }

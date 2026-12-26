@@ -35,6 +35,12 @@ export class UpdateAbandonedCartSettingsDto {
   @IsIn(['subscribed', 'all'])
   audience?: 'subscribed' | 'all';
 
+  @ApiProperty({ required: false, nullable: true, description: 'Only customers in this saved segment get the reminder; null = everyone the audience allows' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  customerSegmentId?: string | null;
+
   @ApiProperty({ required: false, example: 60 })
   @IsOptional()
   @IsNumber()

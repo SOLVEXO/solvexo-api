@@ -1,10 +1,11 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, Logger, ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { buyerEmail } from '../common/buyer-email.util';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { EmailService } from '@/otp/services/email.service';
 import { EntitlementsService } from '@/platform-plans/entitlements.service';
+import { CustomerSegmentsService } from '@/customer-segments/customer-segments.service';
 import { randomBytes } from 'crypto';
 import { UpdateAbandonedCartSettingsDto } from './dto/update-abandoned-cart-settings.dto';
 
@@ -13,7 +14,7 @@ import { discountCodeHtml, escapeHtml, footerAddressHtml, renderDesignedEmail, w
 import { signMarketingOptOutToken, verifyMarketingOptOutToken } from '@/common/marketing-optout-token.util';
 import { pickFields } from '@/common/pick-fields.util';
 
-const ABANDONED_CART_FIELDS = ['enabled', 'audience', 'design', 'html', 'secondDesign', 'secondHtml', 'delayMinutes', 'subject', 'message', 'discountCode', 'secondReminderEnabled', 'secondReminderDelayHours', 'secondSubject', 'secondMessage'] as const;
+const ABANDONED_CART_FIELDS = ['enabled', 'audience', 'customerSegmentId', 'design', 'html', 'secondDesign', 'secondHtml', 'delayMinutes', 'subject', 'message', 'discountCode', 'secondReminderEnabled', 'secondReminderDelayHours', 'secondSubject', 'secondMessage'] as const;
 const DEFAULT_SETTINGS = { enabled: true, audience: 'subscribed' as 'subscribed' | 'all', delayMinutes: 600, subject: 'You left something in your cart', message: "Hi {{customerName}}, you still have items waiting in your cart at {{storeName}}. Complete your order before they're gone: {{cartUrl}}" };
 const SECOND_DEFAULTS = { discountCode: null as string | null, secondReminderEnabled: false, secondReminderDelayHours: 24, secondSubject: 'Still thinking it over?', secondMessage: 'Hi {{customerName}}, your cart at {{storeName}} is still waiting for you. This is our last reminder: {{cartUrl}}' };
 const BATCH_SIZE = 200; // max emails sent per cron tick — never let one runaway backlog block the lock for too long
@@ -44,6 +45,7 @@ export class AbandonedCartService {
     private readonly activityLogService: ActivityLogService,
     private readonly emailService: EmailService,
     private readonly entitlementsService: EntitlementsService,
+    @Optional() private readonly segments?: CustomerSegmentsService,
   ) {}
 
   /** Marketing emails each store may still send this month, worked out once per cron tick (see processAbandonedCarts). */
@@ -93,6 +95,11 @@ export class AbandonedCartService {
       await this.checkDesign(storeId, (dto as any)[d], (dto as any)[h]);
     }
     if ('discountCode' in dto) changes.discountCode = await this.validateDiscountCode(storeId, dto.discountCode);
+    if ('customerSegmentId' in dto) {
+      const seg = dto.customerSegmentId ? String(dto.customerSegmentId) : null;
+      if (seg && !(await (this.r as any).customerSegmentModel.exists({ _id: seg, storeId }))) throw new BadRequestException('Customer segment not found for this store');
+      changes.customerSegmentId = seg;
+    }
     // DEFAULT_SETTINGS only fills fields the seller has not set; a field in this very update must not also be a default.
     const defaults: Record<string, any> = { ...DEFAULT_SETTINGS };
     for (const k of Object.keys(changes)) delete defaults[k];
@@ -330,6 +337,15 @@ export class AbandonedCartService {
         if (((trigger as any).audience ?? 'subscribed') !== 'all') {
           const subscribed = await this.r.newsletterSubscriberModel.exists({ storeId: trigger.storeId, email: String(email).toLowerCase(), isActive: true });
           if (!subscribed) { await suppress(); return 0; }
+        }
+
+        // Optional extra narrowing: only members of the seller's chosen customer segment. A segment that no longer exists, or a failed
+        // lookup, never widens the audience: nobody is mailed.
+        const segId = (trigger as any).customerSegmentId;
+        if (segId && this.segments) {
+          let inside = false;
+          try { inside = await this.segments.isMember(String(trigger.storeId), String(segId), String(checkout.userId)); } catch { return 0; } // retried on the next tick
+          if (!inside) { await suppress(); return 0; }
         }
 
         // Abandoned-checkout emails are free: they do not use up the plan's monthly marketing emails (same as Shopify).

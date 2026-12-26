@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { isEmail } from 'class-validator';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { randomBytes } from 'crypto';
@@ -6,8 +7,16 @@ import { DatabaseService } from '../database/databaseservice';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { StorefrontCachePurgeService } from '../storefront/storefront-cache-purge.service';
+import { CustomerSegmentsService } from '../customer-segments/customer-segments.service';
+import { NewsletterService } from '../newsletter/newsletter.service';
 import { CAMPAIGN_STATUSES, MAX_CAMPAIGNS_PER_STORE, cleanCampaignInput } from './campaign-validate.util';
 import { StoreCampaign, StoreCampaignDocument } from './store-campaign.schema';
+
+/** The code shown after sign-up is handed out only to someone who signed up: the public copy of the design carries a flag instead. */
+function hideSuccessCodes(design: any) {
+  if (!Array.isArray(design?.blocks)) return design;
+  return { ...design, blocks: design.blocks.map((b: any) => (b?.type === 'email_form' && b.props?.successCode ? { ...b, props: { ...b.props, successCode: undefined, hasSuccessCode: true } } : b)) };
+}
 
 const EVENT_FIELD: Record<string, string> = { view: 'views', click: 'clicks', close: 'closes', convert: 'conversions' };
 
@@ -16,7 +25,43 @@ export class PopupsBannersService {
   constructor(
     @InjectModel(StoreCampaign.name) private readonly model: Model<StoreCampaignDocument>,
     private readonly databaseService: DatabaseService,
+    @Optional() private readonly segments?: CustomerSegmentsService,
+    @Optional() private readonly newsletter?: NewsletterService,
   ) {}
+
+  /** A discount code shown after sign-up must be a real, live code of THIS store (a typo is never put in front of shoppers). */
+  private async assertCodes(storeId: string, design: any) {
+    const repos: any = this.databaseService.repositories;
+    for (const b of Array.isArray(design?.blocks) ? design.blocks : []) {
+      const code = b?.type === 'email_form' ? String(b.props?.successCode ?? '').trim().toUpperCase() : '';
+      if (!code) continue;
+      b.props.successCode = code;
+      if (!(await repos.couponModel.exists({ storeId, code, scope: 'seller', isActive: true, isDelete: false }))) throw new BadRequestException(`"${code}" is not an active discount code in this store. Create it under Discounts first.`);
+    }
+  }
+
+  /** A popup may only target a saved segment of ITS OWN store. */
+  private async assertSegment(storeId: string, rules: any) {
+    const id = rules?.audience?.segmentId;
+    if (!id) return;
+    const repos: any = this.databaseService.repositories;
+    if (!(await repos.customerSegmentModel.exists({ _id: id, storeId }))) throw new BadRequestException('Customer segment not found for this store');
+  }
+
+  /**
+   * Which of the live popups' target segments this signed-in customer belongs to (the storefront uses it to show a segment-targeted popup).
+   * Looks at no more than 10 distinct segments; a segment that no longer exists is simply not matched.
+   */
+  async mySegmentMatches(storeId: string, customerId: string): Promise<{ segmentIds: string[] }> {
+    if (!this.segments || !isValidObjectId(storeId) || !customerId) return { segmentIds: [] };
+    const rows: any[] = await this.model.find({ storeId, status: 'live', 'rules.audience.segmentId': { $exists: true, $ne: null } }).select('rules.audience.segmentId').limit(100).lean();
+    const wanted = [...new Set(rows.map((r) => String(r.rules?.audience?.segmentId ?? '')).filter((x) => /^[a-f0-9]{24}$/i.test(x)))].slice(0, 10);
+    const out: string[] = [];
+    for (const id of wanted) {
+      try { if (await this.segments.isMember(storeId, id, customerId)) out.push(id); } catch { /* one broken segment must not hide the others */ }
+    }
+    return { segmentIds: out };
+  }
 
   private async own(storeId: string, sellerId: string) {
     await verifyStoreOwnershipOrForbidden(this.databaseService.repositories.storeModel, storeId, sellerId);
@@ -53,6 +98,8 @@ export class PopupsBannersService {
     await this.own(storeId, sellerId);
     if ((await this.model.countDocuments({ storeId })) >= MAX_CAMPAIGNS_PER_STORE) throw new BadRequestException('This store has reached the safety limit of saved popups. Delete old ones first.');
     const clean = cleanCampaignInput(body, false);
+    await this.assertSegment(storeId, clean.rules);
+    await this.assertCodes(storeId, clean.design);
     const doc = await this.model.create({ storeId, name: clean.name, kind: clean.kind, design: clean.design, rules: clean.rules, status: 'draft' });
     return { success: true, data: this.view(doc.toObject()) };
   }
@@ -60,6 +107,8 @@ export class PopupsBannersService {
   async update(storeId: string, sellerId: string, id: string, body: { name?: unknown; kind?: unknown; design?: unknown; rules?: unknown }) {
     await this.own(storeId, sellerId);
     const clean = cleanCampaignInput(body, true);
+    await this.assertSegment(storeId, clean.rules);
+    await this.assertCodes(storeId, clean.design);
     const set: Record<string, unknown> = {};
     for (const k of ['name', 'kind', 'design', 'rules'] as const) if (clean[k] !== undefined) set[k] = clean[k];
     if (!Object.keys(set).length) throw new BadRequestException('Nothing to change');
@@ -110,8 +159,20 @@ export class PopupsBannersService {
       data: rows
         // country targeting is decided on the server (the visitor's country is not known to the page); an unknown country never matches a targeted popup
         .filter((r: any) => { const list: string[] = r.rules?.audience?.countries ?? []; return !list.length || (!!here && list.includes(here)); })
-        .map((r: any) => ({ id: String(r._id), kind: r.kind, design: r.design ?? {}, rules: r.rules ?? {}, v: new Date(r.updatedAt).getTime() })),
+        .map((r: any) => ({ id: String(r._id), kind: r.kind, design: hideSuccessCodes(r.design ?? {}), rules: r.rules ?? {}, v: new Date(r.updatedAt).getTime() })),
     };
+  }
+
+  /** Storefront: someone typed their email in a popup's sign-up form. Subscribes them (double opt-in applies when the store uses it) and returns the code to show. */
+  async subscribe(storeId: string, id: string, email: unknown) {
+    if (!isValidObjectId(storeId) || !isValidObjectId(id)) throw new NotFoundException('Popup not found');
+    const address = typeof email === 'string' ? email.trim() : '';
+    if (!address || address.length > 254 || !isEmail(address)) throw new BadRequestException('Enter a valid email address');
+    const doc: any = await this.model.findOne({ _id: id, storeId, status: 'live' }).select('design.blocks').lean();
+    const form = (doc?.design?.blocks ?? []).find((b: any) => b?.type === 'email_form');
+    if (!doc || !form || !this.newsletter) throw new NotFoundException('This form is not available');
+    const res: any = await this.newsletter.subscribe(address, { storeId, source: 'store_popup' });
+    return { success: true, message: res?.message, data: { pendingConfirmation: !!res?.data?.pendingConfirmation, discountCode: form.props?.successCode ?? null } };
   }
 
   /** A counter tick from the storefront. Unknown, paused or foreign ids are ignored silently. */
