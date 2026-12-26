@@ -32,6 +32,10 @@ export class MerchandisingController {
   @Put('preorder/:variantId') @RequirePermission('products.edit')
   setPreorder(@Req() req: any, @Param('storeId') st: string, @Param('variantId') v: string, @Body() b: any) { return this.s.setPreorder(st, this.id(req), v, b?.preorder); }
 
+  @Get('recommendations') @RequirePermission('products.view')
+  listRecs(@Req() req: any, @Param('storeId') st: string, @Query() q: any) { return this.s.listRecommendations(st, this.id(req), q); }
+  @Put('recommendations') @RequirePermission('products.edit')
+  bulkRecs(@Req() req: any, @Param('storeId') st: string, @Body() b: any) { return this.s.bulkRecommendations(st, this.id(req), b ?? {}); }
   @Get('recommendations/:productId') @RequirePermission('products.view')
   getRecs(@Req() req: any, @Param('storeId') st: string, @Param('productId') p: string) { return this.s.getRecommendations(st, this.id(req), p); }
   @Put('recommendations/:productId') @RequirePermission('products.edit')

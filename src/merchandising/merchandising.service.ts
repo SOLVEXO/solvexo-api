@@ -9,6 +9,9 @@ import { bundleAvailability, validateBundleShape } from '../common/bundle.util';
 import { normalizePreorderInput, preorderPublicView } from '../common/preorder.util';
 
 export const MAX_RECOMMENDATIONS = 12;
+/** Shopify: up to 10 related and 10 complementary picks per product. */
+export const MAX_PICKS = 10;
+export const MAX_BULK_PRODUCTS = 100;
 export const CART_UPSELL_MODES = ['complementary', 'related', 'best_sellers'] as const;
 export type CartUpsellMode = (typeof CART_UPSELL_MODES)[number];
 export interface CartUpsellSettings { enabled: boolean; title: string; maxItems: number; mode: CartUpsellMode }
@@ -180,24 +183,20 @@ export class MerchandisingService {
     if (raw === undefined) return [];
     if (!Array.isArray(raw)) throw new BadRequestException(`${label} must be a list`);
     const ids = [...new Set(raw.map((x) => (typeof x === 'string' ? x : '')))];
-    if (ids.length > MAX_RECOMMENDATIONS) throw new BadRequestException(`At most ${MAX_RECOMMENDATIONS} products per list`);
+    if (ids.length > MAX_PICKS) throw new BadRequestException(`At most ${MAX_PICKS} products per list`);
     if (ids.some((id) => !isValidObjectId(id))) throw new BadRequestException(`${label}: invalid product`);
     if (ids.includes(selfId)) throw new BadRequestException(`${label}: a product cannot recommend itself`);
     return ids;
   }
 
-  async setRecommendations(storeId: string, sellerId: string, productId: string, body: { relatedProductIds?: unknown; complementaryProductIds?: unknown }) {
+  async setRecommendations(storeId: string, sellerId: string, productId: string, body: { relatedProductIds?: unknown; complementaryProductIds?: unknown; relatedMode?: unknown }) {
     await this.assertOwned(storeId, sellerId);
     await this.product(storeId, productId);
-    const $set: Record<string, string[]> = {};
+    const $set: Record<string, any> = {};
     if (body.relatedProductIds !== undefined) $set.relatedProductIds = this.cleanIdList(body.relatedProductIds, 'Related products', productId);
     if (body.complementaryProductIds !== undefined) $set.complementaryProductIds = this.cleanIdList(body.complementaryProductIds, 'Complementary products', productId);
-    // Every id must be a live, ACTIVE product of THIS store — another store's product is rejected, never silently dropped.
-    const all = [...new Set(Object.values($set).flat())];
-    if (all.length) {
-      const ok: any[] = await this.r.productModel.find({ _id: { $in: all }, storeId, isDelete: false, status: 'active' }).select('_id').lean();
-      if (ok.length !== all.length) throw new BadRequestException('Every recommended product must be an active product of this store');
-    }
+    await this.assertPickable(storeId, [...($set.relatedProductIds ?? []), ...($set.complementaryProductIds ?? [])]);
+    if (body.relatedMode !== undefined) $set.relatedMode = this.cleanMode(body.relatedMode);
     this.invalidate(storeId);
     await this.r.productModel.updateOne({ _id: productId, storeId }, { $set });
     return this.getRecommendations(storeId, sellerId, productId);
@@ -212,7 +211,64 @@ export class MerchandisingService {
       return ids.map((id) => m.get(id)).filter(Boolean).map((x: any) => ({ id: String(x._id), name: x.name, image: x.images?.[0] ?? null }));
     };
     const auto = await this.resolveRecommendations(storeId, productId, { limit: 6, ignoreManual: true });
-    return { success: true, data: { related: await byIds(p.relatedProductIds ?? []), complementary: await byIds(p.complementaryProductIds ?? []), autoPreview: auto } };
+    return { success: true, data: { relatedMode: p.relatedMode ?? 'ahead', related: await byIds(p.relatedProductIds ?? []), complementary: await byIds(p.complementaryProductIds ?? []), autoPreview: auto } };
+  }
+
+  private cleanMode(raw: unknown): 'ahead' | 'manual' {
+    if (raw !== 'ahead' && raw !== 'manual') throw new BadRequestException('relatedMode must be ahead or manual');
+    return raw;
+  }
+
+  /** Every id must be a live, ACTIVE product of THIS store — another store's product is rejected, never silently dropped. */
+  private async assertPickable(storeId: string, ids: string[]) {
+    const all = [...new Set(ids)];
+    if (!all.length) return;
+    const ok: any[] = await this.r.productModel.find({ _id: { $in: all }, storeId, isDelete: false, status: 'active' }).select('_id').lean();
+    if (ok.length !== all.length) throw new BadRequestException('Every recommended product must be an active product of this store');
+  }
+
+  /** The seller's product list with each product's picks (Search & discovery, Recommendations). */
+  async listRecommendations(storeId: string, sellerId: string, q: { search?: unknown; page?: unknown; limit?: unknown }) {
+    await this.assertOwned(storeId, sellerId);
+    const page = Math.max(1, Number(q.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
+    const search = typeof q.search === 'string' ? q.search.trim().slice(0, 80) : '';
+    const filter: any = { storeId, isDelete: false, ...(search ? { name: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } } : {}) };
+    const [rows, total] = await Promise.all([
+      this.r.productModel.find(filter).select('name images relatedProductIds complementaryProductIds relatedMode').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean() as Promise<any[]>,
+      this.r.productModel.countDocuments(filter),
+    ]);
+    const ids = [...new Set(rows.flatMap((p) => [...(p.relatedProductIds ?? []), ...(p.complementaryProductIds ?? [])]))];
+    const named: any[] = ids.length ? await this.r.productModel.find({ _id: { $in: ids }, storeId, isDelete: false }).select('name').lean() : [];
+    const names = new Map(named.map((x) => [String(x._id), x.name as string]));
+    const picks = (list: string[] = []) => list.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! }));
+    const items = rows.map((p) => ({ id: String(p._id), name: p.name, image: p.images?.[0] ?? null, relatedMode: p.relatedMode ?? 'ahead', related: picks(p.relatedProductIds), complementary: picks(p.complementaryProductIds) }));
+    return { success: true, data: { items, total, page, limit } };
+  }
+
+  /** One change for many products. 'add' keeps what a product already has; 'replace' overwrites the lists that were sent. */
+  async bulkRecommendations(storeId: string, sellerId: string, body: { productIds?: unknown; relatedProductIds?: unknown; complementaryProductIds?: unknown; relatedMode?: unknown; how?: unknown }) {
+    await this.assertOwned(storeId, sellerId);
+    const targets = Array.isArray(body.productIds) ? [...new Set(body.productIds.filter((x): x is string => typeof x === 'string' && isValidObjectId(x)))] : [];
+    if (!targets.length || targets.length > MAX_BULK_PRODUCTS) throw new BadRequestException(`Choose 1 to ${MAX_BULK_PRODUCTS} products`);
+    const related = body.relatedProductIds === undefined ? undefined : this.cleanIdList(body.relatedProductIds, 'Related products', '');
+    const complementary = body.complementaryProductIds === undefined ? undefined : this.cleanIdList(body.complementaryProductIds, 'Complementary products', '');
+    const mode = body.relatedMode === undefined ? undefined : this.cleanMode(body.relatedMode);
+    if (!related && !complementary && !mode) throw new BadRequestException('Nothing to change');
+    await this.assertPickable(storeId, [...(related ?? []), ...(complementary ?? [])]);
+    const rows: any[] = await this.r.productModel.find({ _id: { $in: targets }, storeId, isDelete: false }).select('relatedProductIds complementaryProductIds').lean();
+    const merged = (own: string, had: string[] = [], add: string[]) => [...new Set([...(body.how === 'add' ? had : []), ...add])].filter((id) => id !== own).slice(0, MAX_PICKS);
+    for (const p of rows) {
+      const own = String(p._id);
+      const $set: Record<string, any> = {};
+      if (related) $set.relatedProductIds = merged(own, p.relatedProductIds, related);
+      if (complementary) $set.complementaryProductIds = merged(own, p.complementaryProductIds, complementary);
+      if (mode) $set.relatedMode = mode;
+      await this.r.productModel.updateOne({ _id: own, storeId }, { $set });
+    }
+    this.invalidate(storeId);
+    this.log(storeId, sellerId, 'recommendations_bulk_updated', `Recommendations updated for ${rows.length} product(s)`, storeId);
+    return { success: true, data: { updated: rows.length } };
   }
 
   /** Slim storefront cards for candidate products: only live, visible, purchasable ones, in the candidate order. */

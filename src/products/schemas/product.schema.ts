@@ -254,6 +254,10 @@ export class Product {
   @Prop({ type: [String], default: [] })
   relatedProductIds: string[];
 
+  /** Related products: 'ahead' = the seller's picks first, then automatic ones; 'manual' = only the picks. */
+  @Prop({ type: String, enum: ['ahead', 'manual'], default: 'ahead' })
+  relatedMode: string;
+
   @Prop({ type: String, default: null })
   subCategoryId: string | null;
 
