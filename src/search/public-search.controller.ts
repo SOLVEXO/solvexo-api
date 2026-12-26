@@ -69,7 +69,8 @@ export class PublicSearchController {
 
     // A variant SKU also finds its product (SKUs live on the variants).
     const skuProductIds: string[] = await productVariantModel.distinct('productId', { storeId, isDelete: false, sku: rx });
-    const [products, collections, content, tagRows] = await Promise.all([
+    const boostedIds = (await this.discovery?.boosted(storeId, q)) ?? [];
+    const [matched, collections, content, tagRows, boosted] = await Promise.all([
       productModel.find({ storeId, isDelete: false, status: 'active', $or: [{ name: rx }, { vendor: rx }, { productType: rx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 200) } }] : [])] }).select('name slug images').sort({ createdAt: -1 }).limit(read).lean(),
       collectionModel.find({ storeId, isDelete: false, status: 'active', name: rx }).select('name slug image').limit(limit).lean(),
       this.contentMatches(storeId, rx, limit),
@@ -78,7 +79,10 @@ export class PublicSearchController {
         { $project: { name: 1, tags: 1, vendor: 1 } },
         { $limit: 200 },
       ]),
+      boostedIds.length ? productModel.find({ _id: { $in: boostedIds }, storeId, isDelete: false, status: 'active' }).select('name slug images').limit(limit).lean() : Promise.resolve([]),
     ]);
+    const boostedSet = new Set((boosted as any[]).map((p) => String(p._id)));
+    const products: any[] = [...(boosted as any[]), ...(matched as any[]).filter((p) => !boostedSet.has(String(p._id)))];
 
     const productIds = (products as any[]).map((p) => String(p._id));
     const variants: any[] = productIds.length
@@ -88,7 +92,9 @@ export class PublicSearchController {
     for (const v of variants) if (!cheapest.has(v.productId)) cheapest.set(v.productId, v);
     const buyable = new Set(variants.filter((v) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0).map((v) => String(v.productId)));
     const inStock = (p: any) => buyable.has(String(p._id));
-    const shown = (how.outOfStock === 'hide' ? (products as any[]).filter(inStock) : how.outOfStock === 'last' ? soldOutLast(products as any[], inStock) : (products as any[])).slice(0, limit);
+    // A sold-out product gets no boost, whatever the sold-out setting.
+    const ranked = [...products.filter((p) => boostedSet.has(String(p._id)) && inStock(p)), ...products.filter((p) => !boostedSet.has(String(p._id)) || !inStock(p))];
+    const shown = (how.outOfStock === 'hide' ? ranked.filter(inStock) : how.outOfStock === 'last' ? soldOutLast(ranked, inStock) : ranked).slice(0, limit);
 
     // Query suggestions: matching tags + the title words/phrases that start with what was typed.
     const lower = q.toLowerCase();

@@ -2382,12 +2382,14 @@ export class StoreService {
       filter.$or = [{ categoryId: { $in: categoryIdList } }, { subCategoryId: { $in: categoryIdList } }];
     }
     if (query.tag && query.tag !== 'all') filter.tags = query.tag;
+    // Products the seller boosted for this search are found even when their own text does not match.
+    const boostedIds = String(query.search ?? '').trim() ? (await this.searchDiscovery?.boosted(storeId, String(query.search))) ?? [] : [];
     if (query.search && String(query.search).trim()) {
       // Like Shopify: the term matches the title, vendor, product type and tags.
       const searchRx = { $regex: (await this.searchDiscovery?.regexSource(storeId, String(query.search))) ?? String(query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
       // ...and a variant SKU (SKUs live on the variants, so look the products up through them).
       const skuProductIds = await this.databaseService.repositories.productVariantModel.distinct('productId', { storeId, isDelete: false, sku: searchRx });
-      filter.$and = [...(filter.$and ?? []), { $or: [{ name: searchRx }, { vendor: searchRx }, { productType: searchRx }, { merchantType: searchRx }, { tags: searchRx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 500) } }] : [])] }];
+      filter.$and = [...(filter.$and ?? []), { $or: [{ name: searchRx }, { vendor: searchRx }, { productType: searchRx }, { merchantType: searchRx }, { tags: searchRx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 500) } }] : []), ...(boostedIds.length ? [{ _id: { $in: boostedIds } }] : [])] }];
     }
     // Collection membership — resolved via CollectionsService (manual: the
     // seller's own ordered pick; automatic: category/tag rule, evaluated
@@ -2396,11 +2398,8 @@ export class StoreService {
     // collections module.
     // A collection keeps the seller's own product order unless the buyer picked another sort.
     let collectionOrder: string[] | null = null;
-    // Products the seller pinned for this exact search come first (only when no other sort was chosen).
-    if (query.search && [undefined, null, '', 'newest', 'manual', 'default'].includes(query.sort)) {
-      const pins = await this.searchDiscovery?.pinned(storeId, String(query.search));
-      if (pins?.length) collectionOrder = pins;
-    }
+    // Boosted products lead the results, only when the shopper has not picked another sort.
+    const boostFirst = boostedIds.length && [undefined, null, '', 'newest', 'manual', 'default'].includes(query.sort) ? boostedIds : [];
     // `collectionId` may hold several ids separated by commas: the products of all of them, first collection first.
     const collectionIdList = String(query.collectionId ?? '').split(',').map((x: string) => x.trim()).filter((x: string) => x && x !== 'all').slice(0, 12);
     if (collectionIdList.length) {
@@ -2483,7 +2482,7 @@ export class StoreService {
     const soldOut = String(query.search ?? '').trim() ? (await this.searchDiscovery?.behaviour(storeId))?.outOfStock ?? 'show' : 'show';
     const wantFacets = query.facets === true || query.facets === 'true' || query.facets === '1';
     const needsVariantInfo = priceSort || hasMin || hasMax || !!availability || tagsFilter.length > 0 || vendorFilter.length > 0
-      || productTypeFilter.length > 0 || Object.keys(optionFilters).length > 0 || wantFacets || soldOut !== 'show';
+      || productTypeFilter.length > 0 || Object.keys(optionFilters).length > 0 || wantFacets || soldOut !== 'show' || boostFirst.length > 0;
 
     let total: number;
     let products: any[];
@@ -2593,6 +2592,11 @@ export class StoreService {
           .select('_id')
           .lean();
         ids = ordered.map((p: any) => p._id.toString());
+      }
+      // A boost ranks a product higher only while it can be bought.
+      if (boostFirst.length) {
+        const lead = boostFirst.filter((id) => ids.includes(id) && info.get(id)?.inStock);
+        if (lead.length) ids = [...lead, ...ids.filter((id) => !lead.includes(id))];
       }
       if (soldOut === 'last') ids = soldOutLast(ids, (id) => !!info.get(id)?.inStock);
       total = ids.length;

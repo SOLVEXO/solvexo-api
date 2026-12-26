@@ -194,3 +194,34 @@ export const searchBehaviour = (c: any): SearchBehaviour => ({
 export function soldOutLast<T>(rows: T[], inStock: (row: T) => boolean): T[] {
   return [...rows.filter(inStock), ...rows.filter((r) => !inStock(r))];
 }
+
+/** A product boost (Shopify): search words for which this product is shown, ahead of the other results. */
+export interface Boost { productId: string; terms: string[] }
+export const MAX_TERMS_PER_BOOST = 10;
+export const MAX_BOOSTED_PRODUCTS = 200;
+export function cleanBoosts(input: unknown): Boost[] {
+  if (!Array.isArray(input)) throw new Error('Product boosts must be a list');
+  const out: Boost[] = [];
+  for (const raw of input as any[]) {
+    const productId = String(raw?.productId ?? '');
+    if (!/^[0-9a-f]{24}$/i.test(productId) || out.some((o) => o.productId === productId)) continue;
+    const terms = [...new Set<string>((Array.isArray(raw?.terms) ? raw.terms : []).map((t: unknown) => norm(t).slice(0, 80)).filter(Boolean))];
+    if (terms.length > MAX_TERMS_PER_BOOST) throw new Error(`A product can have at most ${MAX_TERMS_PER_BOOST} search words`);
+    if (terms.length) out.push({ productId, terms });
+  }
+  if (out.length > MAX_BOOSTED_PRODUCTS) throw new Error(`At most ${MAX_BOOSTED_PRODUCTS} products can be boosted`);
+  return out;
+}
+/** The older "pinned products for a search word" settings, read as boosts. */
+export function boostsFromPinned(pinned: { query: string; productIds: string[] }[]): Boost[] {
+  const by = new Map<string, string[]>();
+  for (const p of pinned ?? []) for (const id of p.productIds ?? []) {
+    const terms = by.get(id) ?? [];
+    if (!terms.includes(p.query) && terms.length < MAX_TERMS_PER_BOOST) terms.push(p.query);
+    by.set(id, terms);
+  }
+  return [...by].map(([productId, terms]) => ({ productId, terms }));
+}
+export const boostedFor = (boosts: Boost[], terms: string[]): string[] => boosts.filter((b) => b.terms.some((t) => terms.includes(t))).map((b) => b.productId);
+/** A stored config's boosts (a config saved before boosts existed has only pinned products). */
+export const boostsOf = (c: any): Boost[] => (Array.isArray(c?.boosts) ? c.boosts : boostsFromPinned(c?.pinned ?? []));

@@ -14,6 +14,8 @@ export class SearchConfig {
   @Prop({ type: [{ _id: false, key: String, enabled: Boolean }], default: [] }) sorts: { key: string; enabled: boolean }[];
   /** Show "(12)" product counts next to each filter value. */
   @Prop({ type: Boolean, default: true }) showCounts: boolean;
+  /** Product boosts; missing = derived from the older `pinned` list. */
+  @Prop({ type: [{ _id: false, productId: String, terms: [String] }], default: undefined }) boosts?: { productId: string; terms: string[] }[];
   /** Search behaviour; missing = the defaults in `searchBehaviour`. */
   @Prop({ type: String, default: 'last' }) outOfStock: string;
   @Prop({ type: [String], default: undefined }) resultTypes?: string[];

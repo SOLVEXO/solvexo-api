@@ -4,7 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { SearchConfig, SearchConfigDocument, SearchMiss, SearchMissDocument } from './search-discovery.schema';
-import { OUT_OF_STOCK_MODES, PREDICTIVE_TYPES, RESULT_TYPES, SearchBehaviour, cleanTypes, searchBehaviour, EMPTY_VALUE_MODES, EmptyValueMode, FILTERABLE_FIELD_TYPES, ValueSetting, cleanValueSettings, fieldValues, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { boostedFor, boostsFromPinned, boostsOf, cleanBoosts, OUT_OF_STOCK_MODES, PREDICTIVE_TYPES, RESULT_TYPES, SearchBehaviour, cleanTypes, searchBehaviour, EMPTY_VALUE_MODES, EmptyValueMode, FILTERABLE_FIELD_TYPES, ValueSetting, cleanValueSettings, fieldValues, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
 
 const CACHE_MS = 30_000;
 
@@ -56,6 +56,11 @@ export class SearchDiscoveryService {
     } catch { return []; }
   }
 
+  /** Products boosted for this search (the typed words or one of their synonyms). Never throws. */
+  async boosted(storeId: string, query: string): Promise<string[]> {
+    try { return boostedFor(boostsOf(await this.load(storeId)), await this.terms(storeId, query)); } catch { return []; }
+  }
+
   /** Sold-out handling and result types. Never throws: search must work without this feature. */
   async behaviour(storeId: string): Promise<SearchBehaviour> {
     try { return searchBehaviour(await this.load(storeId)); } catch { return searchBehaviour(null); }
@@ -90,18 +95,24 @@ export class SearchDiscoveryService {
     try { await this.missModel.updateOne({ storeId, query: q }, { $inc: { count: 1 }, $set: { lastAt: new Date() }, $setOnInsert: { storeId, query: q } }, { upsert: true }); } catch { /* a report must never break a search */ }
   }
 
-  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []), ...searchBehaviour(c), values: c.values ?? [], emptyValues: c.emptyValues ?? 'hide', availableValues: await this.eligibleFields(storeId).then((f) => this.availableValues(storeId, f)).catch(() => ({})) }; }
+  /** Names of this store's live products among `ids`. */
+  private async ownProducts(storeId: string, ids: string[]): Promise<Map<string, string>> {
+    const rows: any[] = ids.length ? await (this.db.repositories as any).productModel.find({ _id: { $in: ids }, storeId, isDelete: false }).select('_id name').lean() : [];
+    return new Map(rows.map((r) => [String(r._id), r.name]));
+  }
+
+  async getConfig(storeId: string) { this.cache.delete(storeId); const c: any = await this.load(storeId); return { synonyms: c.synonyms ?? [], pinned: c.pinned ?? [], filters: c.filters?.length ? c.filters : defaultFilters(), sorts: c.sorts?.length ? c.sorts : defaultSorts(), showCounts: c.showCounts !== false, availableFields: await this.eligibleFields(storeId).catch(() => []), ...searchBehaviour(c), boosts: boostsOf(c), boostProducts: Object.fromEntries(await this.ownProducts(storeId, boostsOf(c).map((b) => b.productId)).catch(() => new Map<string, string>())), values: c.values ?? [], emptyValues: c.emptyValues ?? 'hide', availableValues: await this.eligibleFields(storeId).then((f) => this.availableValues(storeId, f)).catch(() => ({})) }; }
 
   async save(storeId: string, body: any) {
     const set: any = {};
     try {
       if (body?.synonyms !== undefined) set.synonyms = cleanSynonymGroups(body.synonyms);
-      if (body?.pinned !== undefined) {
-        const pinned = cleanPinned(body.pinned);
-        const ids = [...new Set(pinned.flatMap((p) => p.productIds))];
-        const own = ids.length ? await (this.db.repositories as any).productModel.find({ _id: { $in: ids }, storeId, isDelete: false }).select('_id').lean() : [];
-        const ok = new Set(own.map((o: any) => String(o._id)));
-        set.pinned = pinned.map((p) => ({ query: p.query, productIds: p.productIds.filter((i) => ok.has(i)) })).filter((p) => p.productIds.length);
+      // `pinned` is what a dashboard from before boosts still sends.
+      if (body?.boosts !== undefined || body?.pinned !== undefined) {
+        const boosts = body.boosts !== undefined ? cleanBoosts(body.boosts) : boostsFromPinned(cleanPinned(body.pinned));
+        const own = await this.ownProducts(storeId, boosts.map((b) => b.productId));
+        set.boosts = boosts.filter((b) => own.has(b.productId));
+        set.pinned = [];
       }
       if (body?.filters !== undefined) set.filters = cleanFilters(body.filters);
       if (body?.sorts !== undefined) set.sorts = cleanSorts(body.sorts);
