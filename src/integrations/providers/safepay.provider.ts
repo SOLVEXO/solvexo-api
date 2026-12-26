@@ -23,7 +23,7 @@ import {
  * NOT independently verified — flagged for the team to confirm against a
  * real sandbox account before going live: the exact JSON body field names
  * for the "setup" (create tracker) call, and the full set of query params
- * required by the hosted-checkout redirect beyond `tracker`/`environment`
+ * required by the hosted-checkout redirect beyond `tracker`/`environment`/`tbt`
  * (their SDK's `createCheckoutUrl` type also lists `tbt`, `source`,
  * `order_id`, `redirect_url`, `cancel_url` — `tbt` in particular is
  * unexplained in the SDK and needs confirming from a live `setup` response
@@ -116,9 +116,26 @@ export class SafepayPaymentProvider implements PaymentProvider {
     redirectUrl.searchParams.set('order_id', order.orderId);
     redirectUrl.searchParams.set('redirect_url', order.returnUrl);
     redirectUrl.searchParams.set('cancel_url', order.cancelUrl);
-    if (tracker?.tbt) redirectUrl.searchParams.set('tbt', tracker.tbt);
+    // The hosted page refuses a tracker on its own ("Session expired!"): it needs the merchant's time-limited
+    // "tbt" token from the passport endpoint. Checked against the Safepay sandbox on 2026-12-26.
+    const tbt = tracker?.tbt ?? (await this.issueTbt(config));
+    redirectUrl.searchParams.set('tbt', tbt);
 
     return { redirectUrl: redirectUrl.toString(), sessionId: token };
+  }
+
+  private async issueTbt(config: DecryptedPaymentConfig): Promise<string> {
+    const res = await fetch(`${this.apiBase(config.mode)}/client/passport/v1/token`, {
+      method: 'POST',
+      headers: this.authHeaders(config),
+    });
+    if (!res.ok) {
+      throw new Error(`Safepay passport token failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    }
+    const data = await res.json();
+    const token = typeof data?.data === 'string' ? data.data : data?.data?.token;
+    if (!token) throw new Error('Safepay passport response did not include a token');
+    return token;
   }
 
   async verifyPayment(reference: string, config: DecryptedPaymentConfig): Promise<PaymentStatus> {

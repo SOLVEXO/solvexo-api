@@ -30,7 +30,9 @@ describe('SafepayPaymentProvider', () => {
 
   describe('initiatePayment', () => {
     it('posts to the sandbox setup endpoint and builds a hosted-checkout redirect URL carrying the tracker token', async () => {
-      fetchMock.mockResolvedValue(jsonResponse({ data: { tracker: { token: 'track_abc123', state: 'TRACKER_INITIATED' } } }));
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ data: { tracker: { token: 'track_abc123', state: 'TRACKER_INITIATED' } } }))
+        .mockResolvedValueOnce(jsonResponse({ data: 'tbt_xyz789' }));
 
       const session = await provider.initiatePayment(ORDER, CONFIG);
 
@@ -42,12 +44,28 @@ describe('SafepayPaymentProvider', () => {
       expect(session.redirectUrl).toContain('sandbox.api.getsafepay.com/embedded/');
       expect(session.redirectUrl).toContain('tracker=track_abc123');
       expect(session.redirectUrl).toContain('environment=sandbox');
+      // Without this token the hosted page answers "Session expired!".
+      expect(session.redirectUrl).toContain('tbt=tbt_xyz789');
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://sandbox.api.getsafepay.com/client/passport/v1/token',
+        expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'x-sfpy-merchant-secret': 'sk_test_123' }) }),
+      );
+    });
+
+    it('fails clearly when the passport token cannot be issued', async () => {
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ data: { tracker: { token: 'track_1' } } }))
+        .mockResolvedValueOnce(jsonResponse({ message: 'nope' }, false, 401));
+      await expect(provider.initiatePayment(ORDER, CONFIG)).rejects.toThrow('Safepay passport token failed (401)');
     });
 
     it('uses the live host and secret when mode is live', async () => {
-      fetchMock.mockResolvedValue(jsonResponse({ data: { tracker: { token: 'track_live1' } } }));
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ data: { tracker: { token: 'track_live1' } } }))
+        .mockResolvedValueOnce(jsonResponse({ data: 'tbt_live' }));
       await provider.initiatePayment(ORDER, { ...CONFIG, mode: 'live' });
       expect(fetchMock).toHaveBeenCalledWith('https://api.getsafepay.com/order/payments/v3/', expect.anything());
+      expect(fetchMock).toHaveBeenCalledWith('https://api.getsafepay.com/client/passport/v1/token', expect.anything());
     });
 
     it('throws when Safepay does not return a tracker token', async () => {
