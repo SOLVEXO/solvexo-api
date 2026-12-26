@@ -17,7 +17,6 @@ import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { GuestSessionService } from '@/auth/guest-session.service';
 import { CustomDomainsService } from '@/store/custom-domains.service';
 import { BuyerSubscriptionWindDownService } from '@/subscriptions/buyer-subscription-wind-down.service';
-import { PlatformSubscriptionsService } from '@/platform-subscriptions/platform-subscriptions.service';
 import { FinanceService } from '@/finance/finance.service';
 import { RedisService } from '@/redis/redis.service';
 import { FbrDiService } from '../fbr-di/fbr-di.service';
