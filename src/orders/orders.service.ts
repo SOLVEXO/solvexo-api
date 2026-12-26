@@ -1,3 +1,4 @@
+import { formatStoreDate, loadStoreClock, storeDayKey, storeStartOfToday } from '../common/store-timezone.util';
 import { assertPreorderShippable } from '../common/preorder.util';
 import { licenceCount, stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
 import { fileInScope, scopeForOrderLines } from '../common/digital-file-scope.util';
@@ -416,7 +417,7 @@ export class OrdersService {
     if (query.time && query.time !== 'all') {
       const now = new Date();
       if (query.time === 'today') {
-        matchFilter.createdAt = { $gte: new Date(now.setHours(0, 0, 0, 0)) };
+        matchFilter.createdAt = { $gte: storeStartOfToday(await loadStoreClock(storeModel, storeIds[0]), now) };
       } else if (query.time === 'week') {
         const week = new Date();
         week.setDate(week.getDate() - 7);
@@ -751,7 +752,7 @@ export class OrdersService {
     if (query.time && query.time !== 'all') {
       const now = new Date();
       if (query.time === 'today')
-        matchFilter.createdAt = { $gte: new Date(now.setHours(0, 0, 0, 0)) };
+        matchFilter.createdAt = { $gte: storeStartOfToday(await loadStoreClock(storeModel, storeIds[0]), now) };
       else if (query.time === 'week') {
         const week = new Date();
         week.setDate(week.getDate() - 7);
@@ -776,6 +777,7 @@ export class OrdersService {
     const userMap = new Map(users.map((u: any) => [String(u._id), u]));
 
     const rows: (string | number)[][] = [];
+    const clock = await loadStoreClock(storeModel, storeIds[0]);
     for (const order of orders as any[]) {
       const so = order.sellerOrders.find((s: any) =>
         storeIds.includes(s.storeId),
@@ -784,7 +786,7 @@ export class OrdersService {
       const user = userMap.get(String(order.userId));
       rows.push([
         order.orderNumber,
-        new Date(order.createdAt).toISOString().split('T')[0],
+        storeDayKey(order.createdAt, clock),
         user?.name ?? 'Unknown',
         buyerEmail(user as any) ?? '',
         so.fulfillmentType,
@@ -883,7 +885,7 @@ export class OrdersService {
         );
         if (new Date() > expiryDate) {
           throw new BadRequestException(
-            `Download link expired on ${expiryDate.toDateString()}`,
+            `Download link expired on ${formatStoreDate(expiryDate, await loadStoreClock(this.databaseService.repositories.storeModel, product.storeId))}`,
           );
         }
       }
@@ -4039,7 +4041,7 @@ export class OrdersService {
           recipientId: so.sellerId, recipientRole: 'seller', storeId: so.storeId,
           type: NOTIFICATION_TYPES.ORDER_PAYMENT_OVERDUE,
           title: 'Order payment overdue',
-          body: `Order ${order.orderNumber} (${symbol} ${amount}) was due ${new Date(order.dueDate).toLocaleDateString()} and is still unpaid.`,
+          body: `Order ${order.orderNumber} (${symbol} ${amount}) was due ${formatStoreDate(order.dueDate, await loadStoreClock(this.databaseService.repositories.storeModel, so.storeId))} and is still unpaid.`,
           data: { orderId: order._id.toString(), link: `/store/${so.storeId}/orders/${order._id.toString()}` },
         });
       }

@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { formatStoreDate } from '../common/store-timezone.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
@@ -82,7 +83,7 @@ export class B2BRemindersService {
         );
         if (claim.modifiedCount === 0) continue;
         const storeId = String(o.sellerOrders?.[0]?.storeId ?? '');
-        const store: any = await storeModel.findById(storeId).select('slug customDomain customDomainStatus primaryDomain').lean();
+        const store: any = await storeModel.findById(storeId).select('slug customDomain customDomainStatus primaryDomain timezone country').lean();
         const base = storePublicUrl(store);
         const admins: any[] = await this.buyers.find({ storeId, locationId: o.b2b.locationId, role: 'location_admin', status: 'active' }).select('userId').lean();
         const userIds = [...new Set([String(o.userId), ...admins.map((a) => String(a.userId))])];
@@ -95,7 +96,7 @@ export class B2BRemindersService {
             vars: {
               customerName: u.name ?? '', orderNumber: String(o.orderNumber), orderUrl: url, poNumber: o.b2b.poNumber ?? '—',
               amountDue: `${o.currency} ${rec.outstanding.toLocaleString('en-US', { maximumFractionDigits: 2 })}`,
-              dueDate: rec.dueDate ? new Date(rec.dueDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
+              dueDate: rec.dueDate ? formatStoreDate(rec.dueDate, store) : '',
               reminderNote: kind === 'overdue' ? 'This invoice is now overdue. Please arrange payment as soon as you can.' : 'This invoice is due soon.',
             },
             ...(url ? { cta: { label: 'View order', url } } : {}),

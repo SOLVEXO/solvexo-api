@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { isValidObjectId } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -148,9 +149,10 @@ export class CustomerSegmentsService {
       rows.push(...customers);
       if (page >= pagination.totalPages) break;
     }
+    const clock = await loadStoreClock(this.repos.storeModel, storeId);
     const csv = toCsv(
       ['Name', 'Email', 'Phone', 'Orders', 'Total spent', 'Last order', 'Marketing', 'Tags'],
-      rows.map((c) => [c.name ?? '', c.email ?? '', c.phone ?? '', c.orderCount ?? 0, c.totalSpent ?? 0, c.lastOrderAt ? new Date(c.lastOrderAt).toISOString().slice(0, 10) : '', c.marketingStatus ?? '', (c.tags ?? []).join('; ')]),
+      rows.map((c) => [c.name ?? '', c.email ?? '', c.phone ?? '', c.orderCount ?? 0, c.totalSpent ?? 0, c.lastOrderAt ? storeDayKey(c.lastOrderAt, clock) : '', c.marketingStatus ?? '', (c.tags ?? []).join('; ')]),
     );
     this.log(storeId, sellerId, 'segment_exported', `Customer segment "${s.name}" exported (${rows.length} rows)`, segmentId);
     return { filename: `segment-${s.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`, csv };

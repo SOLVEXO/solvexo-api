@@ -1,3 +1,4 @@
+import { formatStoreDate } from '../common/store-timezone.util';
 import { preorderCanFill } from '../common/preorder.util';
 import { copiesLeft } from '../common/digital-copies.util';
 import { solvexoEmail } from '../notifications/templates/notification-email.template';
@@ -810,7 +811,7 @@ export class PaymentService {
     // up as a silent ledger reversal + the "Needs Attention" count; a seller
     // had no push/notification-feed signal that a new dispute exists at all.
     for (const storeId of storeIds) {
-      const store = await this.databaseService.repositories.storeModel.findById(storeId).select('sellerId').lean();
+      const store = await this.databaseService.repositories.storeModel.findById(storeId).select('sellerId timezone country').lean();
       if (!store) continue;
       this.notificationsService
         .notify({
@@ -819,7 +820,7 @@ export class PaymentService {
           storeId,
           type: NOTIFICATION_TYPES.DISPUTE_OPENED,
           title: 'New payment dispute',
-          body: `A buyer disputed a ${disputeAmount} ${(dispute.currency || 'usd').toUpperCase()} charge${dueBy ? ` — evidence due by ${dueBy.toLocaleDateString()}` : ''}.`,
+          body: `A buyer disputed a ${disputeAmount} ${(dispute.currency || 'usd').toUpperCase()} charge${dueBy ? ` — evidence due by ${formatStoreDate(dueBy, store as any)}` : ''}.`,
           data: { disputeId: dispute.id, storeId },
         })
         .catch(() => {});
@@ -844,7 +845,7 @@ export class PaymentService {
     const entry = (transaction.disputes ?? []).find((d: any) => d.disputeId === dispute.id);
     if (!entry) return;
     for (const storeId of entry.storeIds ?? []) {
-      const store = await this.databaseService.repositories.storeModel.findById(storeId).select('sellerId').lean();
+      const store = await this.databaseService.repositories.storeModel.findById(storeId).select('sellerId timezone country').lean();
       if (!store) continue;
       this.notificationsService
         .notify({

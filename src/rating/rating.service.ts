@@ -1,3 +1,4 @@
+import { loadStoreClock, storeStartOfMonth } from '../common/store-timezone.util';
 import {
   Injectable,
   BadRequestException,
@@ -620,8 +621,7 @@ export class RatingService {
     let totalResponseMs = 0;
     let responseTimeCount = 0;
 
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthStart = storeStartOfMonth(await loadStoreClock((this as any).stores ?? (this as any).databaseService?.repositories?.storeModel, storeId));
     let reviewsThisMonth = 0;
 
     for (const r of allReviews) {

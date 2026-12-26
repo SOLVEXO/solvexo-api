@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Cron } from '@nestjs/schedule';
@@ -275,7 +276,7 @@ export class SellingPlansService {
     // Re-check after the claim: cancelled / paused / skipped in the meantime means no order.
     const fresh: any = await this.contracts.findOne({ _id: c._id, status: 'active', cyclesDone: c.cyclesDone }).lean();
     if (!fresh) { await release(); return { ok: false, skipped: 'changed' }; }
-    const store: any = await this.db.repositories.storeModel.findOne({ _id: c.storeId, isDelete: false }).select('sellerId name slug customDomain customDomainStatus primaryDomain status').lean();
+    const store: any = await this.db.repositories.storeModel.findOne({ _id: c.storeId, isDelete: false }).select('sellerId name slug customDomain customDomainStatus primaryDomain status timezone country').lean();
     if (!store) { await release(); return { ok: false, skipped: 'store gone' }; }
     let draftId: string | null = null;
     try {
@@ -300,7 +301,7 @@ export class SellingPlansService {
       const finished = c.terms.maxCycles != null && cycleNo >= c.terms.maxCycles;
       await this.cycles.updateOne({ contractId: String(c._id), cycleNo }, { $set: { status: 'ordered', orderId: done.orderId, amount: round2(draft.total ?? goods) } });
       await this.contracts.updateOne({ _id: c._id, cyclesDone: c.cyclesDone }, { $set: { cyclesDone: cycleNo, lastOrderId: done.orderId, lastOrderAt: now, nextBillingAt: next, stockFailures: 0, dunningStage: 0, ...(finished ? { status: 'completed' } : {}) } });
-      await this.notify('subscription_renewal_placed', store, c, { orderNumber: done.orderNumber, orderId: done.orderId, nextDate: finished ? '' : next.toISOString().slice(0, 10), amountDue: `${round2(draft.total ?? goods)} ${draft.currency ?? ''}`.trim() });
+      await this.notify('subscription_renewal_placed', store, c, { orderNumber: done.orderNumber, orderId: done.orderId, nextDate: finished ? '' : storeDayKey(next, store), amountDue: `${round2(draft.total ?? goods)} ${draft.currency ?? ''}`.trim() });
       return { ok: true, orderNumber: done.orderNumber };
     } catch (e: any) {
       if (draftId) { try { await this.moduleRef.get(DraftOrdersService, { strict: false }).deleteDraft(c.storeId, String(store.sellerId), draftId); } catch { /* best effort */ } }

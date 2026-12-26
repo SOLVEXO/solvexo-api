@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { formatStoreDate, loadStoreClock } from '../common/store-timezone.util';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
@@ -186,7 +187,7 @@ export class StoreCreditService {
       this.notificationsService.notify({
         recipientId: customerId, recipientRole: 'user', type: NOTIFICATION_TYPES.STORE_CREDIT_RECEIVED,
         title: 'You received store credit',
-        body: `You've been given ${amount.toFixed(2)} ${currency} in store credit${expiresAt ? ` (expires ${expiresAt.toISOString().slice(0, 10)})` : ''}. It will be applied at checkout.`,
+        body: `You've been given ${amount.toFixed(2)} ${currency} in store credit${expiresAt ? ` (expires ${formatStoreDate(expiresAt, await loadStoreClock(this.db.repositories.storeModel, storeId))})` : ''}. It will be applied at checkout.`,
         data: { storeId },
       }).catch(() => undefined);
     } else {

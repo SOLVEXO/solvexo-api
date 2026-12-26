@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { formatStoreDate, loadStoreClock } from '../common/store-timezone.util';
 import { diffFields } from '@/activity-log/activity-log-format.util';
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
@@ -56,7 +57,7 @@ export class MarketingService {
     });
 
     const discountLabel = dto.discountType === 'percentage' ? `${dto.discountValue}% off` : `$ ${dto.discountValue} off`;
-    const expiryLabel = coupon.expiresAt ? ` — expires ${coupon.expiresAt.toLocaleDateString()}` : '';
+    const expiryLabel = coupon.expiresAt ? ` — expires ${formatStoreDate(coupon.expiresAt, await loadStoreClock(this.r.storeModel, storeId))}` : '';
 
     this.activityLogService.log({
       storeId,

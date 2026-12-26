@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { storeDayKey } from '../common/store-timezone.util';
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb, PDFImage } from 'pdf-lib';
 
 /** The store's own identity, as printed on the document. Resolved from
@@ -35,6 +36,8 @@ export interface PoPdfData {
   poNumber: string;
   status: string;
   issuedAt: Date;
+  /** The store's time zone: the dates on the order are that store's calendar days. */
+  timeZone?: string;
   expectedAt: Date | null;
   orderedAt: Date | null;
   currency: string;
@@ -71,10 +74,8 @@ function tint(accent: [number, number, number], amount: number) {
   );
 }
 
-function formatDate(d: Date | null): string {
-  if (!d || Number.isNaN(new Date(d).getTime())) return '—';
-  const x = new Date(d);
-  return `${String(x.getUTCDate()).padStart(2, '0')} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`;
+function formatDate(d: Date | null, timeZone?: string): string {
+  return d ? storeDayKey(d, { timezone: timeZone }) : '—';
 }
 
 /** Standard Helvetica can only encode WinAnsi characters — a product named in
@@ -269,8 +270,8 @@ export async function buildPurchaseOrderPdf(data: PoPdfData, brand: PoPdfBrand):
   // ── meta strip ──
   const meta: [string, string][] = [
     ['PO number', data.poNumber],
-    ['Date issued', formatDate(data.issuedAt)],
-    ['Expected delivery', formatDate(data.expectedAt)],
+    ['Date issued', formatDate(data.issuedAt, data.timeZone)],
+    ['Expected delivery', formatDate(data.expectedAt, data.timeZone)],
     ['Status', data.status.replace(/_/g, ' ')],
   ];
   need(50);

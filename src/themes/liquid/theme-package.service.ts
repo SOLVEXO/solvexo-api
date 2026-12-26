@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { resolveStoreTimeZone } from '../../common/store-timezone.util';
 import { getCurrencyDecimals } from '../../common/currency-metadata.const';
 import { bundleAvailability } from '../../common/bundle.util';
 import { preorderPublicView } from '../../common/preorder.util';
@@ -408,7 +409,7 @@ export class ThemePackageService {
       blogPostModel, storePageModel,
     } = this.db.repositories;
     const store = await storeModel.findById(storeId)
-      .select('name slug logo baseCurrency currencyDisplay description tagline contactEmail contactPhone primaryDomain')
+      .select('name slug logo baseCurrency currencyDisplay timezone country description tagline contactEmail contactPhone primaryDomain')
       .lean();
     if (!store) throw new NotFoundException('Store not found');
     const productFilter: Record<string, any> = { storeId, status: 'active', isDelete: false };
@@ -652,6 +653,7 @@ export class ThemePackageService {
         phone: store.contactPhone ?? '',
         money_format: liquidMoneyFormat(currency, store.currencyDisplay),
         currency_display: store.currencyDisplay ?? 'symbol',
+        timezone: resolveStoreTimeZone(store as any),
         enabled_payment_types: ['visa', 'master', 'american_express', 'apple_pay', 'google_pay'],
       },
       localization: singleMarketLocalization(currency, store.country),
@@ -1329,7 +1331,7 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
     readFile: async (file: string) => { const t = findTemplate(file); if (t === undefined) throw new Error(`ENOENT: ${file}`); return t; },
     readFileSync: (file: string) => { const t = findTemplate(file); if (t === undefined) throw new Error(`ENOENT: ${file}`); return t; },
   };
-  const engine = new Liquid({ fs: virtualFs as any, root: ['.'], extname: '.liquid', strictFilters: false, strictVariables: false, ownPropertyOnly: true, renderLimit: 8000, memoryLimit: 32 * 1024 * 1024 });
+  const engine = new Liquid({ fs: virtualFs as any, root: ['.'], extname: '.liquid', strictFilters: false, strictVariables: false, ownPropertyOnly: true, renderLimit: 8000, memoryLimit: 32 * 1024 * 1024, timezoneOffset: String(contextOverrides.shop?.timezone ?? 'UTC') });
   // Shopify's {% content_for 'blocks' %} (children of the current section/block) and {% content_for 'block', type: 'x', id: 'y' %} (static block).
   const parsedTemplates = new Map<string, any>();
   const parseTemplate = (path: string) => {

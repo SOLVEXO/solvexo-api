@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, resolveStoreTimeZone, storeDayKey } from '../common/store-timezone.util';
 import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PosFiscalService } from './pos-fiscal.service';
 import { randomBytes } from 'crypto';
@@ -158,8 +159,11 @@ body{margin:0;background:#f4f1ee;font:16px/1.45 -apple-system,BlinkMacSystemFont
     const cns: any[] = await this.r.posCreditNoteModel.find({ saleId: String(sale._id) }).sort({ seq: 1 }).lean();
     const rows = (sale.items ?? []).map((i: any) => `<tr><td>${esc(i.name)}${i.hsCode ? `<div class="sub">HS ${esc(i.hsCode)}</div>` : ''}<div class="sub">${esc(i.qty)} × ${m(i.priceMinor ?? Math.round(i.price * 10 ** exp))}</div></td><td class="r">${m(i.netMinor ?? i.lineTotalMinor)}</td><td class="r">${m(i.taxMinor ?? 0)}</td></tr>`).join('');
     const pays = (sale.payments?.length ? sale.payments : [{ method: sale.paymentMethod, amountMinor: sale.totalMinor }]).map((p: any) => `<tr><td>${esc(METHOD_LABEL[p.method] ?? p.method)}</td><td class="r">${m(p.amountMinor ?? Math.round((p.amount ?? 0) * 10 ** exp))}</td></tr>`).join('');
-    const when = new Date(sale.invoice.issuedAt).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-    const notes = cns.length ? `<h2>Credit notes</h2><table>${cns.map((c) => `<tr><td><a href="/r/${esc(token)}/credit-note/${esc(c.number)}">${esc(c.number)}</a><div class="sub">${esc(new Date(c.createdAt).toISOString().slice(0, 10))}</div></td><td class="r">−${m(c.totalMinor)}</td></tr>`).join('')}</table>` : '';
+    const clock = await loadStoreClock(this.r.storeModel, sale.storeId);
+    const tz = resolveStoreTimeZone(clock);
+    const issued = new Date(sale.invoice.issuedAt);
+    const when = `${storeDayKey(issued, clock)} ${issued.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz })} ${tz}`;
+    const notes = cns.length ? `<h2>Credit notes</h2><table>${cns.map((c) => `<tr><td><a href="/r/${esc(token)}/credit-note/${esc(c.number)}">${esc(c.number)}</a><div class="sub">${esc(storeDayKey(c.createdAt, clock))}</div></td><td class="r">−${m(c.totalMinor)}</td></tr>`).join('')}</table>` : '';
     const body = `${this.sellerBlock(sale.invoice.seller)}<h2>Tax invoice <span class="badge">${esc(sale.invoice.number)}</span></h2><div class="sub">${esc(when)}${sale.invoice.offlineRef ? ` · offline ref ${esc(sale.invoice.offlineRef)}` : ''}</div>
 <table><tr><th>Item</th><th class="r">Value excl. tax</th><th class="r">Tax</th></tr>${rows}</table>
 <table><tr><td>Subtotal</td><td class="r">${m(sale.subtotalMinor)}</td></tr>${Number(sale.discountMinor) > 0 ? `<tr><td>Discount</td><td class="r">−${m(sale.discountMinor)}</td></tr>` : ''}<tr><td>Sales tax</td><td class="r">${m(sale.taxMinor)}</td></tr><tr class="tot"><td>Total</td><td class="r">${m(sale.totalMinor)}</td></tr></table>

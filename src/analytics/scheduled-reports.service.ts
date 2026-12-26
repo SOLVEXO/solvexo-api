@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { storeDayKey } from '../common/store-timezone.util';
 import { sellerAppUrl } from '@/common/app-urls.util';
 import { solvexoEmail } from '../notifications/templates/notification-email.template';
 import { Injectable, Logger } from '@nestjs/common';
@@ -75,7 +76,7 @@ export class ScheduledReportsService {
   }
 
   private async sendOne(report: any, now: Date): Promise<boolean> {
-    const store: any = await this.r.storeModel.findById(report.storeId).select('name status isDelete').lean();
+    const store: any = await this.r.storeModel.findById(report.storeId).select('name status isDelete timezone country').lean();
     const seller: any = await this.r.sellerModel.findById(report.sellerId).select('name email isDelete').lean();
     // A deleted/suspended store or a deleted seller no longer gets reports; turn the schedule off instead of retrying forever.
     if (!store || store.isDelete || (store.status ?? 'active') !== 'active' || !seller || seller.isDelete || !seller.email) {
@@ -104,7 +105,7 @@ export class ScheduledReportsService {
       `Your ${report.name} report`,
       `<p>Hi ${escapeHtml(seller.name ?? 'there')},</p>
       <p>Your <strong>${escapeHtml(report.name)}</strong> report for <strong>${escapeHtml(store.name ?? 'your store')}</strong> is attached
-      (${report.schedule}, last ${escapeHtml(range)}, generated ${now.toISOString().slice(0, 10)}).</p>
+      (${report.schedule}, last ${escapeHtml(range)}, generated ${storeDayKey(now, store)}).</p>
       ${link ? `<p class="muted">You can change or turn off this email under Analytics → Saved Reports.</p>` : ''}`,
       { cta: link ? { label: 'Open Analytics', url: link } : undefined, note: 'You are receiving this because you scheduled this report in Solvexo.' },
     );

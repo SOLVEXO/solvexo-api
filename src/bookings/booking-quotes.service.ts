@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { formatStoreDate } from '../common/store-timezone.util';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -174,7 +175,7 @@ export class BookingQuotesService {
 
   private async mailCustomer(q: any) {
     try {
-      const store: any = await this.db.repositories.storeModel.findOne({ _id: q.storeId }).select('slug customDomain customDomainStatus name').lean();
+      const store: any = await this.db.repositories.storeModel.findOne({ _id: q.storeId }).select('slug customDomain customDomainStatus name timezone country').lean();
       const base = store ? storePublicUrl(store) ?? '' : '';
       if (!store || !base || !q.customerEmail) return;
       const url = base + '/book?manage=q_' + q.token;
@@ -183,7 +184,7 @@ export class BookingQuotesService {
         vars: {
           storeName: store.name ?? '', customerName: q.customerName, serviceName: q.serviceName || 'your request',
           quoteTotal: (q.currency + ' ' + Number(q.total).toLocaleString('en-US', { maximumFractionDigits: 2 })).trim(),
-          quoteValidUntil: q.validUntil ? new Date(q.validUntil).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '', quoteUrl: url,
+          quoteValidUntil: q.validUntil ? formatStoreDate(q.validUntil, store) : '', quoteUrl: url,
         },
         cta: { label: 'See the price', url },
       } as any);

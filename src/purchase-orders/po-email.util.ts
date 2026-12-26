@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { storeDayKey } from '../common/store-timezone.util';
 import { notificationEmailShell } from '../notifications/templates/notification-email.template';
 import type { PoPdfBrand, PoPdfData } from './po-pdf.util';
 
@@ -12,9 +13,9 @@ function money(n: number, currency: string): string {
   return `${currency} ${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function formatDate(d: Date | null): string {
+function formatDate(d: Date | null, timeZone?: string): string {
   if (!d) return '—';
-  return new Date(d).toISOString().slice(0, 10);
+  return storeDayKey(d, { timezone: timeZone });
 }
 
 /** The supplier-facing mail body for a purchase order. The line items are
@@ -47,8 +48,8 @@ export function buildPurchaseOrderEmailHtml(data: PoPdfData, brand: PoPdfBrand):
      <p>${esc(brand.businessName)} is ordering the items below. The full purchase order is attached as a PDF.</p>
      <div class="box" style="padding:12px 14px;">
        <table role="presentation" width="100%" style="border-collapse:collapse;"><tr><td style="padding:6px 0;font-size:14px;color:#767676;text-align:left;">PO number</td><td style="padding:6px 0 6px 16px;font-size:14px;font-weight:600;color:#222;text-align:right;">${esc(data.poNumber)}</td></tr></table>
-       <table role="presentation" width="100%" style="border-collapse:collapse;"><tr><td style="padding:6px 0;font-size:14px;color:#767676;text-align:left;">Date issued</td><td style="padding:6px 0 6px 16px;font-size:14px;font-weight:600;color:#222;text-align:right;">${esc(formatDate(data.issuedAt))}</td></tr></table>
-       <table role="presentation" width="100%" style="border-collapse:collapse;"><tr><td style="padding:6px 0;font-size:14px;color:#767676;text-align:left;">Expected delivery</td><td style="padding:6px 0 6px 16px;font-size:14px;font-weight:600;color:#222;text-align:right;">${esc(formatDate(data.expectedAt))}</td></tr></table>
+       <table role="presentation" width="100%" style="border-collapse:collapse;"><tr><td style="padding:6px 0;font-size:14px;color:#767676;text-align:left;">Date issued</td><td style="padding:6px 0 6px 16px;font-size:14px;font-weight:600;color:#222;text-align:right;">${esc(formatDate(data.issuedAt, data.timeZone))}</td></tr></table>
+       <table role="presentation" width="100%" style="border-collapse:collapse;"><tr><td style="padding:6px 0;font-size:14px;color:#767676;text-align:left;">Expected delivery</td><td style="padding:6px 0 6px 16px;font-size:14px;font-weight:600;color:#222;text-align:right;">${esc(formatDate(data.expectedAt, data.timeZone))}</td></tr></table>
      </div>
      <table style="width:100%;border-collapse:collapse;margin:18px 0 6px;">
        <thead><tr>

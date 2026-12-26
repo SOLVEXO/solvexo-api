@@ -1,3 +1,4 @@
+import { storeDayKey } from '../common/store-timezone.util';
 import {
   Injectable,
   ForbiddenException,
@@ -300,7 +301,7 @@ export class InventoryService {
   /** GET api/inventory/:storeId/lots/export — every lot that still holds stock, with expiry status and value (CSV, max 20000 rows). */
   async exportLotsCsv(sellerId: string, storeId: string): Promise<string> {
     const { storeModel, stockLotModel, productModel, productVariantModel } = this.databaseService.repositories;
-    const store = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false }).select('_id');
+    const store: any = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false }).select('_id timezone country');
     if (!store) throw new ForbiddenException('Store not found or unauthorized');
     const lots: any[] = await stockLotModel.find({ storeId, status: 'active', quantityRemaining: { $gt: 0 } }).sort({ expiryDate: 1, receivedAt: 1 }).limit(20000).lean();
     const prods: any[] = await productModel.find({ _id: { $in: [...new Set(lots.map((l) => l.productId))] } }).select('name').lean();
@@ -312,9 +313,9 @@ export class InventoryService {
       const exp = l.expiryDate ? new Date(l.expiryDate).getTime() : null;
       const status = exp == null ? 'No expiry' : exp < now ? 'Expired' : exp - now <= 30 * 86_400_000 ? 'Expiring within 30 days' : 'OK';
       return [
-        pName.get(l.productId) ?? '', vSku.get(l.variantId) ?? '', l.lotNumber, l.expiryDate ? new Date(l.expiryDate).toISOString().slice(0, 10) : '', status,
+        pName.get(l.productId) ?? '', vSku.get(l.variantId) ?? '', l.lotNumber, l.expiryDate ? storeDayKey(l.expiryDate, store) : '', status,
         l.quantityReceived, l.quantityRemaining, l.costPrice, Math.round(l.quantityRemaining * l.costPrice * 100) / 100,
-        l.receivedAt ? new Date(l.receivedAt).toISOString().slice(0, 10) : '',
+        l.receivedAt ? storeDayKey(l.receivedAt, store) : '',
       ];
     });
     return toCsv(['Product', 'SKU', 'Lot', 'Expiry date', 'Status', 'Received', 'Remaining', 'Unit cost', 'Value remaining', 'Received on'], rows);

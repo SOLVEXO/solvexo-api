@@ -28,7 +28,7 @@ import { cancellationOutcome } from './utils/cancellation-tiers.util';
 import { signBookingManageToken } from '../common/booking-manage-token.util';
 import { advanceAmount, buildPaymentRequest, holdExpiryFrom, usesAdvance, publicPayments, sellerPayments } from './utils/payment-request.util';
 import { snapshotPaymentInstructions } from '../common/payment-instructions.util';
-import { resolveStoreTimeZone } from '../common/store-timezone.util';
+import { resolveStoreTimeZone, loadStoreClock, storeStartOfMonth, storeToday } from '../common/store-timezone.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { StripeConnectService } from '../stripe-connect/stripe-connect.service';
 import { CommissionRulesService } from '../commission-rules/commission-rules.service';
@@ -1285,7 +1285,7 @@ export class BookingsService {
   async cancelSeries(sellerId: string, storeId: string, id: string, reason?: string) {
     const first = await this.verifySellerBooking(sellerId, storeId, id);
     if (!first.seriesId) throw new BadRequestException('This booking is not part of a weekly series.');
-    const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    const today = storeToday(await loadStoreClock(this.db.repositories.storeModel, storeId));
     const rows = await this.bookingModel.find({ storeId, seriesId: first.seriesId, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: today } });
     const svc: any = await this.serviceModel.findById(first.serviceId).select('name').lean();
     for (const b of rows) {
@@ -1509,9 +1509,9 @@ export class BookingsService {
   async getSellerDashboard(sellerId: string, storeId: string) {
     await this.verifyStoreOwnership(sellerId, storeId);
 
-    const now = new Date();
-    const { dayStart: todayStart, dayEnd: todayEnd } = this.dayBounds(now);
-    const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const clock = await loadStoreClock(this.db.repositories.storeModel, storeId);
+    const { dayStart: todayStart, dayEnd: todayEnd } = this.dayBounds(storeToday(clock));
+    const thisMonthStart = storeStartOfMonth(clock);
 
     const [todayCount, upcomingCount, completedThisMonth, cancelledThisMonth, revenueAgg, statusBreakdown] = await Promise.all([
       this.bookingModel.countDocuments({ storeId, date: { $gte: todayStart, $lte: todayEnd }, status: { $in: ['pending_payment', 'confirmed'] } }),

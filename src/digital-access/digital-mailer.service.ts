@@ -1,3 +1,4 @@
+import { formatStoreDate, loadStoreClock } from '../common/store-timezone.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -81,7 +82,8 @@ export class DigitalMailerService {
     return this.send('digital_file_updated', storeId, customerId, { productName: v.productName, fileName: v.fileName, versionLabel: v.version, changelog: v.changelog ? `What is new: ${v.changelog}` : '' }, '/library');
   }
 
-  membership(event: Extract<CustomerEmailEvent, `membership_${string}`>, storeId: string, customerId: string, planName: string, renewalDate?: Date | null, extra: Record<string, any> = {}) {
-    return this.send(event, storeId, customerId, { planName, renewalDate: renewalDate ? renewalDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '', ...extra }, '/memberships');
+  async membership(event: Extract<CustomerEmailEvent, `membership_${string}`>, storeId: string, customerId: string, planName: string, renewalDate?: Date | null, extra: Record<string, any> = {}) {
+    const when = renewalDate ? formatStoreDate(renewalDate, await loadStoreClock((this.db.repositories as any).storeModel, storeId)) : '';
+    return this.send(event, storeId, customerId, { planName, renewalDate: when, ...extra }, '/memberships');
   }
 }

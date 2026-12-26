@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -49,7 +50,7 @@ export class BookingSettingsService {
   /** What the booking page needs to know (no reasons for the days off, those are the seller's business). */
   async publicView(storeId: string) {
     const s = await this.get(storeId);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = storeDayKey(new Date(), await loadStoreClock(this.db.repositories.storeModel, storeId));
     return {
       allowGuest: s.allowGuest,
       fields: { name: s.guestName, phone: s.guestPhone, email: s.guestEmail, note: s.guestNote },
@@ -99,7 +100,7 @@ export class BookingSettingsService {
         seen.set(date, typeof d?.reason === 'string' ? d.reason.trim().slice(0, 100) : '');
       }
       set.closedDays = [...seen.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, reason]) => ({ date, reason }));
-      const today = new Date().toISOString().slice(0, 10);
+      const today = storeDayKey(new Date(), await loadStoreClock(this.db.repositories.storeModel, storeId));
       for (const day of set.closedDays) {
         if (day.date < today) continue;
         const start = new Date(`${day.date}T00:00:00.000Z`);

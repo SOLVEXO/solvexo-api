@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Types } from 'mongoose';
@@ -119,8 +120,9 @@ export class B2BOrdersService {
     ]);
     const items = rows.map((r) => ({ companyId: r._id.companyId, companyName: r.companyName, currency: r._id.currency, orders: r.orders, outstanding: round2(r.outstanding), overdue: round2(r.overdue), oldestDue: r.oldestDue }));
     if (!opts.csv) return { items };
+    const clock = await loadStoreClock(this.db.repositories.storeModel, storeId);
     const head = ['Company', 'Currency', 'Open orders', 'Outstanding', 'Overdue', 'Oldest due date'];
-    const lines = items.map((i) => [i.companyName, i.currency, i.orders, i.outstanding, i.overdue, i.oldestDue ? new Date(i.oldestDue).toISOString().slice(0, 10) : ''].map(csvCell).join(','));
+    const lines = items.map((i) => [i.companyName, i.currency, i.orders, i.outstanding, i.overdue, i.oldestDue ? storeDayKey(i.oldestDue, clock) : ''].map(csvCell).join(','));
     return [head.join(','), ...lines].join('\n');
   }
 

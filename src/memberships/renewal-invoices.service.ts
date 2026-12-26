@@ -1,3 +1,4 @@
+import { loadStoreClock, storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -228,7 +229,7 @@ export class RenewalInvoicesService {
     }
     const sub = await this.memberships.markPaid(storeId, inv.subscriptionId, by, `invoice:${inv._id}`);
     const fresh = await this.invoiceModel.findById(inv._id);
-    if (fresh) await this.mailInvoice('membership_renewal_approved', fresh, { periodEnd: sub.currentPeriodEnd ? sub.currentPeriodEnd.toISOString().slice(0, 10) : '' });
+    if (fresh) await this.mailInvoice('membership_renewal_approved', fresh, { periodEnd: sub.currentPeriodEnd ? storeDayKey(sub.currentPeriodEnd, await loadStoreClock((this.db.repositories as any).storeModel, storeId)) : '' });
     return this.shape(fresh?.toObject?.() ?? fresh);
   }
 

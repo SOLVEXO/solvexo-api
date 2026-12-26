@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeToday } from '../common/store-timezone.util';
 import { Injectable, Logger, Optional, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -24,7 +25,7 @@ export class BookingWaitlistService {
     if (!service) throw new NotFoundException('Service not found');
     const day = new Date(`${String(dto.date).slice(0, 10)}T00:00:00.000Z`);
     if (isNaN(day.getTime())) throw new BadRequestException('Invalid date');
-    if (day.getTime() < new Date(new Date().toISOString().slice(0, 10)).getTime()) throw new BadRequestException('That day has already passed.');
+    if (day.getTime() < storeToday(await loadStoreClock(this.db.repositories.storeModel, dto.storeId)).getTime()) throw new BadRequestException('That day has already passed.');
     const user: any = await this.db.repositories.userModel.findById(buyerId).select('name email contactEmail').lean();
     const email = String(user?.contactEmail || user?.email || '');
     if (!email.includes('@') || email.endsWith('.invalid')) throw new BadRequestException('Add your email first so we can tell you when a time opens.');
@@ -37,7 +38,7 @@ export class BookingWaitlistService {
   }
 
   async mine(buyerId: string, storeId: string) {
-    const rows: any[] = await this.model.find({ buyerId, storeId, status: { $in: ['waiting', 'notified'] }, date: { $gte: new Date(new Date().toISOString().slice(0, 10)) } }).sort({ date: 1 }).lean();
+    const rows: any[] = await this.model.find({ buyerId, storeId, status: { $in: ['waiting', 'notified'] }, date: { $gte: storeToday(await loadStoreClock(this.db.repositories.storeModel, storeId)) } }).sort({ date: 1 }).lean();
     return { success: true, data: rows };
   }
 
@@ -48,7 +49,7 @@ export class BookingWaitlistService {
 
   async listForSeller(sellerId: string, storeId: string) {
     await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
-    const rows: any[] = await this.model.find({ storeId, status: { $in: ['waiting', 'notified'] }, date: { $gte: new Date(new Date().toISOString().slice(0, 10)) } }).sort({ date: 1, createdAt: 1 }).limit(300).lean();
+    const rows: any[] = await this.model.find({ storeId, status: { $in: ['waiting', 'notified'] }, date: { $gte: storeToday(await loadStoreClock(this.db.repositories.storeModel, storeId)) } }).sort({ date: 1, createdAt: 1 }).limit(300).lean();
     const services: any[] = await this.db.repositories.bookableServiceModel.find({ _id: { $in: [...new Set(rows.map((r) => r.serviceId))] } }).select('name').lean();
     const names = Object.fromEntries(services.map((s) => [String(s._id), s.name]));
     return { success: true, data: rows.map((r) => ({ ...r, serviceName: names[r.serviceId] ?? 'Deleted service' })) };

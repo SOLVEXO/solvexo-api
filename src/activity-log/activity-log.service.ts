@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeStartOfToday } from '../common/store-timezone.util';
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { ACTIVITY_LOG_CATEGORIES, ACTIVITY_LOG_KEEP_FOREVER, ActivityLogCategory } from './schemas/activity-log.schema';
@@ -229,8 +230,7 @@ export class ActivityLogService {
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
 
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const startOfToday = storeStartOfToday(await loadStoreClock(this.databaseService.repositories.storeModel, storeId));
 
     const [totalEvents, staffActionsToday, activeStaffToday, securityAlerts, lastLogin] = await Promise.all([
       activityLogModel.countDocuments({ storeId, createdAt: { $gte: ninetyDaysAgo } }),

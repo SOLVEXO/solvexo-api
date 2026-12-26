@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
@@ -282,10 +283,11 @@ export class SupplierReturnsService implements OnModuleInit {
     await verifyStoreOwnershipOrForbidden(this.r.storeModel, storeId, sellerId);
     const docs: any[] = await this.r.supplierReturnModel.find({ storeId }).sort({ createdAt: -1 }).limit(5000).lean();
     const rows: (string | number)[][] = [];
+    const clock = await loadStoreClock(this.r.storeModel, storeId);
     for (const d of docs) {
       for (const i of d.items ?? []) {
         rows.push([
-          d.returnNumber, d.createdAt ? new Date(d.createdAt).toISOString().slice(0, 10) : '', d.supplierName, d.reason, i.name, i.sku ?? '',
+          d.returnNumber, d.createdAt ? storeDayKey(d.createdAt, clock) : '', d.supplierName, d.reason, i.name, i.sku ?? '',
           i.quantity, i.unitCost, Math.round(i.quantity * i.unitCost * 100) / 100, d.creditStatus, d.note ?? '',
         ]);
       }

@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { formatStoreDate, loadStoreClock, resolveStoreTimeZone } from '../common/store-timezone.util';
 import { diffFields } from '@/activity-log/activity-log-format.util';
 import { Injectable, BadRequestException, ConflictException, NotFoundException, BadGatewayException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
@@ -371,6 +372,7 @@ export class PurchaseOrdersService {
       // A PO is "issued" when it is ordered; before that it is still a draft
       // the seller is working on, so its creation date is the honest label.
       issuedAt: po.orderedAt ?? po.createdAt ?? new Date(),
+      timeZone: resolveStoreTimeZone(store as any),
       expectedAt: po.expectedAt ?? null,
       orderedAt: po.orderedAt ?? null,
       currency: po.currency,
@@ -635,7 +637,7 @@ export class PurchaseOrdersService {
         recipientId: po.sellerId, recipientRole: 'seller', storeId: po.storeId,
         type: NOTIFICATION_TYPES.PURCHASE_ORDER_OVERDUE,
         title: 'Purchase order overdue',
-        body: `${po.poNumber} (${po.supplierName}) was expected by ${new Date(po.expectedAt!).toLocaleDateString()} and hasn't been fully received.`,
+        body: `${po.poNumber} (${po.supplierName}) was expected by ${formatStoreDate(po.expectedAt!, await loadStoreClock(this.repos.storeModel, po.storeId))} and hasn't been fully received.`,
         data: { poId: po._id.toString(), link: `/store/${po.storeId}/purchase-orders/${po._id.toString()}` },
       });
       await this.repos.purchaseOrderModel.updateOne({ _id: po._id }, { $set: { overdueAlertSentAt: new Date() } });

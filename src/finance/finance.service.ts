@@ -13,7 +13,7 @@ import { AddPayoutMethodDto } from './dto/add-payout-method.dto';
 import { UpdatePayoutScheduleDto } from './dto/update-payout-schedule.dto';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { zonedMidnight, zonedParts } from '../analytics/utils/analytics-date.util';
-import { formatStoreDate, resolveStoreTimeZone } from '../common/store-timezone.util';
+import { formatStoreDate, resolveStoreTimeZone, storeDayKey } from '../common/store-timezone.util';
 import { round } from '@/common/number.util';
 import { verifyStoreExists, verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { buildDiffMetadata } from '@/common/activity-diff.util';
@@ -568,10 +568,11 @@ export class FinanceService implements OnModuleInit {
     return { transactions, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
-  private transactionsToCsv(txs: any[]): string {
+  /** `store` set = the seller's own export (their calendar days); unset = the platform's, in UTC. */
+  private transactionsToCsv(txs: any[], store?: any): string {
     const header = 'Date,Store,Description,Type,Currency,Amount,Balance After,Status\n';
     const rows = txs.map((t: any) => {
-      const date = new Date(t.createdAt).toISOString().split('T')[0];
+      const date = storeDayKey(t.createdAt, store);
       const currency = t.currency || 'USD';
       const amount = t.amount >= 0 ? `+${amountFmt(t.amount, currency)}` : `-${amountFmt(Math.abs(t.amount), currency)}`;
       return `"${date}","${t.storeId}","${t.description}","${t.type}","${currency}","${amount}","${amountFmt(t.balanceAfter, currency)}","${t.status}"`;
@@ -586,10 +587,10 @@ export class FinanceService implements OnModuleInit {
   }
 
   async exportTransactionsCsv(sellerId: string, storeId: string, query: any): Promise<string> {
-    await this.verifyStoreOwnership(sellerId, storeId);
+    const store = await this.verifyStoreOwnership(sellerId, storeId);
     const filter = this.buildTransactionFilter(query, { storeId });
     const txs = await this.txModel.find(filter).sort({ createdAt: -1 }).limit(5000).lean();
-    return this.transactionsToCsv(txs);
+    return this.transactionsToCsv(txs, store);
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

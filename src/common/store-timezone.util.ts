@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { isValidTimeZone } from '../analytics/utils/analytics-date.util';
+import { isValidTimeZone, localDateKey, zonedMidnight, zonedParts, zonedStartOfDay } from '../analytics/utils/analytics-date.util';
 
 /**
  * Default zone for countries that have exactly one — used until the seller picks a time zone in Store settings.
@@ -24,7 +24,46 @@ export function resolveStoreTimeZone(store: { timezone?: string | null; country?
   return byCountry ?? 'UTC';
 }
 
-/** A calendar date as the store sees it ("26 Dec 2026"), never the server's own day. */
-export function formatStoreDate(value: Date | string, store: { timezone?: string | null; country?: string | null } | null | undefined): string {
-  return new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: resolveStoreTimeZone(store) });
+type StoreClock = { timezone?: string | null; country?: string | null } | null | undefined;
+
+/** A value picked in a date field is stored as exactly UTC midnight: it is that calendar day in every zone. */
+const isCalendarDate = (d: Date) => d.getTime() % 86_400_000 === 0;
+const zoneFor = (d: Date, store: StoreClock) => (isCalendarDate(d) ? 'UTC' : resolveStoreTimeZone(store));
+
+/** A date as the store sees it ("26 Dec 2026"), never the server's own day. */
+export function formatStoreDate(value: Date | string, store: StoreClock): string {
+  const d = new Date(value);
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: zoneFor(d, store) });
+}
+
+/** The same day as `YYYY-MM-DD`, for CSV files. */
+export function storeDayKey(value: Date | string, store: StoreClock): string {
+  const d = new Date(value);
+  return localDateKey(d, zoneFor(d, store));
+}
+
+/** The instant the store's "today" began (for filtering timestamps). */
+export function storeStartOfToday(store: StoreClock, now = new Date()): Date {
+  return zonedStartOfDay(now, resolveStoreTimeZone(store));
+}
+
+/** The store's "today" as a calendar date (UTC midnight), for comparing with booking-style date fields. */
+export function storeToday(store: StoreClock, now = new Date()): Date {
+  return new Date(`${localDateKey(now, resolveStoreTimeZone(store))}T00:00:00.000Z`);
+}
+
+/** The instant the store's current month began. */
+export function storeStartOfMonth(store: StoreClock, now = new Date()): Date {
+  const tz = resolveStoreTimeZone(store);
+  const p = zonedParts(now, tz);
+  return zonedMidnight(p.year, p.month, 1, tz);
+}
+
+/** Loads what the helpers above need. A date must never break the action it belongs to, so a failed read means UTC. */
+export async function loadStoreClock(storeModel: any, storeId: unknown): Promise<StoreClock> {
+  try {
+    return await storeModel.findById(storeId).select('timezone country').lean();
+  } catch {
+    return null;
+  }
 }

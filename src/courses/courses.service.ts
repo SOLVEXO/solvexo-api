@@ -1,3 +1,4 @@
+import { storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -237,7 +238,7 @@ export class CoursesService {
     if (!enrollment.completedAt || !enrollment.certificateId) throw new ForbiddenException('Finish the course to get your certificate');
     const [user, store]: any[] = await Promise.all([
       (this.db.repositories as any).userModel.findOne({ _id: customerId }).select('name').lean(),
-      this.db.repositories.storeModel.findOne({ _id: storeId }).select('name').lean(),
+      this.db.repositories.storeModel.findOne({ _id: storeId }).select('name timezone country').lean(),
     ]);
     const pdf = await PDFDocument.create();
     const page = pdf.addPage([842, 595]);
@@ -257,7 +258,7 @@ export class CoursesService {
     center('has completed', 295, 14);
     center(courseTitle, 250, 22, bold);
     center(storeTitle, 205, 14);
-    center(`Completed on ${enrollment.completedAt.toISOString().slice(0, 10)}`, 150, 12);
+    center(`Completed on ${storeDayKey(enrollment.completedAt, store)}`, 150, 12);
     center(`Certificate ID: ${enrollment.certificateId}`, 125, 12);
     return { buffer: Buffer.from(await pdf.save()), fileName: `certificate-${enrollment.certificateId}.pdf` };
   }

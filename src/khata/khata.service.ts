@@ -1,4 +1,6 @@
 /* eslint-disable prettier/prettier */
+import { zonedMidnight } from '../analytics/utils/analytics-date.util';
+import { loadStoreClock, resolveStoreTimeZone, storeDayKey } from '../common/store-timezone.util';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Connection, Model, Types } from 'mongoose';
@@ -160,9 +162,17 @@ export class KhataService implements OnModuleInit {
   /** Entries in a date range with the balance the customer started the period with. */
   async statement(storeId: string, accountId: string, from?: string, to?: string) {
     const acc = await this.getAccount(storeId, accountId);
-    const f = from ? new Date(from) : new Date(0); const t = to ? new Date(to) : new Date();
-    if (isNaN(f.getTime()) || isNaN(t.getTime())) throw new BadRequestException('Invalid date');
-    t.setHours(23, 59, 59, 999);
+    // "From" and "to" are whole days of the STORE, both included.
+    const clock = await loadStoreClock((this.db?.repositories as any)?.storeModel, storeId);
+    const tz = resolveStoreTimeZone(clock);
+    const dayStart = (value: Date, addDays = 0) => {
+      const [y, m, d] = storeDayKey(value, clock).split('-').map(Number);
+      return zonedMidnight(y, m, d + addDays, tz);
+    };
+    const fromDay = from ? new Date(from) : new Date(0); const toDay = to ? new Date(to) : new Date();
+    if (isNaN(fromDay.getTime()) || isNaN(toDay.getTime())) throw new BadRequestException('Invalid date');
+    const f = from ? dayStart(fromDay) : fromDay;
+    const t = new Date(dayStart(toDay, 1).getTime() - 1);
     const prior: any[] = await this.entries.find({ storeId, accountId, entryDate: { $lt: f } }).sort({ seq: -1 }).limit(1).select('balanceAfter').lean();
     const items: any[] = await this.entries.find({ storeId, accountId, entryDate: { $gte: f, $lte: t } }).sort({ seq: 1 }).limit(5000).lean();
     const opening = round2(prior[0]?.balanceAfter ?? 0);
@@ -172,7 +182,8 @@ export class KhataService implements OnModuleInit {
   async statementCsv(storeId: string, accountId: string, from?: string, to?: string) {
     const s = await this.statement(storeId, accountId, from, to);
     const head = ['Date', 'Type', 'Reference', 'Note', 'Debit', 'Credit', 'Balance'];
-    const rows = s.items.map((e) => [new Date(e.entryDate).toISOString().slice(0, 10), e.type, e.reference ?? e.orderId ?? '', e.note, e.amount > 0 ? e.amount : '', e.amount < 0 ? -e.amount : '', e.balanceAfter]);
+    const clock = await loadStoreClock((this.db?.repositories as any)?.storeModel, storeId);
+    const rows = s.items.map((e) => [storeDayKey(e.entryDate, clock), e.type, e.reference ?? e.orderId ?? '', e.note, e.amount > 0 ? e.amount : '', e.amount < 0 ? -e.amount : '', e.balanceAfter]);
     return [head, ['', 'Opening balance', '', '', '', '', s.openingBalance], ...rows, ['', 'Closing balance', '', '', '', '', s.closingBalance]].map((r) => r.map(csvCell).join(',')).join('\r\n');
   }
 

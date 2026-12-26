@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { loadStoreClock, storeToday } from '../common/store-timezone.util';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -100,7 +101,7 @@ export class BookingProvidersService {
     doc.isDelete = true;
     doc.status = 'inactive';
     await doc.save();
-    const upcoming = await this.db.repositories.bookingModel.countDocuments({ storeId, providerId: id, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: new Date(new Date().toISOString().slice(0, 10)) } });
+    const upcoming = await this.db.repositories.bookingModel.countDocuments({ storeId, providerId: id, status: { $in: ['pending_payment', 'confirmed'] }, date: { $gte: storeToday(await loadStoreClock(this.db.repositories.storeModel, storeId)) } });
     return { success: true, data: { upcomingBookings: upcoming } };
   }
 }
