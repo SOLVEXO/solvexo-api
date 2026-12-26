@@ -38,6 +38,7 @@ import { ExchangeRateService } from '@/exchange-rate/exchange-rate.service';
 import { FxSnapshot } from '@/exchange-rate/schemas/exchange-rate.schema';
 import { GiftCardsService } from '@/gift-cards/gift-cards.service';
 import { DiscountsService } from '@/discounts/discounts.service';
+import { pickBestAutoDiscount } from '@/discounts/auto-discount.util';
 import { resolveBuyerStoreScope } from '@/common/store-scope.util';
 import { TaxService } from '@/tax/tax.service';
 import { ShippingRatesService } from '@/shipping-rates/shipping-rates.service';
@@ -718,86 +719,21 @@ export class CheckoutService {
     // targeted subset of items (whole store / a set of categories / a set of products).
     const cartStoreIds = [...new Set(checkoutItems.map((i) => i.storeId))];
     let autoDiscountSavingsUSD = 0;
-    const segmentMemberCache = new Map<string, boolean>();
     const activeDiscountsByStore = await this.discountsService.getActiveDiscountsForStores(cartStoreIds);
 
     for (const sId of cartStoreIds) {
-      const candidates = activeDiscountsByStore.get(sId);
-      if (!candidates || candidates.length === 0) continue;
-
-      const storeItemsAll = checkoutItems.filter((i) => i.storeId === sId);
-      // A line already on a quantity offer is not discounted twice: the offer wins over the automatic discount.
-      const nonSaleItems = storeItemsAll.filter((i) => !(i.campaignDiscountUSD > 0) && !i.quantityOfferLabel);
-      if (nonSaleItems.length === 0) continue;
-      const wholeStoreSubtotal = this.round(storeItemsAll.reduce((s, i) => s + i.totalPrice, 0));
-
-      // categoryId isn't carried on a CheckoutItem — only fetched when a
-      // candidate discount actually needs it, and scoped to this store's
-      // own non-sale items only.
-      let categoryByProductId: Map<string, string> | null = null;
-      if (candidates.some((d: any) => d.target === 'category')) {
-        const productIds = [...new Set(nonSaleItems.map((i: any) => i.productId))];
-        const products = await productModel.find({ _id: { $in: productIds } }).select('categoryId').lean();
-        categoryByProductId = new Map(products.map((p: any) => [String(p._id), p.categoryId]));
-      }
-
-      let best: { discount: any; items: any[]; amount: number } | null = null;
-      for (const discount of candidates) {
-        // free_shipping never discounts items — it's applied later, against
-        // the whole checkout's shipping fee, in addShippingInCheckout below
-        // (shipping is a flat whole-checkout amount, never a per-item one).
-        if (discount.discountType === 'free_shipping') continue;
-        // Customer eligibility: a segment-restricted discount only applies to CURRENT members of that saved segment
-        // (evaluated now, for this buyer, never a stored list). No segment service / not a member => skipped.
-        if (discount.customerSegmentId) {
-          const key = `${sId}:${discount.customerSegmentId}`;
-          if (!segmentMemberCache.has(key)) {
-            segmentMemberCache.set(key, this.customerSegments ? await this.customerSegments.isMember(sId, String(discount.customerSegmentId), userId).catch(() => false) : false);
-          }
-          if (!segmentMemberCache.get(key)) continue;
-        }
-        if (discount.minOrderAmount != null && wholeStoreSubtotal < discount.minOrderAmount) continue;
-
-        const eligible = discount.target === 'store'
-          ? nonSaleItems
-          : discount.target === 'category'
-            ? nonSaleItems.filter((i: any) => {
-                const catId = categoryByProductId?.get(i.productId);
-                return catId && discount.categoryIds.includes(catId);
-              })
-            : nonSaleItems.filter((i: any) => discount.productIds.includes(i.productId));
-        if (eligible.length === 0) continue;
-
-        const eligibleSubtotal = this.round(eligible.reduce((s: number, i: any) => s + i.totalPrice, 0));
-        if (eligibleSubtotal <= 0) continue;
-
-        let amount: number;
-        if (discount.discountType === 'percentage') {
-          amount = this.round(eligibleSubtotal * (discount.discountValue / 100));
-        } else if (discount.discountType === 'fixed') {
-          amount = Math.min(discount.discountValue, eligibleSubtotal);
-        } else {
-          // bogo — "buy X get Y [% off]": across every eligible unit
-          // (aggregated, not per-product — a mixed cart of eligible products
-          // still counts toward the same buy/get sets), the cheapest
-          // eligible units are the ones discounted, same real-world
-          // interpretation as a physical store's "cheapest item free" BOGO.
-          const setSize = (discount.buyQuantity ?? 0) + (discount.getQuantity ?? 0);
-          const totalQty = eligible.reduce((s: number, i: any) => s + i.quantity, 0);
-          const freeUnits = setSize > 0 ? Math.floor(totalQty / setSize) * (discount.getQuantity ?? 0) : 0;
-          if (freeUnits <= 0) continue;
-          const unitPrices: number[] = [];
-          for (const i of eligible) for (let k = 0; k < i.quantity; k++) unitPrices.push(i.price);
-          unitPrices.sort((a, b) => a - b);
-          amount = this.round(
-            unitPrices.slice(0, freeUnits).reduce((s, p) => s + p * ((discount.getDiscountPercent ?? 100) / 100), 0),
-          );
-        }
-        if (amount <= 0) continue;
-
-        if (!best || amount > best.amount) best = { discount, items: eligible, amount };
-      }
-
+      // The selection rules live in discounts/auto-discount.util.ts: the cart preview uses the very same function.
+      const best = await pickBestAutoDiscount({
+        storeId: sId,
+        candidates: activeDiscountsByStore.get(sId),
+        lines: checkoutItems.filter((i) => i.storeId === sId),
+        round: (n) => this.round(n),
+        isSegmentMember: this.customerSegments ? (segId) => this.customerSegments!.isMember(sId, segId, userId) : undefined,
+        loadCategories: async (productIds) => {
+          const products = await productModel.find({ _id: { $in: productIds } }).select('categoryId').lean();
+          return new Map(products.map((p: any) => [String(p._id), p.categoryId]));
+        },
+      });
       if (best) {
         this.distributeAutoDiscount(best.items, best.amount, String(best.discount._id));
         autoDiscountSavingsUSD = this.round(autoDiscountSavingsUSD + best.amount);

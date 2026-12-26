@@ -17,6 +17,8 @@ import { AddToCartDto } from './dto/add-to-cart.dto';
 import { MembersGateService } from '../memberships/members-gate.service';
 import { TicketsService } from '../tickets/tickets.service';
 import { B2BContextService } from '../b2b/b2b-context.service';
+import { DiscountsService } from '../discounts/discounts.service';
+import { pickBestAutoDiscount } from '../discounts/auto-discount.util';
 
 @Injectable()
 export class CartService {
@@ -28,6 +30,8 @@ export class CartService {
     @Optional() private readonly membersGate?: MembersGateService,
     // Seat blocks with their own price show that price in the cart (checkout recomputes it).
     @Optional() private readonly tickets?: TicketsService,
+    // The store's automatic discount, shown in the cart as an estimate (checkout takes the real amount off).
+    @Optional() private readonly discounts?: DiscountsService,
   ) {}
 
   async addToCart(userId: string, storeId: string, dto: AddToCartDto) {
@@ -394,6 +398,29 @@ export class CartService {
         };
       });
 
+      // Estimate of the store's automatic (no-code) discount: the same selection the checkout uses, run on the cart lines.
+      // Checkout recomputes it (market prices, segments, minimum order), so the buyer is told it is an estimate; a
+      // failure here never stops the cart from opening.
+      let autoDiscount: { amount: number; name: string; currency: string | null } | null = null;
+      if (this.discounts) {
+        try {
+          const byStore = await this.discounts.getActiveDiscountsForStores([storeId]);
+          const best = await pickBestAutoDiscount({
+            storeId,
+            candidates: byStore.get(storeId),
+            lines: items
+              .filter((i) => !i.unavailable)
+              .map((i) => ({ productId: i.productId, quantity: i.quantity, price: i.unitPrice, totalPrice: i.itemTotal, quantityOfferLabel: i.quantityOffer?.label ?? null })),
+            round: (n) => Math.round((n + Number.EPSILON) * 100) / 100,
+            loadCategories: async (ids) => {
+              const rows = await this.databaseService.repositories.productModel.find({ _id: { $in: ids } }).select('categoryId').lean();
+              return new Map((rows as any[]).map((p) => [String(p._id), p.categoryId]));
+            },
+          });
+          if (best && best.amount > 0) autoDiscount = { amount: best.amount, name: String(best.discount.name ?? ''), currency: items[0]?.currency ?? null };
+        } catch { /* estimate only */ }
+      }
+
       // Final response
       return {
         message: 'Cart fetched successfully',
@@ -410,6 +437,7 @@ export class CartService {
           items,
           totalItems,
           totalPrice,
+          autoDiscount,
         },
       };
     } catch (error: any) {
