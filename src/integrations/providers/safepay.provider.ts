@@ -30,6 +30,11 @@ import {
  * before this is wired to real traffic). The body shape below is our best
  * inference; update `buildSetupPayload` once confirmed.
  */
+/** Safepay amounts are integers in paisa. */
+function toPaisa(amount: number): number {
+  return Math.round(Number(amount) * 100);
+}
+
 @Injectable()
 export class SafepayPaymentProvider implements PaymentProvider {
   readonly providerKey = 'safepay' as const;
@@ -65,7 +70,7 @@ export class SafepayPaymentProvider implements PaymentProvider {
         headers: this.authHeaders(config),
         body: JSON.stringify({
           client: config.credentials.clientId,
-          amount: 1,
+          amount: 100, // Rs 1 — Safepay amounts are in paisa
           currency: 'PKR',
           environment: config.mode,
           order_id: `solvexo-connection-test-${Date.now()}`,
@@ -93,7 +98,8 @@ export class SafepayPaymentProvider implements PaymentProvider {
       headers: this.authHeaders(config),
       body: JSON.stringify({
         client: config.credentials.clientId,
-        amount: order.amount,
+        // Safepay takes the smallest unit (paisa): 180 rupees = 18000. Sending 180 made the page ask for Rs 1.80.
+        amount: toPaisa(order.amount),
         currency: order.currency,
         environment: config.mode,
         order_id: order.orderId,
@@ -139,7 +145,8 @@ export class SafepayPaymentProvider implements PaymentProvider {
   }
 
   async verifyPayment(reference: string, config: DecryptedPaymentConfig): Promise<PaymentStatus> {
-    const res = await fetch(`${this.apiBase(config.mode)}/order/payments/v3/${encodeURIComponent(reference)}`, {
+    // The tracker is read through the reporter API: GET /order/payments/v3/<tracker> answers 405 (checked on the sandbox).
+    const res = await fetch(`${this.apiBase(config.mode)}/reporter/api/v1/payments/${encodeURIComponent(reference)}`, {
       method: 'GET',
       headers: this.authHeaders(config),
     });
@@ -148,11 +155,13 @@ export class SafepayPaymentProvider implements PaymentProvider {
     }
     const data = await res.json();
     const tracker = data?.data?.tracker ?? data?.data ?? data;
+    const quote = tracker?.purchase_totals?.quote_amount;
+    const paisa = typeof quote?.amount === 'number' ? quote.amount : undefined;
     return {
       status: this.mapTrackerState(tracker?.state),
       providerReference: reference,
-      amount: tracker?.amount,
-      currency: 'PKR',
+      amount: paisa === undefined ? undefined : paisa / 100,
+      currency: typeof quote?.currency === 'string' ? quote.currency : 'PKR',
       raw: tracker,
     };
   }
@@ -208,7 +217,7 @@ export class SafepayPaymentProvider implements PaymentProvider {
     const res = await fetch(`${this.apiBase(config.mode)}/order/payments/v3/${encodeURIComponent(transactionId)}/refund`, {
       method: 'POST',
       headers: this.authHeaders(config),
-      body: JSON.stringify({ amount }),
+      body: JSON.stringify({ amount: toPaisa(amount) }),
     });
     if (!res.ok) {
       this.logger.warn(`Safepay refund failed for ${transactionId} (${res.status}): ${await res.text()}`);

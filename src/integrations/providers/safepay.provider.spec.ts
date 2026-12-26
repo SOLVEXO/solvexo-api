@@ -52,6 +52,15 @@ describe('SafepayPaymentProvider', () => {
       );
     });
 
+    it('sends the amount in paisa: Rs 1500 is 150000 (Safepay showed Rs 15.00 for 1500)', async () => {
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ data: { tracker: { token: 'track_1' } } }))
+        .mockResolvedValueOnce(jsonResponse({ data: 'tbt_1' }));
+      await provider.initiatePayment({ ...ORDER, amount: 1500.5 }, CONFIG);
+      const setupBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(setupBody.amount).toBe(150050);
+    });
+
     it('fails clearly when the passport token cannot be issued', async () => {
       fetchMock
         .mockResolvedValueOnce(jsonResponse({ data: { tracker: { token: 'track_1' } } }))
@@ -89,6 +98,20 @@ describe('SafepayPaymentProvider', () => {
       fetchMock.mockResolvedValue(jsonResponse({ data: { tracker: { state, token: 'track_1' } } }));
       const status = await provider.verifyPayment('track_1', CONFIG);
       expect(status.status).toBe(expected);
+    });
+
+    it('reads the tracker from the reporter API and reports the paid amount in rupees', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ ok: true, data: { token: 'track_1', state: 'TRACKER_ENDED', purchase_totals: { quote_amount: { currency: 'PKR', amount: 18000 } } } }));
+      const status = await provider.verifyPayment('track_1', CONFIG);
+      expect(fetchMock).toHaveBeenCalledWith('https://sandbox.api.getsafepay.com/reporter/api/v1/payments/track_1', expect.objectContaining({ method: 'GET' }));
+      expect(status.status).toBe('paid');
+      expect(status.amount).toBe(180);
+      expect(status.currency).toBe('PKR');
+    });
+
+    it('leaves the amount undefined when the tracker has no totals', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ data: { state: 'TRACKER_ENDED' } }));
+      expect((await provider.verifyPayment('track_1', CONFIG)).amount).toBeUndefined();
     });
   });
 
@@ -152,6 +175,7 @@ describe('SafepayPaymentProvider', () => {
       fetchMock.mockResolvedValue(jsonResponse({ data: { id: 'refund_1' } }));
       const result = await provider.refund('track_1', 500, CONFIG);
       expect(result).toEqual({ success: true, refundId: 'refund_1', amount: 500, status: 'succeeded' });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).amount).toBe(50000);
     });
 
     it('returns a failed result without throwing when the gateway rejects the refund', async () => {
