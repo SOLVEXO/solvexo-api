@@ -16,6 +16,7 @@ import { notificationEmailShell } from './templates/notification-email.template'
 import { escapeHtml } from '@/newsletter/marketing-email.util';
 import { CUSTOMER_EMAIL_CATALOG, type CustomerEmailEvent } from './customer-email-events';
 import { renderCustomerEmail, type TemplateVars } from './customer-email-template.util';
+import { applyStoreMoneyFormat } from '@/common/store-money.util';
 import { pickEmailText } from './customer-email-text.util';
 import { emailUiStrings } from './customer-email-locales';
 import { buyerEmail } from '@/common/buyer-email.util';
@@ -292,7 +293,7 @@ export class NotificationsService {
   async buildCustomerEmail(args: { extraHtml?: string; storeId: string; event: CustomerEmailEvent; vars: TemplateVars; orderId?: string | null; giftCardId?: string | null; trackingUrl?: string | null; cta?: { label: string; url: string } | null; locale?: string | null }): Promise<BuiltCustomerEmail | null> {
     const repos = this.databaseService.repositories;
     const [store, settings]: [any, any] = await Promise.all([
-      repos.storeModel.findById(args.storeId).select('name contactEmail slug customDomain customDomainStatus logo defaultLanguage').lean(),
+      repos.storeModel.findById(args.storeId).select('name contactEmail slug customDomain customDomainStatus logo defaultLanguage currencyDisplay').lean(),
       repos.storeNotificationSettingsModel.findOne({ storeId: args.storeId, isDelete: false }).lean(),
     ]);
     if (!store) return null;
@@ -316,7 +317,7 @@ export class NotificationsService {
     const base = storePublicUrl(store);
     const orderUrl = base && args.orderId ? `${base}/order-status/${signOrderStatusToken(String(args.orderId))}` : null;
     const trackingUrl = args.trackingUrl && /^https?:\/\//i.test(args.trackingUrl) ? args.trackingUrl : null;
-    const vars: TemplateVars = { storeName, orderUrl, trackingUrl, ...args.vars, customerName: args.vars.customerName?.trim() || ui.customerFallback };
+    const vars: TemplateVars = { storeName, orderUrl, trackingUrl, ...applyStoreMoneyFormat(args.vars, (store as any)?.currencyDisplay), customerName: args.vars.customerName?.trim() || ui.customerFallback };
     // The gift card page link (code + balance) only goes in the mail that carries the card itself.
     const giftCardUrl = base && args.giftCardId && args.event === 'gift_card' ? `${base}/gift-cards/view/${signGiftCardViewToken(String(args.giftCardId))}` : null;
     const ctaUrl = giftCardUrl ?? (args.event === 'order_shipped' && trackingUrl ? trackingUrl : orderUrl);

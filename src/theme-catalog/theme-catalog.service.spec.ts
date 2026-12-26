@@ -92,6 +92,8 @@ describe('ThemeCatalogService', () => {
 
   describe('setStatus / setFeatured', () => {
     it('404s setStatus on an unknown id', async () => {
+      // publishing first reads the entry's kind (Liquid entries need a ZIP)
+      themeDefinitionModel.findById.mockReturnValueOnce({ select: () => ({ lean: async () => null }) });
       themeDefinitionModel.findByIdAndUpdate.mockResolvedValue(null);
       await expect(service.setStatus('missing', 'published')).rejects.toThrow(NotFoundException);
     });

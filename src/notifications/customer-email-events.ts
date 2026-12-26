@@ -613,4 +613,5 @@ export const CUSTOMER_EMAIL_SAMPLE_VARS: Record<string, string> = {
   paymentDeadline: 'Thu, 10 Dec 2026, 18:00',
   paymentInstructions: 'Bank: Meezan Bank\nAccount title: Main Store\nAccount no: 0123456789',
   periodEnd: '2026-12-01',
+  quoteTotal: 'USD 450', quoteValidUntil: '30 Jan 2027', quoteUrl: 'https://your-store.example/book?manage=q_sample',
 };

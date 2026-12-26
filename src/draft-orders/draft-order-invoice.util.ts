@@ -27,7 +27,11 @@ export interface InvoiceDraft {
 
 const esc = (s: unknown) => repairMojibake(String(s ?? '')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const invoiceNumber = (id: string) => `#${String(id).slice(-6).toUpperCase()}`;
-const money = (symbol: string, n: number) => `${symbol} ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// `symbol` is a plain mark ("Rs") or a template from the store's price format ("Rs {n} PKR").
+const money = (symbol: string, n: number) => {
+  const num = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return symbol.includes('{n}') ? symbol.replace('{n}', () => num) : `${symbol} ${num}`;
+};
 const optionText = (o: { name: string; value: string }[]) => o.map(x => x.value).filter(Boolean).join(' / ');
 
 /** The items and totals as an email-safe table (inline styles only; every value escaped). */

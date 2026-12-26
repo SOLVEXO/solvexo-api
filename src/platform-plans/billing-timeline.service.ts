@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { isValidObjectId } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
+import { formatStoreDate } from '@/common/store-timezone.util';
 import { BillingTimelineQueryDto } from './dto/billing-timeline.dto';
 
 export type TimelineKind = 'trial_started' | 'trial_ended' | 'plan_change' | 'credit' | 'payment' | 'payment_failed' | 'refund' | 'transaction_fee';
@@ -82,7 +83,7 @@ export class BillingTimelineService {
   async build(storeId: string, q: BillingTimelineQueryDto, admin: boolean) {
     const { from, to, kinds } = this.parseRange(q);
     const [store, sub, invoices, attempts, fees] = await Promise.all([
-      this.db.repositories.storeModel.findById(storeId).select('name').lean() as Promise<any>,
+      this.db.repositories.storeModel.findById(storeId).select('name timezone country').lean() as Promise<any>,
       this.subModel.findOne({ storeId, isDelete: false }).lean() as Promise<any>,
       this.invoiceModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).lean() as Promise<any[]>,
       this.attemptModel.find({ storeId }).sort({ createdAt: 1 }).lean() as Promise<any[]>,
@@ -94,7 +95,7 @@ export class BillingTimelineService {
     const plans = planIds.size ? await this.planModel.find({ _id: { $in: [...planIds] } }).select('name').lean() as any[] : [];
     const planName = (id: any) => plans.find(p => String(p._id) === String(id))?.name ?? 'Plan';
 
-    const all = this.collectEvents({ sub, invoices, attempts, fees, planName, admin });
+    const all = this.collectEvents({ sub, invoices, attempts, fees, planName, admin, clock: store });
     all.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 
     const inRange = all.filter(e => {
@@ -110,12 +111,12 @@ export class BillingTimelineService {
     };
   }
 
-  private collectEvents(x: { sub: any; invoices: any[]; attempts: any[]; fees: any[]; planName: (id: any) => string; admin: boolean }): TimelineEvent[] {
-    const { sub, invoices, attempts, fees, planName, admin } = x;
+  private collectEvents(x: { sub: any; invoices: any[]; attempts: any[]; fees: any[]; planName: (id: any) => string; admin: boolean; clock?: { timezone?: string | null; country?: string | null } | null }): TimelineEvent[] {
+    const { sub, invoices, attempts, fees, planName, admin, clock } = x;
     const ev: TimelineEvent[] = [];
 
     if (sub?.startedAt && sub?.trialEndsAt) {
-      ev.push({ id: `trial-start-${sub._id}`, at: new Date(sub.startedAt).toISOString(), kind: 'trial_started', status: 'info', title: 'Free trial started', description: `Trial runs until ${new Date(sub.trialEndsAt).toDateString()}. No charge during the trial.`, amountUSD: null });
+      ev.push({ id: `trial-start-${sub._id}`, at: new Date(sub.startedAt).toISOString(), kind: 'trial_started', status: 'info', title: 'Free trial started', description: `Trial runs until ${formatStoreDate(sub.trialEndsAt, clock)}. No charge during the trial.`, amountUSD: null });
       if (new Date(sub.trialEndsAt).getTime() <= Date.now()) {
         ev.push({ id: `trial-end-${sub._id}`, at: new Date(sub.trialEndsAt).toISOString(), kind: 'trial_ended', status: 'info', title: 'Free trial ended', description: 'The trial period is over.', amountUSD: null });
       }
@@ -202,7 +203,7 @@ export class BillingTimelineService {
       ev.push({
         id: `fee-${f._id}`, at: new Date(paid ? f.paidAt ?? f.updatedAt : f.createdAt).toISOString(), kind: 'transaction_fee',
         status: paid ? 'success' : failed ? 'failed' : 'pending', title: `Transaction fees — ${f.periodKey}`,
-        description: `${f.saleCount ?? 0} sale(s)${paid ? '' : f.dueAt ? ` · due ${new Date(f.dueAt).toDateString()}` : ''}${failed && f.failureReason ? ` · ${f.failureReason}` : ''}`,
+        description: `${f.saleCount ?? 0} sale(s)${paid ? '' : f.dueAt ? ` · due ${formatStoreDate(f.dueAt, clock)}` : ''}${failed && f.failureReason ? ` · ${f.failureReason}` : ''}`,
         amountUSD: total, taxUSD: f.taxAmountUSD || 0, hostedInvoiceUrl: f.hostedInvoiceUrl ?? null, reason: failed ? f.failureReason ?? null : null,
         internal: admin ? { stripeInvoiceId: f.stripeInvoiceId ?? null } : undefined,
       });

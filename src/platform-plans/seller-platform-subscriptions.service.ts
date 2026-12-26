@@ -19,6 +19,7 @@ import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { CriticalAlertService } from '@/common/critical-alert.service';
 import { getInvoiceSubscriptionId, getInvoicePaymentIntentId } from '@/common/stripe-invoice.util';
+import { formatStoreDate, loadStoreClock, resolveStoreTimeZone } from '@/common/store-timezone.util';
 
 // Shopify retries a failed subscription bill about every 4 days, 8 times over ~28 days, and only then freezes the store.
 const MAX_RENEWAL_ATTEMPTS = 8;
@@ -390,6 +391,15 @@ export class SellerPlatformSubscriptionsService {
     };
   }
 
+  private async storeZone(storeId: unknown): Promise<string> {
+    return resolveStoreTimeZone(await loadStoreClock(this.storeModel, storeId));
+  }
+
+  /** A date as this store's seller sees it (their time zone, not the server's). */
+  private async day(storeId: unknown, value: Date): Promise<string> {
+    return formatStoreDate(value, await loadStoreClock(this.storeModel, storeId));
+  }
+
   /** Owner email first, then active staff of THIS store whose role holds `settings.billing.view` (or `.manage`), de-duplicated case-insensitively. Never throws — falls back to the owner only. */
   async resolveBillingRecipients(storeId: string, ownerEmail: string | null): Promise<string[]> {
     const out: string[] = [];
@@ -540,7 +550,7 @@ export class SellerPlatformSubscriptionsService {
       await this.notifications.sendPaymentFailed(billingRecipients, {
         sellerName, storeName, planName: (plan as any)?.name ?? 'your plan',
         amountUSD: chargeAmount ?? sub.amountUSD, attemptNumber: sub.failedPaymentAttempts,
-        maxAttempts: MAX_RENEWAL_ATTEMPTS, nextRetryDate: retryAt, lockDate,
+        maxAttempts: MAX_RENEWAL_ATTEMPTS, nextRetryDate: retryAt, lockDate, timeZone: await this.storeZone(sub.storeId),
       });
     }
     this.notificationsService.notify({
@@ -549,7 +559,7 @@ export class SellerPlatformSubscriptionsService {
       storeId: sub.storeId,
       type: NOTIFICATION_TYPES.PLATFORM_PLAN_PAYMENT_FAILED,
       title: 'Plan payment failed',
-      body: `We couldn't process your ${storeName} plan payment${retryAt ? ` — we'll retry on ${retryAt.toDateString()}` : ''}. Pay by ${lockDate.toDateString()} or the store will be locked.`,
+      body: `We couldn't process your ${storeName} plan payment${retryAt ? ` — we'll retry on ${await this.day(sub.storeId, retryAt)}` : ''}. Pay by ${await this.day(sub.storeId, lockDate)} or the store will be locked.`,
       data: { subscriptionId: String(sub._id) },
     }).catch(() => {});
   }
@@ -1015,7 +1025,7 @@ export class SellerPlatformSubscriptionsService {
 
     this.activityLogService.log({
       storeId, category: 'platform_plans', action: 'admin_assigned_plan',
-      description: `Admin gave a complimentary "${plan.name}" plan (no charge) — reason: ${cleanReason}${review ? ` — review on ${review.toDateString()}` : ''}`,
+      description: `Admin gave a complimentary "${plan.name}" plan (no charge) — reason: ${cleanReason}${review ? ` — review on ${await this.day(storeId, review)}` : ''}`,
       actorId: adminId, actorRole: 'admin', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
     });
     const { storeName } = await this.getSellerAndStoreNames(sub.sellerId, storeId);
@@ -1081,7 +1091,7 @@ export class SellerPlatformSubscriptionsService {
     await sub.save();
     this.activityLogService.log({
       storeId, category: 'platform_plans', action: 'admin_complimentary_review_changed',
-      description: review ? `Admin set the complimentary-plan review date to ${review.toDateString()}` : 'Admin cleared the complimentary-plan review date',
+      description: review ? `Admin set the complimentary-plan review date to ${await this.day(storeId, review)}` : 'Admin cleared the complimentary-plan review date',
       actorId: adminId, actorRole: 'admin', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
     });
     return { success: true, data: { subscription: sub } };
@@ -1143,8 +1153,8 @@ export class SellerPlatformSubscriptionsService {
           type: NOTIFICATION_TYPES.ADMIN_COMPLIMENTARY_REVIEW,
           title: isOverdue ? 'Complimentary plan needs a decision' : 'Complimentary plan review coming up',
           body: isOverdue
-            ? `${storeName}'s complimentary ${planName} plan passed its review date (${reviewAt.toDateString()}) — keep it or end it. Reason: ${c.reason}`
-            : `${storeName}'s complimentary ${planName} plan is up for review on ${reviewAt.toDateString()} — keep it or end it. Reason: ${c.reason}`,
+            ? `${storeName}'s complimentary ${planName} plan passed its review date (${await this.day(sub.storeId, reviewAt)}) — keep it or end it. Reason: ${c.reason}`
+            : `${storeName}'s complimentary ${planName} plan is up for review on ${await this.day(sub.storeId, reviewAt)} — keep it or end it. Reason: ${c.reason}`,
           data: { storeId: sub.storeId, link: '/admin/billing' },
         });
         sub.complimentary = { ...c, ...(isOverdue ? { reminderDueFor: reviewAt } : { reminderSoonFor: reviewAt }) };
@@ -1235,13 +1245,13 @@ export class SellerPlatformSubscriptionsService {
       await sub.save();
       this.activityLogService.log({
         storeId, category: 'platform_plans', action: 'plan_change_scheduled',
-        description: `Plan change to "${newPlan.name}" (${newInterval}) scheduled for ${effectiveAt.toDateString()} — current plan stays until then`,
+        description: `Plan change to "${newPlan.name}" (${newInterval}) scheduled for ${await this.day(storeId, effectiveAt)} — current plan stays until then`,
         actorId: sellerId, actorRole: 'seller', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
         metadata: { fromPlanName: oldPlan?.name ?? 'Unknown', toPlanName: newPlan.name, interval: newInterval, effectiveAt },
       });
       return {
         success: true,
-        message: `Your plan will change to "${newPlan.name}" on ${effectiveAt.toDateString()}. You keep your current plan until then.`,
+        message: `Your plan will change to "${newPlan.name}" on ${await this.day(storeId, effectiveAt)}. You keep your current plan until then.`,
         data: { subscription: sub, scheduled: true, effectiveAt },
       };
     }
@@ -1836,7 +1846,7 @@ export class SellerPlatformSubscriptionsService {
     if (!sub) throw new NotFoundException('This store has no platform-plan record yet');
     if (sub.complimentary) throw new BadRequestException('Your plan is provided by Solvexo support and has no billing — contact support to change or end it');
     if ((sub.amountUSD ?? 0) === 0) throw new BadRequestException('You are already on the free plan — there is nothing to cancel');
-    if (sub.cancelAtPeriodEnd) throw new BadRequestException(`Cancellation is already scheduled for ${sub.currentPeriodEnd.toDateString()}`);
+    if (sub.cancelAtPeriodEnd) throw new BadRequestException(`Cancellation is already scheduled for ${await this.day(storeId, sub.currentPeriodEnd)}`);
 
     // A pending downgrade is moot once the plan is cancelled; put Stripe back on the current price so a later "reactivate" is consistent.
     const hadScheduledChange = !!sub.scheduledPlanChange;
@@ -1858,7 +1868,7 @@ export class SellerPlatformSubscriptionsService {
     // instead (selling restricted until a new plan is chosen). Telling every
     // seller "you'll move to the free tier" regardless was simply false for
     // the (now-majority) non-legacy case.
-    const periodEndLabel = sub.currentPeriodEnd.toDateString();
+    const periodEndLabel = await this.day(storeId, sub.currentPeriodEnd);
     const outcomeLabel = sub.legacyFreeEligible
       ? `move to the free tier on ${periodEndLabel}`
       : `end on ${periodEndLabel}, and selling will be paused until you choose a new plan`;
@@ -2291,14 +2301,14 @@ export class SellerPlatformSubscriptionsService {
       if (sellerEmail) {
         await this.notifications.sendUpcomingRenewalReminder(billingRecipients, {
           sellerName, storeName, planName: (plan as any)?.name ?? 'your plan',
-          amountUSD: sub.amountUSD, renewalDate: sub.nextBillingDate,
+          amountUSD: sub.amountUSD, renewalDate: sub.nextBillingDate, timeZone: await this.storeZone(sub.storeId),
         }).catch(() => {});
       }
       this.notificationsService.notify({
         recipientId: sub.sellerId, recipientRole: 'seller', storeId: sub.storeId,
         type: NOTIFICATION_TYPES.PLATFORM_PLAN_RENEWAL_REMINDER,
         title: 'Upcoming renewal',
-        body: `${storeName} will be charged $ ${sub.amountUSD.toFixed(2)} on ${sub.nextBillingDate.toDateString()}.`,
+        body: `${storeName} will be charged $ ${sub.amountUSD.toFixed(2)} on ${await this.day(sub.storeId, sub.nextBillingDate)}.`,
         data: { subscriptionId: String(sub._id) },
       }).catch(() => {});
       sub.renewalReminderSentForDate = sub.nextBillingDate;
@@ -2794,7 +2804,7 @@ export class SellerPlatformSubscriptionsService {
     await this.syncFeaturedBadge(storeId, plan);
     this.activityLogService.log({
       storeId, category: 'platform_plans', action: 'plan_bank_transfer_provisional',
-      description: `Plan "${plan.name}" opened on a bank-transfer receipt until ${end.toISOString().slice(0, 10)}, pending finance confirmation`,
+      description: `Plan "${plan.name}" opened on a bank-transfer receipt until ${await this.day(storeId, end)}, pending finance confirmation`,
       actorRole: 'system', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
     });
   }
@@ -2854,7 +2864,7 @@ export class SellerPlatformSubscriptionsService {
     await this.syncFeaturedBadge(storeId, plan);
     this.activityLogService.log({
       storeId, category: 'platform_plans', action: 'plan_bank_transfer_paid',
-      description: `Bank transfer ${p.reference} confirmed: PKR ${p.amountPKR} for "${plan.name}", paid up to ${periodEnd.toISOString().slice(0, 10)}`,
+      description: `Bank transfer ${p.reference} confirmed: PKR ${p.amountPKR} for "${plan.name}", paid up to ${await this.day(sub.storeId, periodEnd)}`,
       actorRole: 'system', targetId: sub._id.toString(), targetType: 'seller_platform_subscription',
     });
     void this.sendPaymentReceivedNotifications(sub, invoice ?? {}, amountUSD, plan.name);

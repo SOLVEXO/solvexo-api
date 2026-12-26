@@ -2,6 +2,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { EmailService } from '../otp/services/email.service';
 import { notificationEmailShell } from '../notifications/templates/notification-email.template';
+import { formatStoreDate } from '@/common/store-timezone.util';
 
 
 /** Solvexo's shared branded layout (wordmark, card, footer) — the same one every platform email uses. */
@@ -10,6 +11,8 @@ function shell(title: string, bodyHtml: string): string {
 }
 
 const money = (n: number) => `$ ${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// billing dates are the STORE's day, never the server's
+const day = (d: Date, timeZone?: string) => formatStoreDate(d, { timezone: timeZone ?? null });
 
 /** Seller-facing emails for platform-plan (seller-to-Solvexo) billing — same visual style/shell as SubscriptionNotificationsService, different audience (sellers, not buyers). */
 @Injectable()
@@ -92,13 +95,13 @@ export class PlatformPlanNotificationsService {
 
   async sendPaymentFailed(to: string | string[], data: {
     sellerName: string; storeName: string; planName: string; amountUSD: number;
-    attemptNumber: number; maxAttempts: number; nextRetryDate: Date | null; lockDate?: Date | null;
+    attemptNumber: number; maxAttempts: number; nextRetryDate: Date | null; lockDate?: Date | null; timeZone?: string;
   }) {
     const retryLine = data.nextRetryDate
-      ? `We'll automatically retry on <strong>${data.nextRetryDate.toDateString()}</strong>.`
+      ? `We'll automatically retry on <strong>${day(data.nextRetryDate, data.timeZone)}</strong>.`
       : `We'll keep trying while your card is on file.`;
     const lockLine = data.lockDate
-      ? `If the payment is still unpaid on <strong>${data.lockDate.toDateString()}</strong>, your store will be locked (selling paused; your data stays safe).`
+      ? `If the payment is still unpaid on <strong>${day(data.lockDate, data.timeZone)}</strong>, your store will be locked (selling paused; your data stays safe).`
       : `To avoid your store being locked (selling paused), please make sure your payment method is up to date.`;
     const html = shell('Platform plan payment failed', `
       <p>Hi ${data.sellerName},</p>
@@ -151,14 +154,14 @@ export class PlatformPlanNotificationsService {
    *  charged $X in N days" reminder before this — only a trial's own end
    *  date had one (sendTrialEndingSoon). See
    *  SellerPlatformSubscriptionsService.sendUpcomingRenewalReminders. */
-  async sendUpcomingRenewalReminder(to: string | string[], data: { sellerName: string; storeName: string; planName: string; amountUSD: number; renewalDate: Date }) {
+  async sendUpcomingRenewalReminder(to: string | string[], data: { sellerName: string; storeName: string; planName: string; amountUSD: number; renewalDate: Date; timeZone?: string }) {
     const html = shell('Upcoming renewal', `
       <p>Hi ${data.sellerName},</p>
-      <p>${data.storeName}'s <strong>${data.planName}</strong> plan will renew on <strong>${data.renewalDate.toDateString()}</strong>.</p>
+      <p>${data.storeName}'s <strong>${data.planName}</strong> plan will renew on <strong>${day(data.renewalDate, data.timeZone)}</strong>.</p>
       <div class="amount">${money(data.amountUSD)} will be charged</div>
       <p style="text-align:center;color:#666;font-size:13px;">No action needed if you want to continue — this is just a heads-up before your card is charged.</p>
     `);
-    await this.send(to, `${data.storeName}'s plan renews on ${data.renewalDate.toDateString()} — ${money(data.amountUSD)}`, html);
+    await this.send(to, `${data.storeName}'s plan renews on ${day(data.renewalDate, data.timeZone)} — ${money(data.amountUSD)}`, html);
   }
 
   async sendStorefrontHidden(to: string | string[], data: { sellerName: string; storeName: string }) {
@@ -181,7 +184,7 @@ export class PlatformPlanNotificationsService {
    * correctly for that path if it's ever driven directly via the API.
    */
   async sendTrialEndingSoon(to: string | string[], data: {
-    sellerName: string; storeName: string; daysLeft: number; trialEndsAt: Date;
+    sellerName: string; storeName: string; daysLeft: number; trialEndsAt: Date; timeZone?: string;
     committedPlan?: { name: string; amountUSD: number };
   }) {
     const committedBox = data.committedPlan
@@ -194,7 +197,7 @@ export class PlatformPlanNotificationsService {
     const html = shell('Your trial is ending soon', `
       <p>Hi ${data.sellerName},</p>
       <p>Your free trial for <strong>${data.storeName}</strong> ends in
-      <strong>${data.daysLeft} day${data.daysLeft === 1 ? '' : 's'}</strong> (${data.trialEndsAt.toDateString()}).</p>
+      <strong>${data.daysLeft} day${data.daysLeft === 1 ? '' : 's'}</strong> (${day(data.trialEndsAt, data.timeZone)}).</p>
       ${committedBox}
     `);
     await this.send(to, `Your ${data.storeName} trial ends in ${data.daysLeft} day${data.daysLeft === 1 ? '' : 's'}`, html);
