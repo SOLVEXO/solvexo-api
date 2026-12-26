@@ -4,17 +4,13 @@ import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
 import { decryptCredential, encryptCredential } from '@/common/credential-encryption.util';
-import { computeOrderDocumentTotals } from '@/order-documents/order-totals.util';
 import { resolveBuyerStoreScope } from '@/common/store-scope.util';
-import { storeSeoHosts } from '@/seo/services/seo-url-safety.util';
 import { MetaCapiCredentials, MetaCapiCredentialsDocument, MetaCapiEvent, MetaCapiEventDocument } from './meta-capi.schema';
-import { buildPurchaseEvent, buildUserData, hasMatchableUserData, safeSourceUrl } from './meta-capi.util';
+import { buildPurchaseEvent, hasMatchableUserData } from './meta-capi.util';
+import { buyerEmail, loadPurchaseContext } from './purchase-context.util';
 
 /** Meta's docs show v27.0 in their live example; override with META_GRAPH_VERSION if Meta retires it. */
 const GRAPH_VERSION = () => process.env.META_GRAPH_VERSION || 'v27.0';
-/** A purchase is reported only while it is fresh: the buyer's browser fires this right after paying. */
-const MAX_ORDER_AGE_MS = 60 * 60 * 1000;
-const PLATFORM_APEX = 'solvexo.store';
 const TOKEN_RE = /^[A-Za-z0-9_\-|.]{20,600}$/;
 const TEST_CODE_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const EVENT_ID_RE = /^[A-Za-z0-9_\-,.:#]{1,200}$/;
@@ -54,7 +50,7 @@ export class MetaCapiService {
     const c: any = await this.creds.findOne({ storeId }).lean();
     const pixel: any = await this.r.trackingPixelSettingsModel.findOne({ storeId, isDelete: false }).select('facebookPixelId').lean();
     const since = new Date(Date.now() - 7 * 24 * 3600 * 1000);
-    const recent: any[] = await this.events.find({ storeId, createdAt: { $gte: since } }).sort({ createdAt: -1 }).limit(100).select('status error test createdAt').lean();
+    const recent: any[] = await this.events.find({ storeId, event: 'Purchase', createdAt: { $gte: since } }).sort({ createdAt: -1 }).limit(100).select('status error test createdAt').lean();
     const count = (s: string) => recent.filter(e => e.status === s).length;
     return {
       success: true,
@@ -119,18 +115,11 @@ export class MetaCapiService {
     const pixel: any = await this.r.trackingPixelSettingsModel.findOne({ storeId, isDelete: false }).select('facebookPixelId').lean();
     if (!pixel?.facebookPixelId) return { sent: false, reason: 'off' };
 
-    // Only the caller's own orders that contain this store.
-    const orders: any[] = await this.r.orderModel.find({ _id: { $in: orderIds }, userId: String(user.userId), isDelete: { $ne: true } }).lean();
-    const mine = orders.filter(o => (o.sellerOrders ?? []).some((so: any) => String(so.storeId) === storeId));
-    if (mine.length !== orderIds.length) return { sent: false, reason: 'not_found' };
-    if (Date.now() - Math.min(...mine.map(o => new Date(o.createdAt).getTime())) > MAX_ORDER_AGE_MS) return { sent: false, reason: 'too_old' };
-
-    // Check the page address before claiming, so a wrong address can never use up the one allowed report for this order.
-    const store: any = await this.r.storeModel.findOne({ _id: storeId, isDelete: false }).select('slug country').lean();
-    const hosts = [...(await storeSeoHosts(this.db, storeId))];
-    if (store?.slug) hosts.push(`${String(store.slug).toLowerCase()}.${PLATFORM_APEX}`);
-    const sourceUrl = safeSourceUrl(body.sourceUrl, hosts);
-    if (!sourceUrl) return { sent: false, reason: 'bad_request' };
+    // Only the caller's own, fresh orders that contain this store, and a page address of the store itself (checked before
+    // claiming, so a wrong address can never use up the one allowed report for this order).
+    const loaded = await loadPurchaseContext(this.db, user.userId, storeId, orderIds, String(body.sourceUrl ?? ''));
+    if (!loaded.ok) return { sent: false, reason: loaded.reason };
+    const { buyer: buyerUser, addr, store, sourceUrl, value, currency, items } = loaded.ctx;
 
     // Claim: a reload or a second call finds the row and stops here.
     const orderKey = [...orderIds].sort().join(',');
@@ -142,22 +131,11 @@ export class MetaCapiService {
     }
 
     try {
-      const buyerUser: any = await this.r.userModel.findById(user.userId).select('email contactEmail isGuest phone name').lean();
-      const first = mine[0];
-      const addr = first.shippingAddress ?? null;
-      let value = 0; let currency = String(first.currency ?? 'USD');
-      const items: { id: string; quantity: number; price: number }[] = [];
-      for (const o of mine) {
-        const so = (o.sellerOrders ?? []).find((s: any) => String(s.storeId) === storeId);
-        const t = computeOrderDocumentTotals(o, so);
-        value += t.total; currency = t.currency || currency;
-        for (const it of so?.items ?? []) if (it?.status !== 'cancelled' && it?.productId) items.push({ id: String(it.variantId || it.productId), quantity: Number(it.quantity) || 0, price: Number(it.price) || 0 });
-      }
       const event = buildPurchaseEvent({
         eventId: String(body.eventId), eventTimeSec: Date.now() / 1000, sourceUrl,
-        orderId: mine.map(o => o.orderNumber || String(o._id)).join(','), value, currency, items,
+        orderId: loaded.ctx.orderLabel, value, currency, items,
         buyer: {
-          email: buyerUser?.isGuest ? buyerUser?.contactEmail : buyerUser?.email,
+          email: buyerEmail(buyerUser),
           phone: addr?.phoneNumber ?? buyerUser?.phone, name: addr?.recipientName ?? buyerUser?.name,
           city: addr?.city, zip: addr?.zipCode, country: addr?.country ?? store?.country, externalId: String(user.userId),
         },

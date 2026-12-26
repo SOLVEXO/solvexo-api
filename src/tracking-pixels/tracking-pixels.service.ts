@@ -1,10 +1,10 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, Injectable, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
 import { UpdateTrackingPixelSettingsDto } from './dto/update-tracking-pixel-settings.dto';
 
 const FIELDS = ['facebookPixelId', 'googleAnalyticsId', 'googleAdsId', 'googleAdsConversionLabel', 'tiktokPixelId'] as const;
-const DEFAULTS = { facebookPixelId: null, googleAnalyticsId: null, googleAdsId: null, googleAdsConversionLabel: null, tiktokPixelId: null };
+const DEFAULTS = { facebookPixelId: null, googleAnalyticsId: null, googleAdsId: null, googleAdsConversionLabel: null, tiktokPixelId: null, googleEnhancedConversions: false };
 
 /** Ad-platform pixel connections — the Shopify "Online Store → Preferences
  *  → Pixels" equivalent. Solvexo holds no ad-platform credential of its
@@ -49,9 +49,21 @@ export class TrackingPixelsService {
       if (dto[field] !== undefined) normalized[field] = dto[field]?.trim() || null;
     }
 
+    // Enhanced conversions rides on the Google Ads conversion (id + label): it cannot be on without them.
+    const flags: Record<string, boolean> = {};
+    if (typeof dto.googleEnhancedConversions === 'boolean') flags.googleEnhancedConversions = dto.googleEnhancedConversions;
+    if (flags.googleEnhancedConversions) {
+      const current: any = await this.getOrDefaultSettings(storeId);
+      const adsId = 'googleAdsId' in normalized ? normalized.googleAdsId : current.googleAdsId;
+      const label = 'googleAdsConversionLabel' in normalized ? normalized.googleAdsConversionLabel : current.googleAdsConversionLabel;
+      if (!adsId || !label) throw new BadRequestException('Add your Google Ads ID and conversion label first, then turn on enhanced conversions.');
+    }
+
+    // $setOnInsert may not name a field that $set also writes (Mongo refuses the conflict), so those are left out of it.
+    const setOnInsert = Object.fromEntries(Object.entries(DEFAULTS).filter(([k]) => !(k in normalized) && !(k in flags)));
     const settings = await this.r.trackingPixelSettingsModel.findOneAndUpdate(
       { storeId },
-      { $set: { storeId, ...normalized }, $setOnInsert: DEFAULTS },
+      { $set: { storeId, ...normalized, ...flags }, $setOnInsert: setOnInsert },
       { new: true, upsert: true },
     );
     return { success: true, message: 'Tracking pixel settings updated', data: settings };
@@ -71,6 +83,8 @@ export class TrackingPixelsService {
         googleAdsId: settings.googleAdsId,
         googleAdsConversionLabel: settings.googleAdsConversionLabel,
         tiktokPixelId: settings.tiktokPixelId,
+        // Only "on" when it can actually work (the conversion id + label are what the buyer's browser fires).
+        googleEnhancedConversions: !!((settings as any).googleEnhancedConversions && settings.googleAdsId && settings.googleAdsConversionLabel),
       },
     };
   }

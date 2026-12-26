@@ -40,6 +40,11 @@ export class TrackingPixelSettings {
   @Prop({ type: String, default: null })
   tiktokPixelId: string | null;
 
+  // Google Ads "enhanced conversions": attach the buyer's own details (hashed by Google's tag) to the Purchase conversion.
+  // Off unless the seller turns it on (it needs Google's terms accepted in their own Ads account).
+  @Prop({ default: false })
+  googleEnhancedConversions: boolean;
+
   @Prop({ default: false })
   isDelete: boolean;
 }

@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 // Every field is optional; an empty string means "clear this platform's
 // pixel" — TrackingPixelsService normalizes '' to null before saving, so
@@ -46,4 +46,9 @@ export class UpdateTrackingPixelSettingsDto {
   @MaxLength(64)
   @Matches(/^\s*(?:[A-Za-z0-9]{10,30})?\s*$/, { message: 'TikTok Pixel ID must be 10-30 letters/digits (or empty to clear)' })
   tiktokPixelId?: string;
+
+  @ApiProperty({ required: false, description: 'Google Ads enhanced conversions on/off' })
+  @IsOptional()
+  @IsBoolean()
+  googleEnhancedConversions?: boolean;
 }
