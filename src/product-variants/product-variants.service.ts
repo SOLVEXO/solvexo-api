@@ -36,6 +36,14 @@ export class ProductVariantsService {
   ) {}
 
   private async loadOwnedPhysicalProduct(sellerId: string, productId: string) {
+    const product = await this.loadOwnedProduct(sellerId, productId);
+    if (product.type !== 'physical') {
+      throw new BadRequestException('Only physical products support variants');
+    }
+    return product;
+  }
+
+  private async loadOwnedProduct(sellerId: string, productId: string) {
     const { productModel } = this.databaseService.repositories;
     const product = await productModel.findOne({
       _id: productId,
@@ -46,9 +54,6 @@ export class ProductVariantsService {
       throw new ForbiddenException(
         'You are not authorized to manage this product',
       );
-    }
-    if (product.type !== 'physical') {
-      throw new BadRequestException('Only physical products support variants');
     }
     return product;
   }
@@ -394,7 +399,7 @@ export class ProductVariantsService {
   }
 
   async listVariants(sellerId: string, productId: string) {
-    await this.loadOwnedPhysicalProduct(sellerId, productId);
+    await this.loadOwnedProduct(sellerId, productId);
     return {
       success: true,
       message: 'Variants fetched successfully',

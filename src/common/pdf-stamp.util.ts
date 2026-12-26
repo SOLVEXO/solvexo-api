@@ -5,18 +5,26 @@ export function wantsPdfStamp(digital: any, file: any, mimeType: string): boolea
   return mimeType === 'application/pdf' && !!(file?.stampPdf || digital?.pdfStampingEnabled);
 }
 
+/** Licences bought on an order for one product (only when the seller sells by the licence), across its matching lines. */
+export function licenceCount(digital: any, order: any, productId: string, orderItemId?: string | null): number {
+  if (!digital?.multiLicense) return 1;
+  const items: any[] = (order?.sellerOrders ?? []).flatMap((s: any) => s.items ?? []);
+  const own = items.filter((i) => (orderItemId ? String(i._id) === orderItemId : String(i.productId) === productId));
+  return Math.max(1, own.reduce((n, i) => n + (Number(i.quantity) || 0), 0));
+}
+
 /** Who the copy is licensed to. Guests have a synthetic login address, so their real one is `contactEmail`. */
 export function stampIdentity(user: any, fallback: string): string {
   return user?.contactEmail || user?.email || fallback;
 }
 
 /** Writes the buyer's name on every page. Throws on a PDF that cannot be edited (encrypted / broken): never hand out an unstamped copy. */
-export async function stampPdfBuffer(buffer: Buffer, licensedTo: string, orderNumber: string): Promise<Buffer> {
+export async function stampPdfBuffer(buffer: Buffer, licensedTo: string, orderNumber: string, licences = 1): Promise<Buffer> {
   const pdf = await PDFDocument.load(buffer);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   // Helvetica cannot draw characters outside Latin-1.
   const who = licensedTo.replace(/[^\x20-\x7e\xa0-\xff]/g, '?');
-  const line = orderNumber ? `Licensed to: ${who} | Order: ${orderNumber}` : `Licensed to: ${who}`;
+  const line = [`Licensed to: ${who}`, licences > 1 ? `${licences} licences` : '', orderNumber ? `Order: ${orderNumber}` : ''].filter(Boolean).join(' | ');
 
   for (const page of pdf.getPages()) {
     const { width, height } = page.getSize();

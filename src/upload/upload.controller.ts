@@ -16,6 +16,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { publicUploadFileFilter, privateUploadFileFilter, assertFileSignature, assertKycDocument, kycFolderForSeller } from './upload-file-validation';
+import { pdfProblem } from '../common/pdf-upload-check.util';
 
 @Controller('api/upload')
 @UseGuards(JwtAuthGuard)
@@ -64,7 +65,10 @@ export class UploadController {
     if (isKyc) assertKycDocument(file); else assertFileSignature(file);
     // KYC files go in the uploading seller's own folder (see isOwnKycPublicId).
     const folder = isKyc ? kycFolderForSeller(String(req.user.userId)) : undefined;
-    const result = await this.uploadService.uploadPrivateFile(file, folder);
+    const uploaded = await this.uploadService.uploadPrivateFile(file, folder);
+    // Told at upload time, not when a paid buyer's download fails.
+    const warning = isKyc ? null : await pdfProblem(file);
+    const result = warning ? { ...uploaded, warning } : uploaded;
     return {
       success: true,
       message: 'Private file uploaded successfully',

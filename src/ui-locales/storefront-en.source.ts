@@ -1713,6 +1713,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "increaseQty": "Increase quantity",
   "linkCopied": "Link copied",
   "loadError": "We couldn't load this product.",
+  "licenceNote": "One licence per person: choose the quantity for the number of people who will use it.",
   "loadingPreview": "Loading preview…",
   "lowStock": "Low stock",
   "membersOnly": "Members only: available to members of {{plan}}.",

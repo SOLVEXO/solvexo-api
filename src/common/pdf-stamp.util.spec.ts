@@ -1,5 +1,5 @@
 import { PDFDocument } from 'pdf-lib';
-import { stampIdentity, stampPdfBuffer, wantsPdfStamp } from './pdf-stamp.util';
+import { licenceCount, stampIdentity, stampPdfBuffer, wantsPdfStamp } from './pdf-stamp.util';
 
 describe('pdf stamp', () => {
   it('stamps when either the file or the whole product asks, PDFs only', () => {
@@ -26,5 +26,15 @@ describe('pdf stamp', () => {
 
   it('refuses a broken file instead of handing it out unstamped', async () => {
     await expect(stampPdfBuffer(Buffer.from('not a pdf'), 'a@b.com', '1')).rejects.toThrow();
+  });
+});
+
+describe('licence count', () => {
+  const order = { sellerOrders: [{ items: [{ _id: 'i1', productId: 'p1', quantity: 3 }, { _id: 'i2', productId: 'p2', quantity: 2 }] }] };
+  it('counts the bought quantity only when the seller sells by the licence', () => {
+    expect(licenceCount({ multiLicense: true }, order, 'p1', 'i1')).toBe(3);
+    expect(licenceCount({ multiLicense: true }, order, 'p1')).toBe(3);
+    expect(licenceCount({ multiLicense: false }, order, 'p1')).toBe(1);
+    expect(licenceCount({ multiLicense: true }, null, 'p1')).toBe(1);
   });
 });

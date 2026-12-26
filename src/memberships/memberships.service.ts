@@ -220,7 +220,7 @@ export class MembershipsService {
     const plan = await this.planModel.findOne({ _id: s.planId, storeId }).lean();
     if (s.provider === 'stripe') {
       if (!this.stripe || !s.providerSubscriptionId) throw new BadRequestException('This membership cannot be changed right now');
-      await this.stripe.setCancelAtPeriodEnd(s.providerSubscriptionId, true); // Stripe stops charging; the webhook confirms the end
+      await this.stripe.setCancelAtPeriodEnd(s.providerSubscriptionId, true, s.providerAccountId); // Stripe stops charging; the webhook confirms the end
       s.cancelAtPeriodEnd = true;
     } else {
       await SUBSCRIPTION_PROVIDERS[s.provider]?.cancel(s.providerSubscriptionId);
@@ -240,7 +240,7 @@ export class MembershipsService {
     if (s.status !== 'active') throw new BadRequestException('Only an active membership can be paused');
     if (s.provider === 'stripe') {
       if (!this.stripe || !s.providerSubscriptionId) throw new BadRequestException('This membership cannot be changed right now');
-      await this.stripe.setPaused(s.providerSubscriptionId, true);
+      await this.stripe.setPaused(s.providerSubscriptionId, true, s.providerAccountId);
     }
     s.status = 'paused';
     s.pausedAt = new Date();
@@ -253,7 +253,7 @@ export class MembershipsService {
     if (s.status !== 'paused' || !s.pausedAt) throw new BadRequestException('Membership is not paused');
     if (s.provider === 'stripe') {
       if (!this.stripe || !s.providerSubscriptionId) throw new BadRequestException('This membership cannot be changed right now');
-      await this.stripe.setPaused(s.providerSubscriptionId, false);
+      await this.stripe.setPaused(s.providerSubscriptionId, false, s.providerAccountId);
     }
     const pausedMs = Date.now() - s.pausedAt.getTime();
     if (s.currentPeriodEnd) s.currentPeriodEnd = new Date(s.currentPeriodEnd.getTime() + pausedMs); // the pause does not eat paid time
@@ -284,7 +284,7 @@ export class MembershipsService {
     }
     if (s.provider === 'stripe') {
       if (!this.stripe || !s.providerSubscriptionId) throw new BadRequestException('This membership cannot be changed right now');
-      await this.stripe.changePlan(s.providerSubscriptionId, next, this.planModel, 'upgrade'); // Stripe invoices the prorated difference now
+      await this.stripe.changePlan(s.providerSubscriptionId, next, this.planModel, 'upgrade', s.providerAccountId); // Stripe invoices the prorated difference now
       s.planId = String(next._id);
       s.pendingPlanId = null;
       s.audit.push(audit('upgraded', customerId, 'prorated by Stripe'));
@@ -413,7 +413,7 @@ export class MembershipsService {
   async paymentMethodUrl(storeId: string, customerId: string, id: string): Promise<{ url: string }> {
     const s = await this.own(storeId, customerId, id);
     if (s.provider !== 'stripe' || !s.providerCustomerId || !this.stripe) throw new BadRequestException('This membership is not paid by card through Stripe');
-    return { url: await this.stripe.paymentMethodUpdateUrl(s.providerCustomerId, storeId) };
+    return { url: await this.stripe.paymentMethodUpdateUrl(s.providerCustomerId, storeId, s.providerAccountId) };
   }
 
   private periodOf(obj: any): { start: Date | null; end: Date | null } {
@@ -427,19 +427,23 @@ export class MembershipsService {
   async applyStripeEvent(event: any): Promise<'applied' | 'ignored'> {
     const obj = event?.data?.object;
     if (!obj) return 'ignored';
+    // set by Stripe on events of a seller's own (Standard) account; never taken from metadata
+    const account: string | null = event.account ? String(event.account) : null;
 
     if (event.type === 'checkout.session.completed') {
       const m = obj.metadata ?? {};
       if (obj.mode !== 'subscription' || m.purpose !== 'member_subscription' || !m.storeId || !m.customerId || !m.planId || !obj.subscription) return 'ignored';
       const plan: any = await this.planModel.findOne({ _id: m.planId, storeId: m.storeId }).lean().catch(() => null);
       if (!plan) return 'ignored';
+      // a seller controls their own Stripe account: its events may only create memberships in THEIR store
+      if (account && !(await this.stripe?.isStoreAccount(String(m.storeId), account))) return 'ignored';
       const subId = String(obj.subscription);
       if (await this.subModel.findOne({ providerSubscriptionId: subId })) return 'applied'; // replay
-      const remote: any = this.stripe ? await this.stripe.getSubscription(subId) : null;
+      const remote: any = this.stripe ? await this.stripe.getSubscription(subId, account) : null;
       const { start, end } = this.periodOf(remote ?? {});
       const trialing = remote?.status === 'trialing';
       const base: any = {
-        storeId: m.storeId, customerId: m.customerId, planId: m.planId, provider: 'stripe', providerSubscriptionId: subId,
+        storeId: m.storeId, customerId: m.customerId, planId: m.planId, provider: 'stripe', providerSubscriptionId: subId, providerAccountId: account,
         providerCustomerId: obj.customer ? String(obj.customer) : null, status: trialing ? 'trialing' : 'active',
         awaitingFirstPayment: false, currentPeriodStart: start ?? new Date(), currentPeriodEnd: end, periodsPaid: trialing ? 0 : 1,
         audit: [audit('joined', m.customerId, 'Stripe checkout')],
@@ -450,7 +454,7 @@ export class MembershipsService {
       } catch (e: any) {
         if (e?.code !== 11000) throw e;
         // the buyer already had a live membership of this plan (e.g. manual): move it to automatic billing
-        await this.subModel.updateOne({ storeId: m.storeId, customerId: m.customerId, planId: m.planId, status: { $in: LIVE } }, { $set: { provider: 'stripe', providerSubscriptionId: subId, providerCustomerId: base.providerCustomerId, status: base.status, currentPeriodStart: base.currentPeriodStart, currentPeriodEnd: base.currentPeriodEnd, awaitingFirstPayment: false, dueAt: null, failedCount: 0 } });
+        await this.subModel.updateOne({ storeId: m.storeId, customerId: m.customerId, planId: m.planId, status: { $in: LIVE } }, { $set: { provider: 'stripe', providerSubscriptionId: subId, providerAccountId: account, providerCustomerId: base.providerCustomerId, status: base.status, currentPeriodStart: base.currentPeriodStart, currentPeriodEnd: base.currentPeriodEnd, awaitingFirstPayment: false, dueAt: null, failedCount: 0 } });
       }
       return 'applied';
     }
@@ -459,6 +463,7 @@ export class MembershipsService {
     if (!subId) return 'ignored';
     const sub = await this.subModel.findOne({ providerSubscriptionId: String(subId), provider: 'stripe' });
     if (!sub) return 'ignored';
+    if ((sub.providerAccountId ?? null) !== account) return 'ignored'; // another account's subscription id
 
     if (event.type === 'invoice.paid') {
       const { start, end } = this.periodOf(obj);
@@ -470,7 +475,7 @@ export class MembershipsService {
       if (claimed.modifiedCount && obj.billing_reason === 'subscription_cycle' && sub.pendingPlanId && this.stripe) {
         const next: any = await this.planModel.findOne({ _id: sub.pendingPlanId, storeId: sub.storeId }).lean();
         if (next && sub.providerSubscriptionId) {
-          await this.stripe.changePlan(sub.providerSubscriptionId, next, this.planModel, 'downgrade');
+          await this.stripe.changePlan(sub.providerSubscriptionId, next, this.planModel, 'downgrade', sub.providerAccountId);
           await this.subModel.updateOne({ _id: sub._id }, { $set: { planId: String(next._id), pendingPlanId: null } });
         }
       }
@@ -521,7 +526,7 @@ export class MembershipsService {
     let ended = 0;
     for (const s of late) {
       try {
-        if (s.providerSubscriptionId) await this.stripe.cancelNow(s.providerSubscriptionId);
+        if (s.providerSubscriptionId) await this.stripe.cancelNow(s.providerSubscriptionId, s.providerAccountId);
       } catch { /* already ended on Stripe's side: still close it here */ }
       const r = await this.subModel.updateOne({ _id: s._id, status: 'past_due' }, { $set: { status: 'expired' }, $push: { audit: audit('expired', 'system', 'card payments failed for 7 days') } });
       if (r.modifiedCount) { ended++; this.mail('membership_expired', s as any); }

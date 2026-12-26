@@ -1631,7 +1631,7 @@ export class StoreService {
   // body would let a seller un-suspend their own store (see
   // usersService.deleteSellerAccount, which suspends stores on delete).
   async updateStore(sellerId: string, storeId: string, body: any, actor?: { id: string; role: string }) {
-    const { name, logo, faviconUrl, description, tagline, contactEmail, contactPhone, mailingAddress, sellerType, productTypes, codEnabled, paymentCaptureMethod, dashboardMetrics, reviewModerationEnabled, lowStockThreshold, taxRate, taxRegions, taxShipping, taxPricesIncludeTax, taxOverrides, taxId, taxRegistered, showDutiesNotice, enabledCurrencies, cookieBannerEnabled, cookieBannerMessage, showDoNotSellLink, cookieBannerRegionMode, cookieBannerPosition, cookieBannerColorMode, floatingContact, customerAccounts, timezone, currencyDisplay, defaultLanguage } = body;
+    const { name, logo, faviconUrl, description, tagline, contactEmail, contactPhone, mailingAddress, sellerType, productTypes, codEnabled, paymentCaptureMethod, dashboardMetrics, reviewModerationEnabled, lowStockThreshold, taxRate, taxRegions, taxShipping, taxPricesIncludeTax, digitalEuVat, taxOverrides, taxId, taxRegistered, showDutiesNotice, enabledCurrencies, cookieBannerEnabled, cookieBannerMessage, showDoNotSellLink, cookieBannerRegionMode, cookieBannerPosition, cookieBannerColorMode, floatingContact, customerAccounts, timezone, currencyDisplay, defaultLanguage } = body;
 
     if (!storeId) throw new BadRequestException('storeId is required');
 
@@ -1747,6 +1747,10 @@ export class StoreService {
     if (taxPricesIncludeTax !== undefined) {
       if (typeof taxPricesIncludeTax !== 'boolean') throw new BadRequestException('taxPricesIncludeTax must be a boolean');
       updateData.taxPricesIncludeTax = taxPricesIncludeTax;
+    }
+    if (digitalEuVat !== undefined) {
+      if (typeof digitalEuVat !== 'boolean') throw new BadRequestException('digitalEuVat must be a boolean');
+      updateData.digitalEuVat = digitalEuVat;
     }
     if (taxOverrides !== undefined) {
       updateData.taxOverrides = parseTaxOverrides(taxOverrides);

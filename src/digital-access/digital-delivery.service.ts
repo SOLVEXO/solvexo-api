@@ -7,7 +7,7 @@ import { DigitalAccessService } from './digital-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { DigitalMailerService } from './digital-mailer.service';
 import { fileInScope } from '../common/digital-file-scope.util';
-import { stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
+import { licenceCount, stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
 import { isStreamableMime, signDigitalStreamToken, verifyDigitalStreamToken } from '../common/digital-stream-token.util';
 
 export const TOKEN_TTL_SECONDS = 300;
@@ -179,12 +179,12 @@ export class DigitalDeliveryService {
     return JSON.parse(raw);
   }
 
-  private async stamp(buffer: Buffer, storeId: string, customerId: string, orderId: string | null): Promise<Buffer> {
+  private async stamp(buffer: Buffer, storeId: string, customerId: string, access: any, digital: any, productId: string): Promise<Buffer> {
     const { userModel, orderModel } = this.db.repositories as any;
     const user: any = await userModel.findOne({ _id: customerId }).select('email contactEmail').lean();
-    const order: any = orderId ? await orderModel.findOne({ _id: orderId }).select('orderNumber').lean() : null;
+    const order: any = access.sourceOrderId ? await orderModel.findOne({ _id: access.sourceOrderId }).select('orderNumber sellerOrders').lean() : null;
     try {
-      return await stampPdfBuffer(buffer, stampIdentity(user, customerId), order?.orderNumber ?? '');
+      return await stampPdfBuffer(buffer, stampIdentity(user, customerId), order?.orderNumber ?? '', licenceCount(digital, order, productId, access.sourceOrderItemId));
     } catch (e: any) {
       this.logger.warn(`pdf stamp failed for store ${storeId}: ${e?.message}`);
       throw new Error('pdf_stamp_failed');
@@ -256,7 +256,7 @@ export class DigitalDeliveryService {
         const res = await fetch(this.upload.generateSignedUrl(file.url, resourceType, 300));
         if (!res.ok) throw new Error(`storage ${res.status}`);
         let buffer: Buffer = Buffer.from(await res.arrayBuffer());
-        if (wantsPdfStamp(product.digital, file, mimeType)) buffer = await this.stamp(buffer, storeId, customerId, gate.access.sourceOrderId);
+        if (wantsPdfStamp(product.digital, file, mimeType)) buffer = await this.stamp(buffer, storeId, customerId, gate.access, product.digital, productId);
         await this.log(storeId, customerId, productId, fileIndex, 'ok', '', ctx, flagged);
         return { buffer, fileName: file.name, mimeType };
       } catch (e: any) {

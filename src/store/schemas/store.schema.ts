@@ -615,6 +615,10 @@ export class Store {
   @Prop({ type: Boolean, default: false })
   taxPricesIncludeTax!: boolean;
 
+  /** Charge the buyer country's standard VAT on digital goods sold into the EU / UK (the seller registers and files). */
+  @Prop({ type: Boolean, default: false })
+  digitalEuVat!: boolean;
+
   // Shopify "Tax overrides": a different rate for products in given collections / categories (optionally only
   // for one country/state). Most specific override wins; an override beats the region/flat rate.
   @Prop({

@@ -1,5 +1,5 @@
 import { assertPreorderShippable } from '../common/preorder.util';
-import { stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
+import { licenceCount, stampIdentity, stampPdfBuffer, wantsPdfStamp } from '../common/pdf-stamp.util';
 import { fileInScope, scopeForOrderLines } from '../common/digital-file-scope.util';
 import { creditReceivable } from '../b2b/b2b-order.util';
 import { assertCodConfirmedForFulfilment } from '../cod-protection/cod-protection.service';
@@ -2737,15 +2737,15 @@ export class OrdersService {
       throw new BadRequestException('Failed to fetch file from storage');
 
     const arrayBuffer = await response.arrayBuffer();
-    const buffer = await this.stampIfWanted(Buffer.from(arrayBuffer), product.digital, file, mimeType, order);
+    const buffer = await this.stampIfWanted(Buffer.from(arrayBuffer), product.digital, file, mimeType, order, productId);
 
     return { buffer, fileName: file.name, mimeType };
   }
 
-  private async stampIfWanted(buffer: Buffer, digital: any, file: any, mimeType: string, order: any): Promise<Buffer> {
+  private async stampIfWanted(buffer: Buffer, digital: any, file: any, mimeType: string, order: any, productId: string): Promise<Buffer> {
     if (!wantsPdfStamp(digital, file, mimeType)) return buffer;
     const user = await this.databaseService.repositories.userModel.findOne({ _id: order.userId }).select('email contactEmail').lean();
-    return stampPdfBuffer(buffer, stampIdentity(user, order.userId), order.orderNumber);
+    return stampPdfBuffer(buffer, stampIdentity(user, order.userId), order.orderNumber, licenceCount(digital, order, productId));
   }
 
   async streamStampedPdfByToken(token: string) {
@@ -2818,6 +2818,7 @@ export class OrdersService {
       file.url,
       userEmail,
       order.orderNumber,
+      licenceCount(product.digital, order, productId),
     );
 
     return {
@@ -3994,7 +3995,7 @@ export class OrdersService {
 
     const arrayBuffer = await response.arrayBuffer();
     // The download-file route serves this token, so it has to stamp too.
-    const buffer = await this.stampIfWanted(Buffer.from(arrayBuffer), product.digital, file, mimeType, order);
+    const buffer = await this.stampIfWanted(Buffer.from(arrayBuffer), product.digital, file, mimeType, order, productId);
     return { buffer, fileName: file.name, mimeType };
   }
 

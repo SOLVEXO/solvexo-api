@@ -151,8 +151,26 @@ export class AffiliateService {
 
   // ── Referrals / payouts ───────────────────────────────────────────────────
 
+  /** A cancelled or fully refunded order earns nothing: its still-unpaid commission is taken back. */
+  private async reverseDeadReferrals(storeId: string): Promise<void> {
+    const pending: any[] = await this.r.affiliateReferralModel.find({ storeId, status: 'pending' }).select('affiliateId orderId commissionUSD').limit(500).lean();
+    if (!pending.length) return;
+    const orders: any[] = await this.r.orderModel.find({ _id: { $in: pending.map((p) => p.orderId) } }).select('sellerOrders.storeId sellerOrders.status').lean();
+    const dead = new Set(
+      orders
+        .filter((o) => (o.sellerOrders ?? []).some((so: any) => so.storeId === storeId && ['cancelled', 'refunded'].includes(so.status)))
+        .map((o) => String(o._id)),
+    );
+    for (const p of pending.filter((x) => dead.has(String(x.orderId)))) {
+      const claimed = await this.r.affiliateReferralModel.updateOne({ _id: p._id, status: 'pending' }, { $set: { status: 'reversed' } });
+      if (!claimed.modifiedCount) continue;
+      await this.r.affiliateModel.updateOne({ _id: p.affiliateId, storeId }, { $inc: { totalConversions: -1, totalEarningsUSD: -p.commissionUSD } });
+    }
+  }
+
   async listReferrals(sellerId: string, storeId: string, query: any) {
     await this.verifyStoreOwnership(storeId, sellerId);
+    await this.reverseDeadReferrals(storeId);
     const page = Math.max(1, parseInt(query.page) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(query.limit) || 50));
     const filter: any = { storeId };
@@ -181,6 +199,7 @@ export class AffiliateService {
 
   async getStats(sellerId: string, storeId: string) {
     await this.verifyStoreOwnership(storeId, sellerId);
+    await this.reverseDeadReferrals(storeId);
     const [affiliateCount, totals, pendingAgg] = await Promise.all([
       this.r.affiliateModel.countDocuments({ storeId, isDelete: false }),
       this.r.affiliateModel.aggregate([
@@ -213,26 +232,29 @@ export class AffiliateService {
    *  payout rail here, same as a seller's own Payout being seller-initiated
    *  elsewhere in the platform). */
   async payAffiliate(sellerId: string, storeId: string, affiliateId: string) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    await this.reverseDeadReferrals(storeId);
     const affiliate = await this.getOwnedAffiliate(storeId, sellerId, affiliateId);
-    const pending = await this.r.affiliateReferralModel.find({ affiliateId, storeId, status: 'pending' });
-    if (pending.length === 0) return { success: true, message: 'Nothing owed', data: this.toApiShape(affiliate) };
+    const pending: any[] = await this.r.affiliateReferralModel.find({ affiliateId, storeId, status: 'pending' });
 
-    const totalPaid = pending.reduce((s, r: any) => s + r.commissionUSD, 0);
     const now = new Date();
-    await this.r.affiliateReferralModel.updateMany(
-      { _id: { $in: pending.map((r: any) => r._id) } },
-      { $set: { status: 'paid', paidAt: now } },
-    );
-    affiliate.totalPaidUSD = this.round(affiliate.totalPaidUSD + totalPaid);
-    await affiliate.save();
+    let totalPaid = 0;
+    let count = 0;
+    for (const p of pending) {
+      const claimed = await this.r.affiliateReferralModel.updateOne({ _id: p._id, status: 'pending' }, { $set: { status: 'paid', paidAt: now } });
+      if (claimed.modifiedCount) { totalPaid += p.commissionUSD; count++; }
+    }
+    if (!count) return { success: true, message: 'Nothing owed', data: this.toApiShape(affiliate) };
+    await this.r.affiliateModel.updateOne({ _id: affiliate._id, storeId }, { $inc: { totalPaidUSD: this.round(totalPaid) } });
+    const fresh = await this.r.affiliateModel.findOne({ _id: affiliate._id, storeId });
 
     this.activityLogService.log({
       storeId, category: 'marketing', action: 'affiliate_paid',
-      description: `Marked $ ${totalPaid.toFixed(2)} paid to affiliate "${affiliate.name}" (${pending.length} referral(s))`,
+      description: `Marked $ ${totalPaid.toFixed(2)} paid to affiliate "${affiliate.name}" (${count} referral(s))`,
       actorRole: 'seller', targetId: affiliateId, targetType: 'affiliate',
     });
 
-    return { success: true, message: `Marked $ ${totalPaid.toFixed(2)} paid`, data: this.toApiShape(affiliate) };
+    return { success: true, message: `Marked $ ${totalPaid.toFixed(2)} paid`, data: this.toApiShape(fresh ?? affiliate) };
   }
 
   // ── Public click tracking ─────────────────────────────────────────────────
@@ -275,7 +297,10 @@ export class AffiliateService {
       for (const order of createdOrders as any[]) {
         const so = (order.sellerOrders as any[]).find((s) => s.storeId === affiliate.storeId);
         if (so) {
-          storeRevenue += so.subtotal;
+          // the order is in the buyer's currency; commissions are kept in USD at the order's own frozen rate
+          const rate = order.ratePerUSD ?? (order.currency === 'USD' ? 1 : null);
+          if (!rate) { this.logger.warn(`recordConversion: order ${order._id} has no exchange rate, not counted`); continue; }
+          storeRevenue += so.subtotal / rate;
           if (!matchedOrderId) matchedOrderId = order._id.toString();
         }
       }
@@ -288,6 +313,7 @@ export class AffiliateService {
         : this.round(Math.min(commissionValue, storeRevenue));
       if (commissionUSD <= 0) return;
 
+      // one referral per checkout: the unique index refuses a repeat before the totals move
       await this.r.affiliateReferralModel.create({
         storeId: affiliate.storeId,
         affiliateId: affiliate._id.toString(),
@@ -298,9 +324,7 @@ export class AffiliateService {
         status: 'pending',
       });
 
-      affiliate.totalConversions += 1;
-      affiliate.totalEarningsUSD = this.round(affiliate.totalEarningsUSD + commissionUSD);
-      await affiliate.save();
+      await this.r.affiliateModel.updateOne({ _id: affiliate._id }, { $inc: { totalConversions: 1, totalEarningsUSD: commissionUSD } });
 
       this.activityLogService.log({
         storeId: affiliate.storeId, category: 'marketing', action: 'affiliate_conversion',
@@ -308,6 +332,7 @@ export class AffiliateService {
         actorRole: 'system', targetId: matchedOrderId, targetType: 'order',
       });
     } catch (e: any) {
+      if (e?.code === 11000) return; // already recorded for this checkout
       this.logger.error(`recordConversion: failed for referralCode ${referralCode}: ${e?.message}`);
     }
   }

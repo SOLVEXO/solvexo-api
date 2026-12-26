@@ -27,6 +27,8 @@ export class AccessPlan {
   // Charge members' cards automatically through Stripe (only where the store can use Stripe Connect); false = manual billing.
   @Prop({ default: false }) autoRenew: boolean;
   @Prop({ type: String, default: null }) stripeProductId: string | null;
+  /** Stripe account that product lives on; null = the platform account. */
+  @Prop({ type: String, default: null }) stripeProductAccount: string | null;
 }
 export const AccessPlanSchema = SchemaFactory.createForClass(AccessPlan);
 AccessPlanSchema.index({ storeId: 1, status: 1, tier: 1 });
@@ -50,6 +52,8 @@ export class MemberSubscription {
   @Prop({ type: String, enum: ['manual', 'stripe', 'safepay'], default: 'manual' }) provider: string;
   @Prop({ type: String, default: null }) providerSubscriptionId: string | null;
   @Prop({ type: String, default: null }) providerCustomerId: string | null;
+  /** The seller's own Stripe account the subscription lives on (direct charge); null = platform account. */
+  @Prop({ type: String, default: null }) providerAccountId: string | null;
   @Prop({ type: [String], default: [] }) appliedItemIds: string[]; // paid order items already counted (idempotent)
   @Prop({ type: Number, default: 0 }) amountDue: number; // upgrade difference the seller still has to collect
   @Prop({ type: [{ at: Date, action: String, by: String, note: String, _id: false }], default: [] })

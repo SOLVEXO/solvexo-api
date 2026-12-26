@@ -236,6 +236,7 @@ export function normalizeDigital(input: any, existing?: any): any {
     copiesLimit: normalizeCopiesLimit(input.copiesLimit, existing?.copiesLimit),
     bundleProductIds: normalizeBundleProductIds(input.bundleProductIds, existing?.bundleProductIds),
     pdfStampingEnabled: input.pdfStampingEnabled === undefined ? !!existing?.pdfStampingEnabled : !!input.pdfStampingEnabled,
+    multiLicense: input.multiLicense === undefined ? !!existing?.multiLicense : !!input.multiLicense,
     licenseType: input.licenseType ?? existing?.licenseType ?? undefined,
     buyerDeliveryMessage: input.buyerDeliveryMessage === undefined ? existing?.buyerDeliveryMessage ?? null : clean(input.buyerDeliveryMessage, 2000),
     preview: { enabled: !!prev.enabled, sourceFileIndex: idx, ...(pages ? { pageCount: pages } : {}), ...(watermark ? { watermarkText: watermark } : {}) },

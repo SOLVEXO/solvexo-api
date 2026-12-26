@@ -143,6 +143,10 @@ export class DigitalConfig {
   @Prop({ default: false })
   pdfStampingEnabled: boolean;
 
+  /** Quantity = number of licences (e.g. one per teacher); the stamp and the product page say so. */
+  @Prop({ type: Boolean, default: false })
+  multiLicense: boolean;
+
   @Prop({ type: String, enum: Object.values(LicenseType), default: LicenseType.PERSONAL })
   licenseType: LicenseType;
 

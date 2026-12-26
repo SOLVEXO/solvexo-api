@@ -23,6 +23,7 @@ import { ShippingProfilesService } from '@/shipping-zones/shipping-profiles.serv
 import { resolveRegionRate as resolveTaxRegionRate, shippingTaxFromRate } from '@/tax/shipping-tax.util';
 import { geocodeAddress } from '@/common/geocoding/geocoding.util';
 import { StoreTaxConfig, TaxItemContext, collectionIdsForProduct, pricesIncludeTaxFor, resolveItemTaxRate, splitLineTax, isTaxCollectionOff } from '@/tax/tax-rules.util';
+import { digitalVatRate } from '@/tax/digital-vat.util';
 import {
   Injectable,
   BadRequestException,
@@ -940,7 +941,7 @@ export class CheckoutService {
     const taxRateStoreIds = [...new Set(checkoutItems.map((i) => i.storeId))];
     const taxRateStores = await this.databaseService.repositories.storeModel
       .find({ _id: { $in: taxRateStoreIds } })
-      .select('taxRate taxRegions taxPricesIncludeTax taxOverrides taxRegistered')
+      .select('taxRate taxRegions taxPricesIncludeTax taxOverrides taxRegistered digitalEuVat')
       .lean();
     const taxCfgByStore = new Map<string, StoreTaxConfig>(taxRateStores.map((s: any) => [String(s._id), s as StoreTaxConfig]));
     // Per-item tax context: variant "charge tax" flag + category / collections (for Shopify-style tax overrides).
@@ -996,8 +997,13 @@ export class CheckoutService {
         continue;
       }
       for (const item of storeItems) {
-        const rate = resolveItemTaxRate(cfg, resolvedAddress, taxCtx.get(item) ?? {});
-        const split = splitLineTax(item.totalPrice, rate, included);
+        // "EU and UK VAT on digital goods": a download has no delivery address, so the buyer's country decides.
+        const vatCountry = (cfg as any).digitalEuVat && item.type === 'digital' ? normalizeCountryCode(resolvedAddress?.country) ?? buyerCountry : null;
+        const vatAddress = vatCountry ? { country: vatCountry, state: resolvedAddress?.state ?? null } : null;
+        const rate = vatAddress
+          ? digitalVatRate(cfg, vatCountry!, vatAddress, taxCtx.get(item) ?? {})
+          : resolveItemTaxRate(cfg, resolvedAddress, taxCtx.get(item) ?? {});
+        const split = splitLineTax(item.totalPrice, rate, vatAddress ? pricesIncludeTaxFor(cfg, vatAddress) : included);
         item.taxUSD = split.added;
         item.includedTaxUSD = split.included;
         taxAmount += toCheckoutCcy(split.added, item);

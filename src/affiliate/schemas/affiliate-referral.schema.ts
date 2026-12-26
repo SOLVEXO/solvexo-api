@@ -38,8 +38,8 @@ export class AffiliateReferral {
   @Prop({ required: true })
   commissionUSD: number;
 
-  @Prop({ type: String, enum: ['pending', 'paid'], default: 'pending' })
-  status: 'pending' | 'paid';
+  @Prop({ type: String, enum: ['pending', 'paid', 'reversed'], default: 'pending' })
+  status: 'pending' | 'paid' | 'reversed';
 
   @Prop({ type: Date, default: null })
   paidAt: Date | null;
@@ -48,3 +48,4 @@ export class AffiliateReferral {
 export const AffiliateReferralSchema = SchemaFactory.createForClass(AffiliateReferral);
 AffiliateReferralSchema.index({ storeId: 1, createdAt: -1 });
 AffiliateReferralSchema.index({ affiliateId: 1, status: 1 });
+AffiliateReferralSchema.index({ checkoutId: 1, storeId: 1 }, { unique: true });

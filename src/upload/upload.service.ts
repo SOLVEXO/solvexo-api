@@ -228,8 +228,8 @@ export class UploadService {
   }
 
   // ── PDF Stamping ──
-  async stampPdf(publicId: string, userEmail: string, orderNumber: string): Promise<Buffer> {
-    return stampPdfBuffer(await this.downloadPrivatePdfBuffer(publicId), userEmail, orderNumber);
+  async stampPdf(publicId: string, userEmail: string, orderNumber: string, licences = 1): Promise<Buffer> {
+    return stampPdfBuffer(await this.downloadPrivatePdfBuffer(publicId), userEmail, orderNumber, licences);
   }
 
   // ── Preview: signed, transformation-scoped URLs (never the original file) ──

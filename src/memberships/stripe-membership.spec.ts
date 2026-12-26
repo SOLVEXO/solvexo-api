@@ -342,3 +342,45 @@ describe('providers', () => {
     expect(SUBSCRIPTION_PROVIDERS.manual.implemented).toBe(true);
   });
 });
+
+describe("stores outside Stripe Connect countries (seller's own Standard account)", () => {
+  function direct() {
+    const s = setup({ MEMBERSHIPS_STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_c' }, { country: 'GB', baseCurrency: 'GBP' });
+    const integrations = new FakeModel({});
+    (s.db.repositories as any).storeIntegrationModel = integrations;
+    const connectIt = () => integrations.rows.push({ _id: 'i1', storeId: 's1', type: 'payment', provider: 'stripe_standard', status: 'connected', config: { accountId: 'acct_own' } });
+    return { ...s, integrations, connectIt };
+  }
+  const fromAccount = (account: string, type: string, object: any) => ({ ...event(type, object), account });
+
+  it('asks the seller to connect Stripe first', async () => {
+    const s = direct();
+    expect((await s.provider.availability('s1')).reason).toContain('Connect Stripe');
+    s.connectIt();
+    expect((await s.provider.availability('s1')).available).toBe(true);
+  });
+
+  it('charges directly on the seller account with no transfer and no fee', async () => {
+    const s = direct();
+    s.connectIt();
+    await s.svc.startStripeCheckout('s1', 'c1', 'gold');
+    const { a, o } = s.stripe.calls.checkout[0];
+    expect(o.stripeAccount).toBe('acct_own');
+    expect(a.subscription_data.transfer_data).toBe(undefined);
+    expect(JSON.stringify(a).includes('application_fee')).toBe(false);
+    expect(s.stripe.calls.product[0].o.stripeAccount).toBe('acct_own');
+  });
+
+  it("an event from another account cannot create or change this store's memberships", async () => {
+    const s = direct();
+    s.connectIt();
+    await s.webhook.receive(raw(fromAccount('acct_attacker', 'checkout.session.completed', completed())), 'valid-sig');
+    expect(s.subs.rows.length).toBe(0);
+    await s.webhook.receive(raw(fromAccount('acct_own', 'checkout.session.completed', completed())), 'valid-sig');
+    expect(s.subs.rows[0].providerAccountId).toBe('acct_own');
+    await s.webhook.receive(raw(fromAccount('acct_attacker', 'customer.subscription.deleted', { id: 'sub_1' })), 'valid-sig');
+    expect(s.subs.rows[0].status).toBe('active');
+    await s.webhook.receive(raw(fromAccount('acct_own', 'customer.subscription.deleted', { id: 'sub_1' })), 'valid-sig');
+    expect(s.subs.rows[0].status).toBe('expired');
+  });
+});
