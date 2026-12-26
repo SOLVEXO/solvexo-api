@@ -512,6 +512,37 @@ export class RatingService {
 
   // ── SELLER / ADMIN: MANAGE ────────────────────────────────────────────────
 
+  /**
+   * Seller search over the review text, the name / contact typed on a review link, the account's name / email and the
+   * product name. An anonymous review is never matched by who wrote it, so searching cannot reveal the author.
+   */
+  private async storeReviewSearch(storeId: string, search: string) {
+    const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rows: any[] = await this.r.ratingModel
+      .find({ storeId, isDelete: false })
+      .select('userId productId')
+      .lean();
+    const userIds = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
+    const productIds = [...new Set(rows.map((r) => r.productId).filter(Boolean))];
+    const [users, products] = await Promise.all([
+      userIds.length
+        ? this.r.userModel.find({ _id: { $in: userIds }, $or: [{ name: rx }, { email: rx }] }).select('_id').lean()
+        : [],
+      productIds.length
+        ? this.r.productModel.find({ _id: { $in: productIds }, name: rx }).select('_id').lean()
+        : [],
+    ]);
+
+    const or: Record<string, unknown>[] = [
+      { 'comments.text': rx },
+      { reviewerName: rx, isAnonymous: { $ne: true } },
+      { reviewerContact: rx, isAnonymous: { $ne: true } },
+    ];
+    if (users.length) or.push({ userId: { $in: users.map((u: any) => String(u._id)) }, isAnonymous: { $ne: true } });
+    if (products.length) or.push({ productId: { $in: products.map((p: any) => String(p._id)) } });
+    return or;
+  }
+
   async getStoreReviews(
     sellerId: string,
     role: string,
@@ -544,6 +575,9 @@ export class RatingService {
     if (query.replyStatus === 'replied') filter.sellerReply = { $ne: null };
     else if (query.replyStatus === 'unreplied') filter.sellerReply = null;
     else if (query.replyStatus === 'flagged') filter.isFlagged = true;
+
+    const search = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
+    if (search) filter.$or = await this.storeReviewSearch(storeId, search);
 
     const totalReviews = await ratingModel.countDocuments(filter);
     const totalPages = Math.ceil(totalReviews / limit);
