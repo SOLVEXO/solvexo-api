@@ -345,6 +345,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "apartment": "Apartment, suite, etc. (optional)",
   "applied": "applied",
   "apply": "Apply",
+  "automaticDiscount": "Automatic discount",
   "backToCart": "Back to cart",
   "backToCheckout": "Back to Checkout",
   "businessDays": "{{count}} business days",
