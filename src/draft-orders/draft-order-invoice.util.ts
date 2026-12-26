@@ -80,6 +80,8 @@ export interface InvoiceStore {
   logo?: { bytes: Uint8Array; kind: 'png' | 'jpg' } | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
+  /** The store's time zone: the invoice and paid dates are that store's calendar days. */
+  timeZone?: string;
 }
 
 const MAX_LOGO_BYTES = 1_500_000;
@@ -171,7 +173,7 @@ export async function buildInvoicePdf(d: InvoiceDraft, store: InvoiceStore, symb
 
   y = top - 16; text('INVOICE', right, 18, bold, ink, true);
   y -= 15; text(invoiceNumber(d.id), right, 11, font, muted, true);
-  y -= 14; text(new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }), right, 9, font, muted, true);
+  y -= 14; text(new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: store.timeZone ?? 'UTC' }), right, 9, font, muted, true);
   const label = d.paid ? 'PAID' : 'UNPAID';
   const bw = bold.widthOfTextAtSize(label, 9) + 16;
   y -= 22;
@@ -230,7 +232,7 @@ export async function buildInvoicePdf(d: InvoiceDraft, store: InvoiceStore, symb
     y -= 16;
   }
   if (d.paid) {
-    const when = d.paidAt ? new Date(d.paidAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+    const when = d.paidAt ? new Date(d.paidAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: store.timeZone ?? 'UTC' }) : '';
     text(`Paid in full${when ? ` on ${when}` : ''}`, colTotal, 10, bold, green, true); y -= 16;
   }
   if (d.notes?.trim()) {

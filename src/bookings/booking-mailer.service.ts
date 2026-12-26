@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { BookingGoogleCalendarService } from './booking-google-calendar.service';
 import { DatabaseService } from '../database/databaseservice';
@@ -44,7 +45,7 @@ export class BookingMailerService {
       }
       const { storeModel, userModel } = this.db.repositories as any;
       const [store, user] = await Promise.all([
-        storeModel.findOne({ _id: booking.storeId }).select('slug customDomain customDomainStatus name inPersonAddress baseCurrency timeZone').lean(),
+        storeModel.findOne({ _id: booking.storeId }).select('slug customDomain customDomainStatus name inPersonAddress baseCurrency timezone country').lean(),
         String(booking.buyerId).startsWith('walkin:') || !/^[a-f0-9]{24}$/i.test(String(booking.buyerId)) ? null : userModel.findOne({ _id: booking.buyerId }).select('name email contactEmail').lean(),
       ]);
       // A client the seller entered by hand (no account) has the e-mail on the booking itself.
@@ -56,7 +57,7 @@ export class BookingMailerService {
       const manageUrl = `${base}/book?manage=${signBookingManageToken(String(booking._id))}`;
       const payVars: Record<string, string> = payment ? {
         paymentAmount: `${store.baseCurrency ?? ''} ${Number(payment.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}`.trim(),
-        paymentDeadline: payment.dueAt ? new Date(payment.dueAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: store.timeZone || 'UTC' }) : '',
+        paymentDeadline: payment.dueAt ? new Date(payment.dueAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: resolveStoreTimeZone(store) }) : '',
         paymentInstructions: (payment.instructions ?? []).map((i) => `${i.label}\n${i.details}`).join('\n\n') || 'Contact the store for payment details.',
       } : {};
       const note = event === 'booking_cancelled'

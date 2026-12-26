@@ -23,3 +23,8 @@ export function resolveStoreTimeZone(store: { timezone?: string | null; country?
   const byCountry = store?.country ? SINGLE_ZONE_COUNTRIES[String(store.country).toUpperCase()] : undefined;
   return byCountry ?? 'UTC';
 }
+
+/** A calendar date as the store sees it ("26 Dec 2026"), never the server's own day. */
+export function formatStoreDate(value: Date | string, store: { timezone?: string | null; country?: string | null } | null | undefined): string {
+  return new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: resolveStoreTimeZone(store) });
+}

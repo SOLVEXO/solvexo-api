@@ -13,7 +13,7 @@ import { AddPayoutMethodDto } from './dto/add-payout-method.dto';
 import { UpdatePayoutScheduleDto } from './dto/update-payout-schedule.dto';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { zonedMidnight, zonedParts } from '../analytics/utils/analytics-date.util';
-import { resolveStoreTimeZone } from '../common/store-timezone.util';
+import { formatStoreDate, resolveStoreTimeZone } from '../common/store-timezone.util';
 import { round } from '@/common/number.util';
 import { verifyStoreExists, verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { buildDiffMetadata } from '@/common/activity-diff.util';
@@ -45,6 +45,16 @@ function clearingDaysForRail(paymentMethodType: string): number {
 /** Currency-aware amount formatting for CSV export — every other currency-agnostic $-literal in this file was a latent multi-currency bug waiting to happen; this is the one shared spot so it can't drift per call site. */
 function amountFmt(n: number, currency: string): string {
   return currency === 'USD' ? `$ ${n.toFixed(2)}` : `${currency} ${n.toFixed(2)}`;
+}
+
+/** First and last month (1-12) of each tax report period. */
+const PERIOD_MONTHS: Record<string, [number, number]> = { q1: [1, 3], q2: [4, 6], q3: [7, 9], q4: [10, 12], annual: [1, 12] };
+
+/** "1 Jan 2026 – 31 Mar 2026": the period's own calendar days, the same whatever zone it was generated in. */
+function periodDays(year: number, period: string): string {
+  const [first, last] = PERIOD_MONTHS[period] ?? PERIOD_MONTHS.annual;
+  const day = (d: number) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return `${day(Date.UTC(year, first - 1, 1))} – ${day(Date.UTC(year, last, 0))}`;
 }
 
 @Injectable()
@@ -349,20 +359,12 @@ export class FinanceService implements OnModuleInit {
   }
 
   /** Get quarterly date range for a given year and period */
-  private getPeriodDateRange(year: number, period: string): { from: Date; to: Date } {
-    const ranges: Record<string, [number, number, number, number]> = {
-      q1: [0, 1, 2, 31],
-      q2: [3, 4, 5, 30],
-      q3: [6, 7, 8, 30],
-      q4: [9, 10, 11, 31],
-    };
-    if (period === 'annual') {
-      return { from: new Date(year, 0, 1), to: new Date(year, 11, 31, 23, 59, 59) };
-    }
-    const [startMonth, , endMonth, endDay] = ranges[period];
+  /** Calendar boundaries of a tax period in the STORE's time zone. */
+  private getPeriodDateRange(year: number, period: string, timeZone = 'UTC'): { from: Date; to: Date } {
+    const [first, last] = PERIOD_MONTHS[period];
     return {
-      from: new Date(year, startMonth, 1),
-      to: new Date(year, endMonth, endDay, 23, 59, 59),
+      from: zonedMidnight(year, first, 1, timeZone),
+      to: new Date(zonedMidnight(year, last + 1, 1, timeZone).getTime() - 1),
     };
   }
 
@@ -1291,7 +1293,7 @@ export class FinanceService implements OnModuleInit {
     const validPeriods = ['q1', 'q2', 'q3', 'q4', 'annual'];
     if (!validPeriods.includes(period)) throw new BadRequestException('Invalid period — use q1, q2, q3, q4, or annual');
 
-    const { from, to } = this.getPeriodDateRange(year, period);
+    const { from, to } = this.getPeriodDateRange(year, period, resolveStoreTimeZone(store));
     const stats = await this.getPeriodStats(storeId, from, to, currency);
     const txCount = await this.txModel.countDocuments({ storeId, currency, status: 'completed', createdAt: { $gte: from, $lte: to } });
 
@@ -1338,13 +1340,13 @@ export class FinanceService implements OnModuleInit {
     const report = await this.taxModel.findOne({ _id: reportId, storeId }).lean();
     if (!report) throw new NotFoundException('Tax report not found');
 
-    const store = await this.storeModel.findOne({ _id: storeId }).select('name').lean();
+    const store = await this.storeModel.findOne({ _id: storeId }).select('name timezone country').lean();
     const periodLabel = report.period === 'annual' ? `Annual ${report.year}` : `${report.period.toUpperCase()} ${report.year}`;
     const fmt = (n: number) => amountFmt(n, report.currency);
 
     const pdf = await PdfReportBuilder.create(
       `${(store as any)?.name ?? 'Store'} — Tax Report`,
-      `Period: ${periodLabel}  ·  ${new Date(report.fromDate).toLocaleDateString()} – ${new Date(report.toDate).toLocaleDateString()}  ·  Generated ${new Date(report.generatedAt ?? report.fromDate).toLocaleDateString()}`,
+      `Period: ${periodLabel}  ·  ${periodDays(report.year, report.period)}  ·  Generated ${formatStoreDate(report.generatedAt ?? report.fromDate, store as any)}`,
     );
 
     pdf.addSectionHeading('Revenue Summary');
@@ -1381,15 +1383,18 @@ export class FinanceService implements OnModuleInit {
     const months = Math.min(12, parseInt(query.months) || 6);
     const currency = (query.currency as string) || this.storeCurrency(store);
     const now = new Date();
+    // Months follow the STORE's time zone, like the dashboard above.
+    const tz = resolveStoreTimeZone(store as any);
+    const local = zonedParts(now, tz);
 
     // Build monthly revenue for last N months
     const monthlyData: Array<{ month: string; revenue: number; fees: number; refunds: number; net: number }> = [];
     for (let i = months - 1; i >= 0; i--) {
-      const from = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const to   = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59);
+      const from = zonedMidnight(local.year, local.month - i, 1, tz);
+      const to   = new Date(zonedMidnight(local.year, local.month - i + 1, 1, tz).getTime() - 1);
       const stats = await this.getPeriodStats(storeId, from, to, currency);
       monthlyData.push({
-        month: from.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+        month: new Date(Date.UTC(local.year, local.month - 1 - i, 1)).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
         revenue: stats.sale,
         fees: stats.fee,
         refunds: stats.refund,
@@ -1401,7 +1406,7 @@ export class FinanceService implements OnModuleInit {
     const balance = await this.getOrCreateBalance(storeId, sellerId, currency);
 
     // Payment type breakdown for current month
-    const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const thisMonthStart = zonedMidnight(local.year, local.month, 1, tz);
     const thisMonthStats = await this.getPeriodStats(storeId, thisMonthStart, now, currency);
 
     return {

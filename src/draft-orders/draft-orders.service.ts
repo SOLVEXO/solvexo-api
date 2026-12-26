@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { formatStoreDate, resolveStoreTimeZone } from '../common/store-timezone.util';
 import { searchStoreCustomers } from '../common/store-customer-search.util';
 import { escapeEmailText, notificationEmailShell } from '../notifications/templates/notification-email.template';
 import { emailUiStrings, isRtlLocale } from '../notifications/customer-email-locales';
@@ -336,12 +337,12 @@ export class DraftOrdersService {
     const html = notificationEmailShell(
       `Invoice from ${escapeEmailText((store as any).name)}`,
       `<p>Hi ${escapeEmailText(draft.customerName)},</p>
-        <p>You have a new invoice for <strong>${escapeEmailText(symbol)} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${draft.paymentTerms === 'due_on_receipt' ? ' due on receipt' : draft.dueDate ? ` due by ${new Date(draft.dueDate).toLocaleDateString()}` : ''}.</p>
+        <p>You have a new invoice for <strong>${escapeEmailText(symbol)} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${draft.paymentTerms === 'due_on_receipt' ? ' due on receipt' : draft.dueDate ? ` due by ${formatStoreDate(draft.dueDate, store as any)}` : ''}.</p>
         <p style="color:#888;font-size:12px;">If the button doesn't work, copy this link: ${invoiceUrl}</p>`,
       { label: 'Pay invoice', url: invoiceUrl },
       { name: String((store as any).name ?? 'Store') },
     );
-    const dueText = draft.paymentTerms === 'due_on_receipt' ? 'Payment is due on receipt.' : draft.dueDate ? `Payment is due by ${new Date(draft.dueDate).toLocaleDateString()}.` : '';
+    const dueText = draft.paymentTerms === 'due_on_receipt' ? 'Payment is due on receipt.' : draft.dueDate ? `Payment is due by ${formatStoreDate(draft.dueDate, store as any)}.` : '';
     const invoiceDraft = {
       id: String(draft._id), customerName: draft.customerName, customerEmail: draft.customerEmail, currency: draft.currency,
       items: draft.items.map((i: any) => ({ name: i.name, options: i.options ?? [], sku: i.sku ?? null, quantity: i.quantity, unitPrice: i.unitPrice })),
@@ -379,7 +380,7 @@ export class DraftOrdersService {
   /** The store's brand for the invoice PDF: the same logo / accent colour the seller set for their customer emails
    *  (Settings > Notifications), else the active theme's main colour. Anything that fails just leaves that part out. */
   private async invoiceBranding(storeId: string, store: any): Promise<InvoiceStore> {
-    const out: InvoiceStore = { name: store.name, contactEmail: store.contactEmail ?? null, contactPhone: store.contactPhone ?? null };
+    const out: InvoiceStore = { name: store.name, timeZone: resolveStoreTimeZone(store), contactEmail: store.contactEmail ?? null, contactPhone: store.contactPhone ?? null };
     try {
       const r: any = this.repos;
       const settings: any = await r.storeNotificationSettingsModel?.findOne({ storeId, isDelete: false }).select('showLogo accentColor').lean();
@@ -411,7 +412,7 @@ export class DraftOrdersService {
       .lean();
 
     for (const draft of overdue) {
-      const store = await this.repos.storeModel.findOne({ _id: draft.storeId, isDelete: false }).select('name').lean();
+      const store = await this.repos.storeModel.findOne({ _id: draft.storeId, isDelete: false }).select('name timezone country').lean();
       const storeName = (store as any)?.name ?? 'the store';
       const symbol = draft.currency === 'PKR' ? 'Rs' : draft.currency === 'USD' ? '$' : draft.currency;
       const frontendBase = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
@@ -422,7 +423,7 @@ export class DraftOrdersService {
           <div style="font-family:sans-serif;max-width:520px;margin:0 auto;">
             <h2>Overdue invoice from ${storeName}</h2>
             <p>Hi ${draft.customerName},</p>
-            <p>Your invoice for <strong>${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong> was due by ${new Date(draft.dueDate!).toLocaleDateString()} and is still unpaid.</p>
+            <p>Your invoice for <strong>${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong> was due by ${formatStoreDate(draft.dueDate!, store as any)} and is still unpaid.</p>
             <p><a href="${invoiceUrl}" style="display:inline-block;background:#D97757;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Pay Invoice</a></p>
             <p style="color:#888;font-size:12px;">If the button doesn't work, copy this link: ${invoiceUrl}</p>
           </div>`;
@@ -435,7 +436,7 @@ export class DraftOrdersService {
           email: {
             subject: `Overdue invoice from ${storeName} — ${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, html,
             event: 'draft_order_overdue',
-            vars: { customerName: draft.customerName, invoiceTotal: `${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, dueDate: new Date(draft.dueDate!).toLocaleDateString(), invoiceUrl },
+            vars: { customerName: draft.customerName, invoiceTotal: `${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, dueDate: formatStoreDate(draft.dueDate!, store as any), invoiceUrl },
             cta: { label: 'Pay invoice', url: invoiceUrl },
           },
         });
@@ -445,7 +446,7 @@ export class DraftOrdersService {
         // Guest invoice: no account to notify, so the customer gets the plain email.
         await this.notificationsService.sendCustomerEmail({
           to: draft.customerEmail, storeId: draft.storeId, event: 'draft_order_overdue',
-          vars: { customerName: draft.customerName, invoiceTotal: `${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, dueDate: new Date(draft.dueDate!).toLocaleDateString(), invoiceUrl },
+          vars: { customerName: draft.customerName, invoiceTotal: `${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, dueDate: formatStoreDate(draft.dueDate!, store as any), invoiceUrl },
           cta: { label: 'Pay invoice', url: invoiceUrl },
           force: true,
         });
@@ -455,7 +456,7 @@ export class DraftOrdersService {
         recipientId: draft.sellerId, recipientRole: 'seller', storeId: draft.storeId,
         type: NOTIFICATION_TYPES.DRAFT_ORDER_INVOICE_OVERDUE,
         title: 'Customer invoice overdue',
-        body: `${draft.customerName}'s invoice for ${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} was due ${new Date(draft.dueDate!).toLocaleDateString()} and is still unpaid.`,
+        body: `${draft.customerName}'s invoice for ${symbol} ${draft.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} was due ${formatStoreDate(draft.dueDate!, store as any)} and is still unpaid.`,
         data: { draftOrderId: draft._id.toString(), link: `/store/${draft.storeId}/draft-orders/${draft._id.toString()}` },
       });
 

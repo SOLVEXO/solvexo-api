@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { getCurrencyDecimals } from '../../common/currency-metadata.const';
 import { bundleAvailability } from '../../common/bundle.util';
 import { preorderPublicView } from '../../common/preorder.util';
 import { expiredUnits } from '../../common/stock-availability.util';
@@ -407,7 +408,7 @@ export class ThemePackageService {
       blogPostModel, storePageModel,
     } = this.db.repositories;
     const store = await storeModel.findById(storeId)
-      .select('name slug logo baseCurrency description tagline contactEmail contactPhone primaryDomain')
+      .select('name slug logo baseCurrency currencyDisplay description tagline contactEmail contactPhone primaryDomain')
       .lean();
     if (!store) throw new NotFoundException('Store not found');
     const productFilter: Record<string, any> = { storeId, status: 'active', isDelete: false };
@@ -649,7 +650,8 @@ export class ThemePackageService {
         description: store.description ?? store.tagline ?? '',
         email: store.contactEmail ?? '',
         phone: store.contactPhone ?? '',
-        money_format: `{{amount}} ${currency}`,
+        money_format: liquidMoneyFormat(currency, store.currencyDisplay),
+        currency_display: store.currencyDisplay ?? 'symbol',
         enabled_payment_types: ['visa', 'master', 'american_express', 'apple_pay', 'google_pay'],
       },
       localization: singleMarketLocalization(currency, store.country),
@@ -1306,6 +1308,8 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
   } catch { /* optional settings data */ }
   settings = applyThemeSettingDefaults(files, settings);
   const moneyCurrency = String(contextOverrides.shop?.currency ?? 'USD');
+  // The seller's price format (Settings > General): symbol, code or both. Unset (previews) keeps the plain format.
+  const moneyDisplay: string | undefined = contextOverrides.shop?.currency_display;
   // Shopify resolves {% render 'name' %} to snippets/name.liquid wherever the tag appears (also inside multi-line {% liquid %} blocks), so resolve at engine level.
   const findTemplate = (name: string): string | undefined => {
     const key = String(name).replace(/^\.?\//, '');
@@ -1451,10 +1455,10 @@ export async function renderThemePreview(files: PackageFile[], contextOverrides:
   engine.registerFilter('asset_url', (name: string) => themeAssetUrl(name));
   engine.registerFilter('stylesheet_tag', (url: string) => `<link rel="stylesheet" href="${escapeAttribute(url)}">`);
   engine.registerFilter('script_tag', (url: string) => `<script src="${escapeAttribute(url)}"></script>`);
-  engine.registerFilter('money', (value: unknown) => formatMoney(value, moneyCurrency));
-  engine.registerFilter('money_with_currency', (value: unknown) => `${formatMoney(value, moneyCurrency)} ${moneyCurrency}`);
+  engine.registerFilter('money', (value: unknown) => formatMoney(value, moneyCurrency, false, moneyDisplay));
+  engine.registerFilter('money_with_currency', (value: unknown) => `${formatMoney(value, moneyCurrency, false, moneyDisplay === 'code' ? 'code' : moneyDisplay && 'symbol')}${moneyDisplay === 'code' ? '' : ` ${moneyCurrency}`}`);
   engine.registerFilter('money_without_currency', (value: unknown) => formatMoneyAmount(value));
-  engine.registerFilter('money_without_trailing_zeros', (value: unknown) => formatMoney(value, moneyCurrency, true));
+  engine.registerFilter('money_without_trailing_zeros', (value: unknown) => formatMoney(value, moneyCurrency, true, moneyDisplay));
   engine.registerFilter('image_url', (value: any) => resolveThemeImageUrl(value, themeAssetUrl));
   engine.registerFilter('image_tag', (url: any, ...args: any[]) => buildImageTag(url, args, themeAssetUrl));
   engine.registerFilter('img_url', (value: any) => resolveThemeImageUrl(value, themeAssetUrl));
@@ -1922,12 +1926,26 @@ function renderPageContent(sections: any[]): string {
   }).join('\n');
 }
 function escapeAttribute(value: unknown): string { return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c); }
-function formatMoney(value: unknown, currency: string, trimZeros = false): string {
+function formatMoney(value: unknown, currency: string, trimZeros = false, display?: string): string {
   const numeric = Number(value ?? 0);
   const safeCurrency = /^[A-Z]{3}$/.test(currency) ? currency : 'USD';
-  return Number.isFinite(numeric)
-    ? new Intl.NumberFormat('en-US', { style: 'currency', currency: safeCurrency, maximumFractionDigits: 2, minimumFractionDigits: trimZeros ? 0 : 2 }).format(numeric / 100)
-    : new Intl.NumberFormat('en-US', { style: 'currency', currency: safeCurrency, maximumFractionDigits: 2, minimumFractionDigits: trimZeros ? 0 : 2 }).format(0);
+  const amount = Number.isFinite(numeric) ? numeric / 100 : 0;
+  // With the seller's format known, match the native storefront: that currency's own decimals and short symbol.
+  // PKR prices without paisas on this platform (same rule as the storefront's getCurrencyDecimals).
+  const decimals = !display ? 2 : safeCurrency === 'PKR' ? 0 : getCurrencyDecimals(safeCurrency);
+  const digits = { maximumFractionDigits: decimals, minimumFractionDigits: trimZeros ? 0 : decimals };
+  if (display === 'code') return `${safeCurrency} ${new Intl.NumberFormat('en-US', digits).format(amount)}`;
+  const text = new Intl.NumberFormat('en-US', { style: 'currency', currency: safeCurrency, ...(display ? { currencyDisplay: 'narrowSymbol' as const } : {}), ...digits }).format(amount);
+  return display === 'symbol_code' ? `${text} ${safeCurrency}` : text;
+}
+/** `shop.money_format`, used by theme JavaScript to print a price. */
+function liquidMoneyFormat(currency: string, display?: string): string {
+  if (display === 'code') return `${currency} {{amount}}`;
+  let symbol = currency;
+  try {
+    symbol = new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find((x) => x.type === 'currency')?.value ?? currency;
+  } catch { /* unknown code: print the code itself */ }
+  return display === 'symbol_code' ? `${symbol}{{amount}} ${currency}` : `${symbol}{{amount}}`;
 }
 function formatMoneyAmount(value: unknown): string {
   const numeric = Number(value ?? 0) / 100;
