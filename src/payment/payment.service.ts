@@ -2942,7 +2942,7 @@ export class PaymentService {
         taxAmount: taxTotal,
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
-        couponCode: couponDiscountTotal > 0 ? checkout.couponCode : null,
+        couponCode: couponDiscountTotal > 0 || checkout.couponFreeShipping ? checkout.couponCode : null,
         couponDiscountTotal,
         giftCardCode: giftCardDiscountTotal > 0 ? checkout.giftCardCode : null,
         giftCardDiscountTotal,

@@ -375,6 +375,10 @@ export class Checkout {
   @Prop({ type: String, default: null })
   giftCardCode: string | null;
 
+  // A free-shipping discount code is applied: the delivery fee is zeroed when a shipping option is priced.
+  @Prop({ type: Boolean, default: false })
+  couponFreeShipping: boolean;
+
   @Prop({ type: String, default: null })
   giftCardStoreId: string | null;
 

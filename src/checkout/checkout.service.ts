@@ -48,6 +48,7 @@ import { StripeConnectService } from '@/stripe-connect/stripe-connect.service';
 import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { shouldShowDutiesNotice } from '@/shipping-rates/customs.util';
 import { selectCouponEligibleItems } from './coupon-eligibility.util';
+import { TargetCollection, TargetProduct, buyXGetYDiscounts, fixedProductDiscounts, freeShippingApplies, targetedProductIds } from './coupon-targets.util';
 import { MarketsService, isProductAvailableInMarket } from '@/markets/markets.service';
 import { MarketPricingService, fixedPriceFor, type FixedMarketPrice } from '@/markets/market-pricing.service';
 import {
@@ -1365,6 +1366,28 @@ export class CheckoutService {
         for (const sel of selections) sel.fee = 0;
       }
     }
+    // A free-shipping discount CODE (after the automatic one): only its own store's fee, chosen countries, up to its rate limit.
+    if ((checkout as any).couponFreeShipping && checkout.couponCode && checkout.couponStoreId) {
+      const code: any = await this.databaseService.repositories.couponModel
+        .findOne({ storeId: checkout.couponStoreId, code: checkout.couponCode, discountType: 'free_shipping', isDelete: false })
+        .lean();
+      const couponStore = String(checkout.couponStoreId);
+      const fee = feeByStore.get(couponStore);
+      if (code && fee != null && fee > 0) {
+        const feeCurrency = code.currency ?? checkout.currency;
+        shippingFxSnapshots = await this.exchangeRateService.ensureCurrencyInSnapshots(shippingFxSnapshots, feeCurrency);
+        const feeInCodeCurrency = this.exchangeRateService.convertWithSnapshots(fee, checkout.currency, feeCurrency, shippingFxSnapshots);
+        let country: string | null = deliveryAddress?.country ?? null;
+        if (!country && code.shippingCountries?.length) {
+          const s: any = await this.databaseService.repositories.storeModel.findById(couponStore).select('country').lean();
+          country = s?.country ?? null;
+        }
+        if (freeShippingApplies(code, country, this.round(feeInCodeCurrency))) {
+          feeByStore.set(couponStore, 0);
+          for (const sel of selections) if (sel.storeId === couponStore) sel.fee = 0;
+        }
+      }
+    }
     let shippingFee = 0;
     for (const f of feeByStore.values()) shippingFee += f;
     if (feeByStore.size > 1 || selections.length > 1) shippingFee = this.round(shippingFee);
@@ -1742,6 +1765,50 @@ export class CheckoutService {
     return new BadRequestException(message);
   }
 
+  /** Product and collection facts a targeted code needs, for this cart's lines. */
+  private async loadCouponTargets(coupon: any, lines: any[]): Promise<{ products: TargetProduct[]; collections: TargetCollection[] }> {
+    const collectionIds = [
+      ...(coupon.appliesTo === 'collections' ? coupon.collectionIds ?? [] : []),
+      ...(coupon.discountType === 'bogo' && coupon.getAppliesTo === 'collections' ? coupon.getCollectionIds ?? [] : []),
+    ];
+    const productIds = [...new Set(lines.map((i) => String(i.productId)))];
+    if (collectionIds.length === 0) return { products: productIds.map((id) => ({ id })), collections: [] };
+    const [products, collections] = await Promise.all([
+      this.databaseService.repositories.productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId tags name').lean(),
+      this.databaseService.repositories.collectionModel.find({ _id: { $in: collectionIds }, storeId: coupon.storeId, isDelete: false }).select('type productIds rules').lean(),
+    ]);
+    return {
+      products: (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name })),
+      collections: collections as any[],
+    };
+  }
+
+  /** Price the already-chosen delivery option again (a free-shipping code was added or removed). Null = none chosen yet. */
+  private async repriceShipping(userId: string, checkoutId: string) {
+    const fresh: any = await this.databaseService.repositories.checkoutModel.findOne({ _id: checkoutId, userId, isDelete: false });
+    if (!fresh) return null;
+    const selections = (fresh.shippingSelections ?? []).map((s: any) => ({ profileId: s.profileId ?? null, shippingZoneId: s.shippingZoneId }));
+    if (fresh.liveShippingRateId) return this.addShippingInCheckout(userId, { checkoutId, liveRateId: fresh.liveShippingRateId });
+    if (selections.length) return this.addShippingInCheckout(userId, { checkoutId, selections });
+    if (fresh.shippingZoneId) return this.addShippingInCheckout(userId, { checkoutId, shippingZoneId: fresh.shippingZoneId });
+    return null;
+  }
+
+  /** Re-prices delivery after a discount change and, if that fails, puts the checkout back exactly as it was. */
+  private async repriceShippingOrRestore(userId: string, checkoutId: string, before: any) {
+    try {
+      return await this.repriceShipping(userId, checkoutId);
+    } catch (e) {
+      const { _id, __v, createdAt, updatedAt, ...previous } = before;
+      await this.databaseService.repositories.checkoutModel.findByIdAndUpdate(checkoutId, previous);
+      throw e;
+    }
+  }
+
+  private snapshotCheckout(checkout: any): any {
+    return checkout.toObject ? checkout.toObject() : structuredClone(checkout);
+  }
+
   async applyCoupon(userId: string, body: any) {
     const { checkoutId, code } = body;
     if (!checkoutId) throw new BadRequestException('checkoutId is required');
@@ -1810,6 +1877,10 @@ export class CheckoutService {
       throw await this.couponFailed(coupon, 'You have already used this coupon.');
     }
 
+    const hadFreeShipping = !!(checkout as any).couponFreeShipping;
+    const freeShipping = coupon.discountType === 'free_shipping';
+    const before = freeShipping || hadFreeShipping ? this.snapshotCheckout(checkout) : null;
+
     // Revert any previously-applied coupon first so re-applying (or
     // switching codes) always computes from a clean, undiscounted baseline.
     this.revertCouponFromItems(items);
@@ -1830,6 +1901,23 @@ export class CheckoutService {
       ? this.convertedSubtotal(storeItems, couponStoreCurrency, checkout.fxSnapshots as any)
       : this.round(storeItems.reduce((s, i) => s + i.totalPrice, 0));
 
+    // A code for specific products / collections only ever looks at those lines (its minimum too, like Shopify).
+    const targets = !isPlatformCoupon && !freeShipping ? await this.loadCouponTargets(coupon, storeItems) : null;
+    const buyIds = targets ? targetedProductIds(coupon as any, targets.products, targets.collections) : null;
+    const getIds = targets && coupon.discountType === 'bogo'
+      ? targetedProductIds({ appliesTo: (coupon as any).getAppliesTo, productIds: (coupon as any).getProductIds, collectionIds: (coupon as any).getCollectionIds }, targets.products, targets.collections)
+      : null;
+    const isBuy = (i: any) => !buyIds || buyIds.has(String(i.productId));
+    const isGet = (i: any) => !!getIds && getIds.has(String(i.productId));
+    const covered = storeItems.filter((i) => isBuy(i) || isGet(i));
+    if (covered.length === 0) throw new BadRequestException("This code doesn't apply to the items in your cart.");
+    if (freeShipping && !storeItems.some((i) => i.type === 'physical')) {
+      throw new BadRequestException('This code is for free shipping and nothing in your cart needs shipping.');
+    }
+    const minimumBasis = buyIds && (coupon as any).appliesTo && (coupon as any).appliesTo !== 'order'
+      ? this.round(covered.reduce((s, i) => s + i.totalPrice, 0))
+      : storeSubtotal;
+
     if (coupon.minOrderAmount != null) {
       // minOrderAmount has no currency field of its own on the Coupon schema
       // — it's implicitly denominated the same as discountValue
@@ -1840,7 +1928,7 @@ export class CheckoutService {
         couponStoreCurrency,
         (checkout.fxSnapshots as any) ?? [],
       );
-      if (storeSubtotal < minOrderInStoreCurrency) {
+      if (minimumBasis < minOrderInStoreCurrency) {
         // Shopify: the buyer sees the minimum in their own (checkout) currency, converted at checkout.
         const shownCurrency = checkout.currency ?? couponStoreCurrency;
         const shown = shownCurrency === couponStoreCurrency
@@ -1862,9 +1950,18 @@ export class CheckoutService {
     // out of the non-sale portion.
     // Shopify "Combinations": the code and/or an automatic discount can say they are not to be used together; the default is
     // to combine, so a store that never touched the setting behaves exactly as before.
+    // Free shipping discounts the delivery, never the lines.
+    if (freeShipping) {
+      const count = storeItems.reduce((s, i) => s + (Number(i.quantity) || 0), 0);
+      if ((coupon as any).minQuantity != null && count < (coupon as any).minQuantity) {
+        throw new BadRequestException(`This coupon requires at least ${(coupon as any).minQuantity} items in your cart.`);
+      }
+      return this.saveAppliedCoupon(userId, checkout, items, coupon, normalizedCode, 0, couponStoreCurrency, true, before);
+    }
+
     const autoIdsOnItems = [...new Set(storeItems.filter((i) => i.autoDiscountUSD > 0 && i.autoDiscountId).map((i) => String(i.autoDiscountId)))];
     const blockedAutoIds = autoIdsOnItems.length ? await this.discountsService.idsNotCombinableWithCoupons(autoIdsOnItems) : new Set<string>();
-    const { eligible: eligibleItems, blockedByAutomatic } = selectCouponEligibleItems(storeItems, {
+    const { eligible: eligibleItems, blockedByAutomatic } = selectCouponEligibleItems(covered, {
       couponCombinesWithAutomatic: (coupon as any).combinesWithAutomatic !== false,
       blockedAutoIds,
     });
@@ -1893,18 +1990,32 @@ export class CheckoutService {
     // 'USD' for a platform coupon, per Coupon.currency's schema comment)
     // must be converted into the STORE's currency here, not the buyer's
     // checkout currency, before being subtracted from a store-native total.
-    const totalDiscount =
-      coupon.discountType === 'percentage'
+    const fixedValue = () => this.exchangeRateService.convertWithSnapshots(
+      coupon.discountValue,
+      coupon.currency ?? 'USD',
+      couponStoreCurrency,
+      (checkout.fxSnapshots as any) ?? [],
+    );
+    // Buy X get Y and "fixed amount on products" work line by line; the others are one amount spread over the lines.
+    let lineShares: number[] | null = null;
+    if (coupon.discountType === 'bogo') {
+      lineShares = buyXGetYDiscounts(eligibleItems, isBuy, isGet, {
+        buyQuantity: (coupon as any).buyQuantity ?? 0,
+        getQuantity: (coupon as any).getQuantity ?? 0,
+        percent: (coupon as any).getDiscountPercent ?? 100,
+        maxUsesPerOrder: (coupon as any).maxUsesPerOrder,
+      }, (n) => this.round(n));
+    } else if (coupon.discountType === 'fixed' && buyIds && (coupon as any).appliesTo && (coupon as any).appliesTo !== 'order') {
+      lineShares = fixedProductDiscounts(eligibleItems, fixedValue(), (coupon as any).oncePerOrder === true, (n) => this.round(n));
+    }
+    const totalDiscount = lineShares
+      ? this.round(lineShares.reduce((s, n) => s + n, 0))
+      : coupon.discountType === 'percentage'
         ? this.round(eligibleSubtotal * (coupon.discountValue / 100))
-        : Math.min(
-            this.exchangeRateService.convertWithSnapshots(
-              coupon.discountValue,
-              coupon.currency ?? 'USD',
-              couponStoreCurrency,
-              (checkout.fxSnapshots as any) ?? [],
-            ),
-            eligibleSubtotal,
-          );
+        : Math.min(fixedValue(), eligibleSubtotal);
+    if (coupon.discountType === 'bogo' && totalDiscount <= 0) {
+      throw new BadRequestException(`Add ${(coupon as any).buyQuantity} item(s) to buy and ${(coupon as any).getQuantity} item(s) to get to use this code.`);
+    }
 
     // A coupon that computes to zero real savings (e.g. every eligible item
     // is free, or a fixed-amount coupon on a $0 eligible subtotal) must be
@@ -1919,7 +2030,9 @@ export class CheckoutService {
       );
     }
 
-    if (isPlatformCoupon) {
+    if (lineShares) {
+      this.distributeCouponShares(eligibleItems, lineShares);
+    } else if (isPlatformCoupon) {
       // A platform coupon's basis/discount is in the checkout's own display
       // currency, but each eligible item's totalPrice is still in that
       // item's OWN native seller currency — proportional weighting AND the
@@ -1935,37 +2048,45 @@ export class CheckoutService {
       this.distributeCouponDiscount(eligibleItems, totalDiscount);
     }
 
-    // Store credit is the outermost layer: re-applied on top of whatever the other discounts just produced.
+    return this.saveAppliedCoupon(userId, checkout, items, coupon, normalizedCode, totalDiscount, couponStoreCurrency, false, before);
+  }
 
+  private async saveAppliedCoupon(userId: string, checkout: any, items: any[], coupon: any, code: string, totalDiscount: number, currency: string, freeShipping: boolean, before: any) {
+    const checkoutId = String(checkout._id);
+    // Store credit is the outermost layer: re-applied on top of whatever the other discounts just produced.
     const sc = await this.settleStoreCredit(checkout, items);
 
     const newSubtotal = this.convertedSubtotal(items, checkout.currency, checkout.fxSnapshots as any);
     this.requoteItemTax(items, checkout);
     const newTotal = this.checkoutTotal(newSubtotal, checkout);
 
-    await checkoutModel.findByIdAndUpdate(checkoutId, {
+    await this.databaseService.repositories.checkoutModel.findByIdAndUpdate(checkoutId, {
       items: items.map((i: any) => (i.toObject ? i.toObject() : i)),
       subtotal: newSubtotal,
       storeCreditDiscountTotalUSD: sc.applied,
       totalAmount: newTotal,
       taxAmount: checkout.taxAmount,
       includedTaxAmount: checkout.includedTaxAmount ?? 0,
-      couponCode: normalizedCode,
+      couponCode: code,
       couponStoreId: coupon.storeId,
       couponSourceType: 'coupon',
       couponDiscountTotalUSD: totalDiscount,
+      couponFreeShipping: freeShipping,
     });
+    const shipping = before ? await this.repriceShippingOrRestore(userId, checkoutId, before) : null;
 
     return {
       success: true,
       message: 'Coupon applied',
       data: {
         checkoutId,
-        couponCode: normalizedCode,
-        couponDiscountUSD: this.toCheckoutCurrency(totalDiscount, couponStoreCurrency, checkout),
+        couponCode: code,
+        couponDiscountUSD: this.toCheckoutCurrency(totalDiscount, currency, checkout),
+        freeShipping,
         subtotal: newSubtotal,
-        shippingFee: checkout.shippingFee || 0,
-        totalAmount: newTotal,
+        shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+        taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+        totalAmount: shipping ? shipping.data.totalAmount : newTotal,
         storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
         ...this.splitSubtotalsByType(items),
       },
@@ -1997,6 +2118,7 @@ export class CheckoutService {
       throw new BadRequestException('Checkout has expired');
     }
 
+    const before = (checkout as any).couponFreeShipping ? this.snapshotCheckout(checkout) : null;
     const items = checkout.items as any[];
     this.revertCouponFromItems(items);
     // A gift card's "before" snapshot may have been captured on top of this
@@ -2027,9 +2149,10 @@ export class CheckoutService {
       couponCode: null,
       couponStoreId: null,
       couponSourceType: 'coupon',
-      couponDiscountTotalUSD: 0,
+      couponDiscountTotalUSD: 0, couponFreeShipping: false,
       ...(hadGiftCard ? { giftCardCode: null, giftCardStoreId: null, giftCardDiscountTotalUSD: 0 } : {}),
     });
+    const shipping = before ? await this.repriceShippingOrRestore(userId, checkoutId, before) : null;
 
     return {
       success: true,
@@ -2037,8 +2160,9 @@ export class CheckoutService {
       data: {
         checkoutId,
         subtotal: newSubtotal,
-        shippingFee: checkout.shippingFee || 0,
-        totalAmount: newTotal,
+        shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+        taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+        totalAmount: shipping ? shipping.data.totalAmount : newTotal,
         storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
         ...this.splitSubtotalsByType(items),
       },
@@ -2142,6 +2266,7 @@ export class CheckoutService {
     if (checkout.status === 'cancelled') throw new BadRequestException('Checkout is cancelled');
     if (checkout.status === 'expired') throw new BadRequestException('Checkout has expired');
 
+    const before = (checkout as any).couponFreeShipping ? this.snapshotCheckout(checkout) : null;
     const items = checkout.items as any[];
     this.revertGiftCardFromItems(items);
     // Same safety reasoning as removeCoupon's symmetric revert — see there.
@@ -2166,8 +2291,9 @@ export class CheckoutService {
       giftCardCode: null,
       giftCardStoreId: null,
       giftCardDiscountTotalUSD: 0,
-      ...(hadCoupon ? { couponCode: null, couponStoreId: null, couponSourceType: 'coupon', couponDiscountTotalUSD: 0 } : {}),
+      ...(hadCoupon ? { couponCode: null, couponStoreId: null, couponSourceType: 'coupon', couponDiscountTotalUSD: 0, couponFreeShipping: false } : {}),
     });
+    const shipping = before ? await this.repriceShippingOrRestore(userId, checkoutId, before) : null;
 
     return {
       success: true,
@@ -2175,8 +2301,9 @@ export class CheckoutService {
       data: {
         checkoutId,
         subtotal: newSubtotal,
-        shippingFee: checkout.shippingFee || 0,
-        totalAmount: newTotal,
+        shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+        taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+        totalAmount: shipping ? shipping.data.totalAmount : newTotal,
         storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
         ...this.splitSubtotalsByType(items),
       },
@@ -2389,6 +2516,7 @@ export class CheckoutService {
       throw new BadRequestException('This reward code has expired');
     }
 
+    const before = (checkout as any).couponFreeShipping ? this.snapshotCheckout(checkout) : null;
     this.revertCouponFromItems(items);
     const storeItems = items.filter((i) => i.storeId === voucher.storeId);
 
@@ -2428,8 +2556,11 @@ export class CheckoutService {
         couponCode: normalizedCode,
         couponStoreId: voucher.storeId,
         couponSourceType: 'reward_voucher',
+        couponFreeShipping: false,
         couponDiscountTotalUSD: totalDiscount,
       });
+
+      const shipping = before ? await this.repriceShippingOrRestore(userId, String(checkout._id), before) : null;
 
       return {
         success: true,
@@ -2439,8 +2570,9 @@ export class CheckoutService {
           couponCode: normalizedCode,
           couponDiscountUSD: this.toCheckoutCurrency(totalDiscount, storeItems[0]?.currency ?? checkout.currency, checkout),
           subtotal: newSubtotal,
-          shippingFee: checkout.shippingFee || 0,
-          totalAmount: newTotal,
+          shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+          taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+          totalAmount: shipping ? shipping.data.totalAmount : newTotal,
           storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
           ...this.splitSubtotalsByType(items),
         },
@@ -2484,8 +2616,11 @@ export class CheckoutService {
       couponCode: normalizedCode,
       couponStoreId: voucher.storeId,
       couponSourceType: 'reward_voucher',
+        couponFreeShipping: false,
       couponDiscountTotalUSD: freeAmount,
     });
+
+      const shipping = before ? await this.repriceShippingOrRestore(userId, String(checkout._id), before) : null;
 
     return {
       success: true,
@@ -2495,8 +2630,9 @@ export class CheckoutService {
         couponCode: normalizedCode,
         couponDiscountUSD: this.toCheckoutCurrency(freeAmount, targetItem.currency ?? checkout.currency, checkout),
         subtotal: newSubtotal,
-        shippingFee: checkout.shippingFee || 0,
-        totalAmount: newTotal,
+        shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+        taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+        totalAmount: shipping ? shipping.data.totalAmount : newTotal,
         storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
         ...this.splitSubtotalsByType(items),
       },
@@ -2547,6 +2683,19 @@ export class CheckoutService {
   /** Distributes a coupon's discount across the items it applies to, mutating
    *  price/totalPrice in place and keeping the pre-coupon baseline so
    *  removing/replacing a coupon can cleanly revert without compounding. */
+  /** Writes an exact amount per line (Buy X get Y, fixed amount per item) with the same revert bookkeeping. */
+  private distributeCouponShares(lines: any[], shares: number[]) {
+    lines.forEach((item, idx) => {
+      const share = shares[idx];
+      if (!(share > 0)) return;
+      item.priceBeforeCoupon = item.price;
+      item.totalPriceBeforeCoupon = item.totalPrice;
+      item.couponDiscountUSD = share;
+      item.totalPrice = this.round(item.totalPrice - share);
+      item.price = item.quantity > 0 ? this.round(item.totalPrice / item.quantity) : item.totalPrice;
+    });
+  }
+
   private distributeCouponDiscount(storeItems: any[], totalDiscount: number) {
     this.proportionallyDistribute(storeItems, totalDiscount, (item, share) => {
       item.priceBeforeCoupon = item.price;

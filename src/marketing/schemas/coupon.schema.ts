@@ -23,8 +23,52 @@ export class Coupon {
   @Prop({ required: true, uppercase: true, trim: true })
   code: string;
 
-  @Prop({ required: true, enum: ['percentage', 'fixed'] })
-  discountType: 'percentage' | 'fixed';
+  // 'bogo' = Buy X get Y, 'free_shipping' = free delivery (both keep discountValue 0).
+  @Prop({ required: true, enum: ['percentage', 'fixed', 'bogo', 'free_shipping'] })
+  discountType: 'percentage' | 'fixed' | 'bogo' | 'free_shipping';
+
+  // What the code applies to. For 'bogo' this is what the customer must BUY.
+  @Prop({ type: String, enum: ['order', 'products', 'collections'], default: 'order' })
+  appliesTo: 'order' | 'products' | 'collections';
+
+  @Prop({ type: [String], default: [] })
+  productIds: string[];
+
+  @Prop({ type: [String], default: [] })
+  collectionIds: string[];
+
+  // Fixed amount on products/collections: false = off every eligible item, true = once per order.
+  @Prop({ type: Boolean, default: false })
+  oncePerOrder: boolean;
+
+  // Buy X get Y
+  @Prop({ type: Number, default: null })
+  buyQuantity: number | null;
+
+  @Prop({ type: Number, default: null })
+  getQuantity: number | null;
+
+  @Prop({ type: Number, default: 100 })
+  getDiscountPercent: number;
+
+  @Prop({ type: String, enum: ['products', 'collections'], default: 'products' })
+  getAppliesTo: 'products' | 'collections';
+
+  @Prop({ type: [String], default: [] })
+  getProductIds: string[];
+
+  @Prop({ type: [String], default: [] })
+  getCollectionIds: string[];
+
+  @Prop({ type: Number, default: null })
+  maxUsesPerOrder: number | null;
+
+  // Free shipping: ISO country codes (empty = every country) and the highest delivery rate the code covers.
+  @Prop({ type: [String], default: [] })
+  shippingCountries: string[];
+
+  @Prop({ type: Number, default: null })
+  maxShippingRate: number | null;
 
   @Prop({ required: true })
   discountValue: number;
