@@ -3,6 +3,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary } from 'cloudinary';
 import * as streamifier from 'streamifier';
+import { createReadStream } from 'node:fs';
 import { stampPdfBuffer } from '../common/pdf-stamp.util';
 import {
   PREVIEW_PDF_PAGE_COUNT,
@@ -168,7 +169,10 @@ export class UploadService {
           });
         },
       );
-      streamifier.createReadStream(file.buffer).pipe(uploadStream);
+      // A file parked on disk (the big-file route) is streamed from there; the other callers hand over a buffer.
+      const source = file.path ? createReadStream(file.path) : streamifier.createReadStream(file.buffer);
+      source.on('error', (err: Error) => reject(new BadRequestException(err.message)));
+      source.pipe(uploadStream);
     });
   }
 

@@ -146,7 +146,7 @@ export function assertKycDocument(file: { originalname?: string; mimetype?: stri
   if (!KYC_DOCUMENT_EXTENSIONS.includes(ext)) {
     throw new BadRequestException('Upload a PDF or a clear photo (JPG, PNG or WebP).');
   }
-  const size = file.buffer?.length ?? file.size ?? 0;
+  const size = Math.max(file.buffer?.length ?? 0, file.size ?? 0);
   if (size > KYC_DOCUMENT_MAX_BYTES) {
     throw new BadRequestException(`File is too large. The limit is ${KYC_DOCUMENT_MAX_BYTES / (1024 * 1024)} MB.`);
   }
@@ -168,5 +168,5 @@ export function assertFileSignature(file: { originalname?: string; mimetype?: st
     if (!ok) throw new BadRequestException('File content does not match its type');
   }
   const maxBytes = maxBytesForExtension(ext);
-  if (buf.length > maxBytes) throw new BadRequestException(`File is too large. The limit is ${Math.round(maxBytes / (1024 * 1024))} MB for this file type.`);
+  if (Math.max(buf.length, file.size ?? 0) > maxBytes) throw new BadRequestException(`File is too large. The limit is ${Math.round(maxBytes / (1024 * 1024))} MB for this file type.`);
 }

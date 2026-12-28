@@ -14,6 +14,14 @@ export function assertMayUploadFile(user: Uploader, file: { mimetype?: string; s
   if ((file.size ?? 0) > BUYER_UPLOAD_MAX_BYTES) throw new ForbiddenException('That file is too large (max 25 MB)');
 }
 
+/** Multer filter wrapper: a guest is turned away before the file is read into memory. */
+export function refuseGuestUpload<F>(next: (req: any, file: F, cb: (error: Error | null, accept: boolean) => void) => void) {
+  return (req: any, file: F, cb: (error: Error | null, accept: boolean) => void) => {
+    if (req?.user?.isGuest) return cb(new ForbiddenException('Sign in to upload files'), false);
+    next(req, file, cb);
+  };
+}
+
 /** Re-hosting an arbitrary web address is a seller tool only. */
 export function assertMayUploadFromUrl(user: Uploader): void {
   if (!STAFF_ROLES.has(user?.role ?? '')) throw new ForbiddenException('Upload the file itself instead of a web address');
