@@ -131,7 +131,8 @@ export class UsersService {
   // against the buyer collection while their seller account stays fully live.
   async deleteAccount(userId: string, role: string) {
     if (role === 'seller') {
-      return this.deleteSellerAccount(userId);
+      // Sellers go through the safe flow (identity check, grace period, billing stopped): /api/seller/account-deletion.
+      throw new BadRequestException('Delete a seller account from Account settings: it asks you to confirm your identity first.');
     }
 
     if (role !== 'user') {
@@ -145,32 +146,6 @@ export class UsersService {
     user.status = 'deleted';
     user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
-
-    return {
-      success: true,
-      message: 'Account deactivated successfully',
-    };
-  }
-
-  // Deactivates the seller account AND suspends every store they own, so
-  // deleting an account doesn't leave live listings/storefronts behind under
-  // a "deleted" seller — every public-facing store/product query in this
-  // codebase (marketplace, search, follows, top stores, etc.) already filters
-  // on `status: 'active'`, so this alone removes them everywhere without
-  // needing a separate pass over each store's products.
-  private async deleteSellerAccount(sellerId: string) {
-    const seller = await this.db.repositories.sellerModel.findById(sellerId);
-    if (!seller) throw new NotFoundException('Seller not found');
-
-    seller.isDelete = true;
-    seller.status = 'deleted';
-    seller.tokenVersion = (seller.tokenVersion ?? 0) + 1;
-    await seller.save();
-
-    await this.db.repositories.storeModel.updateMany(
-      { sellerId, isDelete: false },
-      { $set: { status: 'suspended' } },
-    );
 
     return {
       success: true,

@@ -8,6 +8,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { AdminFbrDiController, StoreFbrDiController } from './fbr-di.controller';
 import { FbrDiService } from './fbr-di.service';
+import { StoreAccessGuard } from '../common/guards/store-access.guard';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const request = require('supertest');
@@ -48,6 +49,7 @@ describe('FBR routes over HTTP: throttle, validation, owner-only', () => {
       .overrideGuard(JwtAuthGuard).useValue(fakeAuth)
       .overrideGuard(RolesGuard).useValue({ canActivate: () => true })
       .overrideGuard(PermissionsGuard).useValue({ canActivate: () => true })
+      .overrideGuard(StoreAccessGuard).useValue({ canActivate: () => true })
       .compile();
     const a = mod.createNestApplication();
     await a.init();
@@ -128,5 +130,12 @@ describe('FBR routes over HTTP: throttle, validation, owner-only', () => {
     expect(call.args[0]).toBe('own-1');
     expect(call.args[1]).toEqual({ issuer: 'store', storeId: 'st1' });
     expect(call.args[3]).toEqual({ id: 'user-1', role: 'seller' });
+  });
+});
+
+// PermissionsGuard lets any seller through, so every :storeId route must also check the store is theirs.
+describe('FBR store routes check store ownership', () => {
+  it('keeps StoreAccessGuard on the seller controller', () => {
+    expect(Reflect.getMetadata('__guards__', StoreFbrDiController)).toContain(StoreAccessGuard);
   });
 });

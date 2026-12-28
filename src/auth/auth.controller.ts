@@ -236,9 +236,9 @@ export class AuthController {
 
   @UseGuards(JwtAuthGuard)
   @Post('logout')
-  async logout(@Req() req: any) {
+  async logout(@Req() req: any, @Body('refreshToken') refreshToken?: unknown) {
     const token = req.headers.authorization?.split(' ')[1];
-    return this.authService.logout(token, req.cookies?.[REFRESH_COOKIE]);
+    return this.authService.logout(token, req.cookies?.[REFRESH_COOKIE], typeof refreshToken === 'string' ? refreshToken : undefined);
   }
 
   @UseGuards(JwtAuthGuard)

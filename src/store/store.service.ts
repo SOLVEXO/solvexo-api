@@ -103,6 +103,8 @@ const RESERVED_STORE_SLUGS = new Set([
   'contact-us', 'account', 'marketplace', 'cart', 'checkout', 'order-success',
   'educationmarketplace', 'education', 'product', 'maintenance', 'login', 'register', 'onboard',
   'forgot-password', 'verify-otp', 'new-password', 'seller', 'admin', 'store',
+  // Subdomains the platform itself answers on: a store with one of these names could never be opened.
+  'www', 'api', 'superadmin', 'stores', 'staging',
 ]);
 
 // Verification data is seller-editable only before review or after the admin sent it back.
@@ -193,12 +195,15 @@ export class StoreService {
   }
 
   private generateSlug(name: string): string {
-    return name
+    const slug = name
       .toLowerCase()
       .trim()
       .replace(/[^a-z0-9\s-]/g, '')
       .replace(/\s+/g, '-')
-      .replace(/-+/g, '-');
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+    // A name written only in Urdu, Arabic etc. leaves nothing usable as a web address: give it a neutral one.
+    return slug || `store-${Math.random().toString(36).slice(2, 8)}`;
   }
 
   async createStore(sellerId: string, body: any) {

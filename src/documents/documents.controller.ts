@@ -30,7 +30,7 @@ export class DocumentAssetsController {
 
   @Get(':storeId/stats')
   stats(@Req() req: any, @Param('storeId') storeId: string) {
-    return this.documentsService.stats(storeId);
+    return this.documentsService.stats(storeId, actingSellerId(req.user));
   }
 
   /** Step 1: upload the PDF (50 MB), get back the public id used to create the record. */

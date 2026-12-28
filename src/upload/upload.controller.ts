@@ -17,6 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { publicUploadFileFilter, privateUploadFileFilter, assertFileSignature, assertKycDocument, kycFolderForSeller } from './upload-file-validation';
 import { pdfProblem } from '../common/pdf-upload-check.util';
+import { assertMayUploadFile, assertMayUploadFromUrl } from './upload-access';
 
 @Controller('api/upload')
 @UseGuards(JwtAuthGuard)
@@ -30,8 +31,9 @@ export class UploadController {
     limits: { fileSize: 100 * 1024 * 1024 }, // 100MB
     fileFilter: publicUploadFileFilter,
   }))
-  async uploadFile(@UploadedFile() file: Express.Multer.File) {
+  async uploadFile(@UploadedFile() file: Express.Multer.File, @Req() req: any) {
     if (!file) throw new BadRequestException('No file uploaded');
+    assertMayUploadFile(req.user, file);
     assertFileSignature(file);
     const result = await this.uploadService.uploadFile(file);
     return { success: true, message: 'File uploaded successfully', data: result };
@@ -41,7 +43,8 @@ export class UploadController {
   // option every `ImageUpload` call site offers alongside the default file
   // picker ──
   @Post('from-url')
-  async uploadFromUrl(@Body('url') url?: string) {
+  async uploadFromUrl(@Req() req: any, @Body('url') url?: string) {
+    assertMayUploadFromUrl(req.user);
     if (!url) throw new BadRequestException('url is required');
     const result = await this.uploadService.uploadFromUrl(url);
     return { success: true, message: 'Image uploaded successfully', data: result };

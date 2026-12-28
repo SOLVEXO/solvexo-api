@@ -61,6 +61,11 @@ function makeFakeModel(seedDocs: any[] = []) {
     if (found) applyUpdate(found, update);
     return { select: () => ({ lean: async () => found }) };
   });
+  (FakeModel as any).findByIdAndUpdate = jest.fn(async (id: unknown, update: any) => {
+    const found = docs.find((d) => String(d._id) === String(id)) ?? null;
+    if (found) applyUpdate(found, update);
+    return found;
+  });
   (FakeModel as any).updateOne = jest.fn(async (query: Record<string, unknown>, update: any) => {
     const found = docs.find((d) => matches(d, query));
     if (found) applyUpdate(found, update);

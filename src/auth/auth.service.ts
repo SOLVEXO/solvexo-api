@@ -1,3 +1,4 @@
+import { assertNotLocked, recordLoginFailure, clearLoginFailures } from './login-lockout.util';
 import { AdminSecurityService } from './admin-security.service';
 import { AdminTwoFactorService } from './admin-two-factor.service';
 import { MemberTwoFactorService } from './member-two-factor.service';
@@ -48,6 +49,9 @@ function hasErrorCode(error: any): boolean {
 export const OWNER_REAUTH_MAX_AGE_SEC = 300;
 export const OWNER_REAUTH_FAIL_LIMIT = 10;
 export const OWNER_REAUTH_FAIL_WINDOW_MS = 10 * 60_000;
+
+const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60;
+const revokedRefreshKey = (token: string) => `revoked-refresh:${createHash('sha256').update(token).digest('hex')}`;
 
 @Injectable()
 export class AuthService {
@@ -149,8 +153,10 @@ export class AuthService {
   }
 
   /** Deletes the Redis session key for this access token so `JwtAuthGuard` rejects it immediately, instead of waiting out its TTL. */
-  async logout(token: string, refreshCookieToken?: string) {
+  async logout(token: string, refreshCookieToken?: string, refreshToken?: string) {
     await this.redisService.del(token);
+    // The web app keeps its refresh token itself: without this it could still mint new sessions after logout.
+    if (refreshToken) await this.redisService.set(revokedRefreshKey(refreshToken), '1', REFRESH_TTL_SECONDS);
     if (refreshCookieToken) await this.revokeFamilyFromToken(refreshCookieToken);
     return {
       success: true,
@@ -332,6 +338,7 @@ export class AuthService {
       }
       // Admin accounts: lockout + pending-invite checks before anything about the password is revealed.
       if (role === 'admin') this.adminSecurity?.assertCanAttempt(existingUser);
+      else assertNotLocked(existingUser);
 
       // Checked BEFORE the password compare — otherwise whether a wrong
       // password gets 'Invalid email or password' vs an unverified account
@@ -362,6 +369,7 @@ export class AuthService {
       );
       if (!isPasswordMatch) {
         if (role === 'admin') await this.adminSecurity?.recordFailure(existingUser);
+        else await recordLoginFailure(userModel, existingUser);
         if (role === 'seller') {
           this.logSellerSecurityEvent(
             existingUser._id.toString(),
@@ -375,6 +383,8 @@ export class AuthService {
         }
         throw new UnauthorizedException('Invalid email or password');
       }
+
+      if (role !== 'admin') await clearLoginFailures(userModel, existingUser);
 
       // Applies uniformly to all three roles: User/Seller/Admin schemas all
       // share the same isDelete/status fields (see usersService.deleteAccount /
@@ -696,6 +706,7 @@ export class AuthService {
       }
       return payload.email_verified && payload.email ? String(payload.email).toLowerCase() : null;
     } else if (authProvider === 'facebook') {
+      await this.assertFacebookTokenIsOurs(token, socialId);
       const resp = await fetch(
         `https://graph.facebook.com/me?fields=id,email&access_token=${encodeURIComponent(token)}`,
       );
@@ -717,6 +728,27 @@ export class AuthService {
       return emailVerified && payload.email ? String(payload.email).toLowerCase() : null;
     } else {
       throw new UnauthorizedException('Unsupported auth provider');
+    }
+  }
+
+  /**
+   * A Facebook access token is valid for whichever app issued it, so `/me` alone would accept a token the person gave
+   * to ANY other app. `debug_token` proves it was issued to Solvexo's own app. Without the app credentials there is no
+   * way to check, so platform Facebook sign-in is refused.
+   */
+  private async assertFacebookTokenIsOurs(token: string, socialId: string): Promise<void> {
+    const appId = (process.env.FACEBOOK_APP_ID ?? '').trim();
+    const appSecret = (process.env.FACEBOOK_APP_SECRET ?? '').trim();
+    if (!appId || !appSecret) {
+      throw new UnauthorizedException('Facebook sign-in is not available. Sign in with email or Google.');
+    }
+    const resp = await fetch(
+      `https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(`${appId}|${appSecret}`)}`,
+    );
+    const body: any = await resp.json();
+    const info = body?.data;
+    if (!info?.is_valid || String(info.app_id) !== appId || String(info.user_id) !== socialId) {
+      throw new UnauthorizedException('Invalid Facebook token');
     }
   }
 
@@ -747,6 +779,7 @@ export class AuthService {
     if (payload?.typ !== 'refresh' || payload?.type || payload?.guest) throw new UnauthorizedException('Invalid refresh token');
     // Portal (cookie-mode) refresh tokens belong to a rotating family and only work through the CSRF-protected cookie path.
     if (payload?.fam) throw new UnauthorizedException('Invalid refresh token');
+    if (await this.redisService.get(revokedRefreshKey(refreshToken))) throw new UnauthorizedException('Session expired, please sign in again');
     const repos: any = this.databaseService.repositories;
     const model = payload.role === 'seller' ? repos.sellerModel : payload.role === 'user' ? repos.userModel : payload.role === 'admin' ? repos.adminModel : null;
     if (!model) throw new UnauthorizedException('Invalid refresh token');
@@ -979,6 +1012,14 @@ export class AuthService {
           changed = true;
         }
         if (!account.isVerified) {
+          // Nobody ever proved they own this email, so whoever typed the password on it may not be the person now signing
+          // in with the provider: drop that password and end its sessions (they can set a new one with "forgot password").
+          if (verifiedEmail && String(account.email ?? '').toLowerCase() === verifiedEmail) {
+            account.password = null;
+            account.providerId = socialId;
+            account.authProvider = authProvider;
+            account.tokenVersion = (account.tokenVersion ?? 0) + 1;
+          }
           account.isVerified = true;
           changed = true;
         }
@@ -1264,6 +1305,8 @@ export class AuthService {
       const hashedPassword = await bcrypt.hash(newPassword, 10);
 
       user.password = hashedPassword;
+      // The owner proved the mailbox, so a lock caused by somebody else's guesses is lifted.
+      if (role !== 'admin') { user.failedLoginCount = 0; user.lockedUntil = null; }
       user.otp = null;
       user.otpExpiresAt = null;
       // A reset must kill every session issued with the old password:

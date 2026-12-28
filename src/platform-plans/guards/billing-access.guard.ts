@@ -37,9 +37,10 @@ export class BillingAccessGuard implements CanActivate {
     // Buyer checkout takes the store from the buyer's JWT (create-checkout never
     // sends storeId in the body), so fall back to it — otherwise a locked store's
     // checkout resolved no store and failed open. Seller routes always carry :storeId.
+    // A buyer's own store wins over anything they send: adding `?storeId=<a paying store>` must not open a locked one.
     const storeId: string | undefined =
-      req.params?.storeId ?? req.body?.storeId ?? req.query?.storeId ??
-      (options.audience === 'buyer' ? req.user?.storeId : undefined);
+      (options.audience === 'buyer' ? req.user?.storeId : undefined) ??
+      req.params?.storeId ?? req.body?.storeId ?? req.query?.storeId;
     if (!storeId) return true; // can't resolve which store — fail open rather than break an unrelated route
 
     const sub = await this.db.repositories.sellerPlatformSubscriptionModel

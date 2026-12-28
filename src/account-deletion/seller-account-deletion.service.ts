@@ -1,3 +1,4 @@
+import { SellerPlatformSubscriptionsService } from '../platform-plans/seller-platform-subscriptions.service';
 /* eslint-disable prettier/prettier */
 import { BadRequestException, ForbiddenException, UnauthorizedException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
@@ -39,6 +40,8 @@ export class SellerAccountDeletionService {
     @Optional() private readonly otpService?: OtpService,
     // Sign in with Apple: revoke Apple's token when the account is finally purged (5G.1).
     @Optional() private readonly appleTokens?: AppleTokenService,
+    // Plan billing must stop with the account.
+    @Optional() private readonly billing?: SellerPlatformSubscriptionsService,
   ) {}
 
   private get r() { return this.databaseService.repositories; }
@@ -136,6 +139,7 @@ export class SellerAccountDeletionService {
 
     // Storefront and POS go dark; every registered device stops working; every PIN session ends.
     await this.r.storeModel.updateMany({ _id: { $in: storeIds } }, { $set: { status: 'suspended' } });
+    await this.billing?.stopBillingForAccountDeletion(sellerId).catch((e: any) => this.logger.error(`stop billing for ${sellerId}: ${e?.message}`));
     await this.r.posDeviceModel.updateMany({ storeId: { $in: storeIds }, status: 'active' }, { $set: { status: 'revoked', revokedAt: now, revokedBy: 'account_deletion' } });
     const employees: any[] = await this.r.employeeModel.find({ storeId: { $in: storeIds }, isDelete: false }).select('_id').lean();
     for (const e of employees) await this.revocations?.revokeEmployee(String(e._id));
@@ -154,6 +158,7 @@ export class SellerAccountDeletionService {
     seller.deletionScheduledFor = null;
     await seller.save();
     await this.r.storeModel.updateMany({ sellerId, isDelete: false, status: 'suspended' }, { $set: { status: 'active' } });
+    await this.billing?.resumeBillingAfterDeletionCancelled(sellerId).catch((e: any) => this.logger.error(`resume billing for ${sellerId}: ${e?.message}`));
     return { success: true, message: 'Account deletion cancelled. Set your POS devices up again.' };
   }
 
@@ -171,6 +176,9 @@ export class SellerAccountDeletionService {
     if (!seller) return;
     const stores: any[] = await this.r.storeModel.find({ sellerId }).select('_id').lean();
     const storeIds = stores.map((s) => String(s._id));
+
+    // Before anything is erased: no provider subscription may outlive the account.
+    await this.billing?.endBillingForPurgedSeller(sellerId);
 
     // People in the books — the books themselves stay.
     await this.r.saleModel.updateMany({ storeId: { $in: storeIds }, customerName: { $ne: 'Walk-in' } }, { $set: { customerName: 'Deleted customer' } });

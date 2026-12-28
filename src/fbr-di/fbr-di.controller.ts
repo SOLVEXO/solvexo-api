@@ -5,6 +5,7 @@ import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { StoreAccessGuard } from '../common/guards/store-access.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
 import { actingSellerId } from '../common/acting-seller-id.util';
@@ -69,7 +70,8 @@ export class AdminFbrDiController {
 /** Seller: the store's own FBR invoicing + the FBR numbers of Solvexo's invoices to it. */
 @ApiTags('Store FBR digital invoicing')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+// StoreAccessGuard: PermissionsGuard lets every seller through, so ownership of :storeId is checked here for all routes.
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, StoreAccessGuard)
 @Roles('seller', 'staff')
 @UsePipes(pipe)
 @Controller('api/fbr-di/:storeId')
