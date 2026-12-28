@@ -296,14 +296,24 @@ export class GiftCardsService {
     const store = await this.r.storeModel.findOne({ _id: storeId, isDelete: false, status: 'active' }).select('baseCurrency');
     if (!store) throw new NotFoundException('Store not found');
     const settings = await this.getOrCreateSettings(storeId);
+    const productSlug = await this.giftCardProductSlug(storeId);
     return {
       success: true,
       data: {
-        purchaseEnabled: settings.purchaseEnabled,
+        purchaseEnabled: settings.purchaseEnabled && !productSlug,
+        productSlug,
         denominations: settings.denominations,
         currency: store.baseCurrency ?? 'USD',
       },
     };
+  }
+
+  /** The store's live gift card product, if it has one. */
+  private async giftCardProductSlug(storeId: string): Promise<string | null> {
+    const product: any = await this.r.productModel
+      .findOne({ storeId, status: 'active', isDelete: false, 'digital.giftCard.enabled': true })
+      .select('slug').lean();
+    return product?.slug ?? null;
   }
 
   private assertStripeConfigured() {
@@ -323,6 +333,7 @@ export class GiftCardsService {
     const store = await this.r.storeModel.findOne({ _id: storeId, isDelete: false, status: 'active' });
     if (!store) throw new NotFoundException('Store not found');
     const settings = await this.getOrCreateSettings(storeId);
+    if (await this.giftCardProductSlug(storeId)) throw new BadRequestException('Gift cards are sold as a product in this store. Add it to your cart.');
     if (!settings.purchaseEnabled) throw new BadRequestException('Gift cards aren\'t available for purchase at this store');
 
     const currency = store.baseCurrency ?? 'USD';
@@ -535,6 +546,13 @@ export class GiftCardsService {
     const buyer: any = await this.r.userModel.findById(order.userId).select('name email contactEmail isGuest').lean();
     const email: string | null = buyer ? ((buyer.isGuest ? buyer.contactEmail : buyer.email) || null) : null;
 
+    // Sent as a gift: the code goes to the recipient (on the chosen day if that is still ahead), the buyer is told.
+    const gift = item.giftRecipient?.recipientEmail ? item.giftRecipient : null;
+    const sendAt = gift?.sendOn ? new Date(`${gift.sendOn}T00:00:00.000Z`) : null;
+    const scheduled = !!sendAt && sendAt.getTime() > Date.now();
+    const sendTo: string | null = gift ? gift.recipientEmail : email;
+    const sendName: string | null = gift ? gift.recipientName : (buyer?.name ?? null);
+
     let issued = 0;
     for (let unit = 0; unit < units; unit++) {
       if (done.has(unit)) continue;
@@ -542,7 +560,8 @@ export class GiftCardsService {
       try {
         card = await this.createGiftCardRecord({
           storeId, currency, value, issuedBy: 'purchase', issuedByUserId: null, purchaserUserId: String(order.userId),
-          recipientEmail: email, recipientName: buyer?.name ?? null, message: null, expiresAt, deliveredAt: new Date(),
+          recipientEmail: sendTo, recipientName: sendName, message: gift?.message ?? null, expiresAt,
+          deliverAt: scheduled ? sendAt : null, deliveredAt: scheduled ? null : new Date(),
           source: { orderId: String(order._id), orderItemId: itemId, unit },
         });
       } catch (e: any) {
@@ -555,11 +574,21 @@ export class GiftCardsService {
         description: `${card.code} — ${currency} ${value} bought on order ${order.orderNumber ?? order._id}`,
         actorId: String(order.userId), actorRole: 'user', targetId: String(card._id), targetType: 'gift_card',
       });
-      if (email) {
+      if (sendTo && !scheduled) {
         // Not awaited: a slow mail server must not hold up the next card. The seller can resend from the Gift cards page.
-        this.sendGiftCardEmail(storeId, email, card.recipientName ?? null, store.name, card.code, currency, value, null, String(card._id))
+        this.sendGiftCardEmail(storeId, sendTo, card.recipientName ?? null, store.name, card.code, currency, value, card.message ?? null, String(card._id))
           .catch(() => undefined);
       }
+    }
+    // The buyer's receipt for a gift (it never carries the code).
+    if (issued && gift && email && email.toLowerCase() !== gift.recipientEmail && this.notificationsService) {
+      this.notificationsService.sendCustomerEmail({
+        to: email, storeId, event: 'gift_card_sent',
+        vars: {
+          customerName: buyer?.name ?? null, giftCardValue: this.money(currency, value * issued),
+          giftCardDelivery: scheduled ? `will be emailed to ${gift.recipientEmail} on ${this.niceDate(sendAt as Date)}` : `was emailed to ${gift.recipientEmail}`,
+        },
+      }).catch(() => undefined);
     }
     return issued;
   }

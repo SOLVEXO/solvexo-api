@@ -67,3 +67,11 @@ describe('combining codes', () => {
     expect(appliedCodes({ couponCode: 'A, B', couponCodes: ['A', 'B'] })).toEqual(['A', 'B']);
   });
 });
+
+describe('free shipping country', () => {
+  it('matches an address country saved as a name', () => {
+    expect(freeShippingApplies({ shippingCountries: ['PK'] }, 'Pakistan', 100)).toBe(true);
+    expect(freeShippingApplies({ shippingCountries: ['US'] }, 'United States', 100)).toBe(true);
+    expect(freeShippingApplies({ shippingCountries: ['US'] }, 'Pakistan', 100)).toBe(false);
+  });
+});

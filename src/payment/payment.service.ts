@@ -2853,6 +2853,7 @@ export class PaymentService {
             options: i.options ?? [],
             licenseType: i.licenseType ?? null,
             giftCardValue: i.giftCardValue ?? null,
+            giftRecipient: i.giftRecipient ?? null,
             quantity: i.quantity,
             price: convFrom(i.price, storeCurrency),
             totalPrice: convFrom(i.totalPrice, storeCurrency),

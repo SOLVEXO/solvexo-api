@@ -680,9 +680,12 @@ export class CheckoutService {
         name: product.name,
         image: product.images?.[0] ?? null,
         sku: variant.sku ?? null,
-        options: variant.options ?? [],
+        options: isGiftCardProduct && cartItem.giftRecipient
+          ? [...(variant.options ?? []).map((o: any) => ({ name: o.name, value: o.value })), { name: 'Gift for', value: cartItem.giftRecipient.recipientEmail }]
+          : variant.options ?? [],
         licenseType: product.digital?.licenseType ?? null,
         giftCardValue: isGiftCardProduct ? variant.price : null,
+        giftRecipient: isGiftCardProduct ? (cartItem.giftRecipient ?? null) : null,
         quantity: cartItem.quantity,
         // Native currency this line's price/totalPrice are denominated in —
         // the SELLING store's own currency, independent of checkoutCurrency.

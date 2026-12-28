@@ -1,3 +1,5 @@
+import { toCountryCode } from '../common/country-code.util';
+
 /**
  * Shopify discount-code types, as pure rules: which cart lines a code applies to, what "Buy X get Y" takes off, what a
  * fixed amount on products is worth, and when a free-shipping code may zero a delivery rate.
@@ -120,7 +122,8 @@ export function freeShippingApplies(
   feeInCouponCurrency: number,
 ): boolean {
   const countries = coupon.shippingCountries ?? [];
-  if (countries.length > 0 && !(destinationCountry && countries.includes(destinationCountry.toUpperCase()))) return false;
+  const destination = toCountryCode(destinationCountry); // an address holds the country's name, the code list holds ISO codes
+  if (countries.length > 0 && !(destination && countries.includes(destination))) return false;
   if (coupon.maxShippingRate != null && feeInCouponCurrency > coupon.maxShippingRate) return false;
   return true;
 }

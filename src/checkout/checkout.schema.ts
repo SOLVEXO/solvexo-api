@@ -131,6 +131,9 @@ export class CheckoutItem {
   @Prop({ type: Number, default: null })
   giftCardValue: number | null;
 
+  @Prop({ type: { _id: false, recipientEmail: String, recipientName: String, message: String, sendOn: String }, default: null })
+  giftRecipient: { recipientEmail: string; recipientName: string | null; message: string | null; sendOn: string | null } | null;
+
   @Prop({ type: Number, default: null })
   priceBeforeGiftCard: number | null;
 

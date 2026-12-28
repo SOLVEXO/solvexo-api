@@ -111,6 +111,9 @@ export class OrderItem {
   @Prop({ type: Number, default: null })
   giftCardValue: number | null;
 
+  @Prop({ type: { _id: false, recipientEmail: String, recipientName: String, message: String, sendOn: String }, default: null })
+  giftRecipient: { recipientEmail: string; recipientName: string | null; message: string | null; sendOn: string | null } | null;
+
   // CheckoutItem.giftCardDiscountUSD, copied through at order creation.
   @Prop({ type: Number, default: 0 })
   giftCardDiscountUSD: number;

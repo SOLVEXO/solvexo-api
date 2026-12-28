@@ -18,6 +18,7 @@ import { MembersGateService } from '../memberships/members-gate.service';
 import { TicketsService } from '../tickets/tickets.service';
 import { B2BContextService } from '../b2b/b2b-context.service';
 import { DiscountsService } from '../discounts/discounts.service';
+import { normalizeGiftRecipient, sameRecipient } from '../common/gift-card-recipient.util';
 import { pickBestAutoDiscount } from '../discounts/auto-discount.util';
 import { productsInCollections } from '../checkout/coupon-targets.util';
 
@@ -104,7 +105,11 @@ export class CartService {
       const customAmount = pwywOn ? resolvePayWhatYouWantPrice(product, dto.customAmount, variant.price) : null;
       if (pwywOn && quantity !== 1) throw new BadRequestException(`"${product.name}" can be bought one at a time.`);
 
+      const isGiftCardProduct = !!(product as any).digital?.giftCard?.enabled;
+      const giftRecipient = isGiftCardProduct ? normalizeGiftRecipient(dto.giftRecipient) : null;
+
       const newItem = {
+        giftRecipient,
         customAmount: pwywOn && dto.customAmount !== undefined && dto.customAmount !== null ? customAmount : null,
         productId: dto.productId,
         productVariantId: dto.productVariantId,
@@ -138,6 +143,10 @@ export class CartService {
       );
 
       if (existingIndex > -1) {
+        // One cart line per gift card value, so it can only go to one person per order.
+        if (isGiftCardProduct && !sameRecipient((cart.items[existingIndex] as any).giftRecipient, giftRecipient)) {
+          throw new BadRequestException('This gift card is already in your cart for someone else. Check out first, or remove it from the cart to change who gets it.');
+        }
         if (pwywOn) {
           // one unit only: adding it again just changes the amount
           (cart.items[existingIndex] as any).customAmount = newItem.customAmount;
@@ -394,6 +403,8 @@ export class CartService {
           orderQuantityStep: product?.orderQuantityStep ?? null,
           isBundle: !!(product as any)?.isBundle,
           isGiftCard: !!(product as any)?.digital?.giftCard?.enabled,
+          giftRecipient: (item as any).giftRecipient ?? null,
+          ...((item as any).giftRecipient ? { options: [...((item as any).options ?? []).map((o: any) => ({ name: o.name, value: o.value })), { name: 'Gift for', value: (item as any).giftRecipient.recipientEmail }] } : {}),
           preorder: (() => { const v = variantById.get(String(item.productVariantId)); return v && !v.unlimitedStock ? preorderPublicView(v.preorder, availableStock(v)) : null; })(),
           // Archived, draft or deleted since it was added: the buyer must remove it before checkout.
           unavailable: !product || (product as any).isDelete === true || (product as any).status !== 'active' || b2bBlocked,
