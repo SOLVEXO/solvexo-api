@@ -19,6 +19,7 @@ import { forecastDailyDemand } from './demand-forecast.util';
 import { consumeLots } from '@/common/lot-consumption.util';
 import { drainLocationStock } from '@/common/location-stock.util';
 import { refreshExpiredStock } from '@/common/expired-stock.util';
+import { incField, isValidQty, pipeOpts, q3 } from '@/common/qty.util';
 
 /** "Black" or "Black / M" from a variant's options; null for a single-variant product. */
 const variantLabelOf = (v: any): string | null => (v?.options ?? []).map((o: any) => o?.value).filter(Boolean).join(' / ') || null;
@@ -384,7 +385,9 @@ export class InventoryService {
     const lotPreview: any = await stockLotModel.findOne({ _id: lotId, storeId }).lean();
     if (!lotPreview) throw new NotFoundException('Lot not found');
     const qty = body.quantity == null ? lotPreview.quantityRemaining : body.quantity;
-    if (!Number.isInteger(qty) || qty <= 0) throw new BadRequestException('Write-off quantity must be a whole number greater than 0');
+    const lotVariant: any = await productVariantModel.findOne({ _id: lotPreview.variantId, storeId, isDelete: false }).select('soldByWeight').lean();
+    const lotWeighed = lotVariant?.soldByWeight === true;
+    if (!isValidQty(qty, lotWeighed)) throw new BadRequestException(lotWeighed ? 'Write-off quantity must be greater than 0 (up to 3 decimals)' : 'Write-off quantity must be a whole number greater than 0');
     if (lotPreview.locationId) {
       const v: any = await productVariantModel.findOne({ _id: lotPreview.variantId, storeId, isDelete: false });
       if (v) await this.ensureLocationStockSeeded(storeId, lotPreview.variantId, v);
@@ -393,8 +396,8 @@ export class InventoryService {
     const result = await this.connection.transaction(async (session) => {
       const lot: any = await stockLotModel.findOneAndUpdate(
         { _id: lotId, storeId, status: 'active', quantityRemaining: { $gte: qty } },
-        { $inc: { quantityRemaining: -qty } },
-        { new: true, session },
+        incField('quantityRemaining', -qty),
+        { new: true, session, ...pipeOpts(qty) },
       );
       if (!lot) throw new BadRequestException('That lot has fewer units left than you are writing off (or was already written off)');
       if (lot.quantityRemaining <= 0) {
@@ -404,12 +407,12 @@ export class InventoryService {
       await refreshExpiredStock(this.databaseService.repositories, lot.variantId, { session });
       const after: any = await productVariantModel.findOneAndUpdate(
         { _id: lot.variantId, isDelete: false, $expr: { $gte: [{ $subtract: ['$stock', qty] }, { $ifNull: ['$committedStock', 0] }] } },
-        { $inc: { stock: -qty } },
-        { new: true, session },
+        incField('stock', -qty),
+        { new: true, session, ...pipeOpts(qty) },
       );
       if (!after) throw new BadRequestException('Cannot write off that many units — the rest of the stock is reserved by open orders');
       if (lot.locationId) {
-        const row = await variantLocationStockModel.findOneAndUpdate({ variantId: lot.variantId, locationId: lot.locationId, stock: { $gte: qty } }, { $inc: { stock: -qty } }, { session });
+        const row = await variantLocationStockModel.findOneAndUpdate({ variantId: lot.variantId, locationId: lot.locationId, stock: { $gte: qty } }, incField('stock', -qty), { session, ...pipeOpts(qty) });
         if (!row) throw new BadRequestException('Not enough stock at the lot\'s location to write this off');
       } else {
         await drainLocationStock(this.databaseService.repositories, lot.variantId, qty, { session });
@@ -418,7 +421,7 @@ export class InventoryService {
       await (stockAdjustmentModel as any).create([{
         storeId, productId: lot.productId, variantId: lot.variantId, locationId: lot.locationId ?? null,
         productName: product?.name ?? 'Product', sku: after.sku ?? null,
-        previousStock: after.stock + qty, newStock: after.stock, delta: -qty, reason: reason === 'expired' ? 'expired' : 'write_off',
+        previousStock: q3(after.stock + qty), newStock: after.stock, delta: -qty, reason: reason === 'expired' ? 'expired' : 'write_off',
         note: `Lot ${lot.lotNumber} written off (${reason})${body.note ? ' — ' + String(body.note).trim().slice(0, 300) : ''}`,
         adjustedBy: actor?.actorId ?? sellerId, adjustedByName: null,
       }], { session });
@@ -1232,8 +1235,10 @@ export class InventoryService {
     const { storeModel, productModel, productVariantModel, variantLocationStockModel, storeLocationModel, stockTransferModel, sellerModel } =
       this.databaseService.repositories;
 
-    if (!Number.isInteger(quantity) || quantity <= 0) {
-      throw new BadRequestException('Transfer quantity must be a whole number greater than 0');
+    const xferVariant: any = await productVariantModel.findOne({ _id: variantId, isDelete: false }).select('soldByWeight').lean();
+    const xferWeighed = xferVariant?.soldByWeight === true;
+    if (!isValidQty(quantity, xferWeighed)) {
+      throw new BadRequestException(xferWeighed ? 'Transfer quantity must be greater than 0 (up to 3 decimals)' : 'Transfer quantity must be a whole number greater than 0');
     }
     if (fromLocationId === toLocationId) {
       throw new BadRequestException('Source and destination locations must be different');
@@ -1263,13 +1268,13 @@ export class InventoryService {
     const transfer = await this.connection.transaction(async (session) => {
       const decResult = await variantLocationStockModel.updateOne(
         { variantId, locationId: fromLocationId, stock: { $gte: quantity } },
-        { $inc: { stock: -quantity } },
-        { session },
+        incField('stock', -quantity),
+        { session, ...pipeOpts(quantity) },
       );
       if (decResult.modifiedCount === 0) {
         throw new BadRequestException(`Not enough stock at "${fromLocation.name}" to transfer ${quantity} unit(s)`);
       }
-      await productVariantModel.updateOne({ _id: variantId }, { $inc: { inTransitStock: quantity } }, { session });
+      await productVariantModel.updateOne({ _id: variantId }, incField('inTransitStock', quantity), { session, ...pipeOpts(quantity) });
       const [created] = await (stockTransferModel as any).create([{
         storeId,
         productId: variant.productId,
@@ -1334,8 +1339,11 @@ export class InventoryService {
     const { storeModel, productVariantModel, variantLocationStockModel, stockTransferModel, stockAdjustmentModel, sellerModel, binModel } =
       this.databaseService.repositories;
 
-    if (!Number.isInteger(receivedQty) || receivedQty <= 0) {
-      throw new BadRequestException('Received quantity must be a whole number greater than 0');
+    const recvPreview: any = await stockTransferModel.findOne({ _id: transferId, storeId }).select('variantId').lean();
+    const recvVariant: any = recvPreview ? await productVariantModel.findOne({ _id: recvPreview.variantId }).select('soldByWeight').lean() : null;
+    const recvWeighed = recvVariant?.soldByWeight === true;
+    if (!isValidQty(receivedQty, recvWeighed)) {
+      throw new BadRequestException(recvWeighed ? 'Received quantity must be greater than 0 (up to 3 decimals)' : 'Received quantity must be a whole number greater than 0');
     }
 
     const store = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false });
@@ -1361,10 +1369,10 @@ export class InventoryService {
       const claimed: any = await stockTransferModel.findOneAndUpdate(
         {
           _id: transferId, storeId, status: { $in: ['in_transit', 'partially_received'] },
-          $expr: { $lte: [{ $add: ['$receivedQuantity', receivedQty] }, '$quantity'] },
+          $expr: { $lte: [{ $round: [{ $add: ['$receivedQuantity', receivedQty] }, 3] }, '$quantity'] },
         },
         [
-          { $set: { receivedQuantity: { $add: ['$receivedQuantity', receivedQty] } } },
+          { $set: { receivedQuantity: { $round: [{ $add: ['$receivedQuantity', receivedQty] }, 3] } } },
           { $set: { status: { $cond: [{ $gte: ['$receivedQuantity', '$quantity'] }, 'received', 'partially_received'] } } },
         ] as any,
         { new: true, session, updatePipeline: true } as any,
@@ -1375,22 +1383,29 @@ export class InventoryService {
         if (cur.status !== 'in_transit' && cur.status !== 'partially_received') {
           throw new BadRequestException(`This transfer is already "${cur.status}" — nothing left to receive`);
         }
-        throw new BadRequestException(`Only ${cur.quantity - cur.receivedQuantity} unit(s) remain to receive on this transfer`);
+        throw new BadRequestException(`Only ${q3(cur.quantity - cur.receivedQuantity)} unit(s) remain to receive on this transfer`);
       }
       if (claimed.status === 'received') {
         await stockTransferModel.updateOne({ _id: transferId }, { $set: { receivedAt: new Date(), receivedBy: sellerId, receivedByName: seller?.name ?? null } }, { session });
         claimed.receivedAt = new Date();
       }
 
-      await variantLocationStockModel.updateOne(
-        { variantId: claimed.variantId, locationId: claimed.toLocationId, binId: targetBinId },
-        { $inc: { stock: receivedQty }, $setOnInsert: { storeId, productId: claimed.productId } },
-        { upsert: true, session },
-      );
+      if (Number.isInteger(receivedQty)) {
+        await variantLocationStockModel.updateOne(
+          { variantId: claimed.variantId, locationId: claimed.toLocationId, binId: targetBinId },
+          { $inc: { stock: receivedQty }, $setOnInsert: { storeId, productId: claimed.productId } },
+          { upsert: true, session },
+        );
+      } else {
+        // kg: make sure the row exists, then add exactly (a pipeline update cannot upsert with $setOnInsert)
+        const rowFilter = { variantId: claimed.variantId, locationId: claimed.toLocationId, binId: targetBinId };
+        await variantLocationStockModel.updateOne(rowFilter, { $setOnInsert: { storeId, productId: claimed.productId, stock: 0 } }, { upsert: true, session });
+        await variantLocationStockModel.updateOne(rowFilter, incField('stock', receivedQty), { session, ...pipeOpts(receivedQty) });
+      }
       // inTransitStock floor-guarded at 0 via the pipeline $max
       await productVariantModel.updateOne(
         { _id: claimed.variantId },
-        [{ $set: { inTransitStock: { $max: [0, { $subtract: ['$inTransitStock', receivedQty] }] } } }],
+        [{ $set: { inTransitStock: { $max: [0, { $round: [{ $subtract: ['$inTransitStock', receivedQty] }, 3] }] } } }],
         { updatePipeline: true, session } as any,
       );
       const v: any = await productVariantModel.findOne({ _id: claimed.variantId }).select('stock').session(session).lean();
@@ -1440,12 +1455,12 @@ export class InventoryService {
       }
       await variantLocationStockModel.updateOne(
         { variantId: claimed.variantId, locationId: claimed.fromLocationId },
-        { $inc: { stock: claimed.quantity } },
-        { session },
+        incField('stock', claimed.quantity),
+        { session, ...pipeOpts(claimed.quantity) },
       );
       await productVariantModel.updateOne(
         { _id: claimed.variantId },
-        [{ $set: { inTransitStock: { $max: [0, { $subtract: ['$inTransitStock', claimed.quantity] }] } } }],
+        [{ $set: { inTransitStock: { $max: [0, { $round: [{ $subtract: ['$inTransitStock', claimed.quantity] }, 3] }] } } }],
         { updatePipeline: true, session } as any,
       );
       return claimed;

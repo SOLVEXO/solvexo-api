@@ -116,9 +116,10 @@ export class StockCountsService {
   private async withVariantLabels(obj: any) {
     const variantIds = [...new Set<string>((obj.items ?? []).map((i: any) => i.variantId).filter(Boolean))];
     if (variantIds.length === 0) return obj;
-    const variants: any[] = await this.repos.productVariantModel.find({ _id: { $in: variantIds } }).select('options').lean();
+    const variants: any[] = await this.repos.productVariantModel.find({ _id: { $in: variantIds } }).select('options soldByWeight').lean();
+    const weighedById = new Set(variants.filter(v => v.soldByWeight === true).map(v => String(v._id)));
     const labelById = new Map<string, string>(variants.map(v => [String(v._id), (v.options ?? []).map((o: any) => o.value).filter(Boolean).join(' / ')]));
-    return { ...obj, items: obj.items.map((i: any) => ({ ...i, variantLabel: labelById.get(String(i.variantId)) || null })) };
+    return { ...obj, items: obj.items.map((i: any) => ({ ...i, variantLabel: labelById.get(String(i.variantId)) || null, soldByWeight: weighedById.has(String(i.variantId)) })) };
   }
 
   /** Repeatable per-line — the whole point of a real counting session is

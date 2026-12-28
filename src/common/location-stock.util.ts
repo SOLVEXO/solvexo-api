@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import type { ClientSession } from 'mongoose';
+import { incField, pipeOpts, q3 } from './qty.util';
 
 /**
  * `ProductVariant.stock` is the store-wide on-hand total; once a variant has `VariantLocationStock` rows, those rows must add
@@ -36,10 +37,10 @@ export async function drainLocationStock(
     if (remaining <= 0) break;
     for (let attempt = 0; attempt < 3 && remaining > 0; attempt++) {
       const fresh: any = attempt === 0 ? row : await r.variantLocationStockModel.findOne({ _id: row._id }).session(session ?? null).lean();
-      const take = Math.min(remaining, Math.max(0, fresh?.stock || 0));
+      const take = q3(Math.min(remaining, Math.max(0, fresh?.stock || 0)));
       if (take <= 0) break;
-      const res = await r.variantLocationStockModel.updateOne({ _id: row._id, stock: { $gte: take } }, { $inc: { stock: -take } }, { session });
-      if (res.modifiedCount > 0) { remaining -= take; break; }
+      const res = await r.variantLocationStockModel.updateOne({ _id: row._id, stock: { $gte: take } }, incField('stock', -take), { session, ...pipeOpts(take) });
+      if (res.modifiedCount > 0) { remaining = q3(remaining - take); break; }
     }
   }
   return qty - remaining;
@@ -62,7 +63,7 @@ export async function restoreLocationStock(
     if (def) target = rows.find((x) => x.locationId === String(def._id));
   }
   target = target ?? rows[0];
-  await r.variantLocationStockModel.updateOne({ _id: target._id }, { $inc: { stock: qty } }, { session });
+  await r.variantLocationStockModel.updateOne({ _id: target._id }, incField('stock', qty), { session, ...pipeOpts(qty) });
   return true;
 }
 

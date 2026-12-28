@@ -545,6 +545,62 @@ d('Inventory on a real replica set', () => {
     });
   });
 
+  describe('FIX-10d: kg items take up to 3 decimals on transfers, write-offs and supplier returns; unit items stay whole', () => {
+    const mkLotKg = (vid: string, pid: string, qty: number) =>
+      r.stockLotModel.collection.insertOne({ storeId: STORE, productId: pid, variantId: vid, locationId: null, lotNumber: 'KG' + Math.random().toString(36).slice(2, 6), expiryDate: null, quantityReceived: qty, quantityRemaining: qty, costPrice: 2, status: 'active', createdAt: new Date() });
+
+    it('transfers: a kg item ships and receives in fractions and stays exact; a unit item refuses a fraction', async () => {
+      const { vid } = await mkVariant(9, { soldByWeight: true });
+      await inv.adjustStock(SELLER, STORE, vid, 1, 'restocked' as any, 'seed', LOC1); // LOC1 = 10
+      const a: any = (await inv.shipTransfer(SELLER, STORE, vid, LOC1, LOC2, 0.3)).data;
+      const b: any = (await inv.shipTransfer(SELLER, STORE, vid, LOC1, LOC2, 0.4)).data;
+      expect((await r.variantLocationStockModel.findOne({ variantId: vid, locationId: LOC1 })).stock).toBe(9.3);
+      expect((await r.productVariantModel.findById(vid)).inTransitStock).toBe(0.7);
+      await inv.receiveTransfer(SELLER, STORE, String(a._id), 0.1);
+      await inv.receiveTransfer(SELLER, STORE, String(a._id), 0.2);
+      await inv.receiveTransfer(SELLER, STORE, String(b._id), 0.4);
+      expect((await r.variantLocationStockModel.findOne({ variantId: vid, locationId: LOC2 })).stock).toBe(0.7);
+      expect((await r.stockTransferModel.findById(a._id)).status).toBe('received');
+      expect((await r.stockTransferModel.findById(a._id)).receivedQuantity).toBe(0.3);
+      expect((await r.productVariantModel.findById(vid)).inTransitStock).toBe(0);
+      await expect(inv.shipTransfer(SELLER, STORE, vid, LOC1, LOC2, 0.0005)).rejects.toBeInstanceOf(BadRequestException); // more than 3 decimals
+
+      const u = await mkVariant(9);
+      await inv.adjustStock(SELLER, STORE, u.vid, 1, 'restocked' as any, 'seed', LOC1);
+      await expect(inv.shipTransfer(SELLER, STORE, u.vid, LOC1, LOC2, 0.5)).rejects.toBeInstanceOf(BadRequestException);
+      const t: any = (await inv.shipTransfer(SELLER, STORE, u.vid, LOC1, LOC2, 4)).data;
+      await expect(inv.receiveTransfer(SELLER, STORE, String(t._id), 1.5)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('write-off: a kg lot is written off by a fraction; a unit lot refuses one', async () => {
+      const k = await mkVariant(5, { trackLots: true, soldByWeight: true });
+      await mkLotKg(k.vid, k.pid, 2.5);
+      const lot: any = await r.stockLotModel.findOne({ variantId: k.vid }).lean();
+      const out: any = await inv.writeOffLot(SELLER, STORE, String(lot._id), { quantity: 0.5, reason: 'damaged' });
+      expect(out.data?.written ?? out.written).toBe(0.5);
+      expect((await r.stockLotModel.findById(lot._id)).quantityRemaining).toBe(2);
+      expect((await r.productVariantModel.findById(k.vid)).stock).toBe(4.5);
+
+      const u = await mkVariant(5, { trackLots: true });
+      await mkLotKg(u.vid, u.pid, 3);
+      const ulot: any = await r.stockLotModel.findOne({ variantId: u.vid }).lean();
+      await expect(inv.writeOffLot(SELLER, STORE, String(ulot._id), { quantity: 0.5 })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('supplier returns: kg quantities add up exactly (0.3 + 0.4 = 0.7); a unit item refuses a fraction', async () => {
+      const k = await mkVariant(10, { costPrice: 4, soldByWeight: true });
+      await r.variantLocationStockModel.collection.insertOne({ variantId: k.vid, locationId: LOC1, storeId: STORE, productId: 'p', stock: 10 });
+      await returns.create(STORE, SELLER, { supplierName: 'Acme', reason: 'defective', items: [{ variantId: k.vid, quantity: 0.3, unitCost: 1 }] } as any);
+      await returns.create(STORE, SELLER, { supplierName: 'Acme', reason: 'defective', items: [{ variantId: k.vid, quantity: 0.4, unitCost: 1 }] } as any);
+      expect((await r.productVariantModel.findById(k.vid)).stock).toBe(9.3);
+      expect((await r.variantLocationStockModel.findOne({ variantId: k.vid })).stock).toBe(9.3);
+
+      const u = await mkVariant(10, { costPrice: 4 });
+      await expect(returns.create(STORE, SELLER, { supplierName: 'Acme', reason: 'defective', items: [{ variantId: u.vid, quantity: 0.5, unitCost: 1 }] } as any)).rejects.toBeInstanceOf(BadRequestException);
+      expect((await r.productVariantModel.findById(u.vid)).stock).toBe(10);
+    });
+  });
+
   describe('supplier return permissions', () => {
     const staff = (perms: string[]) => ({ role: 'staff', permissions: perms });
 
