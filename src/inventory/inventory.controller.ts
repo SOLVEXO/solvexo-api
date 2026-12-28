@@ -47,7 +47,9 @@ export class InventoryController {
   @Post(':storeId/stock/import')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
   async importStockCsv(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: Express.Multer.File) {
-    return this.inventoryService.importStockCsv(actingSellerId(req.user), storeId, readUploadedCsv(file));
+    const { role, userId, permissions } = req.user;
+    return this.inventoryService.importStockCsv(actingSellerId(req.user), storeId, readUploadedCsv(file),
+      { actorId: userId, actorRole: role, actorPermissions: permissions ?? null });
   }
 
   @RequirePermission('inventory.view')

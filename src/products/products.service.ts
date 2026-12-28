@@ -45,6 +45,7 @@ import { buildDigitalExport } from './digital-bulk-export';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { importProductsCsv as importProductsCsvRows } from './product-bulk-import';
 import { importDigitalProductsCsvRows } from './digital-bulk-import';
+import { assertPriceAllowed } from '../common/staff-import-limits.util';
 import { EducationLevelService } from './education-level.service';
 import { UploadService } from '@/upload/upload.service';
 import { generateUniqueSlug } from '@/common/slug.util';
@@ -2220,14 +2221,17 @@ export class ProductsService {
     storeId: string,
     csvText: string,
     updateVariant: (sellerId: string, productId: string, variantId: string, dto: any) => Promise<any>,
-    opts: { dryRun?: boolean } = {},
+    opts: { dryRun?: boolean; canEditPrice?: boolean } = {},
   ) {
     const { storeModel, categoryModel, productModel, productVariantModel, collectionModel } = this.databaseService.repositories;
     return importDigitalProductsCsvRows(
       {
         repos: { storeModel, categoryModel, productModel, productVariantModel, collectionModel },
         addDigitalProduct: (s, body) => this.addDigitalProduct(s, body),
-        editProduct: (s, body) => this.editProduct(s, body),
+        editProduct: async (s, body) => {
+          assertPriceAllowed(opts.canEditPrice !== false, body);
+          return this.editProduct(s, body);
+        },
         updateVariant,
         upload: this.uploadService,
         afterSeoWrite: (pid) => {

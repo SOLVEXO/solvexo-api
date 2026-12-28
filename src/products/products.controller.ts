@@ -1,3 +1,4 @@
+import { assertPriceAllowed, staffCan } from '../common/staff-import-limits.util';
 import { AuditStoreWrites } from '@/activity-log/audit-store-writes';
 import { DigitalAccessService } from '../digital-access/digital-access.service';
 import {
@@ -319,7 +320,7 @@ export class productController {
     if (!(dryRun === 'true' || dryRun === '1')) {
       const rows = parseCsv(text, detectDelimiter(text)).length;
       if (rows > PRODUCT_IMPORT_SYNC_MAX_ROWS) {
-        const job = await this.importJobs.createJob({ storeId, sellerId, createdBy: String(req.user?.userId || sellerId), csvText: text, fileName: file?.originalname, updateVariant: true, addVariant: true });
+        const job = await this.importJobs.createJob({ storeId, sellerId, createdBy: String(req.user?.userId || sellerId), csvText: text, fileName: file?.originalname, updateVariant: true, addVariant: true, canEditPrice: staffCan(req.user, 'products.edit_price') });
         return { success: true, message: `${rows} rows are being imported in the background`, data: { queued: true, jobId: job.data.jobId, total: rows } };
       }
     }
@@ -327,7 +328,10 @@ export class productController {
       sellerId,
       storeId,
       text,
-      (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto),
+      async (s, productId, variantId, dto: any) => {
+        assertPriceAllowed(staffCan(req.user, 'products.edit_price'), dto);
+        return this.productVariantsService.updateVariant(s, productId, variantId, dto);
+      },
       (s, productId, dto) => this.productVariantsService.addVariant(s, productId, dto),
       {
         dryRun: dryRun === 'true' || dryRun === '1',
@@ -363,7 +367,10 @@ export class productController {
   @Post('store-products/:storeId/digital-import')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
   async importDigitalProductsCsv(@Req() req: any, @Param('storeId') storeId: string, @UploadedFile() file: Express.Multer.File, @Body('dryRun') dryRun?: string) {
-    return this.ProductsService.importDigitalProductsCsv(actingSellerId(req.user), storeId, await readUploadedTable(file), (s, productId, variantId, dto) => this.productVariantsService.updateVariant(s, productId, variantId, dto), { dryRun: dryRun === 'true' || dryRun === '1' });
+    return this.ProductsService.importDigitalProductsCsv(actingSellerId(req.user), storeId, await readUploadedTable(file), async (s, productId, variantId, dto: any) => {
+      assertPriceAllowed(staffCan(req.user, 'products.edit_price'), dto);
+      return this.productVariantsService.updateVariant(s, productId, variantId, dto);
+    }, { dryRun: dryRun === 'true' || dryRun === '1', canEditPrice: staffCan(req.user, 'products.edit_price') });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)
@@ -410,7 +417,7 @@ export class productController {
     @UploadedFile() file: Express.Multer.File,
   ) {
     const sellerId = actingSellerId(req.user);
-    return this.productVariantsService.importVariantsCsv(sellerId, storeId, readUploadedCsv(file));
+    return this.productVariantsService.importVariantsCsv(sellerId, storeId, readUploadedCsv(file), staffCan(req.user, 'products.edit_price'));
   }
 
   // Gated the same as add-physical-product/add-digital-product — the

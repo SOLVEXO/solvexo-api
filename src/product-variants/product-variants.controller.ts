@@ -1,3 +1,4 @@
+import { staffCan } from '../common/staff-import-limits.util';
 import {
   Body,
   Controller,
@@ -99,6 +100,7 @@ export class ProductVariantsController {
       body,
       req.ip,
       req.headers['user-agent'],
+      { needsApprovalForLargeStock: !staffCan(req.user, 'inventory.approve') },
     );
   }
 

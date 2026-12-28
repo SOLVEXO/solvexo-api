@@ -7,6 +7,7 @@ import { verifyStoreOwnershipStrict } from '../common/store-ownership.util';
 import { ProductsService } from './products.service';
 import { ProductVariantsService } from '../product-variants/product-variants.service';
 import { QUEUE_NAMES, PRODUCT_IMPORT_JOB } from '../queues/queue.constants';
+import { assertPriceAllowed } from '../common/staff-import-limits.util';
 import { PRODUCT_IMPORT_MAX_BYTES } from './product-bulk-import';
 
 export interface CreateImportJobInput {
@@ -18,6 +19,7 @@ export interface CreateImportJobInput {
   idempotencyKey?: string | null;
   updateVariant?: boolean;
   addVariant?: boolean;
+  canEditPrice?: boolean;
 }
 
 /** Public shape of a job row — never leaks the CSV bytes. */
@@ -87,6 +89,7 @@ export class ImportJobsService {
         status: 'queued',
         updateVariant: !!input.updateVariant,
         addVariant: !!input.addVariant,
+        canEditPrice: input.canEditPrice !== false,
         idempotencyKey: key,
         csv: csvText,
       });
@@ -156,7 +159,7 @@ export class ImportJobsService {
 
   /** Run by `ProductImportProcessor`. Safe to run twice: existing SKUs are updated, not duplicated. */
   async processJob(jobId: string): Promise<void> {
-    const job: any = await this.jobs.findById(jobId).select('+csv storeId sellerId createdBy updateVariant addVariant status').lean();
+    const job: any = await this.jobs.findById(jobId).select('+csv storeId sellerId createdBy updateVariant addVariant canEditPrice status').lean();
     if (!job) return; // TTL expired — nothing to do
     const csvText = job.csv || '';
     if (!csvText.trim()) {
@@ -170,7 +173,10 @@ export class ImportJobsService {
         job.sellerId,
         job.storeId,
         csvText,
-        (s, productId, variantId, dto) => this.variants.updateVariant(s, productId, variantId, dto),
+        async (s, productId, variantId, dto: any) => {
+          assertPriceAllowed(job.canEditPrice !== false, dto);
+          return this.variants.updateVariant(s, productId, variantId, dto);
+        },
         (s, productId, dto) => this.variants.addVariant(s, productId, dto),
         // Cost per item is margin data: only the owner's own jobs may set it (a staff member's permission is not stored on the job).
         { canEditCost: String(job.createdBy ?? '') === String(job.sellerId) },

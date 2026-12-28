@@ -1,3 +1,4 @@
+import { assertPriceAllowed } from '../common/staff-import-limits.util';
 import {
   BadRequestException,
   ConflictException,
@@ -229,6 +230,7 @@ export class ProductVariantsService {
     dto: UpdateVariantDto,
     ip?: string,
     userAgent?: string,
+    opts: { needsApprovalForLargeStock?: boolean } = {},
   ) {
     const { productVariantModel } = this.databaseService.repositories;
     const product = await this.loadOwnedPhysicalProduct(sellerId, productId);
@@ -259,6 +261,13 @@ export class ProductVariantsService {
       // Can't set stock below what pending orders already reserved — see ProductVariant.committedStock.
       if (!variant.unlimitedStock && newStock < (variant.committedStock || 0)) {
         throw new BadRequestException(`Cannot set stock below ${variant.committedStock} — that many units are reserved by pending orders`);
+      }
+      if (opts.needsApprovalForLargeStock && newStock !== variant.stock) {
+        const store: any = await this.databaseService.repositories.storeModel.findById(product.storeId).select('staffApprovalThreshold').lean();
+        const threshold = store?.staffApprovalThreshold ?? 20;
+        if (Math.abs(newStock - (variant.stock ?? 0)) >= threshold) {
+          throw new ForbiddenException(`A stock change of ${threshold} or more needs approval — make it under Inventory › Adjust stock.`);
+        }
       }
       update.stock = newStock;
     }
@@ -473,13 +482,16 @@ export class ProductVariantsService {
   /** POST api/products/store-products/:storeId/variants/import — shared
    *  bulk-import engine (see `variant-bulk-import.ts`); every row goes through
    *  addVariant/updateVariant above. */
-  async importVariantsCsv(sellerId: string, storeId: string, csvText: string) {
+  async importVariantsCsv(sellerId: string, storeId: string, csvText: string, canEditPrice = true) {
     const { storeModel, productModel, productVariantModel } = this.databaseService.repositories;
     return importVariantsCsvRows(
       {
         repos: { storeModel, productModel, productVariantModel },
         addVariant: (s, productId, dto) => this.addVariant(s, productId, dto),
-        updateVariant: (s, productId, variantId, dto) => this.updateVariant(s, productId, variantId, dto),
+        updateVariant: async (s, productId, variantId, dto: any) => {
+          assertPriceAllowed(canEditPrice, dto);
+          return this.updateVariant(s, productId, variantId, dto);
+        },
       },
       sellerId,
       storeId,

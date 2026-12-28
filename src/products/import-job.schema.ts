@@ -49,6 +49,8 @@ export class ImportJob {
   /** Options forwarded to the shared import engine. */
   @Prop({ type: Boolean, default: false }) updateVariant: boolean;
   @Prop({ type: Boolean, default: false }) addVariant: boolean;
+  /** Whether whoever uploaded the file may change prices of existing products. */
+  @Prop({ type: Boolean, default: true }) canEditPrice: boolean;
 
   /**
    * Client-supplied key so a retried/double-clicked upload maps to the SAME job
