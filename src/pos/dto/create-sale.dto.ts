@@ -254,6 +254,12 @@ export class CreateSaleDto {
   @IsBoolean()
   localFirst?: boolean;
 
+  @ApiProperty({ required: false, description: 'FIX-10: the `offlogin.*` proof of an employee who signed in on the till by PIN while the server was out of reach. Re-validated when the sale syncs; a sale whose proof does not hold is flagged for review.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  offlineLogin?: string;
+
   @ApiProperty({ required: false, example: 'idem_abc123', description: 'Client-generated key — prevents duplicate sales on retry' })
   @IsOptional()
   @IsString()
