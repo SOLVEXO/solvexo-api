@@ -17,4 +17,15 @@ describe('readBuildInfo', () => {
     fs.writeFileSync(f, '{not json');
     expect(readBuildInfo(f).commit).toBe('unknown');
   });
+  it('the running commit comes from RAILWAY_GIT_COMMIT_SHA, then GIT_COMMIT, then the build file, then "unknown"', () => {
+    const none = '/nonexistent/build-info.json';
+    expect(readBuildInfo(none, { RAILWAY_GIT_COMMIT_SHA: '71fabbee0123456789', GIT_COMMIT: 'other' } as any)).toMatchObject({ commit: '71fabbee0123456789', shortCommit: '71fabbe' });
+    expect(readBuildInfo(none, { GIT_COMMIT: 'cafe1234abcd' } as any)).toMatchObject({ commit: 'cafe1234abcd', shortCommit: 'cafe123' });
+    expect(readBuildInfo(none, { RAILWAY_GIT_COMMIT_SHA: '  ' } as any).commit).toBe('unknown');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bi-'));
+    const f = path.join(dir, 'build-info.json');
+    fs.writeFileSync(f, JSON.stringify({ commit: 'fromfile', shortCommit: 'fromfil', branch: 'main' }));
+    expect(readBuildInfo(f, {} as any).commit).toBe('fromfile');
+    expect(readBuildInfo(f, { RAILWAY_GIT_COMMIT_SHA: 'abc1234567' } as any)).toMatchObject({ commit: 'abc1234567', branch: 'main' });
+  });
 });

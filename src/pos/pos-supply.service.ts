@@ -95,11 +95,18 @@ export class PosSupplyService {
       ...(costs ? { subtotalMinor: po.subtotalMinor ?? toMinor(po.subtotal ?? 0, exp), shippingMinor: po.shippingCostMinor ?? toMinor(po.shippingCost ?? 0, exp), taxMinor: po.taxCostMinor ?? toMinor(po.taxCost ?? 0, exp), totalMinor: po.totalMinor ?? toMinor(po.total ?? 0, exp) } : {}),
     };
   }
-  private receiptView(rc: any, costs: boolean) {
+  /** The variants (of these receipts' lines) sold by weight: a kg receipt line can be returned by decimal weight. */
+  private async weighedOf(rcs: any[]): Promise<Set<string>> {
+    const ids = [...new Set(rcs.flatMap((rc) => (rc?.lines ?? []).map((l: any) => String(l.variantId))).filter(Boolean))];
+    if (ids.length === 0) return new Set();
+    const rows: any[] = await this.r.productVariantModel.find({ _id: { $in: ids }, soldByWeight: true }).select('_id').lean();
+    return new Set(rows.map((v) => String(v._id)));
+  }
+  private receiptView(rc: any, costs: boolean, weighed?: Set<string>) {
     return {
       id: String(rc._id), receiptNumber: rc.receiptNumber, purchaseOrderId: rc.purchaseOrderId ?? null, poNumber: rc.poNumber ?? null, supplierId: rc.supplierId ?? null, supplierName: rc.supplierName, locationId: rc.locationId ?? null,
       supplierInvoiceNumber: rc.supplierInvoiceNumber ?? null, supplierInvoiceDate: rc.supplierInvoiceDate ?? null, note: rc.note ?? null, createdAt: rc.createdAt ?? null, currency: rc.currency, currencyExponent: rc.currencyExponent,
-      lines: (rc.lines ?? []).map((l: any) => ({ id: String(l._id), poItemId: l.poItemId ?? null, variantId: l.variantId, productId: l.productId, name: l.name, sku: l.sku ?? null, qtyGood: l.qtyGood, qtyDamaged: l.qtyDamaged ?? 0, lotId: l.lotId ?? null, lotNumber: l.lotNumber ?? null, expiryDate: l.expiryDate ?? null, ...(costs ? { unitCostMinor: l.unitCostMinor, lineTotalMinor: l.lineTotalMinor } : {}) })),
+      lines: (rc.lines ?? []).map((l: any) => ({ id: String(l._id), poItemId: l.poItemId ?? null, variantId: l.variantId, productId: l.productId, name: l.name, sku: l.sku ?? null, soldByWeight: weighed?.has(String(l.variantId)) ?? false, qtyGood: l.qtyGood, qtyDamaged: l.qtyDamaged ?? 0, lotId: l.lotId ?? null, lotNumber: l.lotNumber ?? null, expiryDate: l.expiryDate ?? null, ...(costs ? { unitCostMinor: l.unitCostMinor, lineTotalMinor: l.lineTotalMinor } : {}) })),
       ...(costs ? { totalMinor: rc.totalMinor } : {}),
     };
   }
@@ -146,7 +153,8 @@ export class PosSupplyService {
       this.productsSupplied(storeId, id),
     ]);
     const c = await this.cur(storeId);
-    return { success: true, data: { ...c, supplier: this.supplierView(s), aging, orders: (pos as any[]).map((p) => this.poView(p, c.currencyExponent, true)), receipts: (receipts as any[]).map((x) => this.receiptView(x, true)), productsSupplied: supplied } };
+    const wset = await this.weighedOf(receipts as any[]);
+    return { success: true, data: { ...c, supplier: this.supplierView(s), aging, orders: (pos as any[]).map((p) => this.poView(p, c.currencyExponent, true)), receipts: (receipts as any[]).map((x) => this.receiptView(x, true, wset)), productsSupplied: supplied } };
   }
 
   /**
@@ -212,8 +220,9 @@ export class PosSupplyService {
     const flagRows: any[] = await this.r.productVariantModel.find({ _id: { $in: po.items.map((i: any) => i.variantId) }, $or: [{ trackLots: true }, { trackSerials: true }, { soldByWeight: true }] }).select('_id trackLots trackSerials soldByWeight').lean();
     const lots = new Set(flagRows.filter((v) => v.trackLots).map((v) => String(v._id)));
     const serials = new Set(flagRows.filter((v) => v.trackSerials).map((v) => String(v._id)));
+    const wset2 = await this.weighedOf(receipts);
     const weighed = new Set(flagRows.filter((v) => v.soldByWeight === true).map((v) => String(v._id)));
-    return { success: true, data: { ...c, order: this.poView(po.toObject ? po.toObject() : po, c.currencyExponent, costs, lots, serials, weighed), receipts: receipts.map((x) => this.receiptView(x, costs)) } };
+    return { success: true, data: { ...c, order: this.poView(po.toObject ? po.toObject() : po, c.currencyExponent, costs, lots, serials, weighed), receipts: receipts.map((x) => this.receiptView(x, costs, wset2)) } };
   }
   private async resolveLines(storeId: string, items: any, exp: number) {
     if (!Array.isArray(items) || items.length === 0) throw err(400, 'ITEMS_REQUIRED', 'A purchase order needs at least one line');
@@ -358,7 +367,7 @@ export class PosSupplyService {
     const requestId = str(body?.requestId, 100);
     if (requestId) {
       const dup: any = await this.r.purchaseReceiptModel.findOne({ storeId, requestId }).lean();
-      if (dup) return { success: true, data: { ...(await this.cur(storeId)), receipt: this.receiptView(dup, costs), order: null as any, duplicate: true } };
+      if (dup) return { success: true, data: { ...(await this.cur(storeId)), receipt: this.receiptView(dup, costs, await this.weighedOf([dup])), order: null as any, duplicate: true } };
     }
     if (!Array.isArray(body?.lines) || body.lines.length === 0) throw err(400, 'LINES_REQUIRED', 'Nothing to receive');
     const seen = new Set<string>();
@@ -498,11 +507,11 @@ export class PosSupplyService {
     } catch (e: any) {
       if (e?.code === 11000 && requestId) {
         const dup: any = await this.r.purchaseReceiptModel.findOne({ storeId, requestId }).lean();
-        if (dup) return { success: true, data: { ...(await this.cur(storeId)), receipt: this.receiptView(dup, costs), order: null as any, duplicate: true } };
+        if (dup) return { success: true, data: { ...(await this.cur(storeId)), receipt: this.receiptView(dup, costs, await this.weighedOf([dup])), order: null as any, duplicate: true } };
       }
       throw e;
     }
-    return { success: true, data: { ...(await this.cur(storeId)), receipt: this.receiptView(saved.rc.toObject(), costs), order: saved.po ? this.poView(saved.po.toObject(), exp, costs) : null, duplicate: false } };
+    return { success: true, data: { ...(await this.cur(storeId)), receipt: this.receiptView(saved.rc.toObject(), costs, await this.weighedOf([saved.rc.toObject()])), order: saved.po ? this.poView(saved.po.toObject(), exp, costs) : null, duplicate: false } };
   }
   async receipts(req: Req, storeId: string, q: any, t: Tokens) {
     await this.gate(req, storeId, 'supply.costs.view', t);
@@ -510,7 +519,8 @@ export class PosSupplyService {
     if (q?.supplierId) filter.supplierId = String(q.supplierId);
     if (q?.purchaseOrderId) filter.purchaseOrderId = String(q.purchaseOrderId);
     const rows: any[] = await this.r.purchaseReceiptModel.find(filter).sort({ createdAt: -1 }).limit(100).lean();
-    return { success: true, data: { ...(await this.cur(storeId)), receipts: rows.map((x) => this.receiptView(x, true)) } };
+    const wset3 = await this.weighedOf(rows);
+    return { success: true, data: { ...(await this.cur(storeId)), receipts: rows.map((x) => this.receiptView(x, true, wset3)) } };
   }
 
   // ── supplier returns ──────────────────────────────────────────────────────────
