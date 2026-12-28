@@ -88,3 +88,38 @@ describe('notifyPosTillsNewOnlineOrder', () => {
     expect(inline).toHaveBeenCalledWith('st1', expect.objectContaining({ title: 'New online order #7' }));
   });
 });
+
+describe('push status + test (FIX-12)', () => {
+  const OLD = process.env.FIREBASE_SERVICE_ACCOUNT;
+  afterEach(() => { if (OLD === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT; else process.env.FIREBASE_SERVICE_ACCOUNT = OLD; });
+  it('says "not configured" without the env var and never returns key material', () => {
+    delete process.env.FIREBASE_SERVICE_ACCOUNT;
+    const svc = new FirebaseAdminService({ repositories: h.repos } as any);
+    const st = svc.status();
+    expect(st).toMatchObject({ configured: false, ready: false, projectId: null });
+    expect(JSON.stringify(st)).not.toMatch(/private_key|BEGIN/);
+  });
+  it('says not ready for unreadable credentials', () => {
+    process.env.FIREBASE_SERVICE_ACCOUNT = Buffer.from('not json').toString('base64');
+    const st = new FirebaseAdminService({ repositories: h.repos } as any).status();
+    expect(st).toMatchObject({ configured: true, ready: false });
+  });
+  it('sendTestToToken sends one harmless message, reports FCM errors by code only', async () => {
+    const svc: any = Object.create(FirebaseAdminService.prototype);
+    svc.logger = { warn: jest.fn() };
+    svc.messaging = { send: jest.fn().mockResolvedValue('id') };
+    expect(await svc.sendTestToToken('tok')).toEqual({ sent: true });
+    expect(svc.messaging.send.mock.calls[0][0].data).toEqual({ type: 'pos_test' });
+    svc.messaging = { send: jest.fn().mockRejectedValue({ code: 'messaging/registration-token-not-registered' }) };
+    expect(await svc.sendTestToToken('tok')).toEqual({ sent: false, code: 'messaging/registration-token-not-registered' });
+    svc.messaging = null;
+    expect((await svc.sendTestToToken('tok')).sent).toBe(false);
+  });
+  it('pushTokenRow returns the active till\'s token only', async () => {
+    const s = await seedStore(h); const a = await reg(s, 'A');
+    await devices.setPushToken(a.deviceId, s.storeId, 'tok-z');
+    expect(((await devices.pushTokenRow(a.deviceId, s.storeId)) as any).pushToken).toBe('tok-z');
+    await devices.revoke(s.sellerId, s.storeId, a.deviceId);
+    expect(await devices.pushTokenRow(a.deviceId, s.storeId)).toBeNull();
+  });
+});

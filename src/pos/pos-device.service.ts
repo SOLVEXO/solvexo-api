@@ -70,6 +70,11 @@ export class PosDeviceService {
     return { success: true, message: t ? 'Push token saved' : 'Push token cleared' };
   }
 
+  /** This till's own push token row (token never leaves the server). */
+  async pushTokenRow(deviceId: string, storeId: string) {
+    return this.r.posDeviceModel.findOne({ _id: deviceId, storeId, status: 'active' }).select('+pushToken pushTokenAt').lean();
+  }
+
   /** The device retiring itself (full sign-out / reset): its own token stops working. */
   async signOutSelf(deviceId: string, storeId: string) {
     await this.r.posDeviceModel.updateOne({ _id: deviceId, storeId }, { $set: { status: 'revoked', revokedAt: new Date(), revokedBy: 'device', pushToken: null, pushTokenAt: null } });

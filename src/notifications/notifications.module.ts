@@ -49,6 +49,6 @@ import { IntegrationsModule } from '../integrations/integrations.module';
   ],
   controllers: [NotificationsController, StoreNotificationSettingsController, AdminEmailHealthController],
   providers: [NotificationsService, StoreMailService, StoreNotificationSettingsService, EmailHealthService, MemoryMonitorService, NotificationsGateway, NotificationsProcessor, FirebaseAdminService, EmailService],
-  exports: [NotificationsService],
+  exports: [NotificationsService, FirebaseAdminService],
 })
 export class NotificationsModule {}
