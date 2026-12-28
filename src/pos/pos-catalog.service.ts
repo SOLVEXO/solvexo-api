@@ -96,6 +96,7 @@ export class PosCatalogService {
     const actor = await this.pos.requireManagerEmployee(employeeToken, storeId, 'change stock');
     const { variant, product } = await this.load(storeId, variantId);
     if (!dto.delta) throw new BadRequestException({ statusCode: 400, code: 'DELTA_REQUIRED', message: 'Enter how many units to add or remove' });
+    if (!Number.isInteger(dto.delta) && !(variant as any).soldByWeight) throw new BadRequestException({ statusCode: 400, code: 'WHOLE_UNITS', message: 'This item is counted in whole units' });
     if (variant.unlimitedStock) throw new BadRequestException({ statusCode: 400, code: 'UNLIMITED_STOCK', message: 'This item has unlimited stock' });
     const res: any = await this.inventory.adjustStock(sellerId, storeId, variantId, dto.delta, dto.reason as any, dto.note);
     const now: any = await this.r.productVariantModel.findById(variantId).select('stock').lean();

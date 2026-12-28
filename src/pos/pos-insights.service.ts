@@ -9,9 +9,11 @@ import { DatabaseService } from '@/database/databaseservice';
 import { PosService } from './pos.service';
 import { PosAuthorizer } from './pos-authorizer.service';
 
-export type SoldAgg = { variantId: string; productId?: string; name: string; qty: number; netMinor: number; costMinor: number; costedNetMinor: number };
-export type StockVariant = { id: string; productId: string; sku: string; name?: string; stock: number; reorderPoint: number | null; costPriceMinor: number | null; priceMinor?: number | null; createdAt?: Date };
+export type SoldAgg = { variantId: string; productId?: string; name: string; qty: number; unit?: 'kg'; netMinor: number; costMinor: number; costedNetMinor: number };
+export type StockVariant = { id: string; productId: string; sku: string; name?: string; unit?: 'kg'; stock: number; reorderPoint: number | null; costPriceMinor: number | null; priceMinor?: number | null; createdAt?: Date };
 
+/** Weighed quantities are decimal kg: keep 3 decimals so sums don't drift (0.1 + 0.2). */
+const q3 = (n: number) => Math.round(Number(n || 0) * 1000) / 1000;
 export const LEAD_DAYS = 7; // supplier lead time assumed for reorder maths
 export const COVER_DAYS = 14; // order enough to cover this many days after the lead time
 export const MARGIN_ALERT_PERCENT = 10;
@@ -25,7 +27,7 @@ export function computeInsights(sold: SoldAgg[], variants: StockVariant[], days:
   const soldBy = new Map(sold.map((s) => [s.variantId, s]));
   const velocity = (id: string) => (soldBy.get(id)?.qty ?? 0) / days; // units per day
 
-  const bestSellers = [...sold].sort((a, b) => b.qty - a.qty).slice(0, 10).map((s) => ({ variantId: s.variantId, productId: s.productId ?? null, name: s.name, qty: s.qty, netMinor: s.netMinor }));
+  const bestSellers = [...sold].sort((a, b) => b.qty - a.qty).slice(0, 10).map((s) => ({ variantId: s.variantId, productId: s.productId ?? null, name: s.name, qty: s.qty, ...(s.unit ? { unit: s.unit } : {}), netMinor: s.netMinor }));
 
   const reorder = variants.filter((v) => v.stock >= 0).map((v) => {
     const perDay = velocity(v.id);
@@ -38,20 +40,20 @@ export function computeInsights(sold: SoldAgg[], variants: StockVariant[], days:
   }).filter((x) => x.need > 0 && (x.belowPoint || (x.cover != null && x.cover < LEAD_DAYS)))
     .sort((a, b) => (a.cover ?? 0) - (b.cover ?? 0))
     .slice(0, 50)
-    .map((x) => ({ variantId: x.v.id, productId: x.v.productId, sku: x.v.sku, name: x.v.name ?? x.v.sku, stock: x.v.stock, reorderPoint: x.v.reorderPoint, perDay: Math.round(x.perDay * 100) / 100, daysOfCover: x.cover == null ? null : Math.round(x.cover * 10) / 10, suggestedQty: x.need, unitCostMinor: x.v.costPriceMinor, estimatedCostMinor: x.v.costPriceMinor == null ? null : x.v.costPriceMinor * x.need }));
+    .map((x) => ({ variantId: x.v.id, productId: x.v.productId, sku: x.v.sku, name: x.v.name ?? x.v.sku, ...(x.v.unit ? { unit: x.v.unit } : {}), stock: x.v.stock, reorderPoint: x.v.reorderPoint, perDay: Math.round(x.perDay * 100) / 100, daysOfCover: x.cover == null ? null : Math.round(x.cover * 10) / 10, suggestedQty: x.need, unitCostMinor: x.v.costPriceMinor, estimatedCostMinor: x.v.costPriceMinor == null ? null : x.v.costPriceMinor * x.need }));
 
   const inStock = variants.filter((v) => v.stock > 0);
   const slowMovers = inStock.filter((v) => { const s = soldBy.get(v.id); return s && s.qty > 0 && v.stock / (s.qty / days) > 90; })
-    .map((v) => ({ variantId: v.id, name: v.name ?? v.sku, stock: v.stock, soldInWindow: soldBy.get(v.id)!.qty, daysOfCover: Math.round((v.stock / (soldBy.get(v.id)!.qty / days)) * 10) / 10 }))
+    .map((v) => ({ variantId: v.id, name: v.name ?? v.sku, ...(v.unit ? { unit: v.unit } : {}), stock: v.stock, soldInWindow: soldBy.get(v.id)!.qty, daysOfCover: Math.round((v.stock / (soldBy.get(v.id)!.qty / days)) * 10) / 10 }))
     .sort((a, b) => b.daysOfCover - a.daysOfCover).slice(0, 30);
   const cutoff = now.getTime() - days * 86_400_000;
   const deadStock = inStock.filter((v) => !soldBy.has(v.id) && (!v.createdAt || new Date(v.createdAt).getTime() < cutoff))
-    .map((v) => ({ variantId: v.id, name: v.name ?? v.sku, stock: v.stock, stockCostMinor: v.costPriceMinor == null ? null : v.costPriceMinor * v.stock }))
+    .map((v) => ({ variantId: v.id, name: v.name ?? v.sku, ...(v.unit ? { unit: v.unit } : {}), stock: v.stock, stockCostMinor: v.costPriceMinor == null ? null : v.costPriceMinor * v.stock }))
     .sort((a, b) => b.stock - a.stock).slice(0, 30);
 
   const marginAlerts = sold.filter((s) => s.costedNetMinor > 0 && s.netMinor > 0).map((s) => ({ s, pct: ((s.costedNetMinor - s.costMinor) / s.costedNetMinor) * 100 }))
     .filter((x) => x.pct < MARGIN_ALERT_PERCENT).sort((a, b) => a.pct - b.pct).slice(0, 20)
-    .map((x) => ({ variantId: x.s.variantId, name: x.s.name, qty: x.s.qty, marginPercent: Math.round(x.pct * 10) / 10, belowCost: x.pct < 0 }));
+    .map((x) => ({ variantId: x.s.variantId, name: x.s.name, qty: x.s.qty, ...(x.s.unit ? { unit: x.s.unit } : {}), marginPercent: Math.round(x.pct * 10) / 10, belowCost: x.pct < 0 }));
 
   // FIX-10 / item 7: WHY the list may be empty — an item is suggested only when it is at/below its reorder point, or its recent sales leave under `leadDays` of cover.
   const reorderInfo = { leadDays: LEAD_DAYS, coverDays: COVER_DAYS, considered: variants.length, withReorderPoint: variants.filter((v) => v.reorderPoint != null).length, selling: variants.filter((v) => velocity(v.id) > 0).length };
@@ -81,18 +83,18 @@ export class PosInsightsService {
       { $project: { items: 1 } }, { $unwind: '$items' },
       { $match: { 'items.variantId': { $ne: null } } },
       { $group: {
-        _id: '$items.variantId', productId: { $first: '$items.productId' }, name: { $first: '$items.name' }, qty: { $sum: '$items.qty' },
+        _id: '$items.variantId', productId: { $first: '$items.productId' }, name: { $first: '$items.name' }, qty: { $sum: '$items.qty' }, weighed: { $max: { $cond: [{ $eq: ['$items.soldBy', 'weight'] }, 1, 0] } },
         netMinor: { $sum: { $ifNull: ['$items.netMinor', { $ifNull: ['$items.lineTotalMinor', 0] }] } },
         costMinor: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$items.unitCostMinor', null] }, null] }, { $multiply: ['$items.qty', '$items.unitCostMinor'] }, 0] } },
         costedNetMinor: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$items.unitCostMinor', null] }, null] }, { $ifNull: ['$items.netMinor', { $ifNull: ['$items.lineTotalMinor', 0] }] }, 0] } },
       } },
     ]).allowDiskUse(true);
-    return rows.map((x) => ({ variantId: String(x._id), productId: x.productId ? String(x.productId) : undefined, name: x.name ?? '', qty: x.qty, netMinor: x.netMinor, costMinor: x.costMinor, costedNetMinor: x.costedNetMinor }));
+    return rows.map((x) => ({ variantId: String(x._id), productId: x.productId ? String(x.productId) : undefined, name: x.name ?? '', qty: q3(x.qty), ...(x.weighed === 1 || !Number.isInteger(x.qty) ? { unit: 'kg' as const } : {}), netMinor: x.netMinor, costMinor: x.costMinor, costedNetMinor: x.costedNetMinor }));
   }
 
   private async stock(storeId: string): Promise<StockVariant[]> {
-    const rows: any[] = await this.r.productVariantModel.find({ storeId, isDelete: false, status: 'active', unlimitedStock: { $ne: true } }).select('productId sku stock reorderPoint costPriceMinor price createdAt options').limit(5000).lean();
-    return rows.map((v) => ({ id: String(v._id), productId: String(v.productId), sku: v.sku, stock: v.stock ?? 0, reorderPoint: v.reorderPoint ?? null, costPriceMinor: v.costPriceMinor ?? null, createdAt: v.createdAt }));
+    const rows: any[] = await this.r.productVariantModel.find({ storeId, isDelete: false, status: 'active', unlimitedStock: { $ne: true } }).select('productId sku stock soldByWeight reorderPoint costPriceMinor price createdAt options').limit(5000).lean();
+    return rows.map((v) => ({ id: String(v._id), productId: String(v.productId), sku: v.sku, ...(v.soldByWeight ? { unit: 'kg' as const } : {}), stock: q3(v.stock ?? 0), reorderPoint: v.reorderPoint ?? null, costPriceMinor: v.costPriceMinor ?? null, createdAt: v.createdAt }));
   }
 
   /** Insights for the last `days` (7–90, default 30). Margin alerts are withheld when the owner hides costs and the caller is not the owner. */

@@ -11,7 +11,7 @@ class PurchaseOrderItemDto {
   @IsString() @IsNotEmpty()
   variantId: string;
 
-  @IsNumber() @Min(1)
+  @IsNumber({ maxDecimalPlaces: 3 }) @Min(0.001)
   quantityOrdered: number;
 
   @IsNumber() @Min(0)

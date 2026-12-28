@@ -157,6 +157,36 @@ describe('manual adjustments and receipts write their own movement in the same t
     expect(m.map((x) => [x.qtyDelta, x.unitCostMinor])).toEqual([[10, 300]]);
     expect(await stock(s.variantId)).toBe(20);
   });
+
+  it('FIX-10c: a kg item can be adjusted by a fraction (exact), a unit item cannot', async () => {
+    const w = await fresh({ stock: 10 });
+    await r.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.s.variantId) }, { $set: { soldByWeight: true } });
+    await inv.adjust(owner(w.s), w.s.storeId, w.s.variantId, { delta: -0.3, reason: 'correction' }, { employee: undefined });
+    await inv.adjust(owner(w.s), w.s.storeId, w.s.variantId, { delta: -0.4, reason: 'correction' }, { employee: undefined });
+    expect(await stock(w.s.variantId)).toBe(9.3);
+    expect(await code(inv.adjust(owner(w.s), w.s.storeId, w.s.variantId, { delta: 0.0005, reason: 'correction' }, { employee: undefined }))).toBe('DELTA_INVALID');
+    const u = await fresh({ stock: 10 });
+    expect(await code(inv.adjust(owner(u.s), u.s.storeId, u.s.variantId, { delta: 0.5, reason: 'correction' }, { employee: undefined }))).toBe('DELTA_INVALID');
+  });
+
+  it('FIX-10c: a PO receipt of a weighed (kg) item takes decimals and keeps them exact; a unit item refuses a fraction', async () => {
+    const mk = async (weighed: boolean) => {
+      const { s } = await fresh({ cost: 1, stock: 10 });
+      if (weighed) await r.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(s.variantId) }, { $set: { soldByWeight: true } });
+      const created: any = await r.purchaseOrderModel.create({ _id: new Types.ObjectId(), storeId: s.storeId, sellerId: s.sellerId, supplierName: 'Sup', poNumber: 'PO-W', status: 'ordered', receivedRequestIds: [], currency: 'USD', createdBy: s.sellerId,
+        items: [{ productId: s.productId, variantId: s.variantId, name: 'Tomatoes', sku: 'T-1', options: [], quantityOrdered: 5.5, quantityReceived: 0, quantityDamaged: 0, unitCost: 3 }], subtotal: 16.5, total: 16.5 });
+      return { s, created };
+    };
+    const w = await mk(true);
+    await po.receive(w.s.storeId, w.s.sellerId, String(w.created._id), { items: [{ itemId: String(w.created.items[0]._id), quantityReceived: 0.3 }] } as any);
+    await po.receive(w.s.storeId, w.s.sellerId, String(w.created._id), { items: [{ itemId: String(w.created.items[0]._id), quantityReceived: 0.4 }] } as any);
+    const after: any = await r.purchaseOrderModel.findById(w.created._id).lean();
+    expect(after.items[0].quantityReceived).toBe(0.7);
+    expect(await stock(w.s.variantId)).toBe(10.7);
+    const u = await mk(false);
+    expect(await code(po.receive(u.s.storeId, u.s.sellerId, String(u.created._id), { items: [{ itemId: String(u.created.items[0]._id), quantityReceived: 0.5 }] } as any))).toBeTruthy();
+    expect(await stock(u.s.variantId)).toBe(10);
+  });
 });
 
 describe('the till-facing inventory routes obey the permission matrix', () => {

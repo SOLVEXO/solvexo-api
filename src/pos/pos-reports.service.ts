@@ -108,7 +108,7 @@ export class PosReportsService {
       const k = keyOf(l, n, sl);
       const a = out.get(k) ?? zeroLine();
       const netM = l.netMinor ?? 0; const cost = sl?.unitCostMinor;
-      a.qty += l.qty ?? 0; a.lines += 1; a.netMinor += netM; a.taxMinor += l.taxMinor ?? 0; a.grossMinor += l.totalMinor ?? 0;
+      a.qty = Math.round((a.qty + (l.qty ?? 0)) * 1000) / 1000; a.lines += 1; a.netMinor += netM; a.taxMinor += l.taxMinor ?? 0; a.grossMinor += l.totalMinor ?? 0;
       if (cost !== null && cost !== undefined) { a.costMinor += (l.qty ?? 0) * cost; a.netWithCostMinor += netM; } else a.netNoCostMinor += netM;
       out.set(k, a);
     }
@@ -188,11 +188,11 @@ export class PosReportsService {
     const sold = await this.lineAgg(c, c.period, key);
     const back = await this.returnAgg(c, c.period, (l, _n, sl) => (sl?.isCustom ? 'custom' : String(l.variantId ?? sl?.variantId ?? 'custom')));
     const variantIds = [...sold.keys()].filter((k) => Types.ObjectId.isValid(k));
-    const variants: any[] = variantIds.length ? await this.r.productVariantModel.find({ _id: { $in: variantIds } }).select('sku productId options').lean() : [];
+    const variants: any[] = variantIds.length ? await this.r.productVariantModel.find({ _id: { $in: variantIds } }).select('sku productId options soldByWeight').lean() : [];
     const vMap = new Map(variants.map((v) => [String(v._id), v]));
     const rows = [...sold.entries()].map(([k, a]) => {
       const x = this.minus(a, back.get(k));
-      return { variantId: k === 'custom' ? null : k, productId: vMap.get(k)?.productId ?? null, name: k === 'custom' ? 'Custom items' : a.label ?? '', sku: vMap.get(k)?.sku ?? null, qtySold: a.qty, qtyReturned: back.get(k)?.qty ?? 0, netSalesMinor: x.netMinor, costMinor: x.costMinor, ...this.margin(x) };
+      return { variantId: k === 'custom' ? null : k, productId: vMap.get(k)?.productId ?? null, name: k === 'custom' ? 'Custom items' : a.label ?? '', sku: vMap.get(k)?.sku ?? null, qtySold: a.qty, ...(vMap.get(k)?.soldByWeight ? { unit: 'kg' } : {}), qtyReturned: back.get(k)?.qty ?? 0, netSalesMinor: x.netMinor, costMinor: x.costMinor, ...this.margin(x) };
     });
     const sort = q?.sort === 'qty' ? 'qtySold' : q?.sort === 'margin' ? 'grossMarginMinor' : 'netSalesMinor';
     rows.sort((x: any, y: any) => (y[sort] ?? 0) - (x[sort] ?? 0));

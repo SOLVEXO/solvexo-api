@@ -983,8 +983,8 @@ export class InventoryService {
           isDelete: false,
           $expr: { $gte: [{ $add: ['$stock', delta] }, { $ifNull: ['$committedStock', 0] }] },
         },
-        { $inc: { stock: delta } },
-        { new: true, session },
+        Number.isInteger(delta) ? { $inc: { stock: delta } } : [{ $set: { stock: { $round: [{ $add: ['$stock', delta] }, 3] } } }], // kg: exact 3 decimals
+        { new: true, session, ...(Number.isInteger(delta) ? {} : { updatePipeline: true }) },
       );
       if (!after) {
         const cur = await productVariantModel.findOne({ _id: variantId }).session(session).lean();
