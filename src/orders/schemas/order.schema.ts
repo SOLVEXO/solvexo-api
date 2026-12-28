@@ -604,6 +604,13 @@ export class Order {
   @Prop({ type: String, default: null })
   couponCode: string | null;
 
+  // Every discount code used on the order (couponCode is their joined label); the free-shipping one separately.
+  @Prop({ type: [String], default: [] })
+  couponCodes: string[];
+
+  @Prop({ type: String, default: null })
+  shippingCouponCode: string | null;
+
   @Prop({ default: 0 })
   couponDiscountTotal: number;
 

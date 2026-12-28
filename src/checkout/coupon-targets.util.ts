@@ -140,3 +140,49 @@ export async function productsInCollections(
   const facts: TargetProduct[] = (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name }));
   return targetedProductIds({ appliesTo: 'collections', collectionIds }, facts, collections as TargetCollection[]);
 }
+
+// ── Combining codes (Shopify "Combinations") ─────────────────────────────────
+export type CouponClass = 'product' | 'order' | 'shipping';
+
+export interface CombinableCoupon {
+  code?: string;
+  scope?: string;
+  storeId?: string | null;
+  discountType: string;
+  appliesTo?: string | null;
+  combinesWithProduct?: boolean;
+  combinesWithOrder?: boolean;
+  combinesWithShipping?: boolean;
+}
+
+export function couponClass(c: CombinableCoupon): CouponClass {
+  if (c.discountType === 'free_shipping') return 'shipping';
+  if (c.discountType === 'bogo' || (c.appliesTo && c.appliesTo !== 'order')) return 'product';
+  return 'order';
+}
+
+const allows = (c: CombinableCoupon, other: CouponClass) =>
+  (other === 'product' ? c.combinesWithProduct : other === 'order' ? c.combinesWithOrder : c.combinesWithShipping) === true;
+
+/** A new code joins the applied ones only when every pair allows each other (same store; never two shipping codes; 5 + 1). */
+export function canCombineCodes(applied: CombinableCoupon[], next: CombinableCoupon): boolean {
+  if (applied.length === 0) return true;
+  const kind = couponClass(next);
+  const all = [...applied, next];
+  if (all.some((c) => c.scope === 'platform' || String(c.storeId) !== String(next.storeId))) return false;
+  if (all.filter((c) => couponClass(c) === 'shipping').length > 1) return false;
+  if (all.filter((c) => couponClass(c) !== 'shipping').length > 5) return false;
+  return applied.every((c) => allows(c, kind) && allows(next, couponClass(c)));
+}
+
+/** Product discounts first, then order discounts (on what is left), then shipping. */
+export function sortByClass<T extends CombinableCoupon>(coupons: T[]): T[] {
+  const rank = { product: 0, order: 1, shipping: 2 };
+  return [...coupons].sort((a, b) => rank[couponClass(a)] - rank[couponClass(b)]);
+}
+
+/** The codes on a checkout or order (older rows only have the single `couponCode`). */
+export function appliedCodes(row: { couponCodes?: string[] | null; couponCode?: string | null } | null | undefined): string[] {
+  if (row?.couponCodes?.length) return [...row.couponCodes];
+  return row?.couponCode ? [row.couponCode] : [];
+}

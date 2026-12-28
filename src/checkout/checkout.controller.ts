@@ -196,9 +196,9 @@ export class CheckoutController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Delete('remove-coupon/:checkoutId')
-  async removeCoupon(@Req() req: any, @Param('checkoutId') checkoutId: string) {
+  async removeCoupon(@Req() req: any, @Param('checkoutId') checkoutId: string, @Query('code') code?: string) {
     const { userId } = req.user;
-    return this.checkoutService.removeCoupon(userId, { checkoutId });
+    return this.checkoutService.removeCoupon(userId, { checkoutId, code: typeof code === 'string' ? code : undefined });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

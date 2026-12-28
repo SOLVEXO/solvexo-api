@@ -108,6 +108,9 @@ export class MarketingService {
       minQuantity: dto.minQuantity ?? null,
       oncePerCustomer: dto.oncePerCustomer === true,
       combinesWithAutomatic: dto.combinesWithAutomatic !== false,
+      combinesWithProduct: dto.combinesWithProduct === true,
+      combinesWithOrder: dto.combinesWithOrder === true,
+      combinesWithShipping: dto.combinesWithShipping === true,
       posEnabled: dto.posEnabled === true,
       customerSegmentId: dto.customerSegmentId ?? null,
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
@@ -184,6 +187,9 @@ export class MarketingService {
     if (dto.oncePerCustomer !== undefined) update.oncePerCustomer = dto.oncePerCustomer;
     if (dto.combinesWithAutomatic !== undefined) update.combinesWithAutomatic = dto.combinesWithAutomatic;
     if (dto.posEnabled !== undefined) update.posEnabled = dto.posEnabled;
+    for (const key of ['combinesWithProduct', 'combinesWithOrder', 'combinesWithShipping'] as const) {
+      if (dto[key] !== undefined) update[key] = dto[key];
+    }
     if (dto.customerSegmentId !== undefined) {
       if (dto.customerSegmentId && !(await this.r.customerSegmentModel.exists({ _id: dto.customerSegmentId, storeId }))) {
         throw new BadRequestException('Customer segment not found for this store');

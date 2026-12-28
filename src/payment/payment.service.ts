@@ -1,3 +1,4 @@
+import { appliedCodes } from '../checkout/coupon-targets.util';
 import { liveForVisitor, visitorOverrides } from '../common/rollout-context';
 import { formatStoreDate } from '../common/store-timezone.util';
 import { preorderCanFill } from '../common/preorder.util';
@@ -1957,12 +1958,16 @@ export class PaymentService {
   }
 
   private async assertCouponStillUsable(checkout: any) {
-    if (!checkout?.couponCode || checkout.couponSourceType === 'reward_voucher') return;
+    if (checkout?.couponSourceType === 'reward_voucher') return;
+    for (const code of appliedCodes(checkout)) await this.assertOneCouponUsable(checkout, code);
+  }
+
+  private async assertOneCouponUsable(checkout: any, code: string) {
     const coupon: any = await this.databaseService.repositories.couponModel
       .findOne(
         checkout.couponStoreId
-          ? { storeId: checkout.couponStoreId, code: checkout.couponCode, scope: 'seller', isDelete: false }
-          : { code: checkout.couponCode, scope: 'platform', isDelete: false },
+          ? { storeId: checkout.couponStoreId, code, scope: 'seller', isDelete: false }
+          : { code, scope: 'platform', isDelete: false },
       )
       .lean();
     const now = new Date();
@@ -1972,7 +1977,7 @@ export class PaymentService {
       throw new BadRequestException('This coupon has reached its usage limit — remove it to continue.');
     }
     if (coupon.oncePerCustomer && checkout.userId) {
-      const filter: any = { userId: checkout.userId, couponCode: coupon.code, isDelete: false };
+      const filter: any = { userId: checkout.userId, $or: [{ couponCode: coupon.code }, { couponCodes: coupon.code }], isDelete: false };
       if (coupon.storeId) filter['sellerOrders.storeId'] = String(coupon.storeId);
       if (await (this.databaseService.repositories as any).orderModel.exists(filter)) {
         throw new BadRequestException('You have already used this coupon — remove it to continue.');
@@ -2943,6 +2948,8 @@ export class PaymentService {
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
         couponCode: couponDiscountTotal > 0 || checkout.couponFreeShipping ? checkout.couponCode : null,
+        couponCodes: couponDiscountTotal > 0 || checkout.couponFreeShipping ? appliedCodes(checkout) : [],
+        shippingCouponCode: checkout.couponShippingCode ?? null,
         couponDiscountTotal,
         giftCardCode: giftCardDiscountTotal > 0 ? checkout.giftCardCode : null,
         giftCardDiscountTotal,
@@ -3011,6 +3018,8 @@ export class PaymentService {
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
         couponCode: couponDiscountTotal > 0 ? checkout.couponCode : null,
+        couponCodes: couponDiscountTotal > 0 ? appliedCodes(checkout) : [],
+        shippingCouponCode: checkout.couponShippingCode ?? null,
         couponDiscountTotal,
         giftCardCode: giftCardDiscountTotal > 0 ? checkout.giftCardCode : null,
         giftCardDiscountTotal,
@@ -3107,9 +3116,10 @@ export class PaymentService {
           { status: 'used', usedAt: new Date(), checkoutId: String(checkout._id), orderId: String(createdOrders[0]?._id ?? '') },
         );
       } else {
+        for (const usedCode of appliedCodes(checkout)) {
         const couponScope = checkout.couponStoreId
-          ? { storeId: checkout.couponStoreId, code: checkout.couponCode, scope: 'seller' as const }
-          : { code: checkout.couponCode, scope: 'platform' as const };
+          ? { storeId: checkout.couponStoreId, code: usedCode, scope: 'seller' as const }
+          : { code: usedCode, scope: 'platform' as const };
         // Atomic: count the use ONLY while the limit still has room, so two orders racing for the last use can
         // never both be counted past `usageLimit` (Shopify: a limited coupon stops working the moment it is used up).
         const counted: any = await this.databaseService.repositories.couponModel.updateOne(
@@ -3122,10 +3132,11 @@ export class PaymentService {
           await this.activityLogService.log({
             storeId: String(checkout.couponStoreId ?? checkout.items?.[0]?.storeId ?? 'platform'),
             category: 'marketing', action: 'coupon_usage_limit_exceeded',
-            description: `Coupon ${checkout.couponCode} was used past its usage limit by concurrent orders (order #${createdOrders[0]?.orderNumber ?? ''})`,
+            description: `Coupon ${usedCode} was used past its usage limit by concurrent orders (order #${createdOrders[0]?.orderNumber ?? ''})`,
             actorId: 'system', actorRole: 'system', isSecurityAlert: true,
             targetId: String(createdOrders[0]?._id ?? ''), targetType: 'order',
           }).catch(() => undefined);
+        }
         }
       }
     }

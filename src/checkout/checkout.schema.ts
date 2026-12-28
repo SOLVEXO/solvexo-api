@@ -355,6 +355,13 @@ export class Checkout {
   @Prop({ type: String, default: null })
   couponStoreId: string | null;
 
+  // Every applied discount code (couponCode is their joined label), and which of them is the free-shipping one.
+  @Prop({ type: [String], default: [] })
+  couponCodes: string[];
+
+  @Prop({ type: String, default: null })
+  couponShippingCode: string | null;
+
   // Distinguishes a real Coupon from a LoyaltyReward redemption voucher
   // sharing this same couponCode/couponStoreId slot — see
   // CheckoutService.applyCoupon's reward-voucher fallback and
