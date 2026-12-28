@@ -273,14 +273,14 @@ export class InventoryService {
   /** POST api/inventory/:storeId/stock/import — shared bulk-import engine
    *  (see `stock-bulk-import.ts`). Absolute counts by SKU; each change goes
    *  through the real `applyStockAdjustment` path (reason 'correction'). */
-  async importStockCsv(sellerId: string, storeId: string, csvText: string) {
+  async importStockCsv(sellerId: string, storeId: string, csvText: string, actor?: { actorId: string; actorRole: string; actorPermissions: string[] | null }) {
     if (!storeId) throw new BadRequestException('storeId is required');
     const { storeModel, productModel, productVariantModel, storeLocationModel, variantLocationStockModel } = this.databaseService.repositories;
     return importStockCsvRows(
       {
         repos: { storeModel, productModel, productVariantModel, storeLocationModel },
         adjust: (variantId, delta, reason, note, locationId) =>
-          this.applyStockAdjustment(sellerId, storeId, variantId, delta, reason, note, locationId),
+          this.adjustStock(sellerId, storeId, variantId, delta, reason, note, locationId, actor),
         locationStock: async (variantId, locationId, variant) => {
           await this.ensureLocationStockSeeded(storeId, variantId, variant);
           const row: any = await variantLocationStockModel.findOne({ variantId, locationId }).lean();
@@ -960,6 +960,12 @@ export class InventoryService {
     // Writes are relative ($inc) with the floor ("never below 0 / never below reserved") enforced INSIDE the update
     // filter, so two concurrent adjustments can neither lose each other's change nor push stock negative.
     let location: any = null;
+    // A single number cannot be split over several locations; with exactly one, that row moves with the total.
+    if (!locationId) {
+      const rows: any[] = await variantLocationStockModel.find({ variantId }).select('locationId').lean();
+      if (rows.length > 1) throw new BadRequestException('This variant has stock in several locations — choose which location to adjust.');
+      if (rows.length === 1) locationId = String(rows[0].locationId);
+    }
     if (locationId) {
       location = await storeLocationModel.findOne({ _id: locationId, storeId, isDelete: false });
       if (!location) throw new NotFoundException('Location not found');

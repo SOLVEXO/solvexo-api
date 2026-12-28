@@ -18,7 +18,7 @@ import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
 import { copiesLeft } from '@/common/digital-copies.util';
 import { isValidObjectId } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
-import { meetsMinOrderAmount, postcodeMatch } from '@/shipping-zones/shipping-zone-match.util';
+import { localAreaMatch, meetsMinOrderAmount, postcodeMatch, zoneCoversAddress } from '@/shipping-zones/shipping-zone-match.util';
 import { GENERAL_GROUP_KEY, ShippingSelection, addressRequired, groupItemsByProfile, normalizeSelections, radiusMatch, zoneInGroup } from '@/shipping-zones/shipping-profile.util';
 import { ShippingProfilesService } from '@/shipping-zones/shipping-profiles.service';
 import { resolveRegionRate as resolveTaxRegionRate, shippingTaxFromRate } from '@/tax/shipping-tax.util';
@@ -188,12 +188,12 @@ export class CheckoutService {
     const variants: any[] = variantIds.length ? await productVariantModel.find({ _id: { $in: variantIds } }).select('taxable').lean() : [];
     const nonTaxable = new Set(variants.filter((v) => v.taxable === false).map((v) => String(v._id)));
     const storesWithOverrides = [...cfgByStore.entries()].filter(([, c]) => (c.taxOverrides ?? []).length > 0).map(([id]) => id);
-    const productInfo = new Map<string, { categoryId: string | null; tags: string[] }>();
+    const productInfo = new Map<string, { categoryId: string | null; subCategoryId: string | null; name: string; tags: string[] }>();
     const collectionsByStore = new Map<string, any[]>();
     if (storesWithOverrides.length > 0) {
       const productIds = [...new Set(items.filter((i) => storesWithOverrides.includes(i.storeId)).map((i) => i.productId).filter(Boolean))] as string[];
-      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select('categoryId tags').lean() : [];
-      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, tags: p.tags ?? [] });
+      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId name tags').lean() : [];
+      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [] });
       const cols: any[] = await collectionModel.find({ storeId: { $in: storesWithOverrides }, isDelete: false }).select('storeId productIds type rules').lean();
       for (const c of cols) collectionsByStore.set(c.storeId, [...(collectionsByStore.get(c.storeId) ?? []), c]);
     }
@@ -202,7 +202,8 @@ export class CheckoutService {
       out.set(item, {
         taxable: item.giftCardValue == null && !(item.variantId && nonTaxable.has(String(item.variantId))),
         categoryId: info?.categoryId ?? null,
-        collectionIds: info ? collectionIdsForProduct({ id: String(item.productId), categoryId: info.categoryId, tags: info.tags }, collectionsByStore.get(item.storeId) ?? []) : [],
+        subCategoryId: info?.subCategoryId ?? null,
+        collectionIds: info ? collectionIdsForProduct({ id: String(item.productId), ...info }, collectionsByStore.get(item.storeId) ?? []) : [],
       });
     }
     return out;
@@ -1213,7 +1214,13 @@ export class CheckoutService {
       if (!(await this.shippingRatesService.isLiveCheckoutRatesAllowed(storeIdsInCheckout[0]))) {
         throw new BadRequestException('Live carrier rates are not available for this store — please pick another shipping option.');
       }
-      const verified = await this.shippingRatesService.verifyRate(storeIdsInCheckout[0], liveRateId);
+      const quotedFor: any = checkout.addressId
+        ? await this.databaseService.repositories.addressModel.findOne({ _id: checkout.addressId, userId, isDelete: false })
+        : null;
+      const verified = await this.shippingRatesService.verifyRate(
+        storeIdsInCheckout[0], liveRateId,
+        quotedFor ? { destination: { zip: quotedFor.zipCode, country: quotedFor.country } } : {},
+      );
       if (!verified) throw new BadRequestException('This shipping rate is no longer available — please pick another option.');
       liveRate = verified;
     }
@@ -1264,6 +1271,9 @@ export class CheckoutService {
           ?? (await addressModel.findOne({ userId, isDelete: false }).sort({ createdAt: 1 }));
       if (!deliveryAddress) throw new BadRequestException('Please add a delivery address, or choose local pickup.');
       for (const s of selectedZones) {
+        if (s.zone.zoneType === 'shipping' && !zoneCoversAddress(s.zone, deliveryAddress)) {
+          throw new BadRequestException('This shipping option does not deliver to your address.');
+        }
         if (s.zone.zoneType !== 'local_delivery') continue;
         // Local delivery: a radius around the profile's ship-from location when it can be evaluated (both the
         // location and the buyer's address carry coordinates), else the postcode list (Shopify), else city/area.
@@ -1282,8 +1292,12 @@ export class CheckoutService {
           deliveryAddress,
         );
         if (radius === false) throw new BadRequestException('This local delivery option does not cover your address.');
-        if (radius === null && postcodeMatch(s.zone, deliveryAddress.zipCode) === false) {
-          throw new BadRequestException('This local delivery option does not cover your postcode.');
+        if (radius === null) {
+          const byPostcode = postcodeMatch(s.zone, deliveryAddress.zipCode);
+          if (byPostcode === false) throw new BadRequestException('This local delivery option does not cover your postcode.');
+          if (byPostcode === null && !localAreaMatch(s.zone, deliveryAddress)) {
+            throw new BadRequestException('This local delivery option does not cover your area.');
+          }
         }
       }
     }
@@ -1686,7 +1700,7 @@ export class CheckoutService {
    * the frontend simply shows only the flat zone list in that case — exactly
    * today's behavior for every store that never connects this.
    */
-  async getLiveShippingRates(userId: string, storeId: string) {
+  async getLiveShippingRates(userId: string, storeId: string, addressId?: string) {
     const { cartModel, addressModel, productVariantModel } = this.databaseService.repositories;
 
     // Store's plan doesn't include live calculated rates — buyers just see
@@ -1695,8 +1709,11 @@ export class CheckoutService {
       return { success: true, data: null };
     }
 
-    let address = await addressModel.findOne({ userId, isDefault: true, isDelete: false }).lean();
-    if (!address) {
+    // Quote for the address the buyer chose; the default one only when none was named.
+    let address = addressId && isValidObjectId(addressId)
+      ? await addressModel.findOne({ _id: addressId, userId, isDelete: false }).lean()
+      : await addressModel.findOne({ userId, isDefault: true, isDelete: false }).lean();
+    if (!address && !addressId) {
       address = await addressModel.findOne({ userId, isDelete: false }).sort({ createdAt: 1 }).lean();
     }
     if (!address) return { success: true, data: null };

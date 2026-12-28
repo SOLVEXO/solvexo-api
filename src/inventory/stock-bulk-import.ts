@@ -25,6 +25,10 @@ export interface StockImportDeps {
   locationStock?: (variantId: string, locationId: string, variant: any) => Promise<number>;
 }
 
+const applied = (result: any) => (result?.data?.pending
+  ? { outcome: 'skipped' as const, note: 'Sent for approval' }
+  : { outcome: 'updated' as const });
+
 export async function importStockCsv(deps: StockImportDeps, sellerId: string, storeId: string, text: string) {
   const { storeModel, productModel, productVariantModel, storeLocationModel } = deps.repos;
   await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
@@ -65,13 +69,11 @@ export async function importStockCsv(deps: StockImportDeps, sellerId: string, st
       if (!deps.locationStock) throw new BulkRowError('Counting by location is not available here');
       const atLocation = await deps.locationStock(String(variant._id), locationId, variant);
       if (qty === atLocation) return { outcome: 'skipped' as const, note: 'No change' };
-      await deps.adjust(String(variant._id), qty - atLocation, 'correction', `Bulk CSV reconciliation (${locationName})`, locationId);
-      return { outcome: 'updated' as const };
+      return applied(await deps.adjust(String(variant._id), qty - atLocation, 'correction', `Bulk CSV reconciliation (${locationName})`, locationId));
     }
     if (qty === variant.stock) return { outcome: 'skipped' as const, note: 'No change' };
 
-    await deps.adjust(String(variant._id), qty - variant.stock, 'correction', 'Bulk CSV reconciliation');
-    return { outcome: 'updated' as const };
+    return applied(await deps.adjust(String(variant._id), qty - variant.stock, 'correction', 'Bulk CSV reconciliation'));
   };
 
   return runBulkImport({

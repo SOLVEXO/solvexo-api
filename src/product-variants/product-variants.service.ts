@@ -1,3 +1,4 @@
+import { assertPriceAllowed } from '../common/staff-import-limits.util';
 import {
   BadRequestException,
   ConflictException,
@@ -15,6 +16,7 @@ import { buildDiffMetadata } from '@/common/activity-diff.util';
 import { CreateVariantDto } from './dto/create-variant.dto';
 import { parseCustomsInput } from '@/shipping-rates/customs.util';
 import { UpdateVariantDto } from './dto/update-variant.dto';
+import { SetVariantOptionsDto } from './dto/set-variant-options.dto';
 import { costTwin, expOf } from '../common/cost-minor.util';
 import { importVariantsCsv as importVariantsCsvRows } from './variant-bulk-import';
 import { reconcileVariantImages } from '../products/variant-images.util';
@@ -228,6 +230,7 @@ export class ProductVariantsService {
     dto: UpdateVariantDto,
     ip?: string,
     userAgent?: string,
+    opts: { needsApprovalForLargeStock?: boolean } = {},
   ) {
     const { productVariantModel } = this.databaseService.repositories;
     const product = await this.loadOwnedPhysicalProduct(sellerId, productId);
@@ -249,11 +252,22 @@ export class ProductVariantsService {
     if (dto.compareAtPrice !== undefined) update.compareAtPrice = dto.compareAtPrice === null ? null : assertMoney(dto.compareAtPrice, 'Compare-at price');
     if (dto.options !== undefined) update.options = dto.options;
     let newStock: number | null = null;
+    // The number the seller was LOOKING at when they typed the new one: if a sale moved it since, don't overwrite it.
+    if (dto.stock !== undefined && dto.expectedStock !== undefined && dto.expectedStock !== variant.stock) {
+      throw new ConflictException(`Stock changed to ${variant.stock} while you were editing — reload the page and enter it again.`);
+    }
     if (dto.stock !== undefined) {
       newStock = assertStockQuantity(dto.stock);
       // Can't set stock below what pending orders already reserved — see ProductVariant.committedStock.
       if (!variant.unlimitedStock && newStock < (variant.committedStock || 0)) {
         throw new BadRequestException(`Cannot set stock below ${variant.committedStock} — that many units are reserved by pending orders`);
+      }
+      if (opts.needsApprovalForLargeStock && newStock !== variant.stock) {
+        const store: any = await this.databaseService.repositories.storeModel.findById(product.storeId).select('staffApprovalThreshold').lean();
+        const threshold = store?.staffApprovalThreshold ?? 20;
+        if (Math.abs(newStock - (variant.stock ?? 0)) >= threshold) {
+          throw new ForbiddenException(`A stock change of ${threshold} or more needs approval — make it under Inventory › Adjust stock.`);
+        }
       }
       update.stock = newStock;
     }
@@ -373,6 +387,8 @@ export class ProductVariantsService {
     const variant = await productVariantModel.findOne({ _id: variantId, productId, isDelete: false });
     if (!variant) throw new NotFoundException('Variant not found');
 
+    await this.assertNotBundleComponent(String(product.storeId), [variantId]);
+
     await this.connection.transaction(async (session) => {
       const remaining: any[] = await productVariantModel
         .find({ productId, isDelete: false, _id: { $ne: variantId } })
@@ -398,6 +414,62 @@ export class ProductVariantsService {
     return { success: true, message: 'Variant deleted successfully', data: await this.getActiveVariants(productId) };
   }
 
+  /** A variant that a live bundle is made of cannot be removed (the bundle would silently become unsellable). */
+  private async assertNotBundleComponent(storeId: string, variantIds: string[]): Promise<void> {
+    const used: any = await this.databaseService.repositories.productModel
+      .findOne({ storeId, isDelete: false, isBundle: true, 'bundleComponents.variantId': { $in: variantIds } })
+      .select('name')
+      .lean();
+    if (used) throw new BadRequestException(`A variant you are removing is part of the bundle "${used.name}" — remove it from the bundle first`);
+  }
+
+  /**
+   * Changes a product's option structure in ONE step (add "Color" to a single product, add / rename / remove an option).
+   * One variant at a time can never do this: every variant must share the same option names at all times. Kept variants keep
+   * their id, stock, SKU and orders; variants not listed are removed.
+   */
+  async setVariantOptions(sellerId: string, productId: string, dto: SetVariantOptionsDto) {
+    const { productVariantModel, cartModel, wishListModel } = this.databaseService.repositories;
+    const product = await this.loadOwnedPhysicalProduct(sellerId, productId);
+    const active: any[] = await this.getActiveVariants(productId);
+
+    const keep = new Map(dto.variants.map((v) => [String(v.variantId), v.options]));
+    if (keep.size !== dto.variants.length) throw new BadRequestException('A variant is listed twice');
+    if ([...keep.keys()].some((id) => !active.some((v) => String(v._id) === id))) {
+      throw new NotFoundException('Variant not found');
+    }
+    const sets = [...keep.values()];
+    if (new Set(sets.map((o) => optionNameSet(o))).size > 1) {
+      throw new BadRequestException("This product's variants must all use the same attributes");
+    }
+    if (new Set(sets.map((o) => optionsKey(o))).size !== sets.length) {
+      throw new BadRequestException('Two variants have the same combination of attributes');
+    }
+
+    const removed = active.filter((v) => !keep.has(String(v._id))).map((v) => String(v._id));
+    if (removed.length) await this.assertNotBundleComponent(String(product.storeId), removed);
+
+    await this.connection.transaction(async (session) => {
+      for (const [id, options] of keep) {
+        await productVariantModel.updateOne({ _id: id, productId }, { $set: { options } }, { session });
+      }
+      if (!removed.length) return;
+      await productVariantModel.updateMany({ _id: { $in: removed }, productId }, { $set: { isDelete: true, isDefault: false } }, { session });
+      if (!active.some((v) => v.isDefault && keep.has(String(v._id)))) {
+        await productVariantModel.updateOne({ _id: [...keep.keys()][0] }, { $set: { isDefault: true } }, { session });
+      }
+      await cartModel.updateMany(
+        { storeId: String(product.storeId), 'items.productVariantId': { $in: removed } },
+        { $pull: { items: { productVariantId: { $in: removed } } } },
+        { session },
+      );
+      await wishListModel.deleteMany({ storeId: String(product.storeId), productVariantId: { $in: removed } }, { session });
+    });
+
+    await this.linkVariantPhotos(String(productId));
+    return { success: true, message: 'Variant options updated', data: await this.getActiveVariants(productId) };
+  }
+
   async listVariants(sellerId: string, productId: string) {
     await this.loadOwnedProduct(sellerId, productId);
     return {
@@ -410,13 +482,16 @@ export class ProductVariantsService {
   /** POST api/products/store-products/:storeId/variants/import — shared
    *  bulk-import engine (see `variant-bulk-import.ts`); every row goes through
    *  addVariant/updateVariant above. */
-  async importVariantsCsv(sellerId: string, storeId: string, csvText: string) {
+  async importVariantsCsv(sellerId: string, storeId: string, csvText: string, canEditPrice = true) {
     const { storeModel, productModel, productVariantModel } = this.databaseService.repositories;
     return importVariantsCsvRows(
       {
         repos: { storeModel, productModel, productVariantModel },
         addVariant: (s, productId, dto) => this.addVariant(s, productId, dto),
-        updateVariant: (s, productId, variantId, dto) => this.updateVariant(s, productId, variantId, dto),
+        updateVariant: async (s, productId, variantId, dto: any) => {
+          assertPriceAllowed(canEditPrice, dto);
+          return this.updateVariant(s, productId, variantId, dto);
+        },
       },
       sellerId,
       storeId,

@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { toCountryCode } from '../common/country-code.util';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
@@ -391,7 +392,11 @@ export class ShippingRatesService {
    *  if the rate can't be re-verified (expired, wrong store's token, Shippo
    *  unreachable) — the caller must reject the checkout-shipping-selection
    *  in that case, not silently accept an unverified amount. */
-  async verifyRate(storeId: string, rateId: string, opts: Pick<LiveRateOptions, 'forLabel'> = {}): Promise<LiveShippingRate | null> {
+  async verifyRate(
+    storeId: string,
+    rateId: string,
+    opts: Pick<LiveRateOptions, 'forLabel'> & { destination?: { zip?: string | null; country?: string | null } } = {},
+  ): Promise<LiveShippingRate | null> {
     const creds = await this.getCredentials(storeId);
     if (!creds) return null;
     try {
@@ -402,6 +407,15 @@ export class ShippingRatesService {
       const r: any = await res.json();
       const rawAmount = Number(r.amount);
       if (!Number.isFinite(rawAmount)) return null;
+      // A rate quoted for another address must not be paid for this one.
+      if (opts.destination) {
+        const shipment = await fetch(`https://api.goshippo.com/shipments/${r.shipment}/`, {
+          headers: { Authorization: `ShippoToken ${creds.apiToken}` },
+        });
+        if (!shipment.ok) return null;
+        const to: any = ((await shipment.json()) as any).address_to ?? {};
+        if (!sameDestination(to, opts.destination)) return null;
+      }
       // Same handling fee as getLiveRates so checkout charges exactly what was shown.
       const amount = opts.forLabel ? rawAmount : applyHandlingFee(rawAmount, creds.settings.handlingFeeType, creds.settings.handlingFeeValue);
       return {
@@ -485,4 +499,14 @@ export class ShippingRatesService {
       return null;
     }
   }
+}
+
+/** Postcode and country of a quoted shipment against the address being paid for (blank on either side = not compared). */
+export function sameDestination(quoted: { zip?: string | null; country?: string | null }, wanted: { zip?: string | null; country?: string | null }): boolean {
+  const zip = (v?: string | null) => String(v ?? '').toUpperCase().replace(/[\s-]+/g, '');
+  const country = (v?: string | null) => toCountryCode(v) ?? String(v ?? '').trim().toUpperCase();
+  const differs = (a: string, b: string) => !!a && !!b && a !== b;
+  // ZIP+4 and the five digit form are the same place.
+  const [a, b] = [zip(quoted.zip), zip(wanted.zip)];
+  return !differs(country(quoted.country), country(wanted.country)) && !differs(a.slice(0, 5), b.slice(0, 5));
 }

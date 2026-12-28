@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { staffCan } from '../common/staff-import-limits.util';
 import { Body, Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -45,6 +46,9 @@ export class ProductsBulkController {
   editProducts(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: BulkEditDto) {
     const perms: string[] = Array.isArray(req.user.permissions) ? req.user.permissions : [];
     const canEditPrice = req.user.role !== 'staff' || perms.includes('products.edit_price');
-    return this.bulk.editProducts(actingSellerId(req.user), storeId, role(req), dto, canEditPrice);
+    return this.bulk.editProducts(actingSellerId(req.user), storeId, role(req), dto, canEditPrice, {
+      canAdjustStock: staffCan(req.user, 'inventory.adjust'),
+      canApproveStock: staffCan(req.user, 'inventory.approve'),
+    });
   }
 }

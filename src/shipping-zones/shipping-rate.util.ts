@@ -33,8 +33,14 @@ export function resolveZoneShippingPrice(
 
   const value = type === 'weight' ? cart.weightKg : cart.subtotal;
   const tiers = [...(zone.rateTiers ?? [])].sort((a, b) => a.min - b.min);
-  const hit = tiers.find((t) => value >= t.min && (t.max == null || value <= t.max));
-  return hit ? hit.price : null;
+  let i = tiers.length - 1;
+  while (i >= 0 && value < tiers[i].min) i--;
+  if (i < 0) return null;
+  const tier = tiers[i];
+  // Tiers typed as whole numbers (0–999, then 1000+) still cover what falls between them (999.50). A real gap does not.
+  const next = tiers[i + 1];
+  const covered = tier.max == null || value <= tier.max || (!!next && next.min - tier.max <= 1);
+  return covered ? tier.price : null;
 }
 
 /** Returns an error message for an invalid tier set (overlap, min>max, negatives), or null when valid. */

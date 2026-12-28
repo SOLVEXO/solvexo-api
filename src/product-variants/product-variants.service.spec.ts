@@ -10,7 +10,7 @@ const chain = (value: any) => {
   return p;
 };
 
-function build(opts: { variant?: any; others?: any[]; skuClash?: boolean; locRows?: any[]; updateResult?: any } = {}) {
+function build(opts: { variant?: any; others?: any[]; skuClash?: boolean; locRows?: any[]; updateResult?: any; bundle?: any } = {}) {
   const variant = opts.variant ?? { _id: 'v1', productId: 'p1', sku: 'A-1', stock: 10, committedStock: 2, inTransitStock: 0, isDefault: true, price: 5, unlimitedStock: false };
   const productVariantModel: any = {
     findOne: jest.fn(() => chain(variant)),
@@ -26,7 +26,7 @@ function build(opts: { variant?: any; others?: any[]; skuClash?: boolean; locRow
   const cartModel: any = { updateMany: jest.fn(async () => ({})) };
   const wishListModel: any = { deleteMany: jest.fn(async () => ({})) };
   const productModel: any = {
-    findOne: jest.fn(async () => ({ _id: 'p1', storeId: 's1', sellerId: 'sel', type: 'physical', name: 'P' })),
+    findOne: jest.fn((filter: any) => chain(filter.isBundle ? (opts.bundle ?? null) : { _id: 'p1', storeId: 's1', sellerId: 'sel', type: 'physical', name: 'P' })),
   };
   const storeModel: any = { findOne: jest.fn(async () => ({ baseCurrency: 'USD' })) };
   const db: any = { repositories: { productVariantModel, variantLocationStockModel, cartModel, wishListModel, productModel, storeModel } };
@@ -97,5 +97,34 @@ describe('ProductVariantsService hardening', () => {
     const { svc, connection } = build({ others: [] });
     connection.transaction.mockRejectedValueOnce({ code: 11000, keyPattern: { storeId: 1, sku: 1 } });
     await expect(svc.addVariant('sel', 'p1', { price: 10, sku: 'X', options: [] } as any)).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('ProductVariantsService option restructure and bundle guard', () => {
+  const colour = (value: string) => [{ name: 'Color', value }];
+
+  it('refuses a stock number typed against a stale value', async () => {
+    const { svc, productVariantModel } = build();
+    await expect(svc.updateVariant('sel', 'p1', 'v1', { stock: 20, expectedStock: 7 } as any)).rejects.toBeInstanceOf(ConflictException);
+    expect(productVariantModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('gives the kept variant new option names and removes the rest', async () => {
+    const others = [{ _id: 'v1', isDefault: true, options: [] }, { _id: 'v2', options: [] }];
+    const { svc, productVariantModel, cartModel } = build({ others });
+    await svc.setVariantOptions('sel', 'p1', { variants: [{ variantId: 'v1', options: colour('Red') }] });
+    expect(productVariantModel.updateOne).toHaveBeenCalledWith({ _id: 'v1', productId: 'p1' }, { $set: { options: colour('Red') } }, expect.anything());
+    expect(productVariantModel.updateMany).toHaveBeenCalledWith({ _id: { $in: ['v2'] }, productId: 'p1' }, { $set: { isDelete: true, isDefault: false } }, expect.anything());
+    expect(cartModel.updateMany).toHaveBeenCalled();
+  });
+
+  it('refuses mixed option names, and removing or deleting a bundle component', async () => {
+    const others = [{ _id: 'v1', options: [] }, { _id: 'v2', options: [] }];
+    const { svc } = build({ others });
+    await expect(svc.setVariantOptions('sel', 'p1', { variants: [{ variantId: 'v1', options: colour('Red') }, { variantId: 'v2', options: [] }] })).rejects.toBeInstanceOf(BadRequestException);
+
+    const bundled = build({ others, bundle: { name: 'Gift set' } });
+    await expect(bundled.svc.setVariantOptions('sel', 'p1', { variants: [{ variantId: 'v1', options: [] }] })).rejects.toThrow('Gift set');
+    await expect(bundled.svc.deleteVariant('sel', 'p1', 'v1')).rejects.toThrow('Gift set');
   });
 });

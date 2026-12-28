@@ -592,29 +592,68 @@ export class DraftOrdersService {
    *  dispatch (metadata.purpose === 'draft_order_invoice') — marks the
    *  invoice paid and auto-completes the draft into a real Order (safe to
    *  do unconditionally here: a guest invoice gets its customer account created first). */
-  async finalizeInvoicePayment(paymentIntent: { id: string; metadata: Record<string, string> }) {
+  async finalizeInvoicePayment(paymentIntent: { id: string; amount?: number; metadata: Record<string, string> }) {
     const draftOrderId = paymentIntent.metadata?.draftOrderId;
     if (!draftOrderId) return;
 
-    const draft = await this.repos.draftOrderModel.findOne({ _id: draftOrderId, isDelete: false });
-    if (!draft || draft.isPaid || draft.status !== 'open') return; // already processed or no longer eligible
-
-    await this.repos.draftOrderModel.updateOne(
-      { _id: draftOrderId },
-      { $set: { isPaid: true, paidAt: new Date(), invoicePaidAt: new Date() } },
-    );
+    const draft: any = await this.repos.draftOrderModel.findOne({ _id: draftOrderId, isDelete: false });
+    if (!draft || draft.invoiceIntentId === paymentIntent.id) return; // unknown, or this payment already made the order
+    // Completed by an online payment before the payment id was recorded: a late redelivery, not a second payment.
+    if (draft.status === 'completed' && draft.invoicePaidAt && !draft.invoiceIntentId) return;
 
     const connectInfo = {
       settledViaConnect: paymentIntent.metadata?.settledViaConnect === 'true',
       connectedAccountId: paymentIntent.metadata?.connectedAccountId || null,
     };
-    await this.ensureCustomerForDraft(draft);
-    await this.complete(draft.storeId, draft.sellerId, draftOrderId, connectInfo);
+    if (draft.status !== 'open' || draft.isPaid) {
+      await this.refundUnusableInvoicePayment(draft, paymentIntent.id, connectInfo.settledViaConnect, 'the invoice was already settled or closed');
+      return;
+    }
+    if (typeof paymentIntent.amount === 'number' && paymentIntent.amount !== toStripeAmount(draft.total, draft.currency)) {
+      await this.refundUnusableInvoicePayment(draft, paymentIntent.id, connectInfo.settledViaConnect, 'the invoice total changed after the payment was started');
+      return;
+    }
+
+    const claim: any = await this.repos.draftOrderModel.updateOne(
+      { _id: draftOrderId, status: 'open', $or: [{ invoiceClaimedAt: null }, { invoiceClaimedAt: { $lt: new Date(Date.now() - 2 * 60_000) } }] },
+      { $set: { invoiceClaimedAt: new Date() } },
+    );
+    // Another delivery is working on it: fail so the sender tries again later.
+    if (claim?.modifiedCount === 0) throw new BadRequestException('This invoice payment is already being processed');
+
+    try {
+      await this.ensureCustomerForDraft(draft);
+      // Marked paid only after the order exists, so a failure here is retried instead of being skipped as "already paid".
+      await this.complete(draft.storeId, draft.sellerId, draftOrderId, connectInfo);
+    } catch (err: any) {
+      await this.repos.draftOrderModel.updateOne({ _id: draftOrderId }, { $set: { invoiceClaimedAt: null } });
+      if (!(err instanceof BadRequestException)) throw err;
+      // It can never succeed (for example the stock is gone): give the money back.
+      await this.refundUnusableInvoicePayment(draft, paymentIntent.id, connectInfo.settledViaConnect, err.message);
+      return;
+    }
+    await this.repos.draftOrderModel.updateOne(
+      { _id: draftOrderId },
+      { $set: { isPaid: true, paidAt: new Date(), invoicePaidAt: new Date(), invoiceIntentId: paymentIntent.id } },
+    );
 
     await this.activityLogService.log({
       storeId: draft.storeId, category: 'orders', action: 'draft_order_invoice_paid',
       description: `Customer paid invoice online — draft order converted to a real order`,
       actorId: draft.customerId ?? 'customer', actorRole: 'user', targetId: draftOrderId, targetType: 'draft_order',
+    });
+  }
+
+  /** The buyer paid an invoice that can no longer become an order: refund it in full (stable key, never twice). */
+  private async refundUnusableInvoicePayment(draft: any, paymentIntentId: string, viaConnect: boolean, reason: string) {
+    await this.assertStripeConfigured().refunds.create(
+      { payment_intent: paymentIntentId, ...(viaConnect ? { reverse_transfer: true, refund_application_fee: true } : {}) },
+      { idempotencyKey: `draft-invoice-refund-${paymentIntentId}` },
+    );
+    await this.activityLogService.log({
+      storeId: draft.storeId, category: 'finance', action: 'draft_invoice_payment_refunded',
+      description: `An invoice payment was refunded in full and no order was created: ${reason}`,
+      actorId: 'system', actorRole: 'system', isSecurityAlert: true, targetId: String(draft._id), targetType: 'draft_order',
     });
   }
 
@@ -714,12 +753,26 @@ export class DraftOrdersService {
       status: 'pending',
     });
 
+    // The draft's discount is spread over the lines by value; the last line takes the rounding remainder.
+    const orderItems = draft.items.map(toOrderItem);
+    const discount = round(draft.discountAmount ?? 0);
+    const gross = orderItems.reduce((sum, i) => sum + i.totalPrice, 0);
+    let remaining = discount;
+    orderItems.forEach((line: any, index: number) => {
+      if (!(discount > 0) || !(gross > 0)) return;
+      const share = index === orderItems.length - 1 ? remaining : round(Math.min(remaining, (discount * line.totalPrice) / gross));
+      remaining = round(remaining - share);
+      line.couponDiscountUSD = share;
+      line.totalPrice = round(line.totalPrice - share);
+    });
+    const netSubtotal = round(draft.subtotal - discount);
+
     const sellerOrder = {
       sellerId,
       storeId,
       fulfillmentType: physicalItems.length > 0 && digitalItems.length > 0 ? 'mixed' : physicalItems.length > 0 ? 'physical' : 'digital',
-      items: draft.items.map(toOrderItem),
-      subtotal: draft.subtotal,
+      items: orderItems,
+      subtotal: netSubtotal,
       status: 'pending',
       // Set only when this completion is the direct result of a real online
       // Stripe invoice payment (see finalizeInvoicePayment) — lets
@@ -776,9 +829,9 @@ export class DraftOrdersService {
       currency: draft.currency,
       fxSnapshots: draftFxSnapshots,
       ratePerUSD: draftRatePerUSD,
-      sellerOrders: [sellerOrder],
+      sellerOrders: [{ ...sellerOrder, shippingFee: draft.shippingAmount }],
       shippingAddress: draft.shippingAddress ?? null,
-      subtotal: draft.subtotal,
+      subtotal: netSubtotal,
       shippingFee: draft.shippingAmount,
       taxAmount: draft.taxAmount,
       couponDiscountTotal: draft.discountAmount,
@@ -799,7 +852,7 @@ export class DraftOrdersService {
     try {
       const draftTax = Number(draft.taxAmount) || 0;
       await this.financeService.recordSale(
-        storeId, sellerId, order._id.toString(), round(draft.subtotal + draftTax),
+        storeId, sellerId, order._id.toString(), round(netSubtotal + draftTax),
         `Sale — Order #${orderNumber}`, 0, null, String(draft.currency || 'USD').toUpperCase(),
         paymentInfo.paymentType, !!sellerOrder.settledViaConnect, draftTax, true,
       );

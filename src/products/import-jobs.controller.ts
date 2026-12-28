@@ -24,6 +24,7 @@ import { actingSellerId } from '../common/acting-seller-id.util';
 import { BillingAccessGuard } from '../platform-plans/guards/billing-access.guard';
 import { RequireActiveBilling } from '../platform-plans/decorators/require-active-billing.decorator';
 import { PRODUCT_IMPORT_MAX_BYTES } from './product-bulk-import';
+import { staffCan } from '../common/staff-import-limits.util';
 
 /**
  * Background product imports for the Visual Bulk Editor. Same guards/permission
@@ -61,6 +62,7 @@ export class ImportJobsController {
       idempotencyKey: idempotencyKey || null,
       updateVariant: updateVariant === 'true' || updateVariant === '1',
       addVariant: addVariant === 'true' || addVariant === '1',
+      canEditPrice: staffCan(req.user, 'products.edit_price'),
     });
   }
 

@@ -3,12 +3,45 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Shipping the buyer paid for this seller-order. Orders older than the per-store field fall back to the order's own fee when it has only one store. */
+export function sellerShippingFee(order: any, so: any): number {
+  if (so?.shippingFee != null) return so.shippingFee;
+  return order?.sellerOrders?.length === 1 ? (order.shippingFee ?? 0) : 0;
+}
+
+const legacyRefunded = (so: any) =>
+  (so.items ?? []).reduce((s: number, i: any) => s + (i.refundedAmount || 0), 0) + (so.manualRefundedAmount || 0);
+
+/**
+ * What the seller screens show about refunds (Shopify's "Refunded" / "Partially refunded"). `goodsRefunded` = the whole
+ * item + tax value went back, so there is nothing left to send even if the shipping fee was kept.
+ */
+export function refundSummary(order: any, so: any) {
+  const refunded: number = so?.refundedTotal ?? legacyRefunded(so ?? {});
+  const goods = r2((so?.subtotal ?? 0) + (so?.taxAmount ?? 0));
+  const paid = r2(goods + sellerShippingFee(order, so));
+  return {
+    refunded: r2(refunded),
+    remaining: Math.max(0, r2(paid - refunded)),
+    status: (refunded <= 0.005 ? 'none' : refunded >= paid - 0.005 ? 'refunded' : 'partially_refunded') as 'none' | 'partially_refunded' | 'refunded',
+    goodsRefunded: goods > 0 && refunded >= goods - 0.005,
+  };
+}
+
+/** Blocks sending goods whose money has all gone back (a parcel already on its way can still be marked delivered). */
+export function assertGoodsStillToSend(order: any, so: any): void {
+  if (['shipped', 'delivered', 'completed', 'partially_shipped'].includes(so?.status)) return;
+  if (refundSummary(order, so).goodsRefunded) {
+    throw new BadRequestException("This order was fully refunded, so it can't be shipped. Cancel it to release the stock.");
+  }
+}
+
 /**
  * ONE shared refund budget per seller-order for EVERY refund mechanism (cancel, standalone "Refund $X", return approval,
  * approved refund request, order edit). Before this, each path only checked its own bookkeeping, so e.g. cancelling an item
  * after a manual refund of the same money refunded it twice.
  *
- * The budget is what the buyer paid for this seller-order: `subtotal + taxAmount`. `refundedTotal` is the running total
+ * The budget is what the buyer paid for this seller-order: `subtotal + taxAmount + shippingFee`. `refundedTotal` is the running total
  * already refunded; for orders that predate the field it is derived once from the old per-mechanism counters.
  * The reservation is an atomic compare-and-set, so two concurrent refunds can never both take the last of the budget.
  *
@@ -26,12 +59,11 @@ export async function reserveRefundCapacity(
   if (!(amount > 0)) return 0;
   const path = `sellerOrders.${soIndex}.refundedTotal`;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const o: any = await orderModel.findById(orderId).select('sellerOrders').lean();
+    const o: any = await orderModel.findById(orderId).select('sellerOrders shippingFee').lean();
     const so = o?.sellerOrders?.[soIndex];
     if (!so) throw new BadRequestException('Order not found');
-    const legacy = (so.items ?? []).reduce((s: number, i: any) => s + (i.refundedAmount || 0), 0) + (so.manualRefundedAmount || 0);
-    const current: number = so.refundedTotal == null ? legacy : so.refundedTotal;
-    const cap = r2((so.subtotal ?? 0) + (so.taxAmount ?? 0));
+    const current: number = so.refundedTotal == null ? legacyRefunded(so) : so.refundedTotal;
+    const cap = r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + sellerShippingFee(o, so));
     const remaining = Math.max(0, r2(cap - current));
     let grant = amount;
     if (amount > remaining + 0.005) {
@@ -55,7 +87,6 @@ export async function releaseRefundCapacity(orderModel: any, orderId: string, so
 
 /** What is still refundable on a seller-order right now (same budget as `reserveRefundCapacity`, read-only). */
 export function remainingRefundable(so: any): number {
-  const legacy = (so.items ?? []).reduce((s: number, i: any) => s + (i.refundedAmount || 0), 0) + (so.manualRefundedAmount || 0);
-  const current: number = so.refundedTotal == null ? legacy : so.refundedTotal;
-  return Math.max(0, r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) - current));
+  const current: number = so.refundedTotal == null ? legacyRefunded(so) : so.refundedTotal;
+  return Math.max(0, r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + (so.shippingFee ?? 0) - current));
 }

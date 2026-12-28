@@ -66,9 +66,18 @@ export function saleSubtotalExpr() {
   return { $subtract: [{ $add: [num('$sellerOrders.subtotal'), giftCreditShareField()] }, num('$sellerOrders.giftCardSalesSubtotal')] };
 }
 
-/** Everything refunded on the current sellerOrder (items incl. their tax share + standalone refunds). */
+/**
+ * The part of the refunds that was the shipping fee: whatever went back beyond the items + tax. It is not part of net
+ * sales (sales never included shipping), so it must not be subtracted from them.
+ */
+export function shippingRefundedField() {
+  return { $max: [0, { $subtract: [num('$sellerOrders.refundedTotal'), { $add: [num('$sellerOrders.subtotal'), num('$sellerOrders.taxAmount')] }] }] };
+}
+
+/** Everything refunded on the current sellerOrder (items incl. their tax share + standalone refunds), shipping left out. */
 export function rawRefundedField() {
-  return { $add: [{ $sum: '$sellerOrders.items.refundedAmount' }, num('$sellerOrders.manualRefundedAmount')] };
+  const all = { $add: [{ $sum: '$sellerOrders.items.refundedAmount' }, num('$sellerOrders.manualRefundedAmount')] };
+  return { $max: [0, { $subtract: [all, shippingRefundedField()] }] };
 }
 
 /**
@@ -144,6 +153,14 @@ export interface ReportingCurrency {
 }
 
 const isUsd = (rc?: ReportingCurrency | null) => !rc || rc.code === 'USD';
+
+/** The reporting currency of one store (null for USD), with the latest accepted rate as the fallback for old orders. */
+export async function storeReportingCurrency(exchangeRateModel: Model<any>, currency: string | null | undefined): Promise<ReportingCurrency | null> {
+  const code = String(currency || 'USD').toUpperCase();
+  if (code === 'USD') return null;
+  const latest: any = await exchangeRateModel.findOne({ currency: code, isRejected: false }).sort({ effectiveFrom: -1 }).select('ratePerUSD').lean();
+  return { code, fallbackRatePerUSD: latest?.ratePerUSD > 0 ? latest.ratePerUSD : null };
+}
 
 /** Converts a same-currency-as-order raw amount expression to the report currency (USD when `rc` is omitted). Null when unconvertible. */
 export function toReporting(rawAmountExpr: any, rc?: ReportingCurrency | null) {

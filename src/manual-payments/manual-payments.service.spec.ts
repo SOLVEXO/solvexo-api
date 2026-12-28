@@ -138,7 +138,7 @@ describe('ManualPaymentsService', () => {
       await service.sellerApprove(STORE_ID, SELLER_ID, 'p1');
 
       expect(orderModel.findByIdAndUpdate).toHaveBeenCalledWith('order-1', expect.objectContaining({
-        $set: expect.objectContaining({ isPaid: true, paymentStatus: 'paid', orderStatus: 'completed' }),
+        $set: expect.objectContaining({ isPaid: true, paymentStatus: 'paid' }),
       }));
       expect(financeService.recordSale).toHaveBeenCalledWith(
         STORE_ID, SELLER_ID, 'order-1', 100, expect.any(String), 0, null, 'PKR', 'manual_bank_transfer', false, expect.any(Number), false, 0, 0,

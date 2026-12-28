@@ -376,6 +376,11 @@ export class SellerOrder {
   @Prop({ type: String, default: null })
   stripeConnectedAccountId: string | null;
 
+  // What the buyer paid to ship THIS store's parcel (order currency). Absent on orders created before this field:
+  // a single-store order then reads `Order.shippingFee` (see refund-cap.util.ts#sellerShippingFee).
+  @Prop({ type: Number })
+  shippingFee?: number;
+
   // Running total refunded on this sub-order through EVERY mechanism (cancel, standalone refund, return, refund request,
   // order edit) — the single shared refund budget, capped at subtotal + tax (see common/refund-cap.util.ts). Absent on
   // older orders (derived on first use).
@@ -485,10 +490,12 @@ export class OrderShippingAddress {
   @Prop({ type: String, required: true })
   city: string;
 
-  @Prop({ type: String, required: true })
+  // Not every country has a state or a postal code: the buyer may leave them
+  // blank (same as Address), so the order must accept that too.
+  @Prop({ type: String, default: '' })
   state: string;
 
-  @Prop({ type: String, required: true })
+  @Prop({ type: String, default: '' })
   zipCode: string;
 
   // Nullable — mirrors Address.country (optional/added later; a pre-existing

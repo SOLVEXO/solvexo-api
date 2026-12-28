@@ -114,11 +114,16 @@ export class ProductsBulkService {
    */
   async editProducts(
     sellerId: string, storeId: string, actorRole: 'seller' | 'staff', dto: BulkEditDto, canEditPrice: boolean,
+    stockRights: { canAdjustStock: boolean; canApproveStock: boolean } = { canAdjustStock: true, canApproveStock: true },
   ) {
     await this.assertOwnedStore(sellerId, storeId);
     const touchesPrice = dto.updates.some((u) => (u.variants ?? []).some((v) => v.price !== undefined || v.compareAtPrice !== undefined));
     if (touchesPrice && !canEditPrice) {
       throw new ForbiddenException("Your staff account doesn't have permission to edit product prices.");
+    }
+
+    if (!stockRights.canAdjustStock && dto.updates.some((u) => (u.variants ?? []).some((v) => v.stock !== undefined))) {
+      throw new ForbiddenException("Your staff account doesn't have permission to change stock quantities.");
     }
 
     const ids = [...new Set(dto.updates.map((u) => u.productId))];
@@ -160,7 +165,8 @@ export class ProductsBulkService {
           }
           if (Object.keys(patch).length) {
             if (product.type === 'physical') {
-              await this.variants.updateVariant(sellerId, u.productId, v.variantId, patch as any);
+              await this.variants.updateVariant(sellerId, u.productId, v.variantId, patch as any, undefined, undefined,
+                { needsApprovalForLargeStock: !stockRights.canApproveStock });
             } else {
               // Digital products: price / compare-at / SKU only (no inventory). Scoped to this product's own variant.
               const { stock: _ignored, ...digitalPatch } = patch;

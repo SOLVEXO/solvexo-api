@@ -192,6 +192,14 @@ export class DraftOrder {
   @Prop({ type: Date, default: null })
   invoicePaidAt: Date | null;
 
+  // The online invoice payment that completed this draft, and a short-lived claim so two webhook deliveries of one
+  // payment cannot both create an order.
+  @Prop({ type: String, default: null })
+  invoiceIntentId: string | null;
+
+  @Prop({ type: Date, default: null })
+  invoiceClaimedAt: Date | null;
+
   // Real overdue-invoice dunning dedup — set once
   // DraftOrdersService.sendOverdueInvoiceReminders emails the customer an
   // overdue reminder for this draft's `dueDate`, so the same open invoice

@@ -6,6 +6,8 @@ import { DatabaseService } from '../database/databaseservice';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { ServiceDeparture, ServiceDepartureDocument } from './schemas/service-departure.schema';
 import { maskSensitive } from './utils/sensitive-data.util';
+import { zonedLocalToUtc } from './utils/zoned-time.util';
+import { resolveStoreTimeZone } from '../common/store-timezone.util';
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ACTIVE = ['pending_payment', 'confirmed'];
@@ -20,12 +22,9 @@ function dayOf(v: unknown, what: string): Date {
   return d;
 }
 
-/** The moment a departure starts. */
-export function departureStart(dep: { date: Date | string; startTime: string }): Date {
-  const [h, m] = String(dep.startTime || '00:00').split(':').map((n) => parseInt(n, 10));
-  const at = new Date(dep.date);
-  at.setUTCHours(h || 0, m || 0, 0, 0);
-  return at;
+/** The moment a departure starts: its date and clock time are the STORE's local calendar. */
+export function departureStart(dep: { date: Date | string; startTime: string }, timeZone = 'UTC'): Date {
+  return zonedLocalToUtc(new Date(dep.date).toISOString().slice(0, 10), String(dep.startTime || '00:00'), timeZone);
 }
 
 /**
@@ -40,6 +39,15 @@ export class BookingDeparturesService {
   ) {}
 
   private get bookings() { return this.db.repositories.bookingModel; }
+
+  private async timeZoneOf(storeId: unknown): Promise<string> {
+    try {
+      const store: any = await this.db.repositories.storeModel.findById(storeId).select('timezone country').lean();
+      return resolveStoreTimeZone(store);
+    } catch {
+      return 'UTC'; // no store available (unit tests)
+    }
+  }
 
   /** departureId -> seats taken, for the given departures. */
   async seatsTaken(departureIds: string[]): Promise<Record<string, number>> {
@@ -194,7 +202,8 @@ export class BookingDeparturesService {
     const since = new Date(Date.now() - 86_400_000);
     const deps = await this.model.find({ storeId, serviceId, isDelete: false, status: 'open', date: { $gte: since } }).sort({ date: 1, startTime: 1 }).limit(200).lean();
     const now = Date.now();
-    const rows = (await this.view(deps)).filter((d) => departureStart(d).getTime() - d.cutoffHours * 3_600_000 > now);
+    const zone = await this.timeZoneOf(storeId);
+    const rows = (await this.view(deps)).filter((d) => departureStart(d, zone).getTime() - d.cutoffHours * 3_600_000 > now);
     return { success: true, data: rows.map((d) => ({ _id: String(d._id), label: d.label, date: d.date, endDate: d.endDate, startTime: d.startTime, capacity: d.capacity, seatsLeft: d.seatsLeft, price: d.price ?? null, minSeats: d.minSeats ?? 0, runDecision: d.runDecision ?? 'pending', seatsTaken: d.seatsTaken })) };
   }
 
@@ -205,7 +214,7 @@ export class BookingDeparturesService {
     if (!/^[a-f0-9]{24}$/i.test(id)) throw new BadRequestException('Please choose a date.');
     const dep: any = await this.model.findOne({ _id: id, storeId: String(service.storeId), serviceId: String(service._id), isDelete: false }).lean();
     if (!dep || dep.status !== 'open') throw new BadRequestException('This date is not available any more. Please choose another.');
-    if (departureStart(dep).getTime() - dep.cutoffHours * 3_600_000 <= Date.now()) throw new BadRequestException('Booking for this date has closed.');
+    if (departureStart(dep, await this.timeZoneOf(service.storeId)).getTime() - dep.cutoffHours * 3_600_000 <= Date.now()) throw new BadRequestException('Booking for this date has closed.');
     const taken = (await this.seatsTaken([id]))[id] ?? 0;
     const left = Math.max(0, dep.capacity - taken);
     if (left < party) throw new BadRequestException(left === 0 ? 'This date is full.' : `Only ${left} seat(s) are left on this date.`);

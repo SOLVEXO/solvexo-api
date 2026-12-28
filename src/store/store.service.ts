@@ -4120,9 +4120,11 @@ export class StoreService {
     // This store's subscriber row holds the email + consent history — store
     // data, so it goes too (the platform's own list, storeId null, is not
     // this store's to erase).
-    const erasedUser = await this.databaseService.repositories.userModel.findById(customerId).select('email').lean();
-    if (erasedUser?.email) {
-      await this.databaseService.repositories.newsletterSubscriberModel.deleteOne({ storeId, email: erasedUser.email.toLowerCase() });
+    const erasedUser: any = await this.databaseService.repositories.userModel.findById(customerId).select('email contactEmail').lean();
+    // A guest's `email` is a made-up login; the address they really typed is `contactEmail`.
+    const erasedEmails = [...new Set([erasedUser?.email, erasedUser?.contactEmail].filter(Boolean).map((e: string) => e.toLowerCase()))];
+    if (erasedEmails.length) {
+      await this.databaseService.repositories.newsletterSubscriberModel.deleteMany({ storeId, email: { $in: erasedEmails } });
     }
 
     const singleStoreOrders = await orderModel.find({ userId: customerId, 'sellerOrders.storeId': storeId, isDelete: false })
