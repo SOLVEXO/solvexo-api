@@ -36,6 +36,11 @@ export class UpdateVariantDto {
   @Min(0)
   stock?: number;
 
+  /** Stock the editor showed when `stock` was typed; the write is refused if it no longer matches. */
+  @IsOptional()
+  @IsNumber()
+  expectedStock?: number;
+
   @IsOptional()
   @IsBoolean()
   unlimitedStock?: boolean;

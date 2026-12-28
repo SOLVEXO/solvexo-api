@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
   UsePipes,
@@ -22,6 +23,7 @@ import { canViewProductCost, omitCostPriceFromVariants } from '../common/product
 import { ProductVariantsService } from './product-variants.service';
 import { CreateVariantDto } from './dto/create-variant.dto';
 import { UpdateVariantDto } from './dto/update-variant.dto';
+import { SetVariantOptionsDto } from './dto/set-variant-options.dto';
 
 /** Tier-2 real split of the Products "price"/"cost"/"edit" fusion the Tier-1
  *  audit flagged as Partial (`price`/`compareAtPrice`/`costPrice` all share
@@ -98,6 +100,15 @@ export class ProductVariantsController {
       req.ip,
       req.headers['user-agent'],
     );
+  }
+
+  @Put(':productId/variant-options')
+  async setVariantOptions(
+    @Req() req: any,
+    @Param('productId') productId: string,
+    @Body() body: SetVariantOptionsDto,
+  ) {
+    return this.productVariantsService.setVariantOptions(actingSellerId(req.user), productId, body);
   }
 
   @Delete(':productId/variants/:variantId')
