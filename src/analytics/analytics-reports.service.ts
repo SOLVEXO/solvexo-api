@@ -231,7 +231,12 @@ export class AnalyticsReportsService {
       $group: { _id: id, orders: { $addToSet: '$_id' }, buyers: { $addToSet: '$userId' }, discountAmount: sumUSD(amountField, rc), grossSales: sumUSD('$li', rc) },
     });
     const [codes, automatic, campaigns, offers] = await Promise.all([
-      this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.couponDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$couponCode', '$sellerOrders.items.couponDiscountUSD')]),
+      // An order can carry several codes: each one is credited with the sale, and they share the discount (the free-shipping code takes none of it).
+      this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.couponDiscountUSD': { $gt: 0 } } },
+        { $addFields: { codeList: { $filter: { input: { $cond: [{ $gt: [{ $size: { $ifNull: ['$couponCodes', []] } }, 0] }, '$couponCodes', ['$couponCode']] }, cond: { $ne: ['$$this', { $ifNull: ['$shippingCouponCode', ''] }] } } } } },
+        { $addFields: { li: lineSales, 'sellerOrders.items.couponDiscountUSD': { $divide: ['$sellerOrders.items.couponDiscountUSD', { $max: [{ $size: '$codeList' }, 1] }] } } },
+        { $unwind: '$codeList' },
+        group('$codeList', '$sellerOrders.items.couponDiscountUSD')]),
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.autoDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$sellerOrders.items.autoDiscountId', '$sellerOrders.items.autoDiscountUSD')]),
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.campaignDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$sellerOrders.items.campaignId', '$sellerOrders.items.campaignDiscountUSD')]),
       this.r.orderModel.aggregate([...base, { $match: { 'sellerOrders.items.quantityOfferDiscountUSD': { $gt: 0 } } }, { $addFields: { li: lineSales } }, group('$sellerOrders.items.quantityOfferLabel', '$sellerOrders.items.quantityOfferDiscountUSD')]),

@@ -25,7 +25,10 @@ export class DiscountsService {
     return store;
   }
 
-  private validateTargeting(dto: { target: string; categoryIds?: string[]; productIds?: string[] }) {
+  private validateTargeting(dto: { target: string; categoryIds?: string[]; productIds?: string[]; collectionIds?: string[] }) {
+    if (dto.target === 'collections' && (!dto.collectionIds || dto.collectionIds.length === 0)) {
+      throw new BadRequestException('Select at least one collection for a collection-targeted discount');
+    }
     if (dto.target === 'category' && (!dto.categoryIds || dto.categoryIds.length === 0)) {
       throw new BadRequestException('Select at least one category for a category-targeted discount');
     }
@@ -68,6 +71,15 @@ export class DiscountsService {
     };
   }
 
+  /** A discount may only point at collections of ITS OWN store. */
+  private async assertCollectionsBelongToStore(storeId: string, ids?: string[]) {
+    if (!ids?.length) return;
+    const unique = [...new Set(ids)];
+    if ((await this.r.collectionModel.countDocuments({ _id: { $in: unique }, storeId, isDelete: false })) !== unique.length) {
+      throw new BadRequestException('Some of the selected collections are not in this store');
+    }
+  }
+
   async createDiscount(sellerId: string, storeId: string, dto: CreateAutomaticDiscountDto) {
     const store = await this.verifyStoreOwnership(storeId, sellerId);
     this.validateTargeting(dto);
@@ -77,6 +89,7 @@ export class DiscountsService {
     }
 
     await this.assertSegmentBelongsToStore(storeId, dto.customerSegmentId);
+    if (dto.target === 'collections') await this.assertCollectionsBelongToStore(storeId, dto.collectionIds);
     const discount = await this.r.automaticDiscountModel.create({
       storeId,
       customerSegmentId: dto.customerSegmentId ?? null,
@@ -91,6 +104,7 @@ export class DiscountsService {
       target: dto.target,
       categoryIds: dto.target === 'category' ? dto.categoryIds : [],
       productIds: dto.target === 'products' ? dto.productIds : [],
+      collectionIds: dto.target === 'collections' ? dto.collectionIds : [],
       minOrderAmount: dto.minOrderAmount ?? null,
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
       endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
@@ -121,7 +135,7 @@ export class DiscountsService {
     const discounts = await this.r.automaticDiscountModel.find({ storeId, isDelete: false }).sort({ createdAt: -1 }).lean();
 
     const headers = [
-      'Name', 'Type', 'Value', 'Target', 'Categories', 'Products',
+      'Name', 'Type', 'Value', 'Target', 'Categories', 'Products', 'Collections',
       'Min Order Amount', 'Starts At', 'Ends At', 'Active', 'Created At',
     ];
     const rows = discounts.map((d: any) => [
@@ -134,6 +148,7 @@ export class DiscountsService {
       d.target,
       (d.categoryIds ?? []).join('; '),
       (d.productIds ?? []).join('; '),
+      (d.collectionIds ?? []).join('; '),
       d.minOrderAmount ?? '',
       d.startsAt ? new Date(d.startsAt).toISOString() : '',
       d.endsAt ? new Date(d.endsAt).toISOString() : '',
@@ -157,10 +172,11 @@ export class DiscountsService {
     // `isDelete` or usage counters on a discount.
     const allowedFields = [
       'name', 'discountType', 'discountValue', 'buyQuantity', 'getQuantity',
-      'getDiscountPercent', 'target', 'categoryIds', 'productIds',
+      'getDiscountPercent', 'target', 'categoryIds', 'productIds', 'collectionIds',
       'minOrderAmount', 'startsAt', 'endsAt', 'isActive', 'customerSegmentId', 'combinesWithCoupons',
     ] as const;
     await this.assertSegmentBelongsToStore(storeId, dto.customerSegmentId);
+    await this.assertCollectionsBelongToStore(storeId, dto.collectionIds);
     const patch: any = {};
     for (const key of allowedFields) {
       if ((dto as any)[key] !== undefined) patch[key] = (dto as any)[key];

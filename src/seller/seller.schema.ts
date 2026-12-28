@@ -34,6 +34,13 @@ export class Seller {
   @Prop()
   password: string;
 
+  /** Wrong-password streak and the temporary lock it causes (see auth/login-lockout.util). */
+  @Prop({ type: Number, default: 0 })
+  failedLoginCount: number;
+
+  @Prop({ type: Date, default: null })
+  lockedUntil: Date | null;
+
   @Prop()
   otp: string;
   

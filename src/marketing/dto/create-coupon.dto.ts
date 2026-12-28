@@ -146,4 +146,19 @@ export class CreateCouponDto {
   @IsNumber()
   @Min(0)
   maxShippingRate?: number | null;
+
+  @ApiProperty({ required: false, description: 'Can be combined with other product discount codes' })
+  @IsOptional()
+  @IsBoolean()
+  combinesWithProduct?: boolean;
+
+  @ApiProperty({ required: false, description: 'Can be combined with other order discount codes' })
+  @IsOptional()
+  @IsBoolean()
+  combinesWithOrder?: boolean;
+
+  @ApiProperty({ required: false, description: 'Can be combined with other shipping discount codes' })
+  @IsOptional()
+  @IsBoolean()
+  combinesWithShipping?: boolean;
 }

@@ -31,6 +31,12 @@ export function giftCreditShareSettlement(so: any, items?: any[]): number {
   return share > 0 ? round(share * settlementFactor(so)) : 0;
 }
 
+/** The part of a sellerOrder paid with a GIFT CARD (not store credit), in the seller's settlement currency. */
+export function giftCardPaidSettlement(so: any): number {
+  const share = (so?.items ?? []).reduce((s: number, i: any) => s + (Number(i?.giftCardDiscountUSD) || 0), 0);
+  return share > 0 ? round(share * settlementFactor(so)) : 0;
+}
+
 /**
  * A sellerOrder's SALE amount for the finance ledger (FinanceService.recordSale), in the seller's settlement currency.
  * Gift cards and store credit are a way of PAYING, not a discount (Shopify), so for a DIRECT sale the part paid with them is
@@ -38,7 +44,10 @@ export function giftCreditShareSettlement(so: any, items?: any[]): number {
  */
 export function sellerPayoutBasis(so: any, order?: any): number {
   const cash = sellerCashBasis(so);
-  return order && isDirectSale(so, order) ? round(cash + giftCreditShareSettlement(so)) : cash;
+  if (!order || !isDirectSale(so, order)) return cash;
+  // Gift card products inside this sale are not revenue yet: the sale is booked when the card is spent.
+  const cardsSold = round((Number(so.giftCardSalesSubtotal) || 0) * settlementFactor(so));
+  return round(cash + giftCreditShareSettlement(so) - cardsSold);
 }
 
 /** Gift-card / store-credit part of the sale that the ledger recorded for this sellerOrder (0 for a platform-held sale). */

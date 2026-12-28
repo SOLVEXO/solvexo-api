@@ -1,3 +1,4 @@
+import { appliedCodes } from '../checkout/coupon-targets.util';
 import { liveForVisitor, visitorOverrides } from '../common/rollout-context';
 import { formatStoreDate } from '../common/store-timezone.util';
 import { preorderCanFill } from '../common/preorder.util';
@@ -1938,6 +1939,13 @@ export class PaymentService {
   async assertDiscountsStillValid(checkout: any, method?: string) {
     await this.assertCouponStillUsable(checkout);
     await this.assertStoreCreditStillCovers(checkout);
+    // A gift card can have been spent elsewhere since it was applied.
+    for (const card of checkout.giftCards ?? []) {
+      const usable: any = await this.giftCardsService.findRedeemable(checkout.giftCardStoreId, card.code);
+      if (!usable || usable.balance + 0.001 < card.amount) {
+        throw new BadRequestException(`Gift card ${card.code} no longer has enough balance. Remove it and apply it again.`);
+      }
+    }
     await this.assertCustomFieldsFilled(checkout);
     // Wholesale companies may be limited to certain payment methods (seller setting, snapshotted on the checkout). Store credit is never blocked.
     if (method && method !== 'store_credit' && method !== 'free' && !isPaymentMethodAllowed(checkout?.b2b?.allowedPaymentMethods, method)) {
@@ -1957,12 +1965,16 @@ export class PaymentService {
   }
 
   private async assertCouponStillUsable(checkout: any) {
-    if (!checkout?.couponCode || checkout.couponSourceType === 'reward_voucher') return;
+    if (checkout?.couponSourceType === 'reward_voucher') return;
+    for (const code of appliedCodes(checkout)) await this.assertOneCouponUsable(checkout, code);
+  }
+
+  private async assertOneCouponUsable(checkout: any, code: string) {
     const coupon: any = await this.databaseService.repositories.couponModel
       .findOne(
         checkout.couponStoreId
-          ? { storeId: checkout.couponStoreId, code: checkout.couponCode, scope: 'seller', isDelete: false }
-          : { code: checkout.couponCode, scope: 'platform', isDelete: false },
+          ? { storeId: checkout.couponStoreId, code, scope: 'seller', isDelete: false }
+          : { code, scope: 'platform', isDelete: false },
       )
       .lean();
     const now = new Date();
@@ -1972,7 +1984,7 @@ export class PaymentService {
       throw new BadRequestException('This coupon has reached its usage limit — remove it to continue.');
     }
     if (coupon.oncePerCustomer && checkout.userId) {
-      const filter: any = { userId: checkout.userId, couponCode: coupon.code, isDelete: false };
+      const filter: any = { userId: checkout.userId, $or: [{ couponCode: coupon.code }, { couponCodes: coupon.code }], isDelete: false };
       if (coupon.storeId) filter['sellerOrders.storeId'] = String(coupon.storeId);
       if (await (this.databaseService.repositories as any).orderModel.exists(filter)) {
         throw new BadRequestException('You have already used this coupon — remove it to continue.');
@@ -2112,7 +2124,8 @@ export class PaymentService {
     // The store's COD rules (amount limit, block list, high risk) can refuse cash on delivery for this order.
     await this.codProtection?.assertCodAllowed(checkout, userId);
 
-    const hasDigital = checkout.items.some((i: any) => i.type === 'digital');
+    // Gift cards are the exception: their code is only sent once the order is marked paid.
+    const hasDigital = checkout.items.some((i: any) => i.type === 'digital' && i.giftCardValue == null);
     if (hasDigital)
       throw new BadRequestException(
         'Cash on Delivery is not available for digital products',
@@ -2452,6 +2465,7 @@ export class PaymentService {
           ));
           feePending = 0;
         }
+        if (basis <= 0 && (so.giftCardSalesSubtotal ?? 0) > 0) continue; // only gift cards: revenue is booked when they are spent
         try {
           await this.financeService.recordSale(
             so.storeId, so.sellerId, String(order._id), basis,
@@ -2838,6 +2852,8 @@ export class PaymentService {
             sku: i.sku ?? null,
             options: i.options ?? [],
             licenseType: i.licenseType ?? null,
+            giftCardValue: i.giftCardValue ?? null,
+            giftRecipient: i.giftRecipient ?? null,
             quantity: i.quantity,
             price: convFrom(i.price, storeCurrency),
             totalPrice: convFrom(i.totalPrice, storeCurrency),
@@ -2863,6 +2879,7 @@ export class PaymentService {
             status: 'pending',
           })),
           subtotal: convFrom(subtotalNative, storeCurrency),
+          giftCardSalesSubtotal: convFrom(storeItems.filter((i) => i.giftCardValue != null).reduce((s, i) => s + i.totalPrice, 0), storeCurrency) ?? 0,
           platformSponsoredDiscountUSD: convFrom(platformSponsoredDiscountUSDNative, storeCurrency),
           taxAmount: convFrom(taxAmountNative, storeCurrency),
           includedTaxAmount: convFrom(storeItems.reduce((s, i) => s + (i.includedTaxUSD ?? 0), 0), storeCurrency),
@@ -2943,6 +2960,8 @@ export class PaymentService {
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
         couponCode: couponDiscountTotal > 0 || checkout.couponFreeShipping ? checkout.couponCode : null,
+        couponCodes: couponDiscountTotal > 0 || checkout.couponFreeShipping ? appliedCodes(checkout) : [],
+        shippingCouponCode: checkout.couponShippingCode ?? null,
         couponDiscountTotal,
         giftCardCode: giftCardDiscountTotal > 0 ? checkout.giftCardCode : null,
         giftCardDiscountTotal,
@@ -3011,6 +3030,8 @@ export class PaymentService {
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
         couponCode: couponDiscountTotal > 0 ? checkout.couponCode : null,
+        couponCodes: couponDiscountTotal > 0 ? appliedCodes(checkout) : [],
+        shippingCouponCode: checkout.couponShippingCode ?? null,
         couponDiscountTotal,
         giftCardCode: giftCardDiscountTotal > 0 ? checkout.giftCardCode : null,
         giftCardDiscountTotal,
@@ -3107,9 +3128,10 @@ export class PaymentService {
           { status: 'used', usedAt: new Date(), checkoutId: String(checkout._id), orderId: String(createdOrders[0]?._id ?? '') },
         );
       } else {
+        for (const usedCode of appliedCodes(checkout)) {
         const couponScope = checkout.couponStoreId
-          ? { storeId: checkout.couponStoreId, code: checkout.couponCode, scope: 'seller' as const }
-          : { code: checkout.couponCode, scope: 'platform' as const };
+          ? { storeId: checkout.couponStoreId, code: usedCode, scope: 'seller' as const }
+          : { code: usedCode, scope: 'platform' as const };
         // Atomic: count the use ONLY while the limit still has room, so two orders racing for the last use can
         // never both be counted past `usageLimit` (Shopify: a limited coupon stops working the moment it is used up).
         const counted: any = await this.databaseService.repositories.couponModel.updateOne(
@@ -3122,10 +3144,11 @@ export class PaymentService {
           await this.activityLogService.log({
             storeId: String(checkout.couponStoreId ?? checkout.items?.[0]?.storeId ?? 'platform'),
             category: 'marketing', action: 'coupon_usage_limit_exceeded',
-            description: `Coupon ${checkout.couponCode} was used past its usage limit by concurrent orders (order #${createdOrders[0]?.orderNumber ?? ''})`,
+            description: `Coupon ${usedCode} was used past its usage limit by concurrent orders (order #${createdOrders[0]?.orderNumber ?? ''})`,
             actorId: 'system', actorRole: 'system', isSecurityAlert: true,
             targetId: String(createdOrders[0]?._id ?? ''), targetType: 'order',
           }).catch(() => undefined);
+        }
         }
       }
     }
@@ -3134,13 +3157,18 @@ export class PaymentService {
     // actually placed, not at apply-coupon-style time — an abandoned
     // checkout must not spend real gift-card value.
     if (checkout.giftCardCode && checkout.giftCardStoreId && checkout.giftCardDiscountTotalUSD > 0) {
-      await this.giftCardsService.redeemAtOrderPlacement(
-        checkout.giftCardStoreId,
-        checkout.giftCardCode,
-        checkout.giftCardDiscountTotalUSD,
-        String(checkout._id),
-        String(createdOrders[0]?._id ?? ''),
-      );
+      const cards: { code: string; amount: number }[] = checkout.giftCards?.length
+        ? checkout.giftCards
+        : [{ code: checkout.giftCardCode, amount: checkout.giftCardDiscountTotalUSD }];
+      for (const card of cards) {
+        await this.giftCardsService.redeemAtOrderPlacement(
+          checkout.giftCardStoreId,
+          card.code,
+          card.amount,
+          String(checkout._id),
+          String(createdOrders[0]?._id ?? ''),
+        );
+      }
     }
 
     // Store credit is likewise spent only now that the order is really placed (an abandoned

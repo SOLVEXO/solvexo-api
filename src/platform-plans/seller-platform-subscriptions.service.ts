@@ -49,6 +49,8 @@ export function assertNotDevelopment(sub: { status?: string } | null | undefined
   if (sub?.status === 'development') throw new BadRequestException('This is a development store: it is free and can\'t be put on a paid plan. Create a normal store to sell.');
 }
 
+const ACCOUNT_DELETION_REASON = 'account_deletion';
+
 @Injectable()
 export class SellerPlatformSubscriptionsService {
   private readonly logger = new Logger(SellerPlatformSubscriptionsService.name);
@@ -1838,6 +1840,51 @@ export class SellerPlatformSubscriptionsService {
    * Paddle convention). Access and entitlements are unaffected until then;
    * `finalizeScheduledCancellations()` executes the actual downgrade.
    */
+  /**
+   * The seller asked to delete their account: stop the plan from renewing straight away (never charge a closing
+   * account). Reversible until the account is purged, see resumeBillingAfterDeletionCancelled.
+   */
+  async stopBillingForAccountDeletion(sellerId: string): Promise<void> {
+    const subs = await this.subModel.find({ sellerId, isDelete: false, amountUSD: { $gt: 0 }, complimentary: null, cancelAtPeriodEnd: { $ne: true } });
+    for (const sub of subs) {
+      sub.cancelAtPeriodEnd = true;
+      sub.canceledAt = new Date();
+      sub.cancelReason = ACCOUNT_DELETION_REASON;
+      sub.scheduledPlanChange = null;
+      await sub.save();
+      if (this.gateway.isProviderDrivenBilling && sub.providerSubscriptionId) {
+        await this.gateway.scheduleProviderCancellation(sub.providerSubscriptionId)
+          .catch((err: any) => this.logger.error(`account deletion: could not stop renewal of ${sub.providerSubscriptionId}: ${err?.message}`));
+      }
+    }
+  }
+
+  /** The seller kept their account: undo only what stopBillingForAccountDeletion did. */
+  async resumeBillingAfterDeletionCancelled(sellerId: string): Promise<void> {
+    const subs = await this.subModel.find({ sellerId, isDelete: false, cancelAtPeriodEnd: true, cancelReason: ACCOUNT_DELETION_REASON });
+    for (const sub of subs) {
+      sub.cancelAtPeriodEnd = false;
+      sub.canceledAt = null;
+      sub.cancelReason = null;
+      await sub.save();
+      if (this.gateway.isProviderDrivenBilling && sub.providerSubscriptionId) {
+        await this.gateway.unscheduleProviderCancellation(sub.providerSubscriptionId)
+          .catch((err: any) => this.logger.error(`account deletion cancelled: could not resume ${sub.providerSubscriptionId}: ${err?.message}`));
+      }
+    }
+  }
+
+  /** The account is being purged: end every provider subscription now so nothing can ever bill it again. */
+  async endBillingForPurgedSeller(sellerId: string): Promise<void> {
+    const subs = await this.subModel.find({ sellerId, providerSubscriptionId: { $nin: [null, ''] } });
+    for (const sub of subs) {
+      await this.gateway.cancelProviderSubscription(sub.providerSubscriptionId as string);
+      sub.providerSubscriptionId = null;
+      sub.cancelAtPeriodEnd = true;
+      await sub.save();
+    }
+  }
+
   async cancelSubscription(sellerId: string, storeId: string, reason?: string) {
     await this.verifyStoreOwnership(storeId, sellerId);
 

@@ -349,6 +349,8 @@ export function orderSaleEntry(order: any, so: any, ctx: PostingCtx): RuleResult
   const gross = a.cash + a.giftCard + a.storeCredit;
   if (!gross) return { skip: 'zero' };
   const tax = Math.min(a.tax, gross);
+  // Gift card products sold are money held for a future sale (a liability), not sales.
+  const cardsSold = isDirectSale(so, order) ? Math.min(toMinor(num(so.giftCardSalesSubtotal) * (orderFactor(order, so, ctx) ?? 1), ctx.exp), gross - tax) : 0;
   return finalize({
     sourceType: 'order', sourceId: String(order._id), sourceKey: `order:${order._id}:${so.storeId}`, date: at, channel: orderChannel(order),
     reference: order.orderNumber ?? '', memo: `Online order ${order.orderNumber ?? ''}`.trim(),
@@ -356,7 +358,8 @@ export function orderSaleEntry(order: any, so: any, ctx: PostingCtx): RuleResult
       dr(orderPaymentAccount(order, so), a.cash, `Paid by ${order.paymentType ?? 'card'}`),
       dr('gift_cards', a.giftCard, 'Paid by gift card'),
       dr('customer_advances', a.storeCredit, 'Paid by store credit'),
-      cr(salesAccountFor(order), gross - tax, 'Sales'),
+      cr(salesAccountFor(order), gross - tax - cardsSold, 'Sales'),
+      cr('gift_cards', cardsSold, 'Gift cards sold'),
       cr('output_tax', tax, 'Sales tax'),
     ],
   });

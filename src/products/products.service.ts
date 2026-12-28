@@ -844,11 +844,13 @@ export class ProductsService {
     // falling back to the raw Mongo id so old bookmarked/shared
     // /marketplace/:id links keep working forever (ids never change, even
     // if the product is later renamed and its slug regenerates).
+    // Handles are unique per store only, so with a store the lookup must stay inside it (two stores can both have "gift-card").
     let product = await productModel
       .findOne({
         slug: idOrSlug,
         status: 'active',
         isDelete: false,
+        ...(storeId ? { storeId } : {}),
       })
       .lean();
 

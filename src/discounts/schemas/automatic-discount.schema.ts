@@ -55,10 +55,14 @@ export class AutomaticDiscount {
 
   @Prop({
     required: true,
-    enum: ['store', 'category', 'products'],
+    enum: ['store', 'category', 'products', 'collections'],
     default: 'store',
   })
-  target: 'store' | 'category' | 'products';
+  target: 'store' | 'category' | 'products' | 'collections';
+
+  // Only meaningful when target === 'collections'.
+  @Prop({ type: [String], default: [] })
+  collectionIds: string[];
 
   // Only meaningful when target === 'category'.
   @Prop({ type: [String], default: [] })

@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { DigitalAccess, DigitalAccessDocument, DeliveryLog, DeliveryDocument } from './digital-access.schema';
 import { DigitalMailerService } from './digital-mailer.service';
 import { LicensesService } from '../licenses/licenses.service';
+import { GiftCardsService } from '../gift-cards/gift-cards.service';
 import { TicketsService } from '../tickets/tickets.service';
 import { isStreamableMime } from '../common/digital-stream-token.util';
 import { ORDER_CHANGED, ORDER_DISPUTED, orderEvents } from '../common/order-events';
@@ -32,6 +33,7 @@ export class DigitalAccessService implements OnModuleInit {
     @Optional() private readonly mailer?: DigitalMailerService,
     @Optional() private readonly licenses?: LicensesService,
     @Optional() private readonly tickets?: TicketsService,
+    @Optional() private readonly giftCards?: GiftCardsService,
   ) {}
 
   onModuleInit() {
@@ -60,6 +62,8 @@ export class DigitalAccessService implements OnModuleInit {
     if (!order || order.importedFrom) return; // imported sales history grants nothing
     const hasDigital = (order.sellerOrders ?? []).some((so: any) => (so.items ?? []).some((i: any) => i.type === 'digital'));
     if (!hasDigital) return;
+    // Gift card products: one card per unit once paid; disabled when the line is cancelled / refunded.
+    if (this.giftCards) await this.giftCards.syncForOrder(order).catch((e) => this.logger.warn(`gift card issue for order ${orderId} failed: ${e?.message}`));
     for (const storeId of new Set<string>((order.sellerOrders ?? []).map((so: any) => String(so.storeId)))) {
       await this.grantForOrder(order, storeId);
     }
@@ -111,6 +115,7 @@ export class DigitalAccessService implements OnModuleInit {
   async revokeDisputed(orderIds: string[]): Promise<number> {
     let n = 0;
     for (const id of orderIds) {
+      await this.giftCards?.disableForOrder(id);
       const order: any = await this.db.repositories.orderModel.findOne({ _id: id }).select('sellerOrders.storeId').lean();
       for (const storeId of new Set<string>((order?.sellerOrders ?? []).map((s: any) => String(s.storeId)))) n += await this.revokeForOrder(storeId, id, 'chargeback');
     }
@@ -158,7 +163,7 @@ export class DigitalAccessService implements OnModuleInit {
     for (const so of order.sellerOrders ?? []) {
       if (so.storeId !== storeId) continue;
       for (const item of so.items ?? []) {
-        if (item.type !== 'digital' || DEAD_ITEM.includes(item.status)) continue;
+        if (item.type !== 'digital' || item.giftCardValue != null || DEAD_ITEM.includes(item.status)) continue;
         const product: any = await productModel.findOne({ _id: item.productId, storeId }).select('digital').lean();
         let res: { upsertedCount?: number };
         try {

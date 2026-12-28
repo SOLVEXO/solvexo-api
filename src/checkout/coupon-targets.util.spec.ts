@@ -1,4 +1,4 @@
-import { buyXGetYDiscounts, fixedProductDiscounts, freeShippingApplies, productInCollection, targetedProductIds } from './coupon-targets.util';
+import { appliedCodes, buyXGetYDiscounts, canCombineCodes, couponClass, fixedProductDiscounts, freeShippingApplies, productInCollection, sortByClass, targetedProductIds } from './coupon-targets.util';
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const line = (id: string, quantity: number, unit: number) => ({ id, quantity, totalPrice: quantity * unit });
@@ -44,5 +44,34 @@ describe('coupon targets', () => {
     expect(freeShippingApplies({ shippingCountries: ['PK'] }, 'pk', 100)).toBe(true);
     expect(freeShippingApplies({ shippingCountries: ['PK'] }, 'US', 100)).toBe(false);
     expect(freeShippingApplies({ maxShippingRate: 200 }, 'PK', 250)).toBe(false);
+  });
+});
+
+describe('combining codes', () => {
+  const product = { code: 'P', storeId: 's', discountType: 'percentage', appliesTo: 'products', combinesWithOrder: true, combinesWithShipping: true };
+  const order = { code: 'O', storeId: 's', discountType: 'fixed', combinesWithProduct: true, combinesWithShipping: true };
+  const ship = { code: 'F', storeId: 's', discountType: 'free_shipping', combinesWithProduct: true, combinesWithOrder: true };
+
+  it('classifies and orders them', () => {
+    expect([product, order, ship].map(couponClass)).toEqual(['product', 'order', 'shipping']);
+    expect(sortByClass([ship, order, product]).map((c) => c.code)).toEqual(['P', 'O', 'F']);
+  });
+
+  it('needs both sides to allow each other, one shipping code, same store', () => {
+    expect(canCombineCodes([product], order)).toBe(true);
+    expect(canCombineCodes([product, order], ship)).toBe(true);
+    expect(canCombineCodes([{ ...product, combinesWithOrder: false }], order)).toBe(false);
+    expect(canCombineCodes([ship], { ...ship, code: 'G' })).toBe(false);
+    expect(canCombineCodes([product], { ...order, storeId: 'x' })).toBe(false);
+    expect(appliedCodes({ couponCode: 'A' })).toEqual(['A']);
+    expect(appliedCodes({ couponCode: 'A, B', couponCodes: ['A', 'B'] })).toEqual(['A', 'B']);
+  });
+});
+
+describe('free shipping country', () => {
+  it('matches an address country saved as a name', () => {
+    expect(freeShippingApplies({ shippingCountries: ['PK'] }, 'Pakistan', 100)).toBe(true);
+    expect(freeShippingApplies({ shippingCountries: ['US'] }, 'United States', 100)).toBe(true);
+    expect(freeShippingApplies({ shippingCountries: ['US'] }, 'Pakistan', 100)).toBe(false);
   });
 });

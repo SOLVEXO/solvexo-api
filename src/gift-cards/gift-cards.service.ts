@@ -296,14 +296,24 @@ export class GiftCardsService {
     const store = await this.r.storeModel.findOne({ _id: storeId, isDelete: false, status: 'active' }).select('baseCurrency');
     if (!store) throw new NotFoundException('Store not found');
     const settings = await this.getOrCreateSettings(storeId);
+    const productSlug = await this.giftCardProductSlug(storeId);
     return {
       success: true,
       data: {
-        purchaseEnabled: settings.purchaseEnabled,
+        purchaseEnabled: settings.purchaseEnabled && !productSlug,
+        productSlug,
         denominations: settings.denominations,
         currency: store.baseCurrency ?? 'USD',
       },
     };
+  }
+
+  /** The store's live gift card product, if it has one. */
+  private async giftCardProductSlug(storeId: string): Promise<string | null> {
+    const product: any = await this.r.productModel
+      .findOne({ storeId, status: 'active', isDelete: false, 'digital.giftCard.enabled': true })
+      .select('slug').lean();
+    return product?.slug ?? null;
   }
 
   private assertStripeConfigured() {
@@ -323,6 +333,7 @@ export class GiftCardsService {
     const store = await this.r.storeModel.findOne({ _id: storeId, isDelete: false, status: 'active' });
     if (!store) throw new NotFoundException('Store not found');
     const settings = await this.getOrCreateSettings(storeId);
+    if (await this.giftCardProductSlug(storeId)) throw new BadRequestException('Gift cards are sold as a product in this store. Add it to your cart.');
     if (!settings.purchaseEnabled) throw new BadRequestException('Gift cards aren\'t available for purchase at this store');
 
     const currency = store.baseCurrency ?? 'USD';
@@ -481,6 +492,107 @@ export class GiftCardsService {
     return { sent, failed };
   }
 
+  // ── Gift card products bought through the cart ────────────────────────────
+
+  /**
+   * Keeps the cards of one order in step with it: once the order is paid (card, gateway, or a COD / bank transfer the
+   * seller marked paid) every unit of a gift card line gets its own card, emailed to the buyer; a cancelled or refunded
+   * line has its cards disabled. Safe to call any number of times: one card per (line, unit) by a unique index.
+   */
+  async syncForOrder(order: any): Promise<number> {
+    if (!order || order.importedFrom) return 0;
+    let issued = 0;
+    for (const so of order.sellerOrders ?? []) {
+      for (const item of so.items ?? []) {
+        if (item.giftCardValue == null) continue;
+        const itemId = String(item._id);
+        if (this.isDeadLine(item)) { await this.disableForLine(so.storeId, itemId); continue; }
+        if (order.isPaid) issued += await this.issueForLine(order, String(so.storeId), item);
+      }
+    }
+    return issued;
+  }
+
+  /** Card chargeback: the cards bought by this order stop working. */
+  async disableForOrder(orderId: string): Promise<void> {
+    await this.r.giftCardModel.updateMany({ sourceOrderId: String(orderId), status: 'active' }, { $set: { status: 'disabled' } });
+  }
+
+  private isDeadLine(item: any): boolean {
+    return ['cancelled', 'refunded'].includes(item.status) || item.returnStatus === 'refunded'
+      || (Number(item.totalPrice) > 0 && Number(item.refundedAmount) >= Number(item.totalPrice));
+  }
+
+  private async disableForLine(storeId: string, orderItemId: string) {
+    await this.r.giftCardModel.updateMany({ storeId, sourceOrderItemId: orderItemId, status: 'active' }, { $set: { status: 'disabled' } });
+  }
+
+  private async issueForLine(order: any, storeId: string, item: any): Promise<number> {
+    const value = this.round(Number(item.giftCardValue));
+    const units = Math.floor(Number(item.quantity) || 0);
+    if (!(value > 0) || units < 1) return 0;
+    const itemId = String(item._id);
+    const existing: any[] = await this.r.giftCardModel.find({ storeId, sourceOrderItemId: itemId }).select('sourceUnit').lean();
+    const done = new Set(existing.map((c) => c.sourceUnit));
+    if (done.size >= units) return 0;
+
+    const store: any = await this.r.storeModel.findOne({ _id: storeId, isDelete: false }).select('name baseCurrency').lean();
+    if (!store) return 0;
+    const currency = store.baseCurrency ?? 'USD';
+    const settings = await this.getOrCreateSettings(storeId);
+    const expiresAt = settings.neverExpires
+      ? null
+      : (() => { const d = new Date(); d.setMonth(d.getMonth() + settings.expiryMonths); return d; })();
+    const buyer: any = await this.r.userModel.findById(order.userId).select('name email contactEmail isGuest').lean();
+    const email: string | null = buyer ? ((buyer.isGuest ? buyer.contactEmail : buyer.email) || null) : null;
+
+    // Sent as a gift: the code goes to the recipient (on the chosen day if that is still ahead), the buyer is told.
+    const gift = item.giftRecipient?.recipientEmail ? item.giftRecipient : null;
+    const sendAt = gift?.sendOn ? new Date(`${gift.sendOn}T00:00:00.000Z`) : null;
+    const scheduled = !!sendAt && sendAt.getTime() > Date.now();
+    const sendTo: string | null = gift ? gift.recipientEmail : email;
+    const sendName: string | null = gift ? gift.recipientName : (buyer?.name ?? null);
+
+    let issued = 0;
+    for (let unit = 0; unit < units; unit++) {
+      if (done.has(unit)) continue;
+      let card: any;
+      try {
+        card = await this.createGiftCardRecord({
+          storeId, currency, value, issuedBy: 'purchase', issuedByUserId: null, purchaserUserId: String(order.userId),
+          recipientEmail: sendTo, recipientName: sendName, message: gift?.message ?? null, expiresAt,
+          deliverAt: scheduled ? sendAt : null, deliveredAt: scheduled ? null : new Date(),
+          source: { orderId: String(order._id), orderItemId: itemId, unit },
+        });
+      } catch (e: any) {
+        if (e?.code === 11000) continue; // another delivery of the same event issued this unit
+        throw e;
+      }
+      issued++;
+      this.activityLogService.log({
+        storeId, category: 'marketing', action: 'gift_card_purchased',
+        description: `${card.code} — ${currency} ${value} bought on order ${order.orderNumber ?? order._id}`,
+        actorId: String(order.userId), actorRole: 'user', targetId: String(card._id), targetType: 'gift_card',
+      });
+      if (sendTo && !scheduled) {
+        // Not awaited: a slow mail server must not hold up the next card. The seller can resend from the Gift cards page.
+        this.sendGiftCardEmail(storeId, sendTo, card.recipientName ?? null, store.name, card.code, currency, value, card.message ?? null, String(card._id))
+          .catch(() => undefined);
+      }
+    }
+    // The buyer's receipt for a gift (it never carries the code).
+    if (issued && gift && email && email.toLowerCase() !== gift.recipientEmail && this.notificationsService) {
+      this.notificationsService.sendCustomerEmail({
+        to: email, storeId, event: 'gift_card_sent',
+        vars: {
+          customerName: buyer?.name ?? null, giftCardValue: this.money(currency, value * issued),
+          giftCardDelivery: scheduled ? `will be emailed to ${gift.recipientEmail} on ${this.niceDate(sendAt as Date)}` : `was emailed to ${gift.recipientEmail}`,
+        },
+      }).catch(() => undefined);
+    }
+    return issued;
+  }
+
   // ── Checkout redemption (called from CheckoutService) ────────────────────
 
   async findRedeemable(storeId: string, code: string) {
@@ -534,17 +646,51 @@ export class GiftCardsService {
     });
     if (already) return; // this exact refund event already restored the balance
 
-    const giftCard = await this.r.giftCardModel.findOneAndUpdate(
-      { storeId, code: code.toUpperCase() },
-      { $inc: { balance: rounded } },
-      { new: true },
-    );
-    if (!giftCard) return; // gift card record no longer exists — nothing to restore onto
+    for (const share of await this.refundShares(storeId, code, rounded, orderId)) {
+      const giftCard = await this.r.giftCardModel.findOneAndUpdate(
+        { storeId, code: share.code },
+        { $inc: { balance: share.amount } },
+        { new: true },
+      );
+      if (!giftCard) continue; // gift card record no longer exists — nothing to restore onto
 
-    await this.r.giftCardTransactionModel.create({
-      storeId, giftCardId: String(giftCard._id), type: 'refund', amount: rounded,
-      balanceAfter: giftCard.balance, checkoutId: idempotencyKey, orderId, description,
-    });
+      await this.r.giftCardTransactionModel.create({
+        storeId, giftCardId: String(giftCard._id), type: 'refund', amount: share.amount,
+        balanceAfter: giftCard.balance, checkoutId: idempotencyKey, orderId, description,
+      });
+    }
+  }
+
+  /**
+   * Which card gets how much of a refund. `label` is the order's gift card label: one code, or several joined with
+   * ", ". With several, the card used last is filled first, each only up to what it paid on this order.
+   */
+  private async refundShares(storeId: string, label: string, amount: number, orderId: string): Promise<{ code: string; amount: number }[]> {
+    const codes = label.split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+    if (codes.length <= 1) return codes.map((code) => ({ code, amount }));
+
+    const cards: any[] = await this.r.giftCardModel.find({ storeId, code: { $in: codes } }).select('code').lean();
+    const idByCode = new Map(cards.map((c) => [c.code, String(c._id)]));
+    const order: any = await this.r.orderModel.findOne({ _id: orderId }).select('checkoutId').lean();
+    // A checkout split into two orders records the spend once: both orders share it.
+    const siblings: any[] = order?.checkoutId ? await this.r.orderModel.find({ checkoutId: order.checkoutId }).select('_id').lean() : [];
+    const orderIds = [...new Set([orderId, ...siblings.map((o) => String(o._id))])];
+
+    const shares: { code: string; amount: number }[] = [];
+    let left = amount;
+    for (const code of [...codes].reverse()) {
+      const giftCardId = idByCode.get(code);
+      if (!giftCardId || left <= 0) continue;
+      const rows: any[] = await this.r.giftCardTransactionModel
+        .find({ storeId, giftCardId, type: { $in: ['redeem', 'refund'] }, $or: [{ orderId: { $in: orderIds } }, { checkoutId: order?.checkoutId ?? orderId }] })
+        .select('amount').lean();
+      const spent = this.round(-rows.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+      const give = this.round(Math.min(left, Math.max(0, spent)));
+      if (give <= 0) continue;
+      shares.push({ code, amount: give });
+      left = this.round(left - give);
+    }
+    return shares;
   }
 
   /** Exposes the per-transaction ledger a seller can currently never see —
@@ -569,6 +715,7 @@ export class GiftCardsService {
     issuedByUserId: string | null; purchaserUserId: string | null; recipientEmail: string | null;
     recipientName: string | null; message: string | null; expiresAt: Date | null; purchaseIntentId?: string;
     deliverAt?: Date | null; deliveredAt?: Date | null;
+    source?: { orderId: string; orderItemId: string; unit: number };
   }) {
     let giftCard: any = null;
     for (let attempt = 0; attempt < 3 && !giftCard; attempt++) {
@@ -580,9 +727,11 @@ export class GiftCardsService {
           recipientEmail: opts.recipientEmail, recipientName: opts.recipientName,
           message: opts.message, expiresAt: opts.expiresAt,
           deliverAt: opts.deliverAt ?? null, deliveredAt: opts.deliveredAt ?? null,
+          ...(opts.source ? { sourceOrderId: opts.source.orderId, sourceOrderItemId: opts.source.orderItemId, sourceUnit: opts.source.unit } : {}),
         });
       } catch (e: any) {
-        if (e?.code !== 11000) throw e; // duplicate code — regenerate and retry
+        // A clashing code is regenerated; a clash on the order line means this unit already has its card.
+        if (e?.code !== 11000 || e?.keyPattern?.sourceOrderItemId) throw e;
       }
     }
     if (!giftCard) throw new BadRequestException('Could not generate a gift card code, please try again');

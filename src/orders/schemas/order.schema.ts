@@ -107,6 +107,13 @@ export class OrderItem {
   couponDiscountUSD: number;
 
   // Gift card discount allocated to this line at checkout — see
+  // Gift card product line: the face value of each card (see CheckoutItem.giftCardValue).
+  @Prop({ type: Number, default: null })
+  giftCardValue: number | null;
+
+  @Prop({ type: { _id: false, recipientEmail: String, recipientName: String, message: String, sendOn: String }, default: null })
+  giftRecipient: { recipientEmail: string; recipientName: string | null; message: string | null; sendOn: string | null } | null;
+
   // CheckoutItem.giftCardDiscountUSD, copied through at order creation.
   @Prop({ type: Number, default: 0 })
   giftCardDiscountUSD: number;
@@ -316,6 +323,10 @@ export class SellerOrder {
 
   @Prop({ required: true, default: 0 })
   subtotal: number;
+
+  // Gift card products inside `subtotal`: money for a future sale, so it is not counted as sales or ledger revenue now (it is when the card is spent).
+  @Prop({ type: Number, default: 0 })
+  giftCardSalesSubtotal: number;
 
   // Sum of this store's items' campaignDiscountUSD where campaignSponsorType
   // is 'platform' — the amount FinanceService.recordSale credits back on top
@@ -603,6 +614,13 @@ export class Order {
   // through at order-creation time for receipt display and seller analytics.
   @Prop({ type: String, default: null })
   couponCode: string | null;
+
+  // Every discount code used on the order (couponCode is their joined label); the free-shipping one separately.
+  @Prop({ type: [String], default: [] })
+  couponCodes: string[];
+
+  @Prop({ type: String, default: null })
+  shippingCouponCode: string | null;
 
   @Prop({ default: 0 })
   couponDiscountTotal: number;

@@ -32,6 +32,8 @@ export interface PickBestAutoDiscountArgs<T extends AutoDiscountLine> {
   isSegmentMember?: (segmentId: string) => Promise<boolean>;
   /** categoryId per product id; only called when a candidate targets categories. */
   loadCategories?: (productIds: string[]) => Promise<Map<string, string>>;
+  /** Of these products, the ones inside any of these collections; only called for collection-targeted candidates. */
+  loadCollectionProducts?: (collectionIds: string[], productIds: string[]) => Promise<Set<string>>;
 }
 
 export async function pickBestAutoDiscount<T extends AutoDiscountLine>(a: PickBestAutoDiscountArgs<T>): Promise<AutoDiscountPick<T> | null> {
@@ -46,6 +48,12 @@ export async function pickBestAutoDiscount<T extends AutoDiscountLine>(a: PickBe
   let categoryByProductId: Map<string, string> | null = null;
   if (candidates.some((d: any) => d.target === 'category') && a.loadCategories) {
     categoryByProductId = await a.loadCategories([...new Set(nonSaleItems.map((i) => i.productId))]);
+  }
+
+  const inCollections = new Map<string, Set<string>>();
+  for (const d of candidates) {
+    if (d.target !== 'collections' || !a.loadCollectionProducts) continue;
+    inCollections.set(String(d._id), await a.loadCollectionProducts((d.collectionIds ?? []).map(String), [...new Set(nonSaleItems.map((i) => i.productId))]));
   }
 
   const segmentCache = new Map<string, boolean>();
@@ -63,6 +71,8 @@ export async function pickBestAutoDiscount<T extends AutoDiscountLine>(a: PickBe
 
     const eligible = discount.target === 'store'
       ? nonSaleItems
+      : discount.target === 'collections'
+        ? nonSaleItems.filter((i) => inCollections.get(String(discount._id))?.has(i.productId))
       : discount.target === 'category'
         ? nonSaleItems.filter((i) => {
             const catId = categoryByProductId?.get(i.productId);

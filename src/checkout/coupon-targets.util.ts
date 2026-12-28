@@ -1,3 +1,5 @@
+import { toCountryCode } from '../common/country-code.util';
+
 /**
  * Shopify discount-code types, as pure rules: which cart lines a code applies to, what "Buy X get Y" takes off, what a
  * fixed amount on products is worth, and when a free-shipping code may zero a delivery rate.
@@ -120,7 +122,70 @@ export function freeShippingApplies(
   feeInCouponCurrency: number,
 ): boolean {
   const countries = coupon.shippingCountries ?? [];
-  if (countries.length > 0 && !(destinationCountry && countries.includes(destinationCountry.toUpperCase()))) return false;
+  const destination = toCountryCode(destinationCountry); // an address holds the country's name, the code list holds ISO codes
+  if (countries.length > 0 && !(destination && countries.includes(destination))) return false;
   if (coupon.maxShippingRate != null && feeInCouponCurrency > coupon.maxShippingRate) return false;
   return true;
+}
+
+/** Which of `productIds` belong to any of these collections of the store (database-backed form of the rule above). */
+export async function productsInCollections(
+  models: { productModel: any; collectionModel: any },
+  storeId: string,
+  collectionIds: string[],
+  productIds: string[],
+): Promise<Set<string>> {
+  if (!collectionIds.length || !productIds.length) return new Set();
+  const [products, collections] = await Promise.all([
+    models.productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId tags name').lean(),
+    models.collectionModel.find({ _id: { $in: collectionIds }, storeId, isDelete: false }).select('type productIds rules').lean(),
+  ]);
+  const facts: TargetProduct[] = (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name }));
+  return targetedProductIds({ appliesTo: 'collections', collectionIds }, facts, collections as TargetCollection[]);
+}
+
+// ── Combining codes (Shopify "Combinations") ─────────────────────────────────
+export type CouponClass = 'product' | 'order' | 'shipping';
+
+export interface CombinableCoupon {
+  code?: string;
+  scope?: string;
+  storeId?: string | null;
+  discountType: string;
+  appliesTo?: string | null;
+  combinesWithProduct?: boolean;
+  combinesWithOrder?: boolean;
+  combinesWithShipping?: boolean;
+}
+
+export function couponClass(c: CombinableCoupon): CouponClass {
+  if (c.discountType === 'free_shipping') return 'shipping';
+  if (c.discountType === 'bogo' || (c.appliesTo && c.appliesTo !== 'order')) return 'product';
+  return 'order';
+}
+
+const allows = (c: CombinableCoupon, other: CouponClass) =>
+  (other === 'product' ? c.combinesWithProduct : other === 'order' ? c.combinesWithOrder : c.combinesWithShipping) === true;
+
+/** A new code joins the applied ones only when every pair allows each other (same store; never two shipping codes; 5 + 1). */
+export function canCombineCodes(applied: CombinableCoupon[], next: CombinableCoupon): boolean {
+  if (applied.length === 0) return true;
+  const kind = couponClass(next);
+  const all = [...applied, next];
+  if (all.some((c) => c.scope === 'platform' || String(c.storeId) !== String(next.storeId))) return false;
+  if (all.filter((c) => couponClass(c) === 'shipping').length > 1) return false;
+  if (all.filter((c) => couponClass(c) !== 'shipping').length > 5) return false;
+  return applied.every((c) => allows(c, kind) && allows(next, couponClass(c)));
+}
+
+/** Product discounts first, then order discounts (on what is left), then shipping. */
+export function sortByClass<T extends CombinableCoupon>(coupons: T[]): T[] {
+  const rank = { product: 0, order: 1, shipping: 2 };
+  return [...coupons].sort((a, b) => rank[couponClass(a)] - rank[couponClass(b)]);
+}
+
+/** The codes on a checkout or order (older rows only have the single `couponCode`). */
+export function appliedCodes(row: { couponCodes?: string[] | null; couponCode?: string | null } | null | undefined): string[] {
+  if (row?.couponCodes?.length) return [...row.couponCodes];
+  return row?.couponCode ? [row.couponCode] : [];
 }

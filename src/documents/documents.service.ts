@@ -184,7 +184,8 @@ export class DocumentsService {
     return { url: this.downloadUrl(doc.publicId, doc.resourceType, doc.title), title: doc.title };
   }
 
-  async stats(storeId: string) {
+  async stats(storeId: string, sellerId: string) {
+    await this.owned(storeId, sellerId);
     const rows = await this.model.aggregate([
       { $match: { storeId, isDelete: false } },
       { $group: { _id: '$category', count: { $sum: 1 }, views: { $sum: '$viewCount' }, downloads: { $sum: '$downloadCount' } } },

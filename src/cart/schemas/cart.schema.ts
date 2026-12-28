@@ -38,6 +38,10 @@ export class CartItem {
   @Prop({ type: Number, default: null })
   customAmount: number | null;
 
+  // Gift card product sent as a gift: who receives the code (null = the buyer).
+  @Prop({ type: { _id: false, recipientEmail: String, recipientName: String, message: String, sendOn: String }, default: null })
+  giftRecipient: { recipientEmail: string; recipientName: string | null; message: string | null; sendOn: string | null } | null;
+
   // Snapshot of the variant's attributes at add-to-cart time (e.g.
   // [{name:'Color', value:'Red'}]) — drives the cart line item's display.
   @Prop({ type: [{ name: String, value: String }], default: [] })

@@ -30,6 +30,7 @@ import { SellerTrustService } from '@/seller-trust/seller-trust.service';
 export const PLATFORM_FEE_RATE       = 0;
 import { PAYMENT_PROCESSING_RATE, PAYMENT_PROCESSING_FIXED } from '../common/payment-fees.const';
 import { rateForPaymentRail, classifyPaymentRail } from '../commission-rules/payment-rail';
+import { giftCardPaidSettlement } from '../common/seller-payout-basis.util';
 export { PAYMENT_PROCESSING_RATE, PAYMENT_PROCESSING_FIXED };
 export const CLEARING_DAYS           = 3;      // default — non-card rails (manual bank transfer, COD)
 // Card-funded (Stripe) sales carry real chargeback exposure that can
@@ -1164,7 +1165,7 @@ export class FinanceService implements OnModuleInit {
     if (!method) throw new NotFoundException('Payout method not found');
     if (method.autoManaged) {
       throw new BadRequestException(
-        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Integrations page) to remove it instead.',
+        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Settings -> Payments) to remove it instead.',
       );
     }
 
@@ -1206,7 +1207,7 @@ export class FinanceService implements OnModuleInit {
     if (!method) throw new NotFoundException('Payout method not found');
     if (method.autoManaged) {
       throw new BadRequestException(
-        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Integrations page) to remove it instead.',
+        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Settings -> Payments) to remove it instead.',
       );
     }
     if (method.isDefault) throw new BadRequestException('Cannot delete the default payout method — set another as default first');
@@ -1922,6 +1923,26 @@ export class FinanceService implements OnModuleInit {
   // ═══════════════════════════════════════════════════════════════════════════
 
   /**
+   * The gift card part of an order's sale and the fee rate on it. Charged only when the store takes payments through a
+   * third-party gateway (its own Safepay, PayFast, PayPal…) or this order used one; a store with only COD / bank transfer
+   * / Solvexo card payments pays nothing. Till (POS) sales are exempt.
+   */
+  private async giftCardFeeFor(storeId: string, orderId: string, paymentMethodType: string): Promise<{ base: number; rate: number }> {
+    const none = { base: 0, rate: 0 };
+    if (paymentMethodType === 'pos' || !/^[a-f0-9]{24}$/i.test(String(orderId))) return none;
+    const order: any = await this.db.repositories.orderModel?.findById?.(orderId)?.select?.('sellerOrders')?.lean?.();
+    const base = giftCardPaidSettlement(order?.sellerOrders?.find((so: any) => String(so.storeId) === String(storeId)));
+    if (!(base > 0)) return none;
+    if (classifyPaymentRail(paymentMethodType) !== 'third_party') {
+      const rows: any[] = (await this.db.repositories.storeIntegrationModel
+        ?.find?.({ storeId, type: 'payment', isEnabledForCheckout: true })?.select?.('provider')?.lean?.()) ?? [];
+      if (!rows.some((r) => classifyPaymentRail(r.provider) === 'third_party')) return none;
+    }
+    const { rate } = await this.commissionRulesService.resolveRate(storeId);
+    return { base, rate };
+  }
+
+  /**
    * Record a completed sale and deduct platform + processing fees.
    * Call this from OrdersService when an order is marked as completed.
    *
@@ -1989,7 +2010,10 @@ export class FinanceService implements OnModuleInit {
       ? { rate: 0, source: 'settled_via_connect' as const }
       : rateForPaymentRail(await this.commissionRulesService.resolveRate(storeId), paymentMethodType);
     const feeBase       = Math.max(0, saleAmount - Math.max(0, giftCreditShare));
-    const platformFee   = this.round(feeBase * platformFeeRate);
+    // Shopify: what a buyer pays with a gift card still carries the plan's third-party fee when the store takes payments
+    // through its own gateway (no gateway charged anything on that part, and no fee was taken when the card was sold).
+    const giftCardFee   = platformHoldsFunds ? { base: 0, rate: 0 } : await this.giftCardFeeFor(storeId, orderId, paymentMethodType);
+    const platformFee   = this.round(this.round(feeBase * platformFeeRate) + this.round(giftCardFee.base * giftCardFee.rate));
     const processingFee = chargesProcessingFee ? this.round(feeBase * PAYMENT_PROCESSING_RATE + PAYMENT_PROCESSING_FIXED) : 0;
     const netAmount     = this.round(saleAmount - platformFee - processingFee);
 
@@ -2033,14 +2057,16 @@ export class FinanceService implements OnModuleInit {
           ...(settledViaConnect ? { settledViaConnect: true } : {}),
           ...(recordedAtPlacement ? { recordedAt: 'placement' } : {}),
           ...(giftCreditShare > 0 ? { giftCreditShare: this.round(giftCreditShare) } : {}),
+          ...(giftCardFee.base * giftCardFee.rate > 0 ? { giftCardFeeBase: giftCardFee.base, giftCardFeeRate: giftCardFee.rate } : {}),
           // Sales tax inside `saleAmount` (same currency) — what the seller owes the tax authority, never an estimate.
           ...(taxCollected > 0 ? { taxCollected: this.round(taxCollected) } : {}),
         },
       });
       await saleTx.save({ session });
 
-      // Ledger: fee entry — a Connect sale has no ledger fee at all (it was an application_fee on the charge).
-      const feeTx = settledViaConnect ? null : new this.txModel({
+      // Ledger: fee entry — a Connect sale has no ledger fee (it was an application_fee on the charge), except the
+      // gift card part of it, which that charge never included.
+      const feeTx = settledViaConnect && platformFee <= 0 ? null : new this.txModel({
         storeId, sellerId, currency,
         type: 'fee',
         amount: -(platformFee + processingFee),
@@ -2048,7 +2074,9 @@ export class FinanceService implements OnModuleInit {
         balanceAfter: balance.availableBalance,
         description: chargesProcessingFee
           ? `Platform Fee (${(platformFeeRate * 100).toFixed(1)}%) + Card Processing — Order #${orderId}`
-          : `Platform Fee (${(platformFeeRate * 100).toFixed(1)}%) — Order #${orderId}`,
+          : giftCardFee.base * giftCardFee.rate > 0
+            ? `Platform Fee (incl. gift card payment at ${(giftCardFee.rate * 100).toFixed(1)}%) — Order #${orderId}`
+            : `Platform Fee (${(platformFeeRate * 100).toFixed(1)}%) — Order #${orderId}`,
         referenceId: orderId,
         referenceType: 'order',
         status: 'completed',

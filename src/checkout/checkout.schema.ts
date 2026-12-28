@@ -127,6 +127,13 @@ export class CheckoutItem {
   @Prop({ type: Number, default: 0 })
   giftCardDiscountUSD: number;
 
+  // Set only on a gift card product line: the value (store currency) each issued card is worth. Such a line is never discounted or taxed.
+  @Prop({ type: Number, default: null })
+  giftCardValue: number | null;
+
+  @Prop({ type: { _id: false, recipientEmail: String, recipientName: String, message: String, sendOn: String }, default: null })
+  giftRecipient: { recipientEmail: string; recipientName: string | null; message: string | null; sendOn: string | null } | null;
+
   @Prop({ type: Number, default: null })
   priceBeforeGiftCard: number | null;
 
@@ -355,6 +362,13 @@ export class Checkout {
   @Prop({ type: String, default: null })
   couponStoreId: string | null;
 
+  // Every applied discount code (couponCode is their joined label), and which of them is the free-shipping one.
+  @Prop({ type: [String], default: [] })
+  couponCodes: string[];
+
+  @Prop({ type: String, default: null })
+  couponShippingCode: string | null;
+
   // Distinguishes a real Coupon from a LoyaltyReward redemption voucher
   // sharing this same couponCode/couponStoreId slot — see
   // CheckoutService.applyCoupon's reward-voucher fallback and
@@ -378,6 +392,10 @@ export class Checkout {
   // A free-shipping discount code is applied: the delivery fee is zeroed when a shipping option is priced.
   @Prop({ type: Boolean, default: false })
   couponFreeShipping: boolean;
+
+  // Several gift cards can pay one order: how much each one covers (store currency). `giftCardCode` is their joined label.
+  @Prop({ type: [{ _id: false, code: String, amount: Number }], default: [] })
+  giftCards: { code: string; amount: number }[];
 
   @Prop({ type: String, default: null })
   giftCardStoreId: string | null;

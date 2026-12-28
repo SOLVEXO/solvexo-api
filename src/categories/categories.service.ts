@@ -153,8 +153,10 @@ export class CategoriesService {
         if (!isValidObjectId(parentId)) {
           throw new BadRequestException('Parent category not found');
         }
+        // Only the shared tree: without this a seller could hang a category under another store's category.
         parent = await categoryModel.findOne({
           _id: parentId,
+          storeId: null,
           status: 'active',
           isDelete: false,
         });

@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsInt, IsNotEmpty, IsNumber, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsInt, IsNotEmpty, IsNumber, IsObject, Min, Max } from 'class-validator';
 
 export class AddToCartDto {
   // Which store's storefront this cart belongs to — a buyer's cart is
@@ -29,4 +29,9 @@ export class AddToCartDto {
   @Min(0)
   @Max(1_000_000)
   customAmount?: number;
+
+  // Gift card products only: "send as a gift" details (checked again by the service).
+  @IsOptional()
+  @IsObject()
+  giftRecipient?: { recipientEmail?: string; recipientName?: string; message?: string; sendOn?: string };
 }

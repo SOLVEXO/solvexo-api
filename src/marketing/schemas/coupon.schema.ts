@@ -122,6 +122,16 @@ export class Coupon {
   @Prop({ type: Boolean, default: true })
   combinesWithAutomatic: boolean;
 
+  // Shopify "Combinations" with other discount codes, per kind. A pair combines only when both allow each other.
+  @Prop({ type: Boolean, default: false })
+  combinesWithProduct: boolean;
+
+  @Prop({ type: Boolean, default: false })
+  combinesWithOrder: boolean;
+
+  @Prop({ type: Boolean, default: false })
+  combinesWithShipping: boolean;
+
   // Was previously 100%-missing — a coupon was either active from the
   // moment it was created or not at all, with no way to schedule a future
   // sale's code ahead of time (e.g. creating a Black Friday code in
