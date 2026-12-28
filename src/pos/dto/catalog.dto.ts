@@ -25,7 +25,7 @@ export class UpdateCatalogVariantDto {
 /** Stock changes always go through a stock movement (never an overwrite): a signed delta + a reason. */
 export class AdjustCatalogStockDto {
   @ApiProperty({ example: -2, description: 'Units to add (positive) or remove (negative); never 0' })
-  @Type(() => Number) @IsInt() delta: number;
+  @Type(() => Number) @IsNumber({ maxDecimalPlaces: 3 }) delta: number; // whole units; a weighed (kg) item takes up to 3 decimals — the service refuses a fraction on a unit item
 
   @ApiProperty({ enum: STOCK_ADJUSTMENT_REASONS as unknown as string[] })
   @IsIn(STOCK_ADJUSTMENT_REASONS as unknown as string[]) reason: string;

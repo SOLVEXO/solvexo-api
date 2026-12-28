@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { addQty, isWeighedItem } from './pos.service';
 import { computeInsights, dailySummaryText, SoldAgg, StockVariant } from './pos-insights.service';
 
 const sold = (id: string, qty: number, net: number, cost: number, name = id): SoldAgg => ({ variantId: id, name, qty, netMinor: net, costMinor: cost, costedNetMinor: cost > 0 ? net : 0 });
@@ -50,5 +51,22 @@ describe('L11 computeInsights', () => {
   it('summary text', () => {
     const t = dailySummaryText('Shop', { salesCount: 1, netMinor: 1200, yesterdayNetMinor: 1000, top: 'Tea', lowStock: 2 }, (m) => `Rs ${m / 100}`);
     expect(t).toBe('Shop — today: 1 sale, Rs 12 (+20% vs yesterday). Best seller: Tea. 2 items to reorder.');
+  });
+
+  it('FIX-10c: weighed items keep decimal kg and their unit through best sellers / slow movers', () => {
+    const r = computeInsights([{ ...sold('w', 0.75, 15000, 9000, 'Tomatoes'), unit: 'kg' }, sold('u', 3, 300, 150)], [v('w', 19.25, { unit: 'kg' })], 30, now);
+    const w = r.bestSellers.find((x) => x.variantId === 'w')!;
+    expect(w.qty).toBe(0.75);
+    expect((w as any).unit).toBe('kg');
+    expect((r.bestSellers.find((x) => x.variantId === 'u') as any).unit).toBeUndefined();
+    expect(r.slowMovers[0]).toMatchObject({ variantId: 'w', stock: 19.25, unit: 'kg' });
+  });
+
+  it('FIX-10c: weighed quantities add exactly (0.3 + 0.4 kg = 0.7 kg)', () => {
+    expect(addQty(0.3, 0.4)).toBe(0.7);
+    expect(addQty(0.1, 0.2)).toBe(0.3);
+    expect(isWeighedItem({ soldBy: 'weight', qty: 1 })).toBe(true);
+    expect(isWeighedItem({ qty: 0.75 })).toBe(true);
+    expect(isWeighedItem({ soldBy: 'unit', qty: 2 })).toBe(false);
   });
 });

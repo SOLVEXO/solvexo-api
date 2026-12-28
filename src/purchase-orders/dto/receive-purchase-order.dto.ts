@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { Type } from 'class-transformer';
-import { IsArray, IsDateString, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, ValidateNested, ArrayMinSize } from 'class-validator';
+import { IsArray, IsDateString, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested, ArrayMinSize } from 'class-validator';
 
 class ReceiveLineDto {
   // The PurchaseOrderItem sub-document's own _id (not productId/variantId) —
@@ -9,10 +9,10 @@ class ReceiveLineDto {
   @IsString() @IsNotEmpty()
   itemId: string;
 
-  @IsInt() @Min(0)
+  @IsNumber({ maxDecimalPlaces: 3 }) @Min(0)
   quantityReceived: number;
 
-  @IsOptional() @IsInt() @Min(0)
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0)
   quantityDamaged?: number;
 
   // Only meaningful when the line's variant has `trackLots: true` (see

@@ -125,10 +125,15 @@ export class StockCountsService {
    *  entering one SKU at a time (scan/search → type count → move on),
    *  never one big bulk submit. */
   async submitCount(storeId: string, sellerId: string, id: string, itemId: string, countedQty: number) {
-    if (!Number.isInteger(countedQty) || countedQty < 0) {
-      throw new BadRequestException('Counted quantity must be a whole number that is 0 or more');
+    if (!Number.isFinite(countedQty) || countedQty < 0 || Math.abs(Math.round(countedQty * 1000) - countedQty * 1000) > 1e-6) {
+      throw new BadRequestException('Counted quantity must be 0 or more (whole units; kg items up to 3 decimals)');
     }
-    await this.getOwned(storeId, sellerId, id);
+    const owned: any = await this.getOwned(storeId, sellerId, id);
+    if (!Number.isInteger(countedQty)) {
+      const it = ((owned?.items ?? []) as any[]).find((i) => String(i._id) === String(itemId));
+      const v: any = it ? await this.repos.productVariantModel.findById(it.variantId).select('soldByWeight').lean() : null;
+      if (v?.soldByWeight !== true) throw new BadRequestException('This item is counted in whole units');
+    }
     // Single atomic positional write — two people counting different lines at once can no longer overwrite each other
     // (the old load-modify-save replaced the whole document), and a count that closed meanwhile is refused.
     const updated = await this.repos.stockCountModel.findOneAndUpdate(

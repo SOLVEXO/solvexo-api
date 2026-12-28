@@ -457,7 +457,8 @@ export class PurchaseOrdersService {
       if (seen.has(line.itemId)) throw new BadRequestException('Each purchase-order line can appear only once per receipt');
       seen.add(line.itemId);
       for (const q of [line.quantityReceived ?? 0, line.quantityDamaged ?? 0]) {
-        if (!Number.isInteger(q) || q < 0) throw new BadRequestException('Received and damaged quantities must be whole numbers that are 0 or more');
+        // whole units — or up to 3 decimals (kg) for a weighed item; the per-variant check below refuses a fraction on a unit item
+        if (!Number.isFinite(q) || q < 0 || Math.abs(Math.round(q * 1000) - q * 1000) > 1e-6) throw new BadRequestException('Received and damaged quantities must be 0 or more, in whole units (kg items: up to 3 decimals)');
       }
     }
     // Make sure the receiving location has a stock row for each variant first (idempotent; kept outside the transaction).
@@ -499,13 +500,16 @@ export class PurchaseOrdersService {
       if (!item) throw new BadRequestException(`Line item ${line.itemId} not found on this purchase order`);
       const goodQty = line.quantityReceived ?? 0;
       const damagedQty = line.quantityDamaged ?? 0;
-      const totalThisReceipt = goodQty + damagedQty;
+      const totalThisReceipt = Math.round((goodQty + damagedQty) * 1000) / 1000;
       if (totalThisReceipt <= 0) continue;
 
       const variant = await this.repos.productVariantModel.findOne({ _id: item.variantId, isDelete: false }).session(session);
       if (!variant) {
         discrepancies.push(`${item.name}: its variant no longer exists — skipped`);
         continue;
+      }
+      if ((!Number.isInteger(goodQty) || !Number.isInteger(damagedQty)) && !(variant as any).soldByWeight) {
+        throw new BadRequestException(`${item.name} is counted in whole units`);
       }
 
       // Serial-tracked variant — one real serial per good unit, required
@@ -545,6 +549,11 @@ export class PurchaseOrdersService {
         { $inc: { stock: totalThisReceipt, damagedStock: damagedQty }, $set: { costPrice: round(newCost), costPriceMinor: costTwin(round(newCost), expOf(po.currency)) } },
         { session },
       );
+      if (!Number.isInteger(totalThisReceipt) || !Number.isInteger(damagedQty)) {
+        // kg stock: $inc on floats drifts (10 + 0.3 + 0.4 = 10.700000000000001) — snap back to 3 decimals
+        const cur: any = await this.repos.productVariantModel.findById(item.variantId).select('stock damagedStock').session(session).lean();
+        await this.repos.productVariantModel.updateOne({ _id: item.variantId }, { $set: { stock: Math.round((cur?.stock ?? 0) * 1000) / 1000, damagedStock: Math.round((cur?.damagedStock ?? 0) * 1000) / 1000 } }, { session });
+      }
 
       // Real batch/lot ledger row — see StockLot's doc comment. Kept IN
       // ADDITION to the weighted-average `costPrice` update above (never
@@ -581,8 +590,8 @@ export class PurchaseOrdersService {
         }
       }
 
-      item.quantityReceived += goodQty;
-      item.quantityDamaged += damagedQty;
+      item.quantityReceived = Math.round((item.quantityReceived + goodQty) * 1000) / 1000;
+      item.quantityDamaged = Math.round((item.quantityDamaged + damagedQty) * 1000) / 1000;
       const receivedSoFar = item.quantityReceived + item.quantityDamaged;
       if (receivedSoFar > item.quantityOrdered) {
         discrepancies.push(`${item.name}: received ${receivedSoFar} of ${item.quantityOrdered} ordered (over-shipped by ${receivedSoFar - item.quantityOrdered})`);

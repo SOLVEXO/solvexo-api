@@ -252,7 +252,8 @@ describe('POS catalog edits (manager approval, audit, storefront visibility)', (
     expect(await bad(UpdateCatalogVariantDto, { hsCode: '0902.40.90' })).toEqual([]);
     expect(await bad(UpdateCatalogVariantDto, { barcode: 'x'.repeat(65) })).toContain('barcode');
     expect(await bad(UpdateCatalogVariantDto, { categoryId: 'nope' })).toContain('categoryId');
-    expect(await bad(AdjustCatalogStockDto, { delta: 1.5, reason: 'correction' })).toContain('delta');
+    expect(await bad(AdjustCatalogStockDto, { delta: 1.0005, reason: 'correction' })).toContain('delta'); // at most 3 decimals (a fraction on a unit item is refused by the service)
+    expect(await bad(AdjustCatalogStockDto, { delta: 1.5, reason: 'correction' })).toEqual([]); // kg item
     expect(await bad(AdjustCatalogStockDto, { delta: 1, reason: 'because' })).toContain('reason');
     expect(await bad(AdjustCatalogStockDto, { delta: 3, reason: 'correction' })).toEqual([]);
   });

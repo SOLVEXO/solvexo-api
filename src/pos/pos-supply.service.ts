@@ -27,8 +27,10 @@ const minorOf = (v: any, field: string, { allowZero = true }: { allowZero?: bool
   if (!isSafeMinor(v) || v < 0 || (!allowZero && v === 0)) throw err(400, 'INVALID_AMOUNT', `${field} must be a whole number of minor units${allowZero ? ' (0 or more)' : ' above 0'}`);
   return v;
 };
-const qtyOf = (v: any, field: string, min = 0): number => {
-  if (!Number.isInteger(v) || v < min) throw err(400, 'INVALID_QUANTITY', `${field} must be a whole number${min ? ` of at least ${min}` : ' (0 or more)'}`);
+/** A quantity: a whole number — or, for a weighed (kg) item (`decimals`), up to 3 decimals. */
+const qtyOf = (v: any, field: string, min = 0, decimals = false): number => {
+  const ok = decimals ? typeof v === 'number' && Number.isFinite(v) && Math.abs(Math.round(v * 1000) - v * 1000) < 1e-6 : Number.isInteger(v);
+  if (!ok || v < min || (decimals && min > 0 && v < 0.001)) throw err(400, 'INVALID_QUANTITY', `${field} must be a whole number${decimals ? ' (kg items: up to 3 decimals)' : ''}${min ? ` of at least ${min}` : ' (0 or more)'}`);
   return v;
 };
 
@@ -220,9 +222,9 @@ export class PosSupplyService {
       if (!Types.ObjectId.isValid(variantId)) throw err(400, 'VARIANT_REQUIRED', 'Each line needs a product variant');
       if (seen.has(variantId)) throw err(400, 'DUPLICATE_LINE', 'The same product appears twice — combine the quantities into one line');
       seen.add(variantId);
-      const quantityOrdered = qtyOf(it.quantityOrdered, 'quantityOrdered', 1);
       const unitCostMinor = minorOf(it.unitCostMinor, 'unitCostMinor');
       const v: any = await this.r.productVariantModel.findOne({ _id: variantId, isDelete: false }).lean();
+      const quantityOrdered = qtyOf(it.quantityOrdered, 'quantityOrdered', 1, v?.soldByWeight === true);
       const p: any = v ? await this.r.productModel.findOne({ _id: v.productId, storeId, isDelete: false }).select('name images').lean() : null;
       if (!v || !p) throw err(404, 'VARIANT_NOT_FOUND', 'A product on this purchase order was not found in your store');
       out.push({ productId: v.productId, variantId, name: p.name, image: p.images?.[0] ?? null, sku: v.sku ?? null, options: v.options ?? [], quantityOrdered, quantityReceived: 0, quantityDamaged: 0, quantityReturned: 0, unitCost: fromMinor(unitCostMinor, exp) });
@@ -363,7 +365,7 @@ export class PosSupplyService {
       if (!key) throw err(400, 'LINE_REQUIRED', direct ? 'Each line needs a variant' : 'Each line needs its purchase-order line');
       if (seen.has(key)) throw err(400, 'DUPLICATE_LINE', 'Each line can appear only once per receipt');
       seen.add(key);
-      const qtyGood = qtyOf(l.qtyGood ?? 0, 'qtyGood'); const qtyDamaged = qtyOf(l.qtyDamaged ?? 0, 'qtyDamaged');
+      const qtyGood = qtyOf(l.qtyGood ?? 0, 'qtyGood', 0, true); const qtyDamaged = qtyOf(l.qtyDamaged ?? 0, 'qtyDamaged', 0, true); // a fraction on a unit item is refused by the receipt (PurchaseOrdersService)
       if (qtyGood + qtyDamaged === 0) throw err(400, 'INVALID_QUANTITY', 'A receipt line needs a quantity');
       if (direct) minorOf(l.unitCostMinor, 'unitCostMinor');
       else if (l.unitCostMinor !== undefined && !costs) throw err(400, 'COST_NOT_ALLOWED', 'A cashier receives at the purchase-order cost.');

@@ -231,11 +231,13 @@ export class PosInventoryService {
 
   async adjust(req: Req, storeId: string, variantId: string, dto: { delta: number; reason: string; note?: string; locationId?: string }, t: Tokens) {
     const delta = Number(dto?.delta);
-    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 100_000) throw new BadRequestException({ statusCode: 400, code: 'DELTA_INVALID', message: 'Say how many units to add or remove' });
+    const fractional = Number.isFinite(delta) && !Number.isInteger(delta);
+    if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 100_000 || (fractional && Math.abs(Math.round(delta * 1000) - delta * 1000) > 1e-6)) throw new BadRequestException({ statusCode: 400, code: 'DELTA_INVALID', message: 'Say how many units to add or remove' });
     if (!(POS_ADJUST_REASONS as readonly string[]).includes(dto?.reason)) throw new BadRequestException({ statusCode: 400, code: 'REASON_INVALID', message: 'Pick a reason', allowed: POS_ADJUST_REASONS });
     const note = (dto.note ?? '').toString().trim().slice(0, 300) || undefined;
     if (dto.reason === 'other' && !note) throw new BadRequestException({ statusCode: 400, code: 'NOTE_REQUIRED', message: 'Say why' });
-    const v: any = await this.loadVariant(storeId, variantId, 'costPrice costPriceMinor productId sku unlimitedStock storeId');
+    const v: any = await this.loadVariant(storeId, variantId, 'costPrice costPriceMinor productId sku unlimitedStock storeId soldByWeight');
+    if (fractional && v.soldByWeight !== true) throw new BadRequestException({ statusCode: 400, code: 'DELTA_INVALID', message: 'This item is counted in whole units' });
     if (v.unlimitedStock) throw new BadRequestException({ statusCode: 400, code: 'UNLIMITED_STOCK', message: 'This item has unlimited stock' });
     const exp = await this.exp(storeId);
     const costMinor = v.costPriceMinor ?? (v.costPrice != null ? toMinor(v.costPrice, exp) : 0);
@@ -271,7 +273,7 @@ export class PosInventoryService {
   }
   async countEnter(req: Req, storeId: string, id: string, itemId: string, countedQty: number, t: Tokens) {
     await this.gate(req, storeId, 'inventory.count.enter', t);
-    if (!Number.isInteger(countedQty) || countedQty < 0 || countedQty > 1_000_000) throw new BadRequestException({ statusCode: 400, code: 'QTY_INVALID', message: 'Enter a whole number of units, zero or more' });
+    if (!Number.isFinite(countedQty) || countedQty < 0 || countedQty > 1_000_000 || Math.abs(Math.round(countedQty * 1000) - countedQty * 1000) > 1e-6) throw new BadRequestException({ statusCode: 400, code: 'QTY_INVALID', message: 'Enter the counted quantity (whole units; kg items up to 3 decimals), zero or more' });
     return { success: true, data: await this.counts.submitCount(storeId, req.user.userId, id, itemId, countedQty) };
   }
   async countFinish(req: Req, storeId: string, id: string, t: Tokens) {

@@ -75,6 +75,15 @@ import { PosTokenRevocationService } from './pos-token-revocation.service';
 import { currentDeviceScope } from './pos-device-scope';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 
+/** A stock change: `$inc` for whole units; for kg (decimals) an exact 3-decimal add, so 10 − 0.3 − 0.4 stays 9.3 (not 9.299999999999999). */
+/** The options for [stockDelta]: only a pipeline (decimal) update needs `updatePipeline`. */
+export const stockOpts = (d: number): any[] => (Number.isInteger(d) ? [] : [{ updatePipeline: true }]);
+export const stockDelta = (d: number): any => (Number.isInteger(d) ? { $inc: { stock: d } } : [{ $set: { stock: { $round: [{ $add: ['$stock', d] }, 3] } } }]);
+/** Quantities of weighed items are decimal kg: add them exactly to 3 decimals (0.3 + 0.4 = 0.7, not 0.7000000000000001). */
+export const addQty = (a: number, b: number): number => Math.round((Number(a || 0) + Number(b || 0)) * 1000) / 1000;
+/** A sale line sold by weight: the explicit marker, or (older lines) a fractional quantity. */
+export const isWeighedItem = (i: any): boolean => i?.soldBy === 'weight' || (i?.soldBy == null && Number.isFinite(Number(i?.qty)) && !Number.isInteger(Number(i.qty)));
+
 /** 409 for a *business* conflict — final, never to be retried by a client. (The idempotency
  *  "same key still running" 409 is a different, retryable code: IDEMPOTENCY_IN_PROGRESS.) */
 function businessConflict(code: string, message: string): ConflictException {
@@ -2550,7 +2559,7 @@ export class PosService {
     const summary = this.summarizeSales(sales, reversed, exp);
 
     const hourlyMap: Record<number, number> = {};
-    const productSales: Record<string, { name: string; qty: number; revenue: number }> = {};
+    const productSales: Record<string, { name: string; qty: number; revenue: number; unit?: 'kg' }> = {};
     for (const sale of sales) {
       const hour = localHour((sale as any).createdAt, tz);
       hourlyMap[hour] = roundMoney((hourlyMap[hour] || 0) + (sale as any).total, exp);
@@ -2558,7 +2567,7 @@ export class PosService {
         // custom items (no product) are grouped under one row, "Custom item"
         const key = item.isCustom ? 'custom' : item.productId;
         if (!productSales[key]) productSales[key] = { name: item.isCustom ? 'Custom item' : item.name, qty: 0, revenue: 0 };
-        productSales[key].qty += item.qty;
+        productSales[key].qty = addQty(productSales[key].qty, item.qty); if (isWeighedItem(item)) productSales[key].unit = 'kg';
         productSales[key].revenue = roundMoney(productSales[key].revenue + item.lineTotal, exp);
       }
     }
@@ -2621,12 +2630,12 @@ export class PosService {
       this.r.saleModel.find({ ...scope, status: { $in: ['refunded', 'voided'] } }).select(proj).lean(),
     ]);
     const summary = this.summarizeSales(sales, reversed, exp);
-    const productSales: Record<string, { name: string; qty: number; revenue: number }> = {};
+    const productSales: Record<string, { name: string; qty: number; revenue: number; unit?: 'kg' }> = {};
     for (const sale of sales) {
       for (const item of sale.items ?? []) {
         const key = item.isCustom ? 'custom' : item.productId;
         if (!productSales[key]) productSales[key] = { name: item.isCustom ? 'Custom item' : item.name, qty: 0, revenue: 0 };
-        productSales[key].qty += item.qty;
+        productSales[key].qty = addQty(productSales[key].qty, item.qty); if (isWeighedItem(item)) productSales[key].unit = 'kg';
         productSales[key].revenue = roundMoney(productSales[key].revenue + item.lineTotal, exp);
       }
     }
@@ -2958,7 +2967,8 @@ export class PosService {
           unlimitedStock: { $ne: true },
           $expr: { $gte: [opts.includeExpired?.has(String(item.variantId)) ? AVAILABLE_STOCK_INCL_EXPIRED_EXPR : AVAILABLE_STOCK_EXPR, item.qty] },
         },
-        { $inc: { stock: -item.qty } },
+        stockDelta(-item.qty),
+        ...stockOpts(item.qty),
       );
       if (result.modifiedCount > 0) {
         taken.push({ variantId: String(item.variantId), qty: item.qty });
@@ -2973,7 +2983,7 @@ export class PosService {
         // negative — the shortfall is reported (opts.oversold → audit log, inventory activity, needs-review flag).
         // Online sales never take this branch: they keep the strict no-negative rule.
         opts.oversold?.push({ variantId: String(item.variantId), sku: item.sku, requested: item.qty, available: Math.max(0, availableStock(trackedVariant)) });
-        await this.r.productVariantModel.updateOne({ _id: item.variantId }, { $inc: { stock: -item.qty } });
+        await this.r.productVariantModel.updateOne({ _id: item.variantId }, stockDelta(-item.qty), ...stockOpts(item.qty));
         taken.push({ variantId: String(item.variantId), qty: item.qty });
         await drainLocationStock(this.r, String(item.variantId), item.qty, { preferLocationId: locationId });
         continue;
@@ -2990,7 +3000,7 @@ export class PosService {
   private async releaseStock(taken: Array<{ variantId: string; qty: number }>, locationId: string | null): Promise<void> {
     for (const t of taken) {
       try {
-        await this.r.productVariantModel.updateOne({ _id: t.variantId }, { $inc: { stock: t.qty } });
+        await this.r.productVariantModel.updateOne({ _id: t.variantId }, stockDelta(t.qty), ...stockOpts(t.qty));
         await restoreLocationStock(this.r, t.variantId, t.qty, { preferLocationId: locationId });
       } catch (e: any) {
         // eslint-disable-next-line no-console
@@ -3014,7 +3024,7 @@ export class PosService {
     );
     for (const item of items) {
       if (!(item.qty > 0) || unlimited.has(String(item.variantId))) continue;
-      await this.r.productVariantModel.findByIdAndUpdate(item.variantId, { $inc: { stock: item.qty } });
+      await this.r.productVariantModel.findByIdAndUpdate(item.variantId, stockDelta(item.qty), ...stockOpts(item.qty));
       await restoreLocationStock(this.r, String(item.variantId), item.qty, { preferLocationId: locationId });
     }
   }
@@ -3885,13 +3895,13 @@ export class PosService {
     const summary = this.summarizeSales(sales, reversed, exp);
 
     const dailyMap: Record<string, number> = {};
-    const productSales: Record<string, { name: string; qty: number; revenue: number }> = {};
+    const productSales: Record<string, { name: string; qty: number; revenue: number; unit?: 'kg' }> = {};
     for (const sale of sales) {
       const day = localKey((sale as any).createdAt, rangeTz);
       dailyMap[day] = roundMoney((dailyMap[day] || 0) + (sale as any).total, exp);
       for (const item of (sale as any).items) {
         if (!productSales[item.productId]) productSales[item.productId] = { name: item.name, qty: 0, revenue: 0 };
-        productSales[item.productId].qty += item.qty;
+        productSales[item.productId].qty = addQty(productSales[item.productId].qty, item.qty); if (isWeighedItem(item)) productSales[item.productId].unit = 'kg';
         productSales[item.productId].revenue = roundMoney(productSales[item.productId].revenue + item.lineTotal, exp);
       }
     }
