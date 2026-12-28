@@ -198,6 +198,18 @@ describe('receiving: partial receipts, caps, lots, bills', () => {
     expect([entry.type, entry.amountMinor, entry.supplierInvoiceNumber]).toEqual(['bill', 1500, 'INV-77']);
   });
 
+  it('FIX-10e: a receipt line states soldByWeight from its variant (a kg receipt of an exact 2 kg is still a kg line); a unit line says false', async () => {
+    const w = await world({ stock: 10, costMinor: 100 });
+    const line = { variantId: w.s.variantId, qtyGood: 2, unitCostMinor: 300 };
+    const before = (await sup.receive(device(w.s), w.s.storeId, { supplierId: w.supplier.id, requestId: rid(), lines: [line] }, w.M)).data;
+    expect(before.receipt.lines[0].soldByWeight).toBe(false);
+    await r.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(w.s.variantId) }, { $set: { soldByWeight: true } });
+    const kg = (await sup.receive(device(w.s), w.s.storeId, { supplierId: w.supplier.id, requestId: rid(), lines: [line] }, w.M)).data;
+    expect(kg.receipt.lines[0].soldByWeight).toBe(true);
+    const list = (await sup.receipts(device(w.s), w.s.storeId, {}, w.M)).data.receipts as any[];
+    expect(list.map((x) => x.lines[0].soldByWeight).sort()).toEqual([true, true]); // the flag reflects the variant today, on every receipt of it
+  });
+
   it('a lot-tracked product needs a lot number; the lot carries expiry and cost; selling then takes the EARLIEST expiry first (FEFO)', async () => {
     const w = await world({ trackLots: true });
     const po = await w.approved(20, 400);
