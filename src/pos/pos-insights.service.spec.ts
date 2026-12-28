@@ -23,6 +23,18 @@ describe('L11 computeInsights', () => {
     expect(a.estimatedCostMinor).toBe(100 * a.suggestedQty);
   });
 
+  it('FIX-10: a well-stocked seller without a reorder point is NOT suggested (and reorderInfo says why); it appears once stock falls under 7 days of cover or to its reorder point', () => {
+    const sales = [sold('a', 42, 4200, 2100)]; // 1.4 / day over 30 days
+    const well = computeInsights(sales, [v('a', 58)], 30, now);
+    expect(well.reorder).toEqual([]);
+    expect(well.reorderInfo).toEqual({ leadDays: 7, coverDays: 14, considered: 1, withReorderPoint: 0, selling: 1 });
+    expect(computeInsights(sales, [v('a', 9)], 30, now).reorder.map((x) => x.variantId)).toEqual(['a']); // 6.4 days of cover
+    expect(computeInsights(sales, [v('a', 10)], 30, now).reorder).toEqual([]); // 7.1 days
+    const atPoint = computeInsights(sales, [v('a', 30, { reorderPoint: 30 })], 30, now);
+    expect(atPoint.reorder.map((x) => x.variantId)).toEqual(['a']); // at its reorder point even with plenty of cover
+    expect(atPoint.reorderInfo.withReorderPoint).toBe(1);
+  });
+
   it('slow movers (over 90 days of cover) and dead stock (in stock, no sales, older than the window)', () => {
     const r = computeInsights([sold('s', 1, 100, 50)], [v('s', 500), v('dead', 10, { createdAt: new Date('2026-01-01') }), v('new', 10, { createdAt: new Date('2026-12-20') }), v('empty', 0)], 30, now);
     expect(r.slowMovers.map((x) => x.variantId)).toEqual(['s']);

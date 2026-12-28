@@ -43,6 +43,7 @@ export const POS_CAPABILITIES = {
     'giftCards', // L5 api/pos/gift-cards/:storeId balance/sell/activate/topup/redeem/reverse (online-only tender)
     'promotions', // L5 GET api/pos/sync/:storeId/promotions (automatic promotions cache: bogo, tiers, bundle, time window)
     'homeGrid', // L6 GET/PUT api/pos/store/home-grid/:storeId (+ /suggestions): custom sell-screen tiles per store / register
+    'variantWeightEdit', // FIX-10: PATCH catalog-admin variant accepts soldByWeight (create/add-variant already did)
     'scale', // L7 GET/PUT api/pos/store/scale/:storeId: weighing-scale label rules + collision report; variants may be soldByWeight (fractional qty)
     'customerDisplay', // L4 PUT/GET api/pos/display/:storeId/:pairId: server relay for the customer-facing display
     'insightsEmail', // L11 GET/PUT api/pos/insights/:storeId/email: owner opt-in end-of-day e-mail

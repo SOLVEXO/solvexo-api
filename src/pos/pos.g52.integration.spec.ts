@@ -89,6 +89,20 @@ describe('G5.2 · product page and editing an existing product', () => {
     expect(await r.posAuditLogModel.countDocuments({ storeId: s.storeId, action: 'variant_updated' })).toBe(2);
   });
 
+  it('FIX-10 · a manager marks a variant "sold by weight" (audited), a cashier cannot, a non-boolean is refused, and the view reports it', async () => {
+    const s = await seedStore(h, { stock: 7, price: 12, baseCurrency: 'USD' });
+    expect((await edit.view(dev(s), s.storeId, s.productId, M(s)) as any).data.product.variants[0].soldByWeight).toBe(false);
+    expect(await code(edit.updateVariant(dev(s, 'cashier'), s.storeId, s.productId, s.variantId, { soldByWeight: true }, C(s)))).toBeTruthy();
+    expect(await code(edit.updateVariant(dev(s), s.storeId, s.productId, s.variantId, { soldByWeight: 'yes' }, M(s)))).toBe('SOLD_BY_WEIGHT_INVALID');
+    const v: any = (await edit.updateVariant(dev(s), s.storeId, s.productId, s.variantId, { soldByWeight: true }, M(s))).data.product.variants[0];
+    expect(v.soldByWeight).toBe(true);
+    expect((await r.productVariantModel.findById(s.variantId).lean() as any).soldByWeight).toBe(true);
+    const audit: any = await r.posAuditLogModel.findOne({ storeId: s.storeId, action: 'variant_updated' }).sort({ createdAt: -1 }).lean();
+    expect(audit?.metadata?.after?.soldByWeight).toBe(true);
+    const again: any = (await edit.updateVariant(dev(s), s.storeId, s.productId, s.variantId, { soldByWeight: true }, M(s))).data.product.variants[0];
+    expect(again.soldByWeight).toBe(true); // unchanged: no second audit row
+    expect(await r.posAuditLogModel.countDocuments({ storeId: s.storeId, action: 'variant_updated' })).toBe(1);
+  });
   it('photos: by content only (JPEG / PNG / WebP), resized on upload, thumbnail URL, remove and make primary — audited', async () => {
     const s = await seedStore(h, { stock: 1, price: 5 });
     expect(await code(edit.addImage(dev(s), s.storeId, s.productId, file(Buffer.from('%PDF-1.7 not an image')), M(s)))).toBe('FILE_TYPE');
