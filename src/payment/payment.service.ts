@@ -800,6 +800,7 @@ export class PaymentService {
       },
     });
     await this.reverseSellerLedgerForOrders(transaction.orderIds, disputeAmount, 'Stripe dispute/chargeback');
+    if (transaction.settledViaConnect) await this.reverseDisputedTransfer(transaction, dispute);
     emitOrdersDisputed(transaction.orderIds); // digital downloads / courses of these orders stop until the seller restores them
 
     // Real, actionable notification — previously a dispute only ever showed
@@ -823,6 +824,55 @@ export class PaymentService {
   }
 
   /**
+   * On a destination charge Stripe takes a disputed amount out of the PLATFORM balance while the seller keeps the
+   * transfer — so the disputed share is pulled back from the seller's account (and given back if the dispute is won).
+   */
+  private async reverseDisputedTransfer(transaction: any, dispute: any): Promise<void> {
+    if (!this.stripe) return;
+    try {
+      const charge: any = await this.stripe.charges.retrieve(typeof dispute.charge === 'string' ? dispute.charge : dispute.charge.id);
+      const transferId = typeof charge.transfer === 'string' ? charge.transfer : charge.transfer?.id;
+      if (!transferId || !(charge.amount > 0)) return;
+      const transfer: any = await this.stripe.transfers.retrieve(transferId);
+      const amount = Math.min(transfer.amount - (transfer.amount_reversed ?? 0), Math.round((transfer.amount * dispute.amount) / charge.amount));
+      if (!(amount > 0)) return;
+      const reversal: any = await this.stripe.transfers.createReversal(transferId, { amount }, { idempotencyKey: `dispute-reversal-${dispute.id}` });
+      await this.databaseService.repositories.paymentTransactionModel.updateOne(
+        { _id: transaction._id, 'disputes.disputeId': dispute.id },
+        { $set: {
+          'disputes.$.transferReversalId': reversal.id,
+          'disputes.$.reversedMinorAmount': amount,
+          'disputes.$.transferCurrency': transfer.currency,
+          'disputes.$.transferDestination': typeof transfer.destination === 'string' ? transfer.destination : transfer.destination?.id,
+        } },
+      );
+    } catch (err: any) {
+      await this.activityLogService.log({
+        storeId: 'platform', category: 'finance', action: 'dispute_transfer_reversal_failed',
+        description: `Could not take disputed money back from the seller for dispute ${dispute.id}: ${err?.message}`,
+        actorId: 'system', actorRole: 'system', isSecurityAlert: true, targetId: String(transaction._id), targetType: 'payment',
+      });
+    }
+  }
+
+  private async restoreDisputedTransfer(entry: any): Promise<void> {
+    if (!this.stripe || !(entry.reversedMinorAmount > 0) || !entry.transferDestination) return;
+    try {
+      // The idempotency key makes a redelivered "won" event harmless.
+      await this.stripe.transfers.create(
+        { amount: entry.reversedMinorAmount, currency: entry.transferCurrency, destination: entry.transferDestination },
+        { idempotencyKey: `dispute-restore-${entry.disputeId}` },
+      );
+    } catch (err: any) {
+      await this.activityLogService.log({
+        storeId: 'platform', category: 'finance', action: 'dispute_transfer_restore_failed',
+        description: `Dispute ${entry.disputeId} was won but returning the money to the seller failed: ${err?.message}`,
+        actorId: 'system', actorRole: 'system', isSecurityAlert: true, targetId: entry.disputeId, targetType: 'payment',
+      });
+    }
+  }
+
+  /**
    * `charge.dispute.updated`/`charge.dispute.closed` — Stripe's own dispute
    * status transitions (evidence submitted → 'under_review', final outcome
    * → 'won'/'lost'/'warning_closed'). Updates the matching `disputes[]`
@@ -839,6 +889,7 @@ export class PaymentService {
 
     const entry = (transaction.disputes ?? []).find((d: any) => d.disputeId === dispute.id);
     if (!entry) return;
+    if (dispute.status === 'won') await this.restoreDisputedTransfer(entry);
     for (const storeId of entry.storeIds ?? []) {
       const store = await this.databaseService.repositories.storeModel.findById(storeId).select('sellerId timezone country').lean();
       if (!store) continue;
@@ -1538,14 +1589,16 @@ export class PaymentService {
 
     const coveredOrders = await orderModel.find({ _id: { $in: transaction.orderIds }, isDelete: false }).lean();
     const authorizedTotal = this.round((coveredOrders as any[]).reduce((s, o) => s + o.totalAmount, 0));
+    // Cancelled lines (and the shipping of a fully cancelled sub-order) are never captured.
+    const capturable = this.round(Math.max(0, authorizedTotal - this.cancelledValue(coveredOrders as any[])));
+    if (!(capturable > 0)) throw new BadRequestException('Everything on this order was cancelled — there is nothing to capture.');
 
-    let stripeParams: { amount_to_capture?: number } = {};
-    if (amountToCapture != null) {
-      if (!(amountToCapture > 0) || amountToCapture > authorizedTotal + 0.01) {
-        throw new BadRequestException(`Amount to capture must be between 0 and ${authorizedTotal.toFixed(2)} (the authorized total)`);
-      }
-      stripeParams = { amount_to_capture: toStripeAmount(amountToCapture, transaction.currency) };
+    if (amountToCapture != null && (!(amountToCapture > 0) || amountToCapture > capturable + 0.01)) {
+      throw new BadRequestException(`Amount to capture must be between 0 and ${capturable.toFixed(2)}`);
     }
+    const captureAmount = amountToCapture ?? capturable;
+    const stripeParams: { amount_to_capture?: number } =
+      captureAmount < authorizedTotal - 0.01 ? { amount_to_capture: toStripeAmount(captureAmount, transaction.currency) } : {};
 
     const stripe = this.assertStripeConfigured();
     try {
@@ -1562,10 +1615,37 @@ export class PaymentService {
       { _id: transaction._id },
       { status: 'completed', paidAt: new Date() },
     );
-    const capturedTotal = amountToCapture ?? authorizedTotal;
-    await this.markOrdersCaptured(transaction.orderIds, capturedTotal);
+    // Only an amount the seller chose to reduce scales the order down; cancelled lines are already off it.
+    const scaled = captureAmount < capturable - 0.01 ? this.round(authorizedTotal * (captureAmount / capturable)) : undefined;
+    await this.markOrdersCaptured(transaction.orderIds, scaled);
 
-    return { captured: true, orderIds: transaction.orderIds, capturedAmount: capturedTotal };
+    return { captured: true, orderIds: transaction.orderIds, capturedAmount: captureAmount };
+  }
+
+  private cancelledValue(orders: any[]): number {
+    let value = 0;
+    for (const order of orders) {
+      for (const so of order.sellerOrders ?? []) {
+        const items = so.items ?? [];
+        for (const it of items) if (it.status === 'cancelled') value += (it.totalPrice ?? 0) + (it.taxUSD ?? 0);
+        if (items.length && items.every((it: any) => it.status === 'cancelled')) value += so.shippingFee ?? 0;
+      }
+    }
+    return this.round(value);
+  }
+
+  /** After a cancel: if no line is left on any order behind an authorized card payment, give the hold back. */
+  async releaseAuthorizationIfNothingLeft(orderId: string): Promise<boolean> {
+    const { orderModel, paymentTransactionModel } = this.databaseService.repositories;
+    const transaction: any = await paymentTransactionModel.findOne({ orderIds: orderId, status: 'authorized', isDelete: false });
+    if (!transaction?.stripePaymentIntentId) return false;
+    const orders: any[] = await orderModel.find({ _id: { $in: transaction.orderIds }, isDelete: false }).lean();
+    const somethingLeft = orders.some((o) => (o.sellerOrders ?? []).some((so: any) => (so.items ?? []).some((it: any) => it.status !== 'cancelled')));
+    if (somethingLeft) return false;
+    await this.assertStripeConfigured().paymentIntents.cancel(transaction.stripePaymentIntentId);
+    await paymentTransactionModel.updateOne({ _id: transaction._id }, { status: 'failed' });
+    await orderModel.updateMany({ _id: { $in: transaction.orderIds }, isDelete: false }, { $set: { paymentStatus: 'failed' } });
+    return true;
   }
 
   /** Real count for the store dashboard's "Needs Attention" card — orders sitting in 'authorized' (manual-capture, not yet captured). */

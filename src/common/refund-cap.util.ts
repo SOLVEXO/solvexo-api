@@ -8,7 +8,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
  * approved refund request, order edit). Before this, each path only checked its own bookkeeping, so e.g. cancelling an item
  * after a manual refund of the same money refunded it twice.
  *
- * The budget is what the buyer paid for this seller-order: `subtotal + taxAmount`. `refundedTotal` is the running total
+ * The budget is what the buyer paid for this seller-order: `subtotal + taxAmount + shippingFee`. `refundedTotal` is the running total
  * already refunded; for orders that predate the field it is derived once from the old per-mechanism counters.
  * The reservation is an atomic compare-and-set, so two concurrent refunds can never both take the last of the budget.
  *
@@ -31,7 +31,7 @@ export async function reserveRefundCapacity(
     if (!so) throw new BadRequestException('Order not found');
     const legacy = (so.items ?? []).reduce((s: number, i: any) => s + (i.refundedAmount || 0), 0) + (so.manualRefundedAmount || 0);
     const current: number = so.refundedTotal == null ? legacy : so.refundedTotal;
-    const cap = r2((so.subtotal ?? 0) + (so.taxAmount ?? 0));
+    const cap = r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + (so.shippingFee ?? 0));
     const remaining = Math.max(0, r2(cap - current));
     let grant = amount;
     if (amount > remaining + 0.005) {
@@ -57,5 +57,5 @@ export async function releaseRefundCapacity(orderModel: any, orderId: string, so
 export function remainingRefundable(so: any): number {
   const legacy = (so.items ?? []).reduce((s: number, i: any) => s + (i.refundedAmount || 0), 0) + (so.manualRefundedAmount || 0);
   const current: number = so.refundedTotal == null ? legacy : so.refundedTotal;
-  return Math.max(0, r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) - current));
+  return Math.max(0, r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + (so.shippingFee ?? 0) - current));
 }

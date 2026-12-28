@@ -11,8 +11,7 @@ import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { round } from '@/common/number.util';
-import { fulfilStockForSellerOrders } from '@/common/fulfil-stock.util';
-import { resolveOrderLocationId } from '@/common/location-stock.util';
+import { paidOnlyUpdate } from '@/common/mark-paid.util';
 import { SubmitManualPaymentDto } from './dto/submit-manual-payment.dto';
 import { ReuploadManualPaymentDto } from './dto/reupload-manual-payment.dto';
 
@@ -217,20 +216,8 @@ export class ManualPaymentsService {
 
     const now = new Date();
     for (const order of orders as any[]) {
-      await fulfilStockForSellerOrders(this.db.repositories.productVariantModel, order.sellerOrders, this.db.repositories, { locationId: await resolveOrderLocationId(this.db.repositories as any, order) });
-      const updateData: Record<string, any> = {
-        isPaid: true,
-        paymentStatus: 'paid',
-        paidAt: now,
-        orderStatus: 'completed',
-      };
-      order.sellerOrders.forEach((so: any, soIndex: number) => {
-        updateData[`sellerOrders.${soIndex}.status`] = 'completed';
-        updateData[`sellerOrders.${soIndex}.deliveredAt`] = now;
-        so.items.forEach((_: any, itemIndex: number) => {
-          updateData[`sellerOrders.${soIndex}.items.${itemIndex}.status`] = 'completed';
-        });
-      });
+      // Approving the receipt confirms the PAYMENT only; the goods still have to be shipped.
+      const { updateData } = paidOnlyUpdate(order, now);
       await this.orderModel.findByIdAndUpdate(order._id, { $set: updateData });
 
       for (const so of order.sellerOrders) {

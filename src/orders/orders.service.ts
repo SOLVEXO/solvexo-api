@@ -39,7 +39,7 @@ import { COURIER_CATALOG } from '@/integrations/couriers/courier-catalog';
 import type { BookedShipment, BookShipmentInput } from '@/integrations/couriers/courier.types';
 import { codForShipment, lineKeyFor, orderDueInOrderCurrency, roundCod } from '@/integrations/couriers/courier-booking.util';
 import type { CustomsLine } from '@/shipping-rates/customs.util';
-import { fulfilStockForSellerOrders } from '@/common/fulfil-stock.util';
+import { paidOnlyUpdate } from '@/common/mark-paid.util';
 import { drainLocationStock, restoreLocationStock, resolveOrderLocationId } from '@/common/location-stock.util';
 import { runAtomic } from '@/common/atomic.util';
 import { consumeLots } from '@/common/lot-consumption.util';
@@ -854,7 +854,7 @@ export class OrdersService {
     for (const so of order.sellerOrders) {
       if (so.storeId !== storeId) continue;
       for (const item of so.items) {
-        if (item.productId === productId) {
+        if (item.productId === productId && this.isLiveLine(item)) {
           targetItem = item;
           break;
         }
@@ -2370,33 +2370,15 @@ export class OrdersService {
    *  `recordOrderPayment()` once its cumulative recorded total reaches the
    *  order's full amount. */
   private async finalizeOrderPayment(order: any, orderId: string) {
-    const { orderModel, productVariantModel } = this.databaseService.repositories;
-    await this.pushTimeline(orderId, 'payment', 'Payment received — order completed', null, 'system');
-    // Jumping straight to completed: release the reservation + drop real stock for not-yet-fulfilled sub-orders.
-    await fulfilStockForSellerOrders(productVariantModel, order.sellerOrders, this.databaseService.repositories, { locationId: await this.orderFulfilmentLocationId(order) });
-    const now = new Date();
-    const updateData: any = {
-      isPaid: true,
-      paymentStatus: 'paid',
-      paidAt: now,
-      orderStatus: 'completed',
-    };
-
-    order.sellerOrders.forEach((so: any, soIndex: number) => {
-      updateData[`sellerOrders.${soIndex}.status`] = 'completed';
-      updateData[`sellerOrders.${soIndex}.deliveredAt`] = now;
-      so.items.forEach((_: any, itemIndex: number) => {
-        updateData[`sellerOrders.${soIndex}.items.${itemIndex}.status`] =
-          'completed';
-      });
-    });
-
+    const { orderModel } = this.databaseService.repositories;
+    await this.pushTimeline(orderId, 'payment', 'Payment received', null, 'system');
+    const { updateData, completed } = paidOnlyUpdate(order);
     await orderModel.findByIdAndUpdate(orderId, { $set: updateData });
 
     // Record sale in finance ledger for each store's sub-order — skipping
     // any that settled directly via Stripe Connect (see the same guard/
     // comment in the status-transition branch above).
-    for (const so of order.sellerOrders) {
+    for (const [soIndex, so] of (order.sellerOrders as any[]).entries()) {
       const platformSponsoredUSD = so.platformSponsoredDiscountUSD ?? 0;
       const sponsoredCampaignId =
         so.items.find((i: any) => i.campaignSponsorType === 'platform')
@@ -2420,12 +2402,10 @@ export class OrdersService {
         console.error('Finance recordSale failed:', e?.message);
       }
 
-      this.awardLoyaltyPoints(
-        so.storeId,
-        order.userId,
-        orderId,
-        so.subtotal,
-      ).catch(() => {});
+      // Points for goods that still have to ship are given when the seller completes the order.
+      if (completed.includes(soIndex)) {
+        this.awardLoyaltyPoints(so.storeId, order.userId, orderId, so.subtotal).catch(() => {});
+      }
     }
 
     this.notificationsService
@@ -2773,11 +2753,16 @@ export class OrdersService {
    *  otherwise-unchecked path where any paid order + any digital productId
    *  would resolve a download, whether or not that product was actually
    *  purchased. */
+  /** A cancelled, refunded or returned-and-refunded line no longer gives access to its files. */
+  private isLiveLine(item: any): boolean {
+    return !['cancelled', 'refunded'].includes(item.status) && item.returnStatus !== 'refunded';
+  }
+
   private assertDigitalItemInStoreOrder(order: any, productId: string, storeId: string) {
     const inThisStore = (order.sellerOrders as any[]).some(
       (so: any) =>
         so.storeId === storeId &&
-        (so.items as any[]).some((item: any) => item.productId === productId),
+        (so.items as any[]).some((item: any) => item.productId === productId && this.isLiveLine(item)),
     );
     if (!inThisStore) throw new BadRequestException('Product not found in this order');
   }
@@ -2913,6 +2898,12 @@ export class OrdersService {
     const foreignItemId = scopedItemIds.find((id: string) => !storeItemIds.includes(id));
     if (foreignItemId) {
       throw new ForbiddenException('One or more items do not belong to this store');
+    }
+
+    // Money already taken (or held on the card): only the store cancels and refunds it — a buyer can never
+    // trigger a refund on their own (Shopify has no self-service cancel).
+    if (order.isPaid || ['authorized', 'partially_paid', 'pending_verification'].includes(order.paymentStatus)) {
+      throw new BadRequestException('This order has already been paid. Please ask the store to cancel it and refund you.');
     }
 
     return this.executeCancellation(order, scopedItemIds, reason, {
@@ -3063,6 +3054,12 @@ export class OrdersService {
     if (targetItems.length === 0)
       throw new BadRequestException('No items to cancel');
 
+    const partlyShipped = targetItems.find(({ soIndex, item }) =>
+      (shippedQtyByItem(order.sellerOrders[soIndex].shipments).get(String(item._id)) ?? 0) > 0);
+    if (partlyShipped) {
+      throw new BadRequestException(`Item "${partlyShipped.item.name}" cannot be cancelled — part of it has already shipped.`);
+    }
+
     const updateData: any = {};
 
     for (const { soIndex, itemIndex, item } of targetItems) {
@@ -3103,14 +3100,21 @@ export class OrdersService {
         updateData[`sellerOrders.${soIndex}.status`] ?? so.status,
     );
     updateData.orderStatus = deriveRollupStatus(updatedSOStatuses);
-    if (order.isPaid) updateData.paymentStatus = 'refunded';
-
     // What the buyer is owed back per sub-order: each cancelled item's price PLUS its own tax share (the buyer was charged
     // tax on it and the seller was credited it — see SellerOrder.taxAmount).
     const amountBySoIndex = new Map<number, number>();
     if (order.isPaid) {
       for (const { soIndex, item } of targetItems) {
         amountBySoIndex.set(soIndex, (amountBySoIndex.get(soIndex) ?? 0) + item.totalPrice + (item.taxUSD ?? 0));
+      }
+    }
+    // Nothing of this sub-order will ever ship: its shipping fee goes back to the buyer too.
+    const shippingBySoIndex = new Map<number, number>();
+    for (const soIndex of amountBySoIndex.keys()) {
+      const so = order.sellerOrders[soIndex];
+      if (updateData[`sellerOrders.${soIndex}.status`] === 'cancelled' && !(so.shipments?.length) && so.shippingFee > 0) {
+        shippingBySoIndex.set(soIndex, so.shippingFee);
+        amountBySoIndex.set(soIndex, (amountBySoIndex.get(soIndex) as number) + so.shippingFee);
       }
     }
     // Take the money out of the ONE shared refund budget (clamped to what is still left — e.g. part of it may already have
@@ -3187,6 +3191,9 @@ export class OrdersService {
 
     // ── Real money movement (paid orders only) ──────────────────────────
     let totalBuyerRefund = 0;
+    // True when the money did NOT go back by itself (gateway without refunds, or the card refund failed): the buyer is
+    // then never told "refunded" and the seller is asked to send it.
+    let refundPending = false;
     if (order.isPaid) {
       const buyerCurrency = order.currency || 'USD';
 
@@ -3197,7 +3204,7 @@ export class OrdersService {
         const settlementCurrency = so.settlementCurrency ?? buyerCurrency;
         const cancelledItems = targetItems.filter((t) => t.soIndex === soIndex).map((t) => t.item);
         const sellerDebitAmount = this.exchangeRateService.convertWithSnapshots(
-          amount,
+          Math.max(0, amount - (shippingBySoIndex.get(soIndex) ?? 0)), // shipping was never part of the sale
           buyerCurrency,
           settlementCurrency,
           order.fxSnapshots ?? [],
@@ -3233,6 +3240,7 @@ export class OrdersService {
           `order_cancel_${orderId}_${targetItems.map((t) => t.item._id.toString()).sort().join(',')}`,
         );
         await this.pushTimeline(orderId, 'refund', gw.note, actor.actorId, actor.actorRole as any).catch(() => undefined);
+        if (gw.status !== 'refunded') refundPending = true;
       }
 
       if (order.paymentType === 'stripe' && totalBuyerRefund > 0) {
@@ -3244,14 +3252,17 @@ export class OrdersService {
               isDelete: false,
             },
           );
+        if (!transaction?.stripePaymentIntentId) refundPending = true;
         if (transaction?.stripePaymentIntentId) {
           try {
-            await this.paymentService.refundStripePaymentIntent(
+            const refunded = await this.paymentService.refundStripePaymentIntent(
               transaction.stripePaymentIntentId,
               totalBuyerRefund,
               `order_cancel_${orderId}_${targetItems.map((t) => t.item._id.toString()).sort().join(",")}`,
             );
+            if (!refunded) refundPending = true;
           } catch (e: any) {
+            refundPending = true;
             // Ledger already reversed above — same disclosed failure mode as
             // refund-request.service.ts's approve(): a failed Stripe call
             // here means the seller's wallet was correctly debited but the
@@ -3271,6 +3282,27 @@ export class OrdersService {
           }
         }
       }
+    }
+
+    if (order.isPaid && !refundPending) {
+      await orderModel.updateOne({ _id: orderId }, { $set: { paymentStatus: 'refunded' } });
+    }
+    if (refundPending) {
+      const owed = `${round(totalBuyerRefund)} ${order.currency || 'USD'}`;
+      await this.pushTimeline(orderId, 'refund', `Refund of ${owed} NOT sent automatically — send it to the customer yourself`, actor.actorId, actor.actorRole);
+      const owing = order.sellerOrders[targetItems[0].soIndex];
+      this.notificationsService
+        .notify({
+          recipientId: owing.sellerId, recipientRole: 'seller', storeId: owing.storeId,
+          type: NOTIFICATION_TYPES.ORDER_CANCELLED,
+          title: 'Refund not sent — action needed',
+          body: `Order #${order.orderNumber} was cancelled but ${owed} did not go back to the customer automatically. Please send it yourself.`,
+          data: { orderId, storeId: owing.storeId },
+        })
+        .catch(() => {});
+    } else if (!order.isPaid && order.paymentStatus === 'authorized') {
+      // Card only authorized: once nothing is left to capture, give the hold back to the buyer.
+      await this.paymentService.releaseAuthorizationIfNothingLeft(orderId).catch((e: any) => console.error('Releasing card hold failed:', e?.message));
     }
 
     // ── Unpaid order (COD / pending transfer): its sale was already recorded in the finance ledger when the order was
@@ -3414,7 +3446,7 @@ export class OrdersService {
             },
           })
           .catch(() => {});
-        if (entry.refunded > 0) {
+        if (entry.refunded > 0 && !refundPending) {
           this.notificationsService
             .notify({
               recipientId: order.userId,
@@ -3445,7 +3477,8 @@ export class OrdersService {
       data: {
         orderId,
         cancelledItems: targetItems.length,
-        refundProcessed: order.isPaid,
+        refundProcessed: order.isPaid && !refundPending,
+        refundPending,
       },
     };
   }
@@ -3564,15 +3597,18 @@ export class OrdersService {
     }
 
     let stripeRefundId: string | null = null;
+    let refundPending = false;
     let gatewayRefundNote = '';
     if (isThirdPartyGatewayType(order.paymentType)) {
       const gw = await this.paymentService.refundGatewayPayment(storeId, orderId, amount, `order_manual_refund_${orderId}_${Date.now()}`);
       gatewayRefundNote = gw.note;
+      if (gw.status !== 'refunded') refundPending = true;
     }
     if (order.paymentType === 'stripe') {
       const transaction = await this.databaseService.repositories.paymentTransactionModel.findOne({
         orderIds: orderId, status: 'completed', isDelete: false,
       });
+      if (!transaction?.stripePaymentIntentId) refundPending = true;
       if (transaction?.stripePaymentIntentId) {
         try {
           const refund = await this.paymentService.refundStripePaymentIntent(
@@ -3581,7 +3617,9 @@ export class OrdersService {
             `order_manual_refund_${orderId}_${Date.now()}`,
           );
           stripeRefundId = refund?.id ?? null;
+          if (!refund) refundPending = true;
         } catch (e: any) {
+          refundPending = true;
           await this.activityLogService.log({
             storeId: 'platform', category: 'finance',
             action: 'stripe_refund_failed_after_manual_refund',
@@ -3598,7 +3636,7 @@ export class OrdersService {
       { $inc: { [`sellerOrders.${soIndex}.manualRefundedAmount`]: amount } },
     );
 
-    await this.pushTimeline(orderId, 'refund', gatewayRefundNote ? `${gatewayRefundNote} — ${reason}` : `Refunded ${amount} ${buyerCurrency} to the original payment method — ${reason}`, sellerId, 'seller');
+    await this.pushTimeline(orderId, 'refund', gatewayRefundNote ? `${gatewayRefundNote} — ${reason}` : refundPending ? `Refund of ${amount} ${buyerCurrency} NOT sent automatically — send it to the customer yourself — ${reason}` : `Refunded ${amount} ${buyerCurrency} to the original payment method — ${reason}`, sellerId, 'seller');
     await this.activityLogService.log({
       storeId, category: 'orders', action: 'order_manual_refund_issued',
       description: `Refunded ${amount} ${buyerCurrency} on order #${order.orderNumber} — ${reason}`,
@@ -3609,6 +3647,15 @@ export class OrdersService {
         ['refundedAmount'],
       ),
     });
+
+    // Never tell the buyer "refunded" when the money has not moved.
+    if (refundPending) {
+      return {
+        success: true,
+        message: `Recorded, but the money was NOT sent automatically. Please send ${amount} ${buyerCurrency} to the customer yourself.`,
+        data: { orderId, amount, stripeRefundId, refundPending },
+      };
+    }
 
     this.notificationsService
       .notify({
@@ -3643,7 +3690,7 @@ export class OrdersService {
     return {
       success: true,
       message: 'Refund issued successfully',
-      data: { orderId, amount, stripeRefundId },
+      data: { orderId, amount, stripeRefundId, refundPending },
     };
   }
 
@@ -3930,6 +3977,8 @@ export class OrdersService {
     if (!order) throw new NotFoundException('Order not found');
     if (order.userId !== userId) throw new ForbiddenException('Unauthorized');
     if (!order.isPaid) throw new BadRequestException('Order is not paid');
+    const lines = (order.sellerOrders as any[]).flatMap((so: any) => so.items ?? []).filter((i: any) => i.productId === productId);
+    if (lines.length && !lines.some((i: any) => this.isLiveLine(i))) throw new ForbiddenException('This item was cancelled or refunded');
 
     const product = await productModel.findOne({
       _id: productId,

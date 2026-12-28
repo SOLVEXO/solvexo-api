@@ -147,6 +147,11 @@ export class PaymentTransaction {
       currency: { type: String, default: 'USD' },
       storeIds: { type: [String], default: [] },
       evidenceDueBy: { type: Date, default: null },
+      // Connect charges: what was pulled back from the seller, so a won dispute can return exactly that.
+      transferReversalId: { type: String, default: null },
+      reversedMinorAmount: { type: Number, default: 0 },
+      transferCurrency: { type: String, default: null },
+      transferDestination: { type: String, default: null },
       createdAt: { type: Date, default: Date.now },
       updatedAt: { type: Date, default: Date.now },
     }],
