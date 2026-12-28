@@ -38,7 +38,10 @@ export function giftCreditShareSettlement(so: any, items?: any[]): number {
  */
 export function sellerPayoutBasis(so: any, order?: any): number {
   const cash = sellerCashBasis(so);
-  return order && isDirectSale(so, order) ? round(cash + giftCreditShareSettlement(so)) : cash;
+  if (!order || !isDirectSale(so, order)) return cash;
+  // Gift card products inside this sale are not revenue yet: the sale is booked when the card is spent.
+  const cardsSold = round((Number(so.giftCardSalesSubtotal) || 0) * settlementFactor(so));
+  return round(cash + giftCreditShareSettlement(so) - cardsSold);
 }
 
 /** Gift-card / store-credit part of the sale that the ledger recorded for this sellerOrder (0 for a platform-held sale). */

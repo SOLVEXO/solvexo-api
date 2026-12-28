@@ -198,7 +198,7 @@ export class CheckoutService {
     for (const item of items) {
       const info = productInfo.get(String(item.productId));
       out.set(item, {
-        taxable: !(item.variantId && nonTaxable.has(String(item.variantId))),
+        taxable: item.giftCardValue == null && !(item.variantId && nonTaxable.has(String(item.variantId))),
         categoryId: info?.categoryId ?? null,
         collectionIds: info ? collectionIdsForProduct({ id: String(item.productId), categoryId: info.categoryId, tags: info.tags }, collectionsByStore.get(item.storeId) ?? []) : [],
       });
@@ -636,7 +636,11 @@ export class CheckoutService {
       let unitPrice = variant.price;
       let quantityOfferLabel: string | null = null;
       let quantityOfferRatio: number | null = null;
-      if (seatPrices.has(String(product._id))) {
+      const isGiftCardProduct = product.type === 'digital' && !!(product as any).digital?.giftCard?.enabled;
+      if (isGiftCardProduct) {
+        // A gift card costs exactly what it is worth: no market, wholesale or quantity price rule may move it.
+        b2bPricedVariants.add(String(variant._id));
+      } else if (seatPrices.has(String(product._id))) {
         // A seat block with its own price: server-side from the held seats, never from the browser. The market price rule must not move it.
         unitPrice = seatPrices.get(String(product._id))!;
         b2bPricedVariants.add(String(variant._id));
@@ -676,6 +680,7 @@ export class CheckoutService {
         sku: variant.sku ?? null,
         options: variant.options ?? [],
         licenseType: product.digital?.licenseType ?? null,
+        giftCardValue: isGiftCardProduct ? variant.price : null,
         quantity: cartItem.quantity,
         // Native currency this line's price/totalPrice are denominated in —
         // the SELLING store's own currency, independent of checkoutCurrency.
@@ -734,7 +739,7 @@ export class CheckoutService {
       const best = await pickBestAutoDiscount({
         storeId: sId,
         candidates: activeDiscountsByStore.get(sId),
-        lines: checkoutItems.filter((i) => i.storeId === sId),
+        lines: checkoutItems.filter((i) => i.storeId === sId && i.giftCardValue == null),
         round: (n) => this.round(n),
         isSegmentMember: this.customerSegments ? (segId) => this.customerSegments!.isMember(sId, segId, userId) : undefined,
         loadCategories: async (productIds) => {
@@ -755,7 +760,7 @@ export class CheckoutService {
     if (this.checkoutRules) {
       for (const sId of cartStoreIds) {
         if (!(await this.checkoutRules.hasActiveRules(sId))) continue;
-        const storeItems = checkoutItems.filter((i) => i.storeId === sId);
+        const storeItems = checkoutItems.filter((i) => i.storeId === sId && i.giftCardValue == null);
         const facts = await this.checkoutRules.customerFacts(sId, userId);
         const ev = await this.checkoutRules.evaluate(sId, buildRuleContext({ lines: storeItems.map((i) => ({ productId: i.productId, quantity: i.quantity, total: i.totalPrice, type: i.type })), ...facts }));
         this.checkoutRules.throwIfBlocked(ev);
@@ -1007,7 +1012,8 @@ export class CheckoutService {
       isDelete: false,
     });
 
-    const hasDigital = checkoutItems.some((i) => i.type === 'digital');
+    // A gift card can be paid on delivery / by transfer like anything else: its code only goes out once the order is paid.
+    const hasDigital = checkoutItems.some((i) => i.type === 'digital' && i.giftCardValue == null);
 
     // Per-seller COD opt-out (Store.codEnabled) — 'cash_on_delivery' and
     // 'split' (which settles its physical portion via COD on delivery, see
@@ -1935,9 +1941,11 @@ export class CheckoutService {
     // store/currency in the checkout, so its basis is the checkout's own
     // display currency, computed via per-line conversion like every other
     // checkout-level total.
+    // Gift card lines are never discounted and never count towards a code's minimum.
+    const sellable = items.filter((i) => i.giftCardValue == null);
     const storeItems = isPlatformCoupon
-      ? items
-      : items.filter((i) => i.storeId === coupon.storeId);
+      ? sellable
+      : sellable.filter((i) => i.storeId === coupon.storeId);
     const couponStoreCurrency = isPlatformCoupon
       ? checkout.currency
       : storeItems[0]?.currency ?? checkout.currency;
@@ -2283,7 +2291,7 @@ export class CheckoutService {
     }
 
     this.revertGiftCardFromItems(items);
-    const storeItems = items.filter((i) => i.storeId === giftCard.storeId);
+    const storeItems = items.filter((i) => i.storeId === giftCard.storeId && i.giftCardValue == null);
     const storeSubtotal = this.round(storeItems.reduce((s, i) => s + i.totalPrice, 0));
     if (storeSubtotal <= 0) {
       throw new BadRequestException("There's nothing left to apply this gift card to.");
@@ -2423,7 +2431,7 @@ export class CheckoutService {
     this.revertStoreCreditFromItems(items);
     if (!checkout.storeCreditApplied || !checkout.storeCreditStoreId) return { applied: 0, currency: null };
 
-    const storeItems = items.filter((i) => i.storeId === checkout.storeCreditStoreId);
+    const storeItems = items.filter((i) => i.storeId === checkout.storeCreditStoreId && i.giftCardValue == null);
     const storeCurrency = storeItems[0]?.currency ?? checkout.currency;
     const storeSubtotal = this.round(storeItems.reduce((sum, i) => sum + i.totalPrice, 0));
     if (storeSubtotal <= 0) return { applied: 0, currency: storeCurrency };
@@ -2591,7 +2599,7 @@ export class CheckoutService {
 
     const before = (checkout as any).couponFreeShipping ? this.snapshotCheckout(checkout) : null;
     this.revertCouponFromItems(items);
-    const storeItems = items.filter((i) => i.storeId === voucher.storeId);
+    const storeItems = items.filter((i) => i.storeId === voucher.storeId && i.giftCardValue == null);
 
     if (voucher.type === 'fixed_discount') {
       const eligibleItems = storeItems.filter((i) => !(i.campaignDiscountUSD > 0));

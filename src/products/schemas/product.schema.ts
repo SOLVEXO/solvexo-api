@@ -168,6 +168,10 @@ export class DigitalConfig {
   @Prop({ type: Number, default: null })
   copiesLimit: number | null;
 
+  // Gift card product (Shopify): each unit bought issues one card worth the variant's price, once the order is paid.
+  @Prop({ type: { enabled: { type: Boolean, default: false } }, _id: false, default: () => ({ enabled: false }) })
+  giftCard?: { enabled: boolean };
+
   // Digital bundle: buying THIS product also gives the buyer access to each listed digital product of the same store.
   @Prop({ type: [String], default: [] })
   bundleProductIds: string[];

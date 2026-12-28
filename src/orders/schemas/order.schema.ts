@@ -107,6 +107,10 @@ export class OrderItem {
   couponDiscountUSD: number;
 
   // Gift card discount allocated to this line at checkout — see
+  // Gift card product line: the face value of each card (see CheckoutItem.giftCardValue).
+  @Prop({ type: Number, default: null })
+  giftCardValue: number | null;
+
   // CheckoutItem.giftCardDiscountUSD, copied through at order creation.
   @Prop({ type: Number, default: 0 })
   giftCardDiscountUSD: number;
@@ -316,6 +320,10 @@ export class SellerOrder {
 
   @Prop({ required: true, default: 0 })
   subtotal: number;
+
+  // Gift card products inside `subtotal`: money for a future sale, so it is not counted as sales or ledger revenue now (it is when the card is spent).
+  @Prop({ type: Number, default: 0 })
+  giftCardSalesSubtotal: number;
 
   // Sum of this store's items' campaignDiscountUSD where campaignSponsorType
   // is 'platform' — the amount FinanceService.recordSale credits back on top

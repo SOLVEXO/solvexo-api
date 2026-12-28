@@ -2117,7 +2117,8 @@ export class PaymentService {
     // The store's COD rules (amount limit, block list, high risk) can refuse cash on delivery for this order.
     await this.codProtection?.assertCodAllowed(checkout, userId);
 
-    const hasDigital = checkout.items.some((i: any) => i.type === 'digital');
+    // Gift cards are the exception: their code is only sent once the order is marked paid.
+    const hasDigital = checkout.items.some((i: any) => i.type === 'digital' && i.giftCardValue == null);
     if (hasDigital)
       throw new BadRequestException(
         'Cash on Delivery is not available for digital products',
@@ -2457,6 +2458,7 @@ export class PaymentService {
           ));
           feePending = 0;
         }
+        if (basis <= 0 && (so.giftCardSalesSubtotal ?? 0) > 0) continue; // only gift cards: revenue is booked when they are spent
         try {
           await this.financeService.recordSale(
             so.storeId, so.sellerId, String(order._id), basis,
@@ -2843,6 +2845,7 @@ export class PaymentService {
             sku: i.sku ?? null,
             options: i.options ?? [],
             licenseType: i.licenseType ?? null,
+            giftCardValue: i.giftCardValue ?? null,
             quantity: i.quantity,
             price: convFrom(i.price, storeCurrency),
             totalPrice: convFrom(i.totalPrice, storeCurrency),
@@ -2868,6 +2871,7 @@ export class PaymentService {
             status: 'pending',
           })),
           subtotal: convFrom(subtotalNative, storeCurrency),
+          giftCardSalesSubtotal: convFrom(storeItems.filter((i) => i.giftCardValue != null).reduce((s, i) => s + i.totalPrice, 0), storeCurrency) ?? 0,
           platformSponsoredDiscountUSD: convFrom(platformSponsoredDiscountUSDNative, storeCurrency),
           taxAmount: convFrom(taxAmountNative, storeCurrency),
           includedTaxAmount: convFrom(storeItems.reduce((s, i) => s + (i.includedTaxUSD ?? 0), 0), storeCurrency),

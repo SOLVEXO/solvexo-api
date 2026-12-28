@@ -67,6 +67,16 @@ export class GiftCard {
   @Prop({ type: Date, default: null })
   deliveredAt: Date | null;
 
+  // Bought as a gift card PRODUCT: the order line and which unit of it this card is (one card per unit, once).
+  @Prop({ type: String, default: null })
+  sourceOrderId: string | null;
+
+  @Prop({ type: String, default: null })
+  sourceOrderItemId: string | null;
+
+  @Prop({ type: Number, default: null })
+  sourceUnit: number | null;
+
   @Prop({ type: Boolean, default: false })
   isDelete: boolean;
 }
@@ -76,4 +86,9 @@ export const GiftCardSchema = SchemaFactory.createForClass(GiftCard);
 GiftCardSchema.index({ storeId: 1, code: 1 }, { unique: true });
 GiftCardSchema.index({ storeId: 1, status: 1 });
 GiftCardSchema.index({ purchaserUserId: 1 });
+GiftCardSchema.index(
+  { storeId: 1, sourceOrderItemId: 1, sourceUnit: 1 },
+  { unique: true, partialFilterExpression: { sourceOrderItemId: { $type: 'string' } } },
+);
+GiftCardSchema.index({ sourceOrderId: 1 }, { sparse: true });
 GiftCardSchema.index({ deliverAt: 1, deliveredAt: 1 });

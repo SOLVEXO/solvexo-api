@@ -206,7 +206,8 @@ export function normalizeDigital(input: any, existing?: any): any {
   const accessLinks = normalizeAccessLinks(input.accessLinks, existing?.accessLinks);
   // A product needs something to deliver: a file, an access link, or (key stock) the keys themselves.
   const soldFromKeyStock = input.keyStock === undefined ? !!existing?.keyStock?.enabled : !!input.keyStock?.enabled;
-  if ((rawFiles !== null || input.accessLinks !== undefined) && !soldFromKeyStock && !files.some((f) => !f.archived) && !accessLinks.length) throw new BadRequestException('At least one file or access link is required');
+  const isGiftCard = input.giftCard === undefined ? !!existing?.giftCard?.enabled : !!input.giftCard?.enabled;
+  if ((rawFiles !== null || input.accessLinks !== undefined) && !isGiftCard && !soldFromKeyStock && !files.some((f) => !f.archived) && !accessLinks.length) throw new BadRequestException('At least one file or access link is required');
 
   // Preview: only the flag + source index come from the client
   const prev = input.preview ?? existing?.preview ?? {};
@@ -230,6 +231,7 @@ export function normalizeDigital(input: any, existing?: any): any {
   return {
     files,
     accessLinks,
+    giftCard: { enabled: isGiftCard },
     keyStock: { enabled: input.keyStock === undefined ? !!existing?.keyStock?.enabled : !!input.keyStock?.enabled },
     downloadLimit: limit,
     linkExpiryDays,

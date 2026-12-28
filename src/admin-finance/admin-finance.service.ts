@@ -1254,6 +1254,7 @@ export class AdminFinanceService {
           const direct = !!so.settledViaConnect || classifyPaymentRail(order.paymentType) !== 'solvexo_card';
           const placementRecorded = direct && !((so.platformSponsoredDiscountUSD ?? 0) > 0);
           if (!placementRecorded && so.status !== 'completed') continue;
+          if ((so.giftCardSalesSubtotal ?? 0) > 0 && sellerPayoutBasis(so, order) <= 0) continue; // only gift cards: nothing to book yet
           expected.push({
             storeId: String(so.storeId), orderId: String(order._id),
             amount: sellerPayoutBasis(so, order), currency: sellerPayoutCurrency(so, order),

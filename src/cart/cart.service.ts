@@ -393,6 +393,7 @@ export class CartService {
           orderMaxQuantity: product?.orderMaxQuantity ?? null,
           orderQuantityStep: product?.orderQuantityStep ?? null,
           isBundle: !!(product as any)?.isBundle,
+          isGiftCard: !!(product as any)?.digital?.giftCard?.enabled,
           preorder: (() => { const v = variantById.get(String(item.productVariantId)); return v && !v.unlimitedStock ? preorderPublicView(v.preorder, availableStock(v)) : null; })(),
           // Archived, draft or deleted since it was added: the buyer must remove it before checkout.
           unavailable: !product || (product as any).isDelete === true || (product as any).status !== 'active' || b2bBlocked,
@@ -410,7 +411,7 @@ export class CartService {
             storeId,
             candidates: byStore.get(storeId),
             lines: items
-              .filter((i) => !i.unavailable)
+              .filter((i) => !i.unavailable && !i.isGiftCard)
               .map((i) => ({ productId: i.productId, quantity: i.quantity, price: i.unitPrice, totalPrice: i.itemTotal, quantityOfferLabel: i.quantityOffer?.label ?? null })),
             round: (n) => Math.round((n + Number.EPSILON) * 100) / 100,
             loadCategories: async (ids) => {

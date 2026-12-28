@@ -127,6 +127,10 @@ export class CheckoutItem {
   @Prop({ type: Number, default: 0 })
   giftCardDiscountUSD: number;
 
+  // Set only on a gift card product line: the value (store currency) each issued card is worth. Such a line is never discounted or taxed.
+  @Prop({ type: Number, default: null })
+  giftCardValue: number | null;
+
   @Prop({ type: Number, default: null })
   priceBeforeGiftCard: number | null;
 

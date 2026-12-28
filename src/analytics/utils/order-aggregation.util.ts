@@ -62,7 +62,8 @@ export function giftCreditShareField() {
 
 /** Item sales of the current sellerOrder INCLUDING the part paid with a gift card / store credit — what every sales figure sums. */
 export function saleSubtotalExpr() {
-  return { $add: [num('$sellerOrders.subtotal'), giftCreditShareField()] };
+  // Gift card products are left out (Shopify): selling one is not a sale until the card is spent.
+  return { $subtract: [{ $add: [num('$sellerOrders.subtotal'), giftCreditShareField()] }, num('$sellerOrders.giftCardSalesSubtotal')] };
 }
 
 /** Everything refunded on the current sellerOrder (items incl. their tax share + standalone refunds). */
