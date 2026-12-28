@@ -188,12 +188,12 @@ export class CheckoutService {
     const variants: any[] = variantIds.length ? await productVariantModel.find({ _id: { $in: variantIds } }).select('taxable').lean() : [];
     const nonTaxable = new Set(variants.filter((v) => v.taxable === false).map((v) => String(v._id)));
     const storesWithOverrides = [...cfgByStore.entries()].filter(([, c]) => (c.taxOverrides ?? []).length > 0).map(([id]) => id);
-    const productInfo = new Map<string, { categoryId: string | null; tags: string[] }>();
+    const productInfo = new Map<string, { categoryId: string | null; subCategoryId: string | null; name: string; tags: string[] }>();
     const collectionsByStore = new Map<string, any[]>();
     if (storesWithOverrides.length > 0) {
       const productIds = [...new Set(items.filter((i) => storesWithOverrides.includes(i.storeId)).map((i) => i.productId).filter(Boolean))] as string[];
-      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select('categoryId tags').lean() : [];
-      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, tags: p.tags ?? [] });
+      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId name tags').lean() : [];
+      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [] });
       const cols: any[] = await collectionModel.find({ storeId: { $in: storesWithOverrides }, isDelete: false }).select('storeId productIds type rules').lean();
       for (const c of cols) collectionsByStore.set(c.storeId, [...(collectionsByStore.get(c.storeId) ?? []), c]);
     }
@@ -202,7 +202,8 @@ export class CheckoutService {
       out.set(item, {
         taxable: item.giftCardValue == null && !(item.variantId && nonTaxable.has(String(item.variantId))),
         categoryId: info?.categoryId ?? null,
-        collectionIds: info ? collectionIdsForProduct({ id: String(item.productId), categoryId: info.categoryId, tags: info.tags }, collectionsByStore.get(item.storeId) ?? []) : [],
+        subCategoryId: info?.subCategoryId ?? null,
+        collectionIds: info ? collectionIdsForProduct({ id: String(item.productId), ...info }, collectionsByStore.get(item.storeId) ?? []) : [],
       });
     }
     return out;

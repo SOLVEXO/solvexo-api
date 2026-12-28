@@ -23,7 +23,8 @@ export interface StoreTaxConfig {
   taxOverrides?: TaxOverrideEntry[] | null;
 }
 export interface TaxAddress { country?: string | null; state?: string | null }
-export interface TaxItemContext { taxable?: boolean | null; categoryId?: string | null; collectionIds?: string[] | null }
+export interface TaxItemContext {
+  subCategoryId?: string | null; taxable?: boolean | null; categoryId?: string | null; collectionIds?: string[] | null }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
@@ -59,7 +60,8 @@ export function findTaxOverride(cfg: StoreTaxConfig, address: TaxAddress | null 
   const state = address?.state ? norm(address.state) : null;
   let best: { o: TaxOverrideEntry; score: number } | null = null;
   for (const o of list) {
-    const hits = (item.categoryId && (o.categoryIds ?? []).map(String).includes(String(item.categoryId)))
+    const own = [item.categoryId, item.subCategoryId].filter(Boolean).map(String);
+    const hits = (o.categoryIds ?? []).some((c) => own.includes(String(c)))
       || (o.collectionIds ?? []).some((c) => collections.has(String(c)));
     if (!hits) continue;
     let score = 0;
@@ -111,8 +113,8 @@ export function parseTaxOverrides(raw: unknown): TaxOverrideEntry[] {
 /** Ids of the collections a product belongs to: manual `productIds` list, or an automatic collection's rules
  *  (category and/or tags, matchType all|any — same semantics as the collection page). */
 export function collectionIdsForProduct(
-  product: { id: string; categoryId: string | null; tags: string[] },
-  collections: { _id?: unknown; id?: unknown; type?: string; productIds?: string[]; rules?: { categoryId?: string | null; tags?: string[]; matchType?: 'all' | 'any' } | null }[],
+  product: { id: string; categoryId: string | null; subCategoryId?: string | null; name?: string | null; tags: string[] },
+  collections: { _id?: unknown; id?: unknown; type?: string; productIds?: string[]; rules?: { categoryId?: string | null; tags?: string[]; titleContains?: string | null; matchType?: 'all' | 'any' } | null }[],
 ): string[] {
   const out: string[] = [];
   const tags = new Set((product.tags ?? []).map((t) => norm(t)));
@@ -121,7 +123,9 @@ export function collectionIdsForProduct(
     if (c.type === 'automatic') {
       const rules = c.rules ?? {};
       const checks: boolean[] = [];
-      if (rules.categoryId) checks.push(!!product.categoryId && String(rules.categoryId) === String(product.categoryId));
+      if (rules.categoryId) checks.push([product.categoryId, product.subCategoryId].filter(Boolean).map(String).includes(String(rules.categoryId)));
+      const title = rules.titleContains?.trim().toLowerCase();
+      if (title) checks.push(String(product.name ?? '').toLowerCase().includes(title));
       const ruleTags = (rules.tags ?? []).map((t) => norm(t)).filter(Boolean);
       if (ruleTags.length > 0) checks.push(rules.matchType === 'all' ? ruleTags.every((t) => tags.has(t)) : ruleTags.some((t) => tags.has(t)));
       if (checks.length > 0 && (rules.matchType === 'all' ? checks.every(Boolean) : checks.some(Boolean))) out.push(id);
