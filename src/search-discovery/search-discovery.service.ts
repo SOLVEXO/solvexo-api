@@ -5,12 +5,15 @@ import { Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { SearchConfig, SearchConfigDocument, SearchMiss, SearchMissDocument } from './search-discovery.schema';
 import { boostedFor, boostsFromPinned, boostsOf, cleanBoosts, OUT_OF_STOCK_MODES, PREDICTIVE_TYPES, RESULT_TYPES, SearchBehaviour, cleanTypes, searchBehaviour, EMPTY_VALUE_MODES, EmptyValueMode, FILTERABLE_FIELD_TYPES, ValueSetting, cleanValueSettings, fieldValues, cleanFilters, cleanPinned, cleanSorts, cleanSynonymGroups, defaultFilters, defaultSorts, expandQuery, norm, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { addWords, correctedQueries } from './typo.util';
 
 const CACHE_MS = 30_000;
+const VOCABULARY_MS = 5 * 60_000;
 
 @Injectable()
 export class SearchDiscoveryService {
   private cache = new Map<string, { at: number; cfg: any }>();
+  private words = new Map<string, { at: number; set: Set<string> }>();
   constructor(
     @InjectModel(SearchConfig.name) private readonly cfgModel: Model<SearchConfigDocument>,
     @InjectModel(SearchMiss.name) private readonly missModel: Model<SearchMissDocument>,
@@ -26,9 +29,49 @@ export class SearchDiscoveryService {
     return cfg;
   }
 
-  /** The terms to search for (typed query first). Never throws: search must work without this feature. */
+  /** The words shoppers can find in this store (typo tolerance corrects towards these). */
+  private async vocabulary(storeId: string): Promise<Set<string>> {
+    const hit = this.words.get(storeId);
+    if (hit && Date.now() - hit.at < VOCABULARY_MS) return hit.set;
+    const repo = this.db.repositories as any;
+    const set = new Set<string>();
+    for (const g of (await this.load(storeId)).synonyms ?? []) for (const t of g.terms ?? []) addWords(set, t);
+    const products: any[] = await repo.productModel.find({ storeId, isDelete: false, status: 'active' }).select('_id name vendor merchantType productType tags').limit(5000).lean();
+    for (const p of products) for (const v of [p.name, p.vendor, p.merchantType, p.productType, ...(p.tags ?? [])]) addWords(set, v);
+    const variants: any[] = await repo.productVariantModel.find({ productId: { $in: products.map((p) => String(p._id)) }, status: 'active', isDelete: false }).select('options').limit(20000).lean();
+    for (const v of variants) for (const o of v.options ?? []) addWords(set, o?.value);
+    const [pages, posts] = await Promise.all([
+      repo.storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false }).select('title').limit(500).lean(),
+      repo.blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('title').limit(1000).lean(),
+    ]);
+    for (const row of [...pages, ...posts]) addWords(set, row.title);
+    // Descriptions last, so names and tags are never pushed out by the size limit.
+    const bodies: any[] = await repo.productModel.find({ storeId, isDelete: false, status: 'active' }).select('description').limit(1000).lean();
+    for (const p of bodies) addWords(set, p.description);
+    if (this.words.size >= 200) this.words.delete(this.words.keys().next().value as string);
+    this.words.set(storeId, { at: Date.now(), set });
+    return set;
+  }
+
+  /** Corrected spellings of a misspelled query. Never throws. */
+  private async corrections(storeId: string, query: string): Promise<string[]> {
+    try { return correctedQueries(await this.vocabulary(storeId), query); } catch { return []; }
+  }
+
+  /** The terms to search for (typed query first, then spelling corrections and synonyms). Never throws. */
   async terms(storeId: string, query: string): Promise<string[]> {
-    try { return expandQuery((await this.load(storeId)).synonyms, query); } catch { const q = norm(query); return q ? [q] : []; }
+    const typed = norm(query);
+    if (!typed) return [];
+    const spellings = [typed, ...(await this.corrections(storeId, typed))];
+    try {
+      const groups = (await this.load(storeId)).synonyms;
+      return [...new Set(spellings.flatMap((s) => expandQuery(groups, s)))].slice(0, 18);
+    } catch { return spellings; }
+  }
+  /** Regex source for the spellings only (pages and articles: synonyms are for products), or null. */
+  async typoSource(storeId: string, query: string): Promise<string | null> {
+    const fixed = await this.corrections(storeId, query);
+    return fixed.length ? termsRegexSource([norm(query), ...fixed]) : null;
   }
   /** Regex source for the expanded terms, or null = no expansion (use the plain behaviour). */
   async regexSource(storeId: string, query: string): Promise<string | null> {
@@ -133,6 +176,8 @@ export class SearchDiscoveryService {
       }
     } catch (e: any) { throw new BadRequestException(e.message); }
     await this.cfgModel.updateOne({ storeId }, { $set: set, $setOnInsert: { storeId } }, { upsert: true });
+    // Synonym words are part of the typo vocabulary.
+    this.words.delete(storeId);
     return this.getConfig(storeId);
   }
 

@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import mongoose, { Connection, Types } from 'mongoose';
 import { cleanFilters, cleanPinned, fieldValues, cleanSorts, defaultSorts, cleanSynonymGroups, expandQuery, pinnedFor, reportableQuery, termsRegexSource } from './search-discovery.util';
+import { addWords, correctedQueries } from './typo.util';
 import { SearchConfigSchema, SearchMissSchema } from './search-discovery.schema';
 import { SearchDiscoveryService } from './search-discovery.service';
 
@@ -145,5 +146,17 @@ describe('custom field filters', () => {
     expect(fieldValues('single_line_text_field', 'Cotton, Linen, Cotton')).toEqual(['Cotton', 'Linen']);
     expect(fieldValues('boolean', 'false')).toEqual(['No']);
     expect(fieldValues('number_integer', '')).toEqual([]);
+  });
+});
+
+describe('typo tolerance', () => {
+  const words = new Set<string>();
+  addWords(words, 'Velvet <b>Sofa</b> and Coffee table, model X200');
+  it('corrects one missing, extra, wrong or swapped letter', () => {
+    for (const q of ['soffa', 'sfa', 'sofs', 'osfa']) expect(correctedQueries(words, q)).toEqual(q.length < 4 ? [] : ['sofa']);
+    expect(correctedQueries(words, 'velvte cofee')).toEqual(['velvet coffee']);
+  });
+  it('leaves known, partial, short, numbered and search-syntax words alone', () => {
+    for (const q of ['sofa', 'coff', 'tabel2', 'title:soffa', '"soffa"', 'lamp']) expect(correctedQueries(words, q)).toEqual([]);
   });
 });
