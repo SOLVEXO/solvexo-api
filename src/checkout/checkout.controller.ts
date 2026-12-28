@@ -171,9 +171,9 @@ export class CheckoutController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Get('live-shipping-rates')
-  async getLiveShippingRates(@Req() req: any, @Query('storeId') storeId: string) {
+  async getLiveShippingRates(@Req() req: any, @Query('storeId') storeId: string, @Query('addressId') addressId?: string) {
     if (!storeId) throw new BadRequestException('storeId is required');
-    return this.checkoutService.getLiveShippingRates(req.user.userId, storeId);
+    return this.checkoutService.getLiveShippingRates(req.user.userId, storeId, addressId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
