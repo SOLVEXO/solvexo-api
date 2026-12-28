@@ -6,6 +6,7 @@ import { Model, Types } from 'mongoose';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { DatabaseService } from '../database/databaseservice';
 import { Experiment, ExperimentDocument } from './experiment.schema';
+import { RolloutChangesService } from './rollout-changes.service';
 import { MAX_EXPERIMENTS_PER_STORE, MAX_RUNNING, VariantCounts, assignVariant, isAnalyticsId, validateExperiment, verdict, defaultEnd, scheduleProblem, winnerAtEnd } from './experiments.util';
 
 type Actor = { id: string; role: string };
@@ -27,7 +28,37 @@ export class ExperimentsService {
     private readonly db: DatabaseService,
     private readonly activity: ActivityLogService,
     @Optional() private readonly entitlements?: EntitlementsService,
+    @Optional() private readonly changes?: RolloutChangesService,
   ) {}
+
+  /** Puts the store-wide changes in or out of effect to match the rollout's state. The flag claim makes it happen once. */
+  private async settle(storeId: string, id: unknown): Promise<void> {
+    const e: any = await this.exps.findOne({ _id: id as any, storeId }).lean();
+    if (!e || e.kind !== 'store' || !this.changes) return;
+    const wanted = e.status === 'running' || (e.status === 'stopped' && e.winner === 'b');
+    if (wanted === !!e.changesApplied) return;
+    const claimed = await this.exps.updateOne({ _id: e._id, storeId, changesApplied: !wanted }, { $set: { changesApplied: wanted } });
+    if (!claimed.modifiedCount) return;
+    if (wanted) {
+      const before = await this.changes.apply(storeId, e.changes ?? {});
+      await this.exps.updateOne({ _id: e._id, storeId }, { $set: { changesBefore: before } });
+    } else await this.changes.revert(storeId, e.changes ?? {}, e.changesBefore ?? {});
+  }
+
+  /** A discount, catalog or theme change can be in only one rollout that has not ended (Shopify's rule). */
+  private async assertFree(storeId: string, changes: any, selfId?: unknown) {
+    const others: any[] = await this.exps.find({ storeId, kind: 'store', status: { $in: ['scheduled', 'running', 'paused'] }, ...(selfId ? { _id: { $ne: selfId as any } } : {}) }).lean();
+    const ids = (c: any) => [...(c?.discounts ?? []), ...(c?.catalogs ?? [])].map((x: any) => x.id);
+    const mine = new Set(ids(changes));
+    for (const o of others) {
+      if ((changes?.themeId && o.changes?.themeId) || ids(o.changes).some((x: string) => mine.has(x))) throw new ConflictException(`"${o.name}" already changes this. End that rollout first.`);
+    }
+  }
+
+  /** Ids of the stores that have a rollout due to start or end (for the cron job). */
+  async dueStores(now = new Date()): Promise<string[]> {
+    return this.exps.distinct('storeId', { $or: [{ status: 'scheduled', startAt: { $lte: now } }, { status: { $in: ['running', 'paused'] }, endAt: { $ne: null, $lte: now } }] });
+  }
 
   /** Launches and events are on every plan; A/B experiments start at Grow. */
   private async assertPlan(storeId: string, rolloutType: string) {
@@ -44,6 +75,7 @@ export class ExperimentsService {
         ? { status: 'stopped', stoppedAt: e.endAt, startedAt: e.startedAt ?? e.startAt, winner: winnerAtEnd(type), ...(winnerAtEnd(type) ? { appliedAt: e.endAt } : {}) }
         : { status: 'running', startedAt: e.startAt };
       await this.exps.updateOne({ _id: e._id, storeId, status: e.status }, { $set: set });
+      await this.settle(storeId, e._id);
     }
   }
 
@@ -59,6 +91,7 @@ export class ExperimentsService {
     if ((await this.exps.countDocuments({ storeId })) >= MAX_EXPERIMENTS_PER_STORE) throw new BadRequestException(`At most ${MAX_EXPERIMENTS_PER_STORE} experiments per store. Delete an old one first.`);
     await this.assertPlan(storeId, v.data.rolloutType);
     if (v.data.rolloutType !== 'experiment') v.data.splitB = 100;
+    if (v.data.kind === 'store') await this.changes?.assertOwn(storeId, v.data.changes);
     const e = await this.exps.create({ ...v.data, storeId, status: 'draft' });
     await this.audit(storeId, actor, 'experiment_created', `Experiment "${e.name}" created`, String(e._id));
     return e.toObject();
@@ -73,6 +106,7 @@ export class ExperimentsService {
     const v = validateExperiment(body, cur.kind); if (!v.ok) throw new BadRequestException(v.error);
     const type = cur.rolloutType ?? 'experiment';
     if (type !== 'experiment') v.data.splitB = 100;
+    if (cur.kind === 'store' && v.data.changes) { await this.changes?.assertOwn(storeId, v.data.changes); await this.assertFree(storeId, v.data.changes, cur._id); }
     if (cur.status === 'scheduled') {
       const start: Date | null = v.data.startAt !== undefined ? v.data.startAt : cur.startAt;
       if (!start) throw new BadRequestException('A scheduled rollout needs a start date');
@@ -87,6 +121,7 @@ export class ExperimentsService {
 
   async remove(storeId: string, actor: Actor, id: string) {
     if (!isOid(id)) throw new NotFoundException('Experiment not found');
+    // A paused or ended rollout has no changes waiting to be rolled back (`settle`), so deleting it is safe.
     const e: any = await this.exps.findOneAndDelete({ _id: id, storeId, status: { $ne: 'running' } }).lean();
     if (!e) throw new ConflictException('Experiment not found, or it is running (stop it first).');
     await this.audit(storeId, actor, 'experiment_deleted', `Experiment "${e.name}" deleted`, id);
@@ -107,8 +142,9 @@ export class ExperimentsService {
     if (action === 'start' || action === 'resume') {
       const from = action === 'start' ? ['draft', 'scheduled'] : ['paused'];
       if (!from.includes(cur.status)) throw new ConflictException(`This experiment cannot be ${action === 'start' ? 'started' : 'resumed'} now.`);
+      if (cur.kind === 'store') { await this.changes?.assertOwn(storeId, cur.changes ?? {}); await this.assertFree(storeId, cur.changes, cur._id); }
       if ((await this.exps.countDocuments({ storeId, status: 'running' })) >= MAX_RUNNING) throw new ConflictException(`At most ${MAX_RUNNING} experiments can run at once.`);
-      const clash = await this.exps.exists({ storeId, status: { $in: ['running', 'scheduled'] }, _id: { $ne: cur._id }, ...(cur.kind === 'section' ? { sectionId: cur.sectionId } : { kind: 'theme_settings' }) });
+      const clash = cur.kind !== 'store' && await this.exps.exists({ storeId, status: { $in: ['running', 'scheduled'] }, _id: { $ne: cur._id }, ...(cur.kind === 'section' ? { sectionId: cur.sectionId } : { kind: 'theme_settings' }) });
       if (clash) throw new ConflictException(cur.kind === 'section' ? 'Another experiment is already running on this section.' : 'Another theme experiment is already running.');
       await this.assertPlan(storeId, type);
       let set: Record<string, unknown> = { status: 'running' };
@@ -123,14 +159,18 @@ export class ExperimentsService {
       }
       const e: any = await this.exps.findOneAndUpdate({ _id: cur._id, storeId, status: { $in: from as any } }, { $set: set }, { new: true }).lean();
       if (!e) throw new ConflictException('The experiment changed in the meantime.');
+      await this.settle(storeId, cur._id);
       await this.audit(storeId, actor, `experiment_${action}`, `Experiment "${e.name}" ${action === 'start' ? 'started' : 'resumed'}`, id);
       return e;
     }
-    const ended = typeof apply === 'boolean' ? { winner: apply ? 'b' : 'a', appliedAt: now } : {};
+    // Store-wide changes are either kept or rolled back: not choosing means rolled back.
+    const keep = cur.kind === 'store' ? apply === true : apply;
+    const ended = typeof keep === 'boolean' ? { winner: keep ? 'b' : 'a', appliedAt: now } : {};
     const map = { pause: { from: ['running'], set: { status: 'paused' } }, stop: { from: ['running', 'paused'], set: { status: 'stopped', stoppedAt: now, ...ended } } } as const;
     const m = map[action];
     const e: any = await this.exps.findOneAndUpdate({ _id: cur._id, storeId, status: { $in: [...m.from] } }, { $set: m.set }, { new: true }).lean();
     if (!e) throw new ConflictException(`This experiment cannot be ${action === 'pause' ? 'paused' : 'stopped'} now.`);
+    await this.settle(storeId, cur._id);
     await this.audit(storeId, actor, `experiment_${action}`, `Experiment "${e.name}" ${action === 'pause' ? 'paused' : 'stopped'}`, id);
     return e;
   }
@@ -168,7 +208,7 @@ export class ExperimentsService {
   async assignments(storeId: string, visitorId: string): Promise<Assignment[]> {
     if (!isOid(storeId)) return [];
     await this.sync(storeId);
-    const exps: any[] = await this.exps.find({ storeId, $or: [{ status: 'running' }, { status: 'stopped', winner: 'b' }] }).lean();
+    const exps: any[] = await this.exps.find({ storeId, kind: { $ne: 'store' }, $or: [{ status: 'running' }, { status: 'stopped', winner: 'b' }] }).lean();
     const out: Assignment[] = [];
     for (const e of exps) {
       const base = { experimentId: String(e._id), kind: e.kind, sectionId: e.sectionId ?? null };

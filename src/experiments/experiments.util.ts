@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { createHash } from 'crypto';
-import { ROLLOUT_TYPES, type ExperimentKind, type RolloutType } from './experiment.schema';
+import { ROLLOUT_TYPES, type ExperimentKind, type RolloutChanges, type RolloutType } from './experiment.schema';
 
 export const MAX_EXPERIMENTS_PER_STORE = 10;
 export const MAX_RUNNING = 3;
@@ -64,10 +64,31 @@ export function cleanOverrides(kind: ExperimentKind, input: unknown): Ok<Record<
   return { ok: true, data: out };
 }
 
+const OID = /^[a-f0-9]{24}$/i;
+/** Store-wide changes: at least one, ids only, each discount/catalog once. */
+export function cleanChanges(input: unknown): Ok<RolloutChanges> | Err {
+  const c: any = input ?? {};
+  const list = (v: unknown, max: number): any[] | null => (v === undefined || v === null ? [] : Array.isArray(v) && v.length <= max ? v : null);
+  const discounts = list(c.discounts, 50); const catalogs = list(c.catalogs, 20);
+  if (!discounts || !catalogs) return { ok: false, error: 'Too many changes' };
+  const out: RolloutChanges = { themeId: null, discounts: [], catalogs: [] };
+  if (c.themeId) { if (typeof c.themeId !== 'string' || !OID.test(c.themeId)) return { ok: false, error: 'Choose an installed theme' }; out.themeId = c.themeId; }
+  for (const d of discounts) {
+    if (!d || typeof d.id !== 'string' || !OID.test(d.id) || !['automatic', 'code'].includes(d.type) || typeof d.on !== 'boolean') return { ok: false, error: 'A discount change is not valid' };
+    if (!out.discounts!.some((x) => x.id === d.id)) out.discounts!.push({ id: d.id, type: d.type, on: d.on });
+  }
+  for (const d of catalogs) {
+    if (!d || typeof d.id !== 'string' || !OID.test(d.id) || typeof d.on !== 'boolean') return { ok: false, error: 'A catalog change is not valid' };
+    if (!out.catalogs!.some((x) => x.id === d.id)) out.catalogs!.push({ id: d.id, on: d.on });
+  }
+  if (!out.themeId && !out.discounts!.length && !out.catalogs!.length) return { ok: false, error: 'Add at least one change' };
+  return { ok: true, data: out };
+}
+
 export function validateExperiment(body: any, kind?: ExperimentKind): Ok<any> | Err {
   const data: any = {};
   const k: ExperimentKind | undefined = kind ?? body?.kind;
-  if (kind === undefined) { if (!['section', 'theme_settings'].includes(body?.kind)) return { ok: false, error: 'Choose what to test' }; data.kind = body.kind; }
+  if (kind === undefined) { if (!['section', 'theme_settings', 'store'].includes(body?.kind)) return { ok: false, error: 'Choose what to test' }; data.kind = body.kind; }
   if (body?.name !== undefined || kind === undefined) { const n = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : ''; if (!n) return { ok: false, error: 'Name is required' }; data.name = n; }
   const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
   if (body?.trafficPercent !== undefined) { const t = num(body.trafficPercent); if (!Number.isInteger(t) || t < 1 || t > 100) return { ok: false, error: 'Traffic must be a whole number 1-100' }; data.trafficPercent = t; }
@@ -86,6 +107,12 @@ export function validateExperiment(body: any, kind?: ExperimentKind): Ok<any> | 
     data[key] = d;
   }
   if (body?.variantBName !== undefined) data.variantBName = typeof body.variantBName === 'string' ? body.variantBName.trim().slice(0, 80) : '';
+  if (k === 'store') {
+    if (body?.changes !== undefined || kind === undefined) { const c = cleanChanges(body?.changes); if (!c.ok) return c; data.changes = c.data; }
+    if (kind === undefined) data.overrides = {};
+    if (data.rolloutType === 'experiment') return { ok: false, error: 'Theme, discount and catalog changes are for a launch or an event' };
+    return { ok: true, data };
+  }
   if (body?.overrides !== undefined || kind === undefined) { const o = cleanOverrides(k as ExperimentKind, body?.overrides); if (!o.ok) return o; data.overrides = o.data; }
   return { ok: true, data };
 }
