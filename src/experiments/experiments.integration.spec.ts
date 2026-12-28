@@ -6,7 +6,8 @@
 import mongoose, { Connection } from 'mongoose';
 import { ExperimentSchema } from './experiment.schema';
 import { ExperimentsService } from './experiments.service';
-import { assignVariant, cleanOverrides, validateExperiment, verdict, zTest, scheduleProblem, defaultEnd, winnerAtEnd } from './experiments.util';
+import { assignVariant, cleanOverrides, validateExperiment, verdict, zTest, scheduleProblem, defaultEnd, winnerAtEnd, interval } from './experiments.util';
+import { signRolloutPreviewToken, verifyRolloutPreviewToken } from '../common/rollout-preview-token.util';
 
 const URI = process.env.MONGO_TEST_URI;
 const d = URI ? describe : describe.skip;
@@ -233,5 +234,22 @@ describe('rollout schedule (pure)', () => {
     expect(defaultEnd('experiment', now)!.getTime() - now.getTime()).toBe(90 * 86_400_000);
     expect(defaultEnd('launch', now)).toBeNull();
     expect([winnerAtEnd('event'), winnerAtEnd('launch'), winnerAtEnd('experiment')]).toEqual(['a', 'b', null]);
+  });
+});
+
+describe('confidence range and preview token (pure)', () => {
+  it('narrows as visits grow and stays inside 0-100', () => {
+    const small = interval(5, 100); const big = interval(500, 10000);
+    expect(small[0]).toBeLessThan(5); expect(small[1]).toBeGreaterThan(5);
+    expect(big[1] - big[0]).toBeLessThan(small[1] - small[0]);
+    expect(interval(0, 0)).toEqual([0, 0]);
+    expect(interval(10, 10)[1]).toBe(100);
+  });
+  it('a preview link lasts 2 days and cannot be forged', () => {
+    process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
+    const token = signRolloutPreviewToken('abc', 1000);
+    expect(verifyRolloutPreviewToken(token, 2000)).toBe('abc');
+    expect(verifyRolloutPreviewToken(token, 1000 + 3 * 86_400_000)).toBeNull();
+    expect(verifyRolloutPreviewToken(token + 'x', 2000)).toBeNull();
   });
 });

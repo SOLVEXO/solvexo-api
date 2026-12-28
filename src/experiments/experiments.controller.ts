@@ -33,6 +33,8 @@ export class ExperimentsController {
   async create(@Req() req: any, @Param('storeId') s: string, @Body() b: any) { return this.svc.create(s, await this.own(req, s), b); }
   @Get(':id/results') @RequirePermission('experiments.view')
   async results(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string) { await this.own(req, s); return this.svc.results(s, id); }
+  @Post(':id/preview-link') @RequirePermission('experiments.view')
+  async previewLink(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string) { await this.own(req, s); return this.svc.previewLink(s, id); }
   @Patch(':id') @RequirePermission('experiments.manage')
   async update(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string, @Body() b: any) { return this.svc.update(s, await this.own(req, s), id, b); }
   @Delete(':id') @RequirePermission('experiments.manage')
@@ -57,7 +59,7 @@ export class PublicExperimentsController {
     if (!s) throw new NotFoundException('Store not found');
   }
   @Get(':storeId/assignments')
-  async assignments(@Param('storeId') storeId: string, @Query('visitorId') visitorId?: string) { await this.liveStore(storeId); return this.svc.assignments(storeId, String(visitorId ?? '')); }
+  async assignments(@Param('storeId') storeId: string, @Query('visitorId') visitorId?: string, @Query('preview') preview?: string) { await this.liveStore(storeId); return this.svc.assignments(storeId, String(visitorId ?? ''), typeof preview === 'string' ? preview : undefined); }
   @Post(':storeId/exposure')
   async exposure(@Param('storeId') storeId: string, @Body() body: any) {
     if (!body || typeof body !== 'object') throw new BadRequestException('Invalid body');

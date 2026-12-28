@@ -7,7 +7,9 @@ import { ActivityLogService } from '../activity-log/activity-log.service';
 import { DatabaseService } from '../database/databaseservice';
 import { Experiment, ExperimentDocument } from './experiment.schema';
 import { RolloutChangesService } from './rollout-changes.service';
-import { MAX_EXPERIMENTS_PER_STORE, MAX_RUNNING, VariantCounts, assignVariant, isAnalyticsId, validateExperiment, verdict, defaultEnd, scheduleProblem, winnerAtEnd } from './experiments.util';
+import { MAX_EXPERIMENTS_PER_STORE, MAX_RUNNING, VariantCounts, assignVariant, isAnalyticsId, validateExperiment, verdict, defaultEnd, scheduleProblem, winnerAtEnd, metricsOf } from './experiments.util';
+import { signRolloutPreviewToken, verifyRolloutPreviewToken, ROLLOUT_PREVIEW_MS } from '../common/rollout-preview-token.util';
+import { storefrontOrigin } from '../common/storefront-origin.util';
 
 type Actor = { id: string; role: string };
 const isOid = (v: unknown) => typeof v === 'string' && Types.ObjectId.isValid(v);
@@ -194,19 +196,35 @@ export class ExperimentsService {
     const rows: any[] = await (this.db.repositories as any).storefrontSessionModel.aggregate([
       { $match: { storeId, 'experiments.experimentId': id } },
       { $unwind: '$experiments' }, { $match: { 'experiments.experimentId': id } },
-      { $group: { _id: '$experiments.variant', visits: { $sum: 1 }, addedToCart: { $sum: { $cond: ['$addedToCart', 1, 0] } }, reachedCheckout: { $sum: { $cond: ['$reachedCheckout', 1, 0] } }, orders: { $sum: { $cond: ['$converted', 1, 0] } } } },
+      { $group: { _id: '$experiments.variant', visits: { $sum: 1 }, addedToCart: { $sum: { $cond: ['$addedToCart', 1, 0] } }, reachedCheckout: { $sum: { $cond: ['$reachedCheckout', 1, 0] } }, orders: { $sum: { $cond: ['$converted', 1, 0] } }, bounced: { $sum: { $cond: [{ $lte: ['$pageViews', 1] }, 1, 0] } } } },
     ]);
-    const zero: VariantCounts = { visits: 0, addedToCart: 0, reachedCheckout: 0, orders: 0 };
-    const by = (k: 'a' | 'b'): VariantCounts => { const r = rows.find((x) => x._id === k); return r ? { visits: r.visits, addedToCart: r.addedToCart, reachedCheckout: r.reachedCheckout, orders: r.orders } : { ...zero }; };
+    const zero: VariantCounts = { visits: 0, addedToCart: 0, reachedCheckout: 0, orders: 0, bounced: 0 };
+    const by = (k: 'a' | 'b'): VariantCounts => { const r = rows.find((x) => x._id === k); return r ? { visits: r.visits, addedToCart: r.addedToCart, reachedCheckout: r.reachedCheckout, orders: r.orders, bounced: r.bounced ?? 0 } : { ...zero }; };
     const a = by('a'); const b = by('b');
     const rate = (c: VariantCounts) => (c.visits ? Math.round((c.orders / c.visits) * 10000) / 100 : 0);
-    return { experimentId: id, status: e.status, winner: e.winner, startedAt: e.startedAt, variants: { a: { ...a, conversionRate: rate(a) }, b: { ...b, conversionRate: rate(b) } }, ...verdict(a, b) };
+    return { experimentId: id, status: e.status, winner: e.winner, startedAt: e.startedAt, rolloutType: e.rolloutType ?? 'experiment', variants: { a: { ...a, conversionRate: rate(a), metrics: metricsOf(a) }, b: { ...b, conversionRate: rate(b), metrics: metricsOf(b) } }, ...verdict(a, b) };
+  }
+
+  /** A link that shows the change to whoever opens it (2 days). It is never counted in the results. */
+  async previewLink(storeId: string, id: string): Promise<{ url: string; expiresAt: Date }> {
+    if (!isOid(id)) throw new NotFoundException('Experiment not found');
+    const e: any = await this.exps.findOne({ _id: id, storeId }).lean();
+    if (!e) throw new NotFoundException('Experiment not found');
+    if (e.kind === 'store') throw new BadRequestException('Preview a theme from the theme library; discounts and catalogs have no preview.');
+    const store: any = await (this.db.repositories as any).storeModel.findOne({ _id: storeId }).select('slug primaryDomain').lean();
+    return { url: `${storefrontOrigin(store ?? {})}/?rollout_preview=${signRolloutPreviewToken(id)}`, expiresAt: new Date(Date.now() + ROLLOUT_PREVIEW_MS) };
   }
 
   // ── storefront (public, anonymous) ────────────────────────────────────────
   /** What this visitor should see. No valid analytics visitor id (no consent) = nothing: everybody without consent sees the normal store. */
-  async assignments(storeId: string, visitorId: string): Promise<Assignment[]> {
+  async assignments(storeId: string, visitorId: string, preview?: string): Promise<Assignment[]> {
     if (!isOid(storeId)) return [];
+    const previewId = preview ? verifyRolloutPreviewToken(preview) : null;
+    if (isOid(previewId)) {
+      const p: any = await this.exps.findOne({ _id: previewId, storeId, kind: { $ne: 'store' } }).lean();
+      // Only the previewed change: other tests would blur what is being looked at.
+      if (p) return [{ experimentId: String(p._id), kind: p.kind, sectionId: p.sectionId ?? null, variant: 'winner', overrides: p.overrides ?? {} }];
+    }
     await this.sync(storeId);
     const exps: any[] = await this.exps.find({ storeId, kind: { $ne: 'store' }, $or: [{ status: 'running' }, { status: 'stopped', winner: 'b' }] }).lean();
     const out: Assignment[] = [];

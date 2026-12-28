@@ -117,7 +117,20 @@ export function validateExperiment(body: any, kind?: ExperimentKind): Ok<any> | 
   return { ok: true, data };
 }
 
-export interface VariantCounts { visits: number; addedToCart: number; reachedCheckout: number; orders: number }
+export interface VariantCounts { visits: number; addedToCart: number; reachedCheckout: number; orders: number; bounced?: number }
+
+const pct = (v: number) => Math.round(v * 10000) / 100;
+/** 95% Wilson score interval of x out of n, as percentages. */
+export function interval(x: number, n: number): [number, number] {
+  if (n <= 0) return [0, 0];
+  const z = 1.959964; const p = x / n; const d = 1 + (z * z) / n;
+  const mid = (p + (z * z) / (2 * n)) / d; const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [pct(Math.max(0, mid - half)), pct(Math.min(1, mid + half))];
+}
+export const METRICS = [['conversion', 'orders'], ['bounce', 'bounced'], ['addedToCart', 'addedToCart'], ['reachedCheckout', 'reachedCheckout']] as const;
+export function metricsOf(c: VariantCounts) {
+  return Object.fromEntries(METRICS.map(([name, key]) => { const x = c[key] ?? 0; return [name, { rate: c.visits ? pct(x / c.visits) : 0, range: interval(x, c.visits) }]; }));
+}
 
 /** Two-proportion z-test of `b` against `a`. */
 export function zTest(a: { n: number; x: number }, b: { n: number; x: number }): { z: number; p: number } | null {
