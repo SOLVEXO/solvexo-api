@@ -390,6 +390,10 @@ export class Checkout {
   @Prop({ type: Boolean, default: false })
   couponFreeShipping: boolean;
 
+  // Several gift cards can pay one order: how much each one covers (store currency). `giftCardCode` is their joined label.
+  @Prop({ type: [{ _id: false, code: String, amount: Number }], default: [] })
+  giftCards: { code: string; amount: number }[];
+
   @Prop({ type: String, default: null })
   giftCardStoreId: string | null;
 

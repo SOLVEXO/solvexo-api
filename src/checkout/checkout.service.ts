@@ -74,6 +74,8 @@ export function stripCardMethodsIfNoProvider(methods: string[], cardAvailable: b
   return cardAvailable ? methods : methods.filter((m) => m !== 'stripe' && m !== 'split');
 }
 
+const MAX_GIFT_CARDS = 5;
+
 /** What earlier codes of the same stack already took. */
 interface CouponRun {
   productLines: Set<any>;
@@ -2231,7 +2233,7 @@ export class CheckoutService {
       couponStoreId: null,
       couponSourceType: 'coupon',
       couponDiscountTotalUSD: 0, couponFreeShipping: false, couponCodes: [], couponShippingCode: null,
-      ...(hadGiftCard ? { giftCardCode: null, giftCardStoreId: null, giftCardDiscountTotalUSD: 0 } : {}),
+      ...(hadGiftCard ? { giftCards: [], giftCardCode: null, giftCardStoreId: null, giftCardDiscountTotalUSD: 0 } : {}),
     });
     const shipping = before ? await this.repriceShippingOrRestore(userId, checkoutId, before) : null;
 
@@ -2290,49 +2292,85 @@ export class CheckoutService {
       throw new BadRequestException('This gift card code is invalid, inactive, or not applicable to items in your cart');
     }
 
-    this.revertGiftCardFromItems(items);
-    const storeItems = items.filter((i) => i.storeId === giftCard.storeId && i.giftCardValue == null);
-    const storeSubtotal = this.round(storeItems.reduce((s, i) => s + i.totalPrice, 0));
-    if (storeSubtotal <= 0) {
-      throw new BadRequestException("There's nothing left to apply this gift card to.");
+    const current = this.appliedGiftCards(checkout).map((c) => c.code);
+    if (current.includes(normalizedCode)) throw new BadRequestException('This gift card is already applied.');
+    if (current.length >= MAX_GIFT_CARDS) throw new BadRequestException(`You can use up to ${MAX_GIFT_CARDS} gift cards on one order.`);
+    if (current.length && checkout.giftCardStoreId && checkout.giftCardStoreId !== giftCard.storeId) {
+      throw new BadRequestException('Gift cards from different stores cannot be used on one order.');
     }
 
-    const appliedAmount = this.round(Math.min(giftCard.balance, storeSubtotal));
-    this.distributeGiftCardDiscount(storeItems, appliedAmount);
-
-    // Store credit is the outermost layer: re-applied on top of whatever the other discounts just produced.
-
-    const sc = await this.settleStoreCredit(checkout, items);
-
-    const newSubtotal = this.convertedSubtotal(items, checkout.currency, checkout.fxSnapshots as any);
-    const newTotal = this.checkoutTotal(newSubtotal, checkout);
-
-    await checkoutModel.findByIdAndUpdate(checkoutId, {
-      items: items.map((i: any) => (i.toObject ? i.toObject() : i)),
-      subtotal: newSubtotal,
-      storeCreditDiscountTotalUSD: sc.applied,
-      totalAmount: newTotal,
-      giftCardCode: normalizedCode,
-      giftCardStoreId: giftCard.storeId,
-      giftCardDiscountTotalUSD: appliedAmount,
-    });
+    const set = await this.setGiftCards(checkout, items, [...current, normalizedCode], giftCard.storeId);
+    const mine = set.cards.find((c) => c.code === normalizedCode);
+    if (!mine) throw new BadRequestException("There's nothing left to apply this gift card to.");
 
     return {
       success: true,
       message: 'Gift card applied',
       data: {
         checkoutId,
-        giftCardCode: normalizedCode,
-        giftCardDiscountUSD: this.toCheckoutCurrency(appliedAmount, storeItems[0]?.currency ?? checkout.currency, checkout),
-        // The gift card's OWN remaining balance — its own currency, never converted (not combined with checkout totals).
-        remainingBalance: this.round(giftCard.balance - appliedAmount),
+        giftCardCode: set.label,
+        giftCardCodes: set.cards.map((c) => c.code),
+        giftCardDiscountUSD: set.discount,
+        // The added card's OWN remaining balance — its own currency, never converted (not combined with checkout totals).
+        remainingBalance: this.round(giftCard.balance - mine.amount),
         remainingBalanceCurrency: giftCard.currency ?? null,
-        subtotal: newSubtotal,
+        subtotal: set.subtotal,
         shippingFee: checkout.shippingFee || 0,
-        totalAmount: newTotal,
-        storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
+        totalAmount: set.total,
+        storeCreditDiscountUSD: set.storeCredit,
         ...this.splitSubtotalsByType(items),
       },
+    };
+  }
+
+  /** The gift cards on a checkout (a checkout from before several cards only has the single code). */
+  private appliedGiftCards(checkout: any): { code: string; amount: number }[] {
+    if (checkout.giftCards?.length) return checkout.giftCards.map((c: any) => ({ code: c.code, amount: c.amount }));
+    return checkout.giftCardCode ? [{ code: checkout.giftCardCode, amount: checkout.giftCardDiscountTotalUSD ?? 0 }] : [];
+  }
+
+  /**
+   * Re-applies exactly these gift cards, in the order they were added, and saves the checkout. A card that is no longer
+   * usable, or that has nothing left to pay, is dropped.
+   */
+  private async setGiftCards(checkout: any, items: any[], codes: string[], storeId: string) {
+    this.revertGiftCardFromItems(items);
+    const storeItems = items.filter((i) => i.storeId === storeId && i.giftCardValue == null);
+    let left = this.round(storeItems.reduce((s, i) => s + i.totalPrice, 0));
+
+    const cards: { code: string; amount: number }[] = [];
+    for (const code of codes) {
+      if (left <= 0) break;
+      const card: any = await this.giftCardsService.findRedeemable(storeId, code);
+      if (!card) continue;
+      const amount = this.round(Math.min(card.balance, left));
+      cards.push({ code, amount });
+      left = this.round(left - amount);
+    }
+    const applied = this.round(cards.reduce((s, c) => s + c.amount, 0));
+    if (applied > 0) this.distributeGiftCardDiscount(storeItems, applied);
+
+    // Store credit is the outermost layer: re-applied on top of whatever the other discounts just produced.
+    const sc = await this.settleStoreCredit(checkout, items);
+    const subtotal = this.convertedSubtotal(items, checkout.currency, checkout.fxSnapshots as any);
+    const total = this.checkoutTotal(subtotal, checkout);
+    const label = cards.map((c) => c.code).join(', ') || null;
+
+    await this.databaseService.repositories.checkoutModel.findByIdAndUpdate(checkout._id, {
+      items: items.map((i: any) => (i.toObject ? i.toObject() : i)),
+      subtotal,
+      storeCreditDiscountTotalUSD: sc.applied,
+      totalAmount: total,
+      giftCards: cards,
+      giftCardCode: label,
+      giftCardStoreId: cards.length ? storeId : null,
+      giftCardDiscountTotalUSD: applied,
+    });
+
+    return {
+      cards, label, subtotal, total,
+      discount: this.toCheckoutCurrency(applied, storeItems[0]?.currency ?? checkout.currency, checkout),
+      storeCredit: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
     };
   }
 
@@ -2347,8 +2385,35 @@ export class CheckoutService {
     if (checkout.status === 'cancelled') throw new BadRequestException('Checkout is cancelled');
     if (checkout.status === 'expired') throw new BadRequestException('Checkout has expired');
 
-    const before = (checkout as any).couponFreeShipping ? this.snapshotCheckout(checkout) : null;
     const items = checkout.items as any[];
+    // Removing one named card keeps the others (and the discount codes under them).
+    const only = body.code ? String(body.code).trim().toUpperCase() : null;
+    if (only) {
+      const current = this.appliedGiftCards(checkout).map((c) => c.code);
+      if (!current.includes(only)) throw new BadRequestException('That gift card is not applied.');
+      const set = await this.setGiftCards(checkout, items, current.filter((c) => c !== only), checkout.giftCardStoreId!);
+      return {
+        success: true,
+        message: 'Gift card removed',
+        data: {
+          checkoutId,
+          giftCardCode: set.label,
+          giftCardCodes: set.cards.map((c) => c.code),
+          giftCardDiscountUSD: set.discount,
+          couponCode: checkout.couponCode ?? null,
+          couponCodes: checkout.couponCodes ?? [],
+          couponDiscountUSD: this.toCheckoutCurrency(checkout.couponDiscountTotalUSD ?? 0, items.find((i) => i.storeId === checkout.couponStoreId)?.currency ?? checkout.currency, checkout),
+          subtotal: set.subtotal,
+          shippingFee: checkout.shippingFee || 0,
+          taxAmount: checkout.taxAmount,
+          totalAmount: set.total,
+          storeCreditDiscountUSD: set.storeCredit,
+          ...this.splitSubtotalsByType(items),
+        },
+      };
+    }
+
+    const before = (checkout as any).couponFreeShipping ? this.snapshotCheckout(checkout) : null;
     this.revertGiftCardFromItems(items);
     // Same safety reasoning as removeCoupon's symmetric revert — see there.
     const hadCoupon = !!checkout.couponCode;
@@ -2369,6 +2434,7 @@ export class CheckoutService {
       totalAmount: newTotal,
       taxAmount: checkout.taxAmount,
       includedTaxAmount: checkout.includedTaxAmount ?? 0,
+      giftCards: [],
       giftCardCode: null,
       giftCardStoreId: null,
       giftCardDiscountTotalUSD: 0,

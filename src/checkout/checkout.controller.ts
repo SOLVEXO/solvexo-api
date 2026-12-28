@@ -249,8 +249,8 @@ export class CheckoutController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Delete('remove-gift-card/:checkoutId')
-  async removeGiftCard(@Req() req: any, @Param('checkoutId') checkoutId: string) {
+  async removeGiftCard(@Req() req: any, @Param('checkoutId') checkoutId: string, @Query('code') code?: string) {
     const { userId } = req.user;
-    return this.checkoutService.removeGiftCard(userId, { checkoutId });
+    return this.checkoutService.removeGiftCard(userId, { checkoutId, code: typeof code === 'string' ? code : undefined });
   }
 }

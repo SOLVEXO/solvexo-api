@@ -617,17 +617,51 @@ export class GiftCardsService {
     });
     if (already) return; // this exact refund event already restored the balance
 
-    const giftCard = await this.r.giftCardModel.findOneAndUpdate(
-      { storeId, code: code.toUpperCase() },
-      { $inc: { balance: rounded } },
-      { new: true },
-    );
-    if (!giftCard) return; // gift card record no longer exists — nothing to restore onto
+    for (const share of await this.refundShares(storeId, code, rounded, orderId)) {
+      const giftCard = await this.r.giftCardModel.findOneAndUpdate(
+        { storeId, code: share.code },
+        { $inc: { balance: share.amount } },
+        { new: true },
+      );
+      if (!giftCard) continue; // gift card record no longer exists — nothing to restore onto
 
-    await this.r.giftCardTransactionModel.create({
-      storeId, giftCardId: String(giftCard._id), type: 'refund', amount: rounded,
-      balanceAfter: giftCard.balance, checkoutId: idempotencyKey, orderId, description,
-    });
+      await this.r.giftCardTransactionModel.create({
+        storeId, giftCardId: String(giftCard._id), type: 'refund', amount: share.amount,
+        balanceAfter: giftCard.balance, checkoutId: idempotencyKey, orderId, description,
+      });
+    }
+  }
+
+  /**
+   * Which card gets how much of a refund. `label` is the order's gift card label: one code, or several joined with
+   * ", ". With several, the card used last is filled first, each only up to what it paid on this order.
+   */
+  private async refundShares(storeId: string, label: string, amount: number, orderId: string): Promise<{ code: string; amount: number }[]> {
+    const codes = label.split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+    if (codes.length <= 1) return codes.map((code) => ({ code, amount }));
+
+    const cards: any[] = await this.r.giftCardModel.find({ storeId, code: { $in: codes } }).select('code').lean();
+    const idByCode = new Map(cards.map((c) => [c.code, String(c._id)]));
+    const order: any = await this.r.orderModel.findOne({ _id: orderId }).select('checkoutId').lean();
+    // A checkout split into two orders records the spend once: both orders share it.
+    const siblings: any[] = order?.checkoutId ? await this.r.orderModel.find({ checkoutId: order.checkoutId }).select('_id').lean() : [];
+    const orderIds = [...new Set([orderId, ...siblings.map((o) => String(o._id))])];
+
+    const shares: { code: string; amount: number }[] = [];
+    let left = amount;
+    for (const code of [...codes].reverse()) {
+      const giftCardId = idByCode.get(code);
+      if (!giftCardId || left <= 0) continue;
+      const rows: any[] = await this.r.giftCardTransactionModel
+        .find({ storeId, giftCardId, type: { $in: ['redeem', 'refund'] }, $or: [{ orderId: { $in: orderIds } }, { checkoutId: order?.checkoutId ?? orderId }] })
+        .select('amount').lean();
+      const spent = this.round(-rows.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+      const give = this.round(Math.min(left, Math.max(0, spent)));
+      if (give <= 0) continue;
+      shares.push({ code, amount: give });
+      left = this.round(left - give);
+    }
+    return shares;
   }
 
   /** Exposes the per-transaction ledger a seller can currently never see —

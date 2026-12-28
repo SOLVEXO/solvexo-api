@@ -1939,6 +1939,13 @@ export class PaymentService {
   async assertDiscountsStillValid(checkout: any, method?: string) {
     await this.assertCouponStillUsable(checkout);
     await this.assertStoreCreditStillCovers(checkout);
+    // A gift card can have been spent elsewhere since it was applied.
+    for (const card of checkout.giftCards ?? []) {
+      const usable: any = await this.giftCardsService.findRedeemable(checkout.giftCardStoreId, card.code);
+      if (!usable || usable.balance + 0.001 < card.amount) {
+        throw new BadRequestException(`Gift card ${card.code} no longer has enough balance. Remove it and apply it again.`);
+      }
+    }
     await this.assertCustomFieldsFilled(checkout);
     // Wholesale companies may be limited to certain payment methods (seller setting, snapshotted on the checkout). Store credit is never blocked.
     if (method && method !== 'store_credit' && method !== 'free' && !isPaymentMethodAllowed(checkout?.b2b?.allowedPaymentMethods, method)) {
@@ -3149,13 +3156,18 @@ export class PaymentService {
     // actually placed, not at apply-coupon-style time — an abandoned
     // checkout must not spend real gift-card value.
     if (checkout.giftCardCode && checkout.giftCardStoreId && checkout.giftCardDiscountTotalUSD > 0) {
-      await this.giftCardsService.redeemAtOrderPlacement(
-        checkout.giftCardStoreId,
-        checkout.giftCardCode,
-        checkout.giftCardDiscountTotalUSD,
-        String(checkout._id),
-        String(createdOrders[0]?._id ?? ''),
-      );
+      const cards: { code: string; amount: number }[] = checkout.giftCards?.length
+        ? checkout.giftCards
+        : [{ code: checkout.giftCardCode, amount: checkout.giftCardDiscountTotalUSD }];
+      for (const card of cards) {
+        await this.giftCardsService.redeemAtOrderPlacement(
+          checkout.giftCardStoreId,
+          card.code,
+          card.amount,
+          String(checkout._id),
+          String(createdOrders[0]?._id ?? ''),
+        );
+      }
     }
 
     // Store credit is likewise spent only now that the order is really placed (an abandoned
