@@ -85,7 +85,7 @@ export class MarketingService {
   }
 
   async createCoupon(sellerId: string, storeId: string, dto: CreateCouponDto, ip?: string, userAgent?: string) {
-    await this.verifyStoreOwnership(storeId, sellerId);
+    const store = await this.verifyStoreOwnership(storeId, sellerId);
 
     const code = dto.code.trim().toUpperCase();
     const existing = await this.r.couponModel.findOne({ storeId, code, isDelete: false });
@@ -101,6 +101,8 @@ export class MarketingService {
       sellerId,
       code,
       discountType: dto.discountType,
+      // Amounts the seller types (fixed value, minimum purchase, delivery limit) are in the store's own currency.
+      currency: store.baseCurrency ?? 'USD',
       minOrderAmount: dto.minOrderAmount ?? null,
       usageLimit: dto.usageLimit ?? null,
       minQuantity: dto.minQuantity ?? null,
@@ -160,7 +162,7 @@ export class MarketingService {
   }
 
   async updateCoupon(sellerId: string, storeId: string, couponId: string, dto: UpdateCouponDto, ip?: string, userAgent?: string) {
-    await this.verifyStoreOwnership(storeId, sellerId);
+    const store = await this.verifyStoreOwnership(storeId, sellerId);
 
     const coupon = await this.r.couponModel.findOne({ _id: couponId, storeId, isDelete: false });
     if (!coupon) throw new NotFoundException('Coupon not found');
@@ -197,6 +199,9 @@ export class MarketingService {
     if (Object.keys(update).length > 0) {
       const merged = { ...(coupon.toObject() as any), ...update };
       Object.assign(update, await this.checkCouponRules(storeId, merged));
+    }
+    if (dto.discountValue !== undefined || dto.minOrderAmount !== undefined || dto.maxShippingRate !== undefined) {
+      update.currency = store.baseCurrency ?? 'USD';
     }
     if (dto.isActive !== undefined) update.isActive = dto.isActive;
 

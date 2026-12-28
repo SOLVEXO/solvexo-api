@@ -1374,14 +1374,12 @@ export class CheckoutService {
       const couponStore = String(checkout.couponStoreId);
       const fee = feeByStore.get(couponStore);
       if (code && fee != null && fee > 0) {
-        const feeCurrency = code.currency ?? checkout.currency;
+        const couponStoreRow: any = await this.databaseService.repositories.storeModel.findById(couponStore).select('country baseCurrency').lean();
+        const feeCurrency: string = code.currency ?? couponStoreRow?.baseCurrency ?? checkout.currency;
         shippingFxSnapshots = await this.exchangeRateService.ensureCurrencyInSnapshots(shippingFxSnapshots, feeCurrency);
         const feeInCodeCurrency = this.exchangeRateService.convertWithSnapshots(fee, checkout.currency, feeCurrency, shippingFxSnapshots);
         let country: string | null = deliveryAddress?.country ?? null;
-        if (!country && code.shippingCountries?.length) {
-          const s: any = await this.databaseService.repositories.storeModel.findById(couponStore).select('country').lean();
-          country = s?.country ?? null;
-        }
+        if (!country && code.shippingCountries?.length) country = couponStoreRow?.country ?? null;
         if (freeShippingApplies(code, country, this.round(feeInCodeCurrency))) {
           feeByStore.set(couponStore, 0);
           for (const sel of selections) if (sel.storeId === couponStore) sel.fee = 0;
@@ -1909,6 +1907,8 @@ export class CheckoutService {
       : null;
     const isBuy = (i: any) => !buyIds || buyIds.has(String(i.productId));
     const isGet = (i: any) => !!getIds && getIds.has(String(i.productId));
+    // A seller's amounts are in the store's own currency (older codes have none saved); a platform coupon's are USD.
+    const amountCurrency: string = coupon.currency ?? (isPlatformCoupon ? 'USD' : couponStoreCurrency);
     const covered = storeItems.filter((i) => isBuy(i) || isGet(i));
     if (covered.length === 0) throw new BadRequestException("This code doesn't apply to the items in your cart.");
     if (freeShipping && !storeItems.some((i) => i.type === 'physical')) {
@@ -1924,7 +1924,7 @@ export class CheckoutService {
       // (coupon.currency), same conversion treatment as the discount itself.
       const minOrderInStoreCurrency = this.exchangeRateService.convertWithSnapshots(
         coupon.minOrderAmount,
-        coupon.currency ?? 'USD',
+        amountCurrency,
         couponStoreCurrency,
         (checkout.fxSnapshots as any) ?? [],
       );
@@ -1992,7 +1992,7 @@ export class CheckoutService {
     // checkout currency, before being subtracted from a store-native total.
     const fixedValue = () => this.exchangeRateService.convertWithSnapshots(
       coupon.discountValue,
-      coupon.currency ?? 'USD',
+      amountCurrency,
       couponStoreCurrency,
       (checkout.fxSnapshots as any) ?? [],
     );
