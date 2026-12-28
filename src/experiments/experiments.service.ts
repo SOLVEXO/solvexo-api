@@ -1,11 +1,12 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { EntitlementsService } from '../platform-plans/entitlements.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { DatabaseService } from '../database/databaseservice';
 import { Experiment, ExperimentDocument } from './experiment.schema';
-import { MAX_EXPERIMENTS_PER_STORE, MAX_RUNNING, VariantCounts, assignVariant, isAnalyticsId, validateExperiment, verdict } from './experiments.util';
+import { MAX_EXPERIMENTS_PER_STORE, MAX_RUNNING, VariantCounts, assignVariant, isAnalyticsId, validateExperiment, verdict, defaultEnd, scheduleProblem, winnerAtEnd } from './experiments.util';
 
 type Actor = { id: string; role: string };
 const isOid = (v: unknown) => typeof v === 'string' && Types.ObjectId.isValid(v);
@@ -25,32 +26,61 @@ export class ExperimentsService {
     @InjectModel(Experiment.name) private readonly exps: Model<ExperimentDocument>,
     private readonly db: DatabaseService,
     private readonly activity: ActivityLogService,
+    @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
+
+  /** Launches and events are on every plan; A/B experiments start at Grow. */
+  private async assertPlan(storeId: string, rolloutType: string) {
+    if (rolloutType === 'experiment') await this.entitlements?.assertFeatureAllowed(storeId, 'rolloutExperimentsAllowed', 'A/B experiments');
+  }
+
+  /** Applies the schedule: due rollouts start, passed end dates end them. Called before anything reads rollouts. */
+  async sync(storeId: string, now = new Date()): Promise<void> {
+    const due: any[] = await this.exps.find({ storeId, $or: [{ status: 'scheduled', startAt: { $lte: now } }, { status: { $in: ['running', 'paused'] }, endAt: { $ne: null, $lte: now } }] }).lean();
+    for (const e of due) {
+      const type = e.rolloutType ?? 'experiment';
+      const over = e.endAt && e.endAt <= now;
+      const set = over
+        ? { status: 'stopped', stoppedAt: e.endAt, startedAt: e.startedAt ?? e.startAt, winner: winnerAtEnd(type), ...(winnerAtEnd(type) ? { appliedAt: e.endAt } : {}) }
+        : { status: 'running', startedAt: e.startAt };
+      await this.exps.updateOne({ _id: e._id, storeId, status: e.status }, { $set: set });
+    }
+  }
 
   private audit(storeId: string, actor: Actor, action: string, description: string, targetId?: string) {
     return this.activity.log({ storeId, category: 'experiments', action, description, actorId: actor.id, actorRole: actor.role, targetId: targetId ?? '', targetType: 'experiment' } as any).catch(() => undefined);
   }
 
   // ── seller ────────────────────────────────────────────────────────────────
-  list(storeId: string) { return this.exps.find({ storeId }).sort({ createdAt: -1 }).lean(); }
+  async list(storeId: string) { await this.sync(storeId); return this.exps.find({ storeId }).sort({ createdAt: -1 }).lean(); }
 
   async create(storeId: string, actor: Actor, body: any) {
     const v = validateExperiment(body); if (!v.ok) throw new BadRequestException(v.error);
     if ((await this.exps.countDocuments({ storeId })) >= MAX_EXPERIMENTS_PER_STORE) throw new BadRequestException(`At most ${MAX_EXPERIMENTS_PER_STORE} experiments per store. Delete an old one first.`);
+    await this.assertPlan(storeId, v.data.rolloutType);
+    if (v.data.rolloutType !== 'experiment') v.data.splitB = 100;
     const e = await this.exps.create({ ...v.data, storeId, status: 'draft' });
     await this.audit(storeId, actor, 'experiment_created', `Experiment "${e.name}" created`, String(e._id));
     return e.toObject();
   }
 
-  /** Only a draft can change: editing a running test would mix two different tests in one result. */
+  /** Only a draft or a scheduled rollout can change: editing a running test would mix two different tests in one result. */
   async update(storeId: string, actor: Actor, id: string, body: any) {
     if (!isOid(id)) throw new NotFoundException('Experiment not found');
     const cur: any = await this.exps.findOne({ _id: id, storeId }).lean();
     if (!cur) throw new NotFoundException('Experiment not found');
-    if (cur.status !== 'draft') throw new ConflictException('Only a draft experiment can be edited. Stop it and make a new one.');
+    if (!['draft', 'scheduled'].includes(cur.status)) throw new ConflictException('Only a draft or scheduled rollout can be edited. End it and make a new one.');
     const v = validateExperiment(body, cur.kind); if (!v.ok) throw new BadRequestException(v.error);
-    const e: any = await this.exps.findOneAndUpdate({ _id: id, storeId, status: 'draft' }, { $set: v.data }, { new: true }).lean();
-    if (!e) throw new ConflictException('Only a draft experiment can be edited.');
+    const type = cur.rolloutType ?? 'experiment';
+    if (type !== 'experiment') v.data.splitB = 100;
+    if (cur.status === 'scheduled') {
+      const start: Date | null = v.data.startAt !== undefined ? v.data.startAt : cur.startAt;
+      if (!start) throw new BadRequestException('A scheduled rollout needs a start date');
+      const problem = scheduleProblem(type, start, v.data.endAt !== undefined ? v.data.endAt : cur.endAt, v.data.trafficPercent ?? cur.trafficPercent);
+      if (problem) throw new BadRequestException(problem);
+    }
+    const e: any = await this.exps.findOneAndUpdate({ _id: id, storeId, status: cur.status }, { $set: v.data }, { new: true }).lean();
+    if (!e) throw new ConflictException('The rollout changed in the meantime.');
     await this.audit(storeId, actor, 'experiment_updated', `Experiment "${e.name}" updated`, id);
     return e;
   }
@@ -63,24 +93,41 @@ export class ExperimentsService {
     return { success: true };
   }
 
-  /** start / resume (draft|paused -> running), pause (running -> paused), stop (running|paused -> stopped). Each is a conditional update. */
-  async transition(storeId: string, actor: Actor, id: string, action: 'start' | 'pause' | 'resume' | 'stop') {
+  /**
+   * start (draft -> running, or scheduled when the start date is ahead; a scheduled one starts now), resume, pause, and stop
+   * (ends it: `apply` true keeps the change for everyone, false rolls it back). Each is a conditional update.
+   */
+  async transition(storeId: string, actor: Actor, id: string, action: 'start' | 'pause' | 'resume' | 'stop', apply?: boolean) {
     if (!isOid(id)) throw new NotFoundException('Experiment not found');
+    await this.sync(storeId);
     const cur: any = await this.exps.findOne({ _id: id, storeId }).lean();
     if (!cur) throw new NotFoundException('Experiment not found');
     const now = new Date();
+    const type = cur.rolloutType ?? 'experiment';
     if (action === 'start' || action === 'resume') {
-      const from = action === 'start' ? ['draft'] : ['paused'];
+      const from = action === 'start' ? ['draft', 'scheduled'] : ['paused'];
       if (!from.includes(cur.status)) throw new ConflictException(`This experiment cannot be ${action === 'start' ? 'started' : 'resumed'} now.`);
       if ((await this.exps.countDocuments({ storeId, status: 'running' })) >= MAX_RUNNING) throw new ConflictException(`At most ${MAX_RUNNING} experiments can run at once.`);
-      const clash = await this.exps.exists({ storeId, status: 'running', _id: { $ne: cur._id }, ...(cur.kind === 'section' ? { sectionId: cur.sectionId } : { kind: 'theme_settings' }) });
+      const clash = await this.exps.exists({ storeId, status: { $in: ['running', 'scheduled'] }, _id: { $ne: cur._id }, ...(cur.kind === 'section' ? { sectionId: cur.sectionId } : { kind: 'theme_settings' }) });
       if (clash) throw new ConflictException(cur.kind === 'section' ? 'Another experiment is already running on this section.' : 'Another theme experiment is already running.');
-      const e: any = await this.exps.findOneAndUpdate({ _id: cur._id, storeId, status: { $in: from as any } }, { $set: { status: 'running', ...(action === 'start' ? { startedAt: now } : {}) } }, { new: true }).lean();
+      await this.assertPlan(storeId, type);
+      let set: Record<string, unknown> = { status: 'running' };
+      if (action === 'start') {
+        // Starting a scheduled rollout by hand means "now".
+        const later = cur.status === 'draft' && cur.startAt && cur.startAt > now;
+        const start: Date = later ? cur.startAt : now;
+        const end: Date | null = cur.endAt ?? defaultEnd(type, start);
+        const problem = scheduleProblem(type, start, end, cur.trafficPercent, now);
+        if (problem) throw new BadRequestException(problem);
+        set = later ? { status: 'scheduled', endAt: end } : { status: 'running', startedAt: now, startAt: start, endAt: end };
+      }
+      const e: any = await this.exps.findOneAndUpdate({ _id: cur._id, storeId, status: { $in: from as any } }, { $set: set }, { new: true }).lean();
       if (!e) throw new ConflictException('The experiment changed in the meantime.');
       await this.audit(storeId, actor, `experiment_${action}`, `Experiment "${e.name}" ${action === 'start' ? 'started' : 'resumed'}`, id);
       return e;
     }
-    const map = { pause: { from: ['running'], set: { status: 'paused' } }, stop: { from: ['running', 'paused'], set: { status: 'stopped', stoppedAt: now } } } as const;
+    const ended = typeof apply === 'boolean' ? { winner: apply ? 'b' : 'a', appliedAt: now } : {};
+    const map = { pause: { from: ['running'], set: { status: 'paused' } }, stop: { from: ['running', 'paused'], set: { status: 'stopped', stoppedAt: now, ...ended } } } as const;
     const m = map[action];
     const e: any = await this.exps.findOneAndUpdate({ _id: cur._id, storeId, status: { $in: [...m.from] } }, { $set: m.set }, { new: true }).lean();
     if (!e) throw new ConflictException(`This experiment cannot be ${action === 'pause' ? 'paused' : 'stopped'} now.`);
@@ -91,6 +138,7 @@ export class ExperimentsService {
   /** Pick the winner of a stopped test. 'b' = variant B is shown to every visitor (its changes stay out of the section itself, so it is reversible); 'a' = back to the original. */
   async applyWinner(storeId: string, actor: Actor, id: string, winner: string) {
     if (!isOid(id)) throw new NotFoundException('Experiment not found');
+    await this.sync(storeId);
     if (winner !== 'a' && winner !== 'b') throw new BadRequestException('Winner must be a or b');
     const e: any = await this.exps.findOneAndUpdate({ _id: id, storeId, status: 'stopped', winner: null }, { $set: { winner, appliedAt: new Date() } }, { new: true }).lean();
     if (!e) throw new ConflictException('Stop the experiment first (and a winner can be picked only once).');
@@ -119,12 +167,14 @@ export class ExperimentsService {
   /** What this visitor should see. No valid analytics visitor id (no consent) = nothing: everybody without consent sees the normal store. */
   async assignments(storeId: string, visitorId: string): Promise<Assignment[]> {
     if (!isOid(storeId)) return [];
+    await this.sync(storeId);
     const exps: any[] = await this.exps.find({ storeId, $or: [{ status: 'running' }, { status: 'stopped', winner: 'b' }] }).lean();
     const out: Assignment[] = [];
     for (const e of exps) {
       const base = { experimentId: String(e._id), kind: e.kind, sectionId: e.sectionId ?? null };
       if (e.status === 'stopped') { out.push({ ...base, variant: 'winner', overrides: e.overrides ?? {} }); continue; }
-      if (!isAnalyticsId(visitorId)) continue;
+      // A launch or event for everyone also reaches visitors who did not allow analytics (they are just not counted).
+      if (!isAnalyticsId(visitorId)) { if ((e.rolloutType ?? 'experiment') !== 'experiment' && e.trafficPercent >= 100) out.push({ ...base, variant: 'winner', overrides: e.overrides ?? {} }); continue; }
       const v = assignVariant(String(e._id), visitorId, e.trafficPercent, e.splitB);
       if (v) out.push({ ...base, variant: v, overrides: v === 'b' ? e.overrides ?? {} : {} });
     }
@@ -134,6 +184,7 @@ export class ExperimentsService {
   /** The visit joined a test. The server recomputes the variant (the browser cannot pick one) and writes it once onto that visit. */
   async recordExposure(storeId: string, input: { sessionId: string; visitorId: string; experimentId: string }): Promise<{ recorded: boolean }> {
     if (!isOid(storeId) || !isOid(input.experimentId) || !isAnalyticsId(input.sessionId) || !isAnalyticsId(input.visitorId)) return { recorded: false };
+    await this.sync(storeId);
     const e: any = await this.exps.findOne({ _id: input.experimentId, storeId, status: 'running' }).lean();
     if (!e) return { recorded: false };
     const variant = assignVariant(String(e._id), input.visitorId, e.trafficPercent, e.splitB);

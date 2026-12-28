@@ -2,7 +2,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 
-export const EXPERIMENT_STATUSES = ['draft', 'running', 'paused', 'stopped'] as const;
+/** `running` = Active and `stopped` = Ended in the seller's words. */
+export const EXPERIMENT_STATUSES = ['draft', 'scheduled', 'running', 'paused', 'stopped'] as const;
+/** Launch: a change goes live (for good). Event: live for a period, then rolled back by itself. Experiment: A/B test. */
+export const ROLLOUT_TYPES = ['launch', 'event', 'experiment'] as const;
+export type RolloutType = (typeof ROLLOUT_TYPES)[number];
 export type ExperimentStatus = (typeof EXPERIMENT_STATUSES)[number];
 export type ExperimentKind = 'section' | 'theme_settings';
 
@@ -18,6 +22,9 @@ export class Experiment {
   @Prop({ type: String, required: true, trim: true, maxlength: 80 }) name: string;
   @Prop({ type: String, enum: ['section', 'theme_settings'], required: true }) kind: ExperimentKind;
   @Prop({ type: String, enum: EXPERIMENT_STATUSES, default: 'draft' }) status: ExperimentStatus;
+  @Prop({ type: String, enum: ROLLOUT_TYPES, default: 'experiment' }) rolloutType: RolloutType;
+  @Prop({ type: Date, default: null }) startAt: Date | null;
+  @Prop({ type: Date, default: null }) endAt: Date | null;
   /** Share of eligible visitors that enter the test (1-100). */
   @Prop({ type: Number, default: 100 }) trafficPercent: number;
   /** Share of the entered visitors that see variant b (1-99). */

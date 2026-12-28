@@ -1,10 +1,24 @@
 /* eslint-disable prettier/prettier */
 import { createHash } from 'crypto';
-import type { ExperimentKind } from './experiment.schema';
+import { ROLLOUT_TYPES, type ExperimentKind, type RolloutType } from './experiment.schema';
 
 export const MAX_EXPERIMENTS_PER_STORE = 10;
 export const MAX_RUNNING = 3;
 export const MAX_OVERRIDES = 20;
+export const DEFAULT_EXPERIMENT_DAYS = 90;
+const DAY = 86_400_000;
+
+/** What the dates of a rollout must look like once it goes live (at `start`). Returns the problem, or null. */
+export function scheduleProblem(type: RolloutType, start: Date, end: Date | null, traffic: number, now = new Date()): string | null {
+  if (end && end.getTime() <= Math.max(start.getTime(), now.getTime())) return 'The end must be after the start and in the future';
+  if (type === 'event' && !end) return 'An event needs an end date';
+  if (type === 'launch' && traffic < 100 && !end) return 'A launch to only some visitors needs an end date (then everyone gets it)';
+  return null;
+}
+export const defaultEnd = (type: RolloutType, start: Date): Date | null => (type === 'experiment' ? new Date(start.getTime() + DEFAULT_EXPERIMENT_DAYS * DAY) : null);
+
+/** How a rollout ends by itself: an event rolls back, a launch stays, an experiment waits for the seller. */
+export const winnerAtEnd = (type: RolloutType): 'a' | 'b' | null => (type === 'event' ? 'a' : type === 'launch' ? 'b' : null);
 export const MIN_VISITS_PER_VARIANT = 100;
 export const MIN_TOTAL_CONVERSIONS = 10;
 
@@ -59,6 +73,18 @@ export function validateExperiment(body: any, kind?: ExperimentKind): Ok<any> | 
   if (body?.trafficPercent !== undefined) { const t = num(body.trafficPercent); if (!Number.isInteger(t) || t < 1 || t > 100) return { ok: false, error: 'Traffic must be a whole number 1-100' }; data.trafficPercent = t; }
   if (body?.splitB !== undefined) { const s = num(body.splitB); if (!Number.isInteger(s) || s < 1 || s > 99) return { ok: false, error: 'The split must be a whole number 1-99' }; data.splitB = s; }
   if (k === 'section' && (body?.sectionId !== undefined || kind === undefined)) { const s = typeof body?.sectionId === 'string' ? body.sectionId.trim() : ''; if (!/^[a-f0-9]{24}$/i.test(s)) return { ok: false, error: 'Choose the section to test' }; data.sectionId = s; }
+  if (kind === undefined) {
+    const t = body?.rolloutType ?? 'experiment';
+    if (!ROLLOUT_TYPES.includes(t)) return { ok: false, error: 'Choose launch, event or experiment' };
+    data.rolloutType = t;
+  }
+  for (const key of ['startAt', 'endAt'] as const) {
+    if (body?.[key] === undefined) continue;
+    if (body[key] === null || body[key] === '') { data[key] = null; continue; }
+    const d = typeof body[key] === 'string' ? new Date(body[key]) : null;
+    if (!d || Number.isNaN(d.getTime()) || d.getUTCFullYear() > 2100) return { ok: false, error: 'That date is not valid' };
+    data[key] = d;
+  }
   if (body?.variantBName !== undefined) data.variantBName = typeof body.variantBName === 'string' ? body.variantBName.trim().slice(0, 80) : '';
   if (body?.overrides !== undefined || kind === undefined) { const o = cleanOverrides(k as ExperimentKind, body?.overrides); if (!o.ok) return o; data.overrides = o.data; }
   return { ok: true, data };

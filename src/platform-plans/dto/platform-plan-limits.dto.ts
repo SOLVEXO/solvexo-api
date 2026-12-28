@@ -68,6 +68,7 @@ export class PlatformPlanLimitsDto {
 
   @ApiProperty({ required: false, description: 'Gates creating courses in the Digital hub' })
   @IsOptional() @IsBoolean() digitalCoursesAllowed?: boolean;
+  @IsOptional() @IsBoolean() rolloutExperimentsAllowed?: boolean;
 
   @ApiProperty({ required: false, description: 'Point of sale: POS app access and the POS back office on the web' })
   @IsOptional() @IsBoolean() posAllowed?: boolean;

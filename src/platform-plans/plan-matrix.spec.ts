@@ -25,8 +25,8 @@ function service(limits: any, emailsUsed = 0) {
 }
 
 describe('plan catalog v6 — the final matrix', () => {
-  it('is internally valid (limits, tier order, prices) and is version 8', () => {
-    expect(CATALOG_VERSION).toBe(8);
+  it('is internally valid (limits, tier order, prices) and is version 9', () => {
+    expect(CATALOG_VERSION).toBe(9);
     expect(() => assertCatalogValid()).not.toThrow();
   });
 

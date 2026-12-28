@@ -40,9 +40,9 @@ export class ExperimentsController {
   @Post(':id/winner') @RequirePermission('experiments.manage')
   async winner(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string, @Body() b: any) { return this.svc.applyWinner(s, await this.own(req, s), id, String(b?.winner ?? '')); }
   @Post(':id/:action') @RequirePermission('experiments.manage')
-  async action(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string, @Param('action') action: string) {
+  async action(@Req() req: any, @Param('storeId') s: string, @Param('id') id: string, @Param('action') action: string, @Body() b?: any) {
     if (!['start', 'pause', 'resume', 'stop'].includes(action)) throw new NotFoundException('Unknown action');
-    return this.svc.transition(s, await this.own(req, s), id, action as 'start' | 'pause' | 'resume' | 'stop');
+    return this.svc.transition(s, await this.own(req, s), id, action as 'start' | 'pause' | 'resume' | 'stop', typeof b?.apply === 'boolean' ? b.apply : undefined);
   }
 }
 
