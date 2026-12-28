@@ -64,6 +64,6 @@ export class PublicExperimentsController {
   async exposure(@Param('storeId') storeId: string, @Body() body: any) {
     if (!body || typeof body !== 'object') throw new BadRequestException('Invalid body');
     await this.liveStore(storeId);
-    return this.svc.recordExposure(storeId, { sessionId: String(body.sessionId ?? ''), visitorId: String(body.visitorId ?? ''), experimentId: String(body.experimentId ?? '') });
+    return this.svc.recordExposure(storeId, { sessionId: String(body.sessionId ?? ''), visitorId: String(body.visitorId ?? ''), bucketId: typeof body.bucketId === 'string' ? body.bucketId : undefined, experimentId: String(body.experimentId ?? '') });
   }
 }

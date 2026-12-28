@@ -524,7 +524,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "marketingDesc": " — used for ads and retargeting on other platforms",
   "message": "We use cookies to improve your experience and for analytics. Choose which categories you allow.",
   "necessary": "Necessary",
-  "necessaryDesc": " — required for the store to function, always on",
+  "necessaryDesc": " — required for the store to function, always on; includes a cookie that keeps the version of the store you see the same",
   "rejectAll": "Reject All",
   "save": "Save Preferences"
  },

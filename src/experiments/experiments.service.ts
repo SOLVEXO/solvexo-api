@@ -240,12 +240,14 @@ export class ExperimentsService {
   }
 
   /** The visit joined a test. The server recomputes the variant (the browser cannot pick one) and writes it once onto that visit. */
-  async recordExposure(storeId: string, input: { sessionId: string; visitorId: string; experimentId: string }): Promise<{ recorded: boolean }> {
+  async recordExposure(storeId: string, input: { sessionId: string; visitorId: string; bucketId?: string; experimentId: string }): Promise<{ recorded: boolean }> {
+    // The version a browser sees comes from its essential cookie; the visit it is counted on belongs to the analytics visitor id.
+    const bucket = isAnalyticsId(input.bucketId) ? input.bucketId : input.visitorId;
     if (!isOid(storeId) || !isOid(input.experimentId) || !isAnalyticsId(input.sessionId) || !isAnalyticsId(input.visitorId)) return { recorded: false };
     await this.sync(storeId);
     const e: any = await this.exps.findOne({ _id: input.experimentId, storeId, status: 'running' }).lean();
     if (!e) return { recorded: false };
-    const variant = assignVariant(String(e._id), input.visitorId, e.trafficPercent, e.splitB);
+    const variant = assignVariant(String(e._id), bucket, e.trafficPercent, e.splitB);
     if (!variant) return { recorded: false };
     const r = await (this.db.repositories as any).storefrontSessionModel.updateOne(
       { storeId, sessionId: input.sessionId, visitorId: input.visitorId, 'experiments.experimentId': { $ne: String(e._id) } },
