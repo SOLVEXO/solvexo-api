@@ -83,7 +83,7 @@ export class PosCatalogAdminService {
     const extras: any[] = [];
     const variants = body.variants.map((v: any) => {
       const priceMinor = minor(v?.priceMinor, 'priceMinor');
-      extras.push({ costMinor: v?.costMinor !== undefined && v?.costMinor !== null ? minor(v.costMinor, 'costMinor') : null, hsCode: str(v?.hsCode, 20), trackLots: v?.trackLots === true, reorderPoint: Number.isInteger(v?.reorderPoint) && v.reorderPoint >= 0 ? v.reorderPoint : null });
+      extras.push({ soldByWeight: v?.soldByWeight === true, costMinor: v?.costMinor !== undefined && v?.costMinor !== null ? minor(v.costMinor, 'costMinor') : null, hsCode: str(v?.hsCode, 20), trackLots: v?.trackLots === true, reorderPoint: Number.isInteger(v?.reorderPoint) && v.reorderPoint >= 0 ? v.reorderPoint : null });
       return { price: fromMinor(priceMinor, exp), sku: str(v?.sku, 64) ?? undefined, barcode: cleanBarcode(v?.barcode), stock: Number.isInteger(v?.stock) && v.stock >= 0 ? v.stock : 0, unlimitedStock: v?.unlimitedStock === true, soldByWeight: v?.soldByWeight === true, options: Array.isArray(v?.options) ? v.options : [], isDefault: v?.isDefault === true };
     });
     await this.assertBarcodesFree(storeId, variants.map((v: any) => v.barcode));
@@ -121,6 +121,7 @@ export class PosCatalogAdminService {
       if (x.costMinor !== null) { set.costPriceMinor = x.costMinor; set.costPrice = fromMinor(x.costMinor, exp); }
       if (x.hsCode) set.hsCode = x.hsCode;
       if (x.trackLots) set.trackLots = true;
+      if (x.soldByWeight) set.soldByWeight = true; // FIX-10: the generic product service does not carry it; without this a weighed product was created as sold per unit
       if (x.reorderPoint !== null) set.reorderPoint = x.reorderPoint;
       if (Object.keys(set).length) await this.r.productVariantModel.updateOne({ _id: vs[i]._id }, { $set: set });
     }

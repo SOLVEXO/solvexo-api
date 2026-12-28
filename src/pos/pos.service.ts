@@ -190,7 +190,7 @@ export class PosService {
     if (parts.length !== 3) return null;
     let payload: any;
     try { payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
-    if (!payload || payload.s !== storeId || typeof payload.e !== 'string' || typeof payload.t !== 'number' || typeof payload.n !== 'string') return null;
+    if (!payload || payload.s !== storeId || typeof payload.e !== 'string' || typeof payload.t !== 'number' || typeof payload.n !== 'string' || payload.k !== undefined) return null; // payload.k marks a sign-in token: never an approval
     const scope = currentDeviceScope();
     const mac = createHmac('sha256', this.offlineApprovalKey(storeId, scope?.deviceId)).update(parts[1]).digest();
     let given: Buffer; try { given = Buffer.from(parts[2], 'base64url'); } catch { return null; }
@@ -202,6 +202,35 @@ export class PosService {
     if (!emp || emp.isDelete === true || emp.status === 'inactive' || emp.role !== 'manager') return null;
     if (PosService.pinVersion(emp.pin) !== payload.p) return null;
     return { employeeId: String(emp._id), role: 'manager', offline: true, nonce: payload.n };
+  }
+
+  /** FIX-10 · offline PIN sign-in. The till checked the employee's PIN against its sealed verifier while the server was out of reach and minted
+   *  `offlogin.<payload>.<mac>` (payload.k === 'login', same per-device key as approvals). Accepted for an employee who exists, is active and still has the
+   *  same PIN version; judged as of `at`. It proves WHO signed in, never more than a cashier: the role is capped, so it can never approve anything. */
+  static readonly OFFLINE_LOGIN_TTL_MS = 36 * 3600 * 1000;
+  private async verifyOfflineLogin(token: string, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; offline: true; nonce: string } | null> {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    let payload: any;
+    try { payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
+    if (!payload || payload.k !== 'login' || payload.s !== storeId || typeof payload.e !== 'string' || typeof payload.t !== 'number' || typeof payload.n !== 'string') return null;
+    const scope = currentDeviceScope();
+    const mac = createHmac('sha256', this.offlineApprovalKey(storeId, scope?.deviceId)).update(parts[1]).digest();
+    let given: Buffer; try { given = Buffer.from(parts[2], 'base64url'); } catch { return null; }
+    if (given.length !== mac.length || !timingSafeEqual(given, mac)) return null;
+    const used = at ?? new Date();
+    if (payload.t > used.getTime() + 5 * 60 * 1000) return null; // "signed in" after the sale it covers
+    if (used.getTime() - payload.t > PosService.OFFLINE_LOGIN_TTL_MS) return null; // an offline sign-in covers one working day and a half
+    const emp: any = await this.r.employeeModel.findOne({ _id: payload.e, storeId }).select('+pin role status isDelete').lean();
+    if (!emp || emp.isDelete === true || emp.status === 'inactive') return null;
+    if (PosService.pinVersion(emp.pin) !== payload.p) return null;
+    return { employeeId: String(emp._id), role: 'cashier', offline: true, nonce: payload.n };
+  }
+
+  async auditOfflineLogin(storeId: string, a: { employeeId: string; nonce: string }, meta: object): Promise<void> {
+    const dup = await this.r.posAuditLogModel.findOne({ storeId, action: 'offline_login_used', 'metadata.nonce': a.nonce }).select('_id').lean();
+    if (dup) return;
+    await this.writeAuditLog({ storeId, employeeId: a.employeeId, action: 'offline_login_used', targetId: a.employeeId, targetType: 'employee', metadata: { nonce: a.nonce, ...meta } });
   }
 
   /** One audit entry per approval nonce (a replay or the exchange preflight verifies the same token several times). */
@@ -273,6 +302,11 @@ export class PosService {
 
   async verifyEmployeeToken(token: string | undefined, storeId: string, at?: Date): Promise<{ employeeId: string; role: string; jti?: string; offline?: boolean; nonce?: string } | null> {
     if (!token) return null;
+    if (token.startsWith('offlogin.')) {
+      const a = await this.verifyOfflineLogin(token, storeId, at);
+      if (a) await this.auditOfflineLogin(storeId, a, { at: (at ?? new Date()).toISOString(), deviceId: currentDeviceScope()?.deviceId ?? null }).catch(() => {});
+      return a;
+    }
     if (token.startsWith('offapp.')) {
       const a = await this.verifyOfflineApproval(token, storeId, at);
       if (a) await this.auditOfflineApproval(storeId, a, { at: (at ?? new Date()).toISOString(), deviceId: currentDeviceScope()?.deviceId ?? null }).catch(() => {});
@@ -1353,6 +1387,12 @@ export class PosService {
     const totals = computeTotals(this.taxLines(saleItems), { exp: money.exp, discountType: discountReq.type, discountValue: discountReq.value, taxRate: money.taxRate });
     const clientMismatches = this.reconcileClientMoney(dto, money.exp, totals.minor.total); // G1b: recorded, NEVER a rejection (see recordClientMismatches)
     const flags: Array<{ type: string; detail: Record<string, any> }> = [];
+    // FIX-10: a sale rung up after an OFFLINE PIN sign-in carries that proof. It is re-judged here as of the sale's time; anything that does not hold
+    // (employee gone / deactivated / PIN changed since, or a token that is not theirs) is parked for the owner's review — the money is already taken.
+    if (dto.offlineLogin) {
+      const who = await this.verifyEmployeeToken(dto.offlineLogin, dto.storeId, off.isOffline ? off.at : undefined);
+      if (!who || who.employeeId !== String(dto.employeeId)) flags.push({ type: 'offline_login_invalid', detail: { employeeId: String(dto.employeeId) } });
+    }
     const promoCheck = promoClaim && !isHeld ? await this.verifyPromotions(dto.storeId, saleItems, money, off.isOffline ? off.at : new Date(), promoClaim, off.isOffline, !!dto.couponCode) : null;
     if (promoCheck?.difference) flags.push({ type: 'promotion_difference', detail: promoCheck.difference });
     // FIX-6: a promotion that takes an item below its cost (cost known) is flagged for the owner — NEVER a reason to refuse the sale

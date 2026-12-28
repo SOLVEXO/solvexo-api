@@ -36,6 +36,7 @@ export const POS_CAPABILITIES = {
     'exchanges', // L2 POST sales/:saleId/exchange (returned items + new sale, one linked pair, idempotent)
     'customersSync', // L2.1 GET customers/sync/:storeId (keyset delta of the till's customer cache, tombstones, last-known balances)
     'offlineApproval', // L2.3 GET offline-approvers/:storeId (verifier sync), offapp.* approver tokens, GET offline-approvals/:storeId (owner review)
+    'offlineLogin', // FIX-10: offlogin.* tokens (employee PIN sign-in on a till with no internet); createSale `offlineLogin` proof, re-judged at sync
     'returnedSync', // L2.3 GET sales/returned/:storeId?since= (returned quantities of recent sales)
     'onlineOrders', // L3 GET/POST api/pos/online-orders/:storeId (list delta, lookup by number/QR, status stages, till-created orders, return at the till)
     'tillPush', // L3.2 POST api/pos/devices/me/push-token (FCM token of this till; "New online order" pushes)

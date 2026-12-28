@@ -127,4 +127,14 @@ describe('admin endpoints (matrix + validation + money contract)', () => {
     expect(m).toBe('VARIANT_EXISTS'); // the seeded variant already has no attributes
     expect(await code(admin.archiveVariant(device(w.s), w.s.storeId, w.s.productId, w.s.variantId, w.M))).toBe('LAST_VARIANT');
   });
+  it('FIX-10: a variant created with soldByWeight stays sold by weight (the generic product service does not carry the flag)', async () => {
+    const w = await world();
+    const fakeProducts: any = { addPhysicalProduct: async () => ({ data: { variants: [{ _id: w.s.variantId }] } }) };
+    const a2 = new PosCatalogAdminService({ repositories: r } as any, svc, new PosAuthorizer({ repositories: r } as any, svc), fakeProducts, {} as any, {} as any);
+    expect(((await r.productVariantModel.findById(w.s.variantId).lean()) as any).soldByWeight).toBeFalsy();
+    await a2.createProduct(device(w.s), w.s.storeId, { name: 'Tomatoes', variants: [{ priceMinor: 20000, soldByWeight: true, costMinor: 12000, stock: 20 }] }, w.M).catch(() => null);
+    const v: any = await r.productVariantModel.findById(w.s.variantId).lean();
+    expect(v.soldByWeight).toBe(true);
+    expect(v.costPriceMinor).toBe(12000);
+  });
 });
