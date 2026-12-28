@@ -645,15 +645,8 @@ export class PaymentService {
           await this.finalizePaymentIntent(paymentIntent);
         }
       } else if (event.type === 'payment_intent.payment_failed') {
-        const paymentIntent = event.data.object;
-        await this.databaseService.repositories.paymentTransactionModel.findOneAndUpdate(
-          {
-            stripePaymentIntentId: paymentIntent.id,
-            status: 'pending',
-            isDelete: false,
-          },
-          { status: 'failed' },
-        );
+        // A declined attempt, not the end of the payment: the buyer retries on the SAME PaymentIntent without asking us
+        // again, so the transaction must stay open for the success that may follow.
       } else if (event.type === 'payment_intent.amount_capturable_updated') {
         // Manual-capture authorization succeeded (card valid, funds held,
         // nothing charged) — see authorizePaymentIntent's doc comment. Never
@@ -1091,7 +1084,8 @@ export class PaymentService {
     const transaction = await paymentTransactionModel.findOneAndUpdate(
       {
         stripePaymentIntentId: paymentIntentId,
-        status: { $in: ['pending', 'authorized'] },
+        // 'failed' too: a payment reported as failed can still succeed on a retry, and that money must not be lost.
+        status: { $in: ['pending', 'authorized', 'failed'] },
         isDelete: false,
       },
       { status: 'completed', paidAt: new Date() },
@@ -1122,9 +1116,10 @@ export class PaymentService {
       _id: transaction.checkoutId,
       isDelete: false,
     });
-    if (!checkout || checkout.status === 'completed') {
-      return { orderIds: transaction.orderIds };
-    }
+    if (!checkout) return { orderIds: transaction.orderIds };
+    const unusable = await this.whyPaymentCannotBeUsed(transaction, checkout);
+    if (unusable) return this.autoRefundUnfulfillable(transaction, checkout, paymentIntentId, unusable.reason, false, unusable.paidElsewhere, false);
+    if (checkout.status === 'completed') return { orderIds: transaction.orderIds };
 
     // Amount/currency safety net: what Stripe confirms it actually charged
     // must match what this checkout's own record says it should have
@@ -1230,6 +1225,9 @@ export class PaymentService {
     paymentIntentId: string,
     reason: string,
     isAuthorizationOnly: boolean,
+    // Another payment already placed this checkout's order: leave the checkout as it is.
+    keepCheckout = false,
+    soldOut = true,
   ): Promise<{ orderIds: string[] }> {
     const { paymentTransactionModel, checkoutModel } = this.databaseService.repositories;
     try {
@@ -1246,7 +1244,7 @@ export class PaymentService {
         storeId: 'platform',
         category: 'finance',
         action: 'payment_auto_refund_failed',
-        description: `Buyer paid but stock ran out (${reason}) AND the automatic refund failed for checkout ${checkout._id} / ${paymentIntentId}: ${err?.message} — will retry; refund manually if it keeps failing`,
+        description: `Buyer paid but no order can be placed (${reason}) AND the automatic refund failed for checkout ${checkout._id} / ${paymentIntentId}: ${err?.message} — will retry; refund manually if it keeps failing`,
         actorId: 'system', actorRole: 'system', isSecurityAlert: true,
         targetId: String(checkout._id), targetType: 'checkout',
       });
@@ -1254,13 +1252,13 @@ export class PaymentService {
     }
 
     await paymentTransactionModel.findByIdAndUpdate(transaction._id, { status: 'refunded' });
-    await checkoutModel.findByIdAndUpdate(checkout._id, { status: 'cancelled' });
+    if (!keepCheckout) await checkoutModel.findByIdAndUpdate(checkout._id, { status: 'cancelled' });
 
     await this.activityLogService.log({
       storeId: String(checkout.items?.[0]?.storeId ?? 'platform'),
       category: 'finance',
-      action: 'payment_auto_refunded_out_of_stock',
-      description: `An item sold out while a buyer was paying (${reason}); the payment of ${transaction.amount} ${checkout.currency} was automatically ${isAuthorizationOnly ? 'released' : 'refunded'} and no order was created`,
+      action: 'payment_auto_refunded',
+      description: `A buyer's payment could not be used (${reason}); the payment of ${transaction.amount} ${checkout.currency} was automatically ${isAuthorizationOnly ? 'released' : 'refunded'} and no order was created from it`,
       actorId: 'system', actorRole: 'system', isSecurityAlert: true,
       targetId: String(checkout._id), targetType: 'checkout',
     });
@@ -1268,8 +1266,8 @@ export class PaymentService {
       recipientId: String(transaction.userId),
       recipientRole: 'user',
       type: NOTIFICATION_TYPES.REFUND_ISSUED,
-      title: 'Item sold out — payment returned',
-      body: `Sorry, an item in your order sold out just as you paid. Your payment of ${transaction.amount} ${checkout.currency} has been ${isAuthorizationOnly ? 'released' : 'refunded in full'} and no order was placed.`,
+      title: keepCheckout || !soldOut ? 'Payment returned' : 'Item sold out — payment returned',
+      body: `Your payment of ${transaction.amount} ${checkout.currency} has been ${isAuthorizationOnly ? 'released' : 'refunded in full'}: ${reason}.`,
       data: { checkoutId: String(checkout._id) },
     }).catch(() => undefined);
 
@@ -1302,7 +1300,7 @@ export class PaymentService {
       this.databaseService.repositories;
 
     const transaction = await paymentTransactionModel.findOneAndUpdate(
-      { stripePaymentIntentId: paymentIntentId, status: 'pending', isDelete: false },
+      { stripePaymentIntentId: paymentIntentId, status: { $in: ['pending', 'failed'] }, isDelete: false },
       { status: 'authorized' },
       { new: true },
     );
@@ -1312,7 +1310,13 @@ export class PaymentService {
     if (!transaction) return;
 
     const checkout = await checkoutModel.findOne({ _id: transaction.checkoutId, isDelete: false });
-    if (!checkout || checkout.status === 'completed') return;
+    if (!checkout) return;
+    const unusable = await this.whyPaymentCannotBeUsed(transaction, checkout);
+    if (unusable) {
+      await this.autoRefundUnfulfillable(transaction, checkout, paymentIntentId, unusable.reason, true, unusable.paidElsewhere, false);
+      return;
+    }
+    if (checkout.status === 'completed') return;
 
     // Same amount/currency safety net as `finalizePaymentIntent` — a
     // mismatch here must never silently create an order either.
@@ -1344,7 +1348,15 @@ export class PaymentService {
 
     let orders: any[];
     try {
-      orders = await this.createOrder(transaction.userId, checkout, orderModel, addressModel, paymentInfo, paymentInfo);
+      const connectInfo = transaction.settledViaConnect && transaction.stripeConnectedAccountId
+        ? {
+            storeId: checkout.items[0]?.storeId,
+            accountId: transaction.stripeConnectedAccountId,
+            applicationFee: transaction.applicationFeeAmount ?? 0,
+            feeCurrency: transaction.currency ?? checkout.currency,
+          }
+        : null;
+      orders = await this.createOrder(transaction.userId, checkout, orderModel, addressModel, paymentInfo, paymentInfo, undefined, connectInfo);
     } catch (err: any) {
       if (err instanceof StockUnavailableException) {
         await this.autoRefundUnfulfillable(transaction, checkout, paymentIntentId, err.message, true);
@@ -1653,7 +1665,8 @@ export class PaymentService {
       this.databaseService.repositories;
 
     const transaction = await paymentTransactionModel.findOneAndUpdate(
-      { providerSessionId, paymentType, status: 'pending', isDelete: false },
+      // 'failed' too: callers only get here after the gateway itself confirmed the money was paid.
+      { providerSessionId, paymentType, status: { $in: ['pending', 'failed'] }, isDelete: false },
       { status: 'completed', paidAt: new Date(), ...(providerPaymentId ? { providerPaymentId: String(providerPaymentId) } : {}) },
       { new: true },
     );
@@ -1664,9 +1677,14 @@ export class PaymentService {
     }
 
     const checkout = await checkoutModel.findOne({ _id: transaction.checkoutId, isDelete: false });
-    if (!checkout || checkout.status === 'completed') {
-      return { orderIds: transaction.orderIds };
+    if (!checkout) return { orderIds: transaction.orderIds };
+    const unusable = await this.whyPaymentCannotBeUsed(transaction, checkout);
+    if (unusable) {
+      // No refund API: the transaction stays 'completed' with no order, and the alert says to refund by hand.
+      await this.autoRefundGatewayUnfulfillable(transaction, checkout, unusable.reason, unusable.paidElsewhere, false);
+      return { orderIds: [] };
     }
+    if (checkout.status === 'completed') return { orderIds: transaction.orderIds };
 
     const paymentInfo = { paymentType, isPaid: true };
 
@@ -1721,24 +1739,24 @@ export class PaymentService {
    * the buyer is told. Returns false when the gateway cannot refund automatically (the caller keeps the old
    * "retry later" behaviour) after raising an alert so the seller can refund by hand.
    */
-  private async autoRefundGatewayUnfulfillable(transaction: any, checkout: any, reason: string): Promise<boolean> {
+  private async autoRefundGatewayUnfulfillable(transaction: any, checkout: any, reason: string, keepCheckout = false, soldOut = true): Promise<boolean> {
     const { paymentTransactionModel, checkoutModel } = this.databaseService.repositories;
     const storeId = String(checkout.items?.[0]?.storeId ?? '');
     const result = await this.refundGatewayTransaction(transaction, storeId, transaction.amount, `auto-refund-no-stock-${transaction._id}`);
     if (result.status !== 'refunded') {
       await this.activityLogService.log({
         storeId: storeId || 'platform', category: 'finance', action: 'payment_auto_refund_failed',
-        description: `Buyer paid through ${transaction.paymentType} but stock ran out (${reason}) and the payment could not be refunded automatically for checkout ${checkout._id}: ${result.note}`,
+        description: `Buyer paid through ${transaction.paymentType} but no order can be placed (${reason}) and the payment could not be refunded automatically for checkout ${checkout._id}: ${result.note}`,
         actorId: 'system', actorRole: 'system', isSecurityAlert: true,
         targetId: String(checkout._id), targetType: 'checkout',
       }).catch(() => undefined);
       return false;
     }
     await paymentTransactionModel.findByIdAndUpdate(transaction._id, { status: 'refunded' });
-    await checkoutModel.findByIdAndUpdate(checkout._id, { status: 'cancelled' });
+    if (!keepCheckout) await checkoutModel.findByIdAndUpdate(checkout._id, { status: 'cancelled' });
     await this.activityLogService.log({
-      storeId: storeId || 'platform', category: 'finance', action: 'payment_auto_refunded_out_of_stock',
-      description: `An item sold out while a buyer was paying through ${transaction.paymentType} (${reason}); ${result.note}; no order was created`,
+      storeId: storeId || 'platform', category: 'finance', action: 'payment_auto_refunded',
+      description: `A buyer's ${transaction.paymentType} payment could not be used (${reason}); ${result.note}; no order was created from it`,
       actorId: 'system', actorRole: 'system', isSecurityAlert: true,
       targetId: String(checkout._id), targetType: 'checkout',
     }).catch(() => undefined);
@@ -1746,8 +1764,8 @@ export class PaymentService {
       recipientId: String(transaction.userId),
       recipientRole: 'user',
       type: NOTIFICATION_TYPES.REFUND_ISSUED,
-      title: 'Item sold out — payment returned',
-      body: `Sorry, an item in your order sold out just as you paid. Your payment of ${transaction.amount} ${checkout.currency} has been refunded and no order was placed.`,
+      title: keepCheckout || !soldOut ? 'Payment returned' : 'Item sold out — payment returned',
+      body: `Your payment of ${transaction.amount} ${checkout.currency} has been refunded: ${reason}.`,
       data: { checkoutId: String(checkout._id) },
     }).catch(() => undefined);
     return true;
@@ -1840,7 +1858,7 @@ export class PaymentService {
     }
 
     if (await paymentTransactionModel.exists({ checkoutId, status: 'refunded', isDelete: false })) {
-      return { success: true, data: { status: 'failed', orders: [], message: 'An item sold out as you paid — your payment has been refunded and no order was placed.' } };
+      return { success: true, data: { status: 'failed', orders: [], message: 'Your payment was refunded and no order was placed from it (an item sold out or your order changed). Please try again.' } };
     }
 
     // Seller-gateway payment still pending: ask the gateway NOW instead of waiting for its webhook (a webhook can be
@@ -1879,7 +1897,7 @@ export class PaymentService {
           const result = await this.finalizePaymentIntent(pi);
           if (!result?.orderIds?.length) {
             // Paid but the item sold out → already refunded automatically (see autoRefundUnfulfillable).
-            return { success: true, data: { status: 'failed', orders: [], message: 'An item sold out as you paid — your payment has been refunded and no order was placed.' } };
+            return { success: true, data: { status: 'failed', orders: [], message: 'Your payment was refunded and no order was placed from it (an item sold out or your order changed). Please try again.' } };
           }
           const orders = await this.formatOrdersByIds(result?.orderIds ?? []);
           return { success: true, data: { status: 'completed', orders } };
@@ -1936,16 +1954,70 @@ export class PaymentService {
    * when an order is placed), and store credit may have been spent elsewhere. Throws a readable error so the buyer can
    * remove the discount and continue — they are never charged a discounted total that can no longer be honored.
    */
-  async assertDiscountsStillValid(checkout: any, method?: string) {
-    await this.assertCouponStillUsable(checkout);
+  /**
+   * Money has arrived for this checkout: may it still become an order? It may not when another payment already placed
+   * the order, when the total was changed after this payment was started (a coupon or delivery option switched to pay
+   * less), or when the gift card / store credit that lowered the total has since been spent elsewhere.
+   */
+  private async whyPaymentCannotBeUsed(transaction: any, checkout: any): Promise<{ reason: string; paidElsewhere: boolean } | null> {
+    const placed: any[] = (await this.databaseService.repositories.orderModel?.find?.({ checkoutId: String(checkout._id), isDelete: false })) ?? [];
+    if (checkout.status === 'completed') {
+      return placed.length ? { reason: 'this order had already been placed with another payment', paidElsewhere: true } : null;
+    }
+    if (placed.length) return null; // a retry of the placement that created them
+    if (this.amountNoLongerMatches(transaction, checkout)) {
+      return { reason: 'the order total changed after this payment was started', paidElsewhere: false };
+    }
+    try {
+      await this.assertPrepaidStillCovers(checkout);
+    } catch (err: any) {
+      if (!(err instanceof BadRequestException)) throw err;
+      return { reason: 'the gift card or store credit on this order had already been used', paidElsewhere: false };
+    }
+    return null;
+  }
+
+  private amountNoLongerMatches(transaction: any, checkout: any): boolean {
+    if (typeof checkout.totalAmount !== 'number' || typeof transaction.amount !== 'number') return false;
+    const from = String(checkout.currency || 'USD');
+    const to = String(transaction.currency || from);
+    const snapshots = (transaction.fxSnapshots?.length ? transaction.fxSnapshots : checkout.fxSnapshots) ?? [];
+    const convert = (n: number, currency: string, target: string) =>
+      currency === target ? n : this.exchangeRateService.convertWithSnapshots(n, currency, target, snapshots as any);
+    // Same arithmetic as initiatePayment, including the digital-only part of a split payment.
+    const inCheckoutCurrency = transaction.paymentScope === 'digital_only'
+      ? this.round(checkout.items.filter((i: any) => i.type === 'digital')
+          .reduce((sum: number, i: any) => sum + convert(i.totalPrice + (i.taxUSD ?? 0), i.currency ?? from, from), 0))
+      : checkout.totalAmount;
+    const expected = toStripeAmount(convert(inCheckoutCurrency, from, to), to);
+    return Math.abs(expected - toStripeAmount(transaction.amount, to)) > 1;
+  }
+
+  /** Store credit and gift cards are only spent when the order is placed: they can have been spent since they were applied. */
+  private async assertPrepaidStillCovers(checkout: any) {
     await this.assertStoreCreditStillCovers(checkout);
-    // A gift card can have been spent elsewhere since it was applied.
     for (const card of checkout.giftCards ?? []) {
       const usable: any = await this.giftCardsService.findRedeemable(checkout.giftCardStoreId, card.code);
       if (!usable || usable.balance + 0.001 < card.amount) {
         throw new BadRequestException(`Gift card ${card.code} no longer has enough balance. Remove it and apply it again.`);
       }
     }
+  }
+
+  /** Physical goods need somewhere to go: a chosen delivery option and address, or store pickup. Never only the UI's job. */
+  private assertDeliveryChosen(checkout: any) {
+    const physical = (checkout?.items ?? []).some((i: any) => i.type === 'physical');
+    if (!physical || checkout.fulfillmentMethod === 'pickup') return;
+    const rateChosen = !!(checkout.shippingZoneId || checkout.liveShippingRateId || checkout.shippingSelections?.length);
+    if (!rateChosen || !checkout.addressId) {
+      throw new BadRequestException('Add your delivery address and choose a delivery option before paying.');
+    }
+  }
+
+  async assertDiscountsStillValid(checkout: any, method?: string) {
+    this.assertDeliveryChosen(checkout);
+    await this.assertCouponStillUsable(checkout);
+    await this.assertPrepaidStillCovers(checkout);
     await this.assertCustomFieldsFilled(checkout);
     // Wholesale companies may be limited to certain payment methods (seller setting, snapshotted on the checkout). Store credit is never blocked.
     if (method && method !== 'store_credit' && method !== 'free' && !isPaymentMethodAllowed(checkout?.b2b?.allowedPaymentMethods, method)) {
@@ -1984,12 +2056,25 @@ export class PaymentService {
       throw new BadRequestException('This coupon has reached its usage limit — remove it to continue.');
     }
     if (coupon.oncePerCustomer && checkout.userId) {
-      const filter: any = { userId: checkout.userId, $or: [{ couponCode: coupon.code }, { couponCodes: coupon.code }], isDelete: false };
+      const filter: any = { userId: { $in: await this.sameBuyerIds(String(checkout.userId)) }, $or: [{ couponCode: coupon.code }, { couponCodes: coupon.code }], isDelete: false };
       if (coupon.storeId) filter['sellerOrders.storeId'] = String(coupon.storeId);
       if (await (this.databaseService.repositories as any).orderModel.exists(filter)) {
         throw new BadRequestException('You have already used this coupon — remove it to continue.');
       }
     }
+  }
+
+  /**
+   * Every account of this store's buyer: a new guest session (or a guest who later registers) gets a new user id, so
+   * "once per customer" has to follow the email address.
+   */
+  private async sameBuyerIds(userId: string): Promise<string[]> {
+    const users: any = this.databaseService.repositories.userModel;
+    const me: any = await users?.findById?.(userId)?.select('email contactEmail storeId')?.lean?.();
+    const email = String(me?.contactEmail || me?.email || '').trim().toLowerCase();
+    if (!email) return [userId];
+    const others: any[] = (await users.find({ storeId: me.storeId ?? null, $or: [{ email }, { contactEmail: email }] }).select('_id').lean()) ?? [];
+    return [...new Set([userId, ...others.map((u) => String(u._id))])];
   }
 
   /**

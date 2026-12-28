@@ -11,7 +11,7 @@ const USER_ID = 'user-1';
 function makeCheckout(overrides: Partial<Record<string, any>> = {}) {
   return {
     _id: 'checkout-1', userId: USER_ID, status: 'pending', expiredAt: null, currency: 'USD',
-    totalAmount: 100, items: [{ type: 'physical', storeId: 'store-1', variantId: 'v1', quantity: 1, name: 'Widget' }],
+    totalAmount: 100, addressId: 'addr-1', shippingZoneId: 'zone-1', items: [{ type: 'physical', storeId: 'store-1', variantId: 'v1', quantity: 1, name: 'Widget' }],
     ...overrides,
   };
 }

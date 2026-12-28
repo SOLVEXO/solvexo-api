@@ -8,7 +8,8 @@ const STORE = 'store-A';
 
 function checkoutDoc(over: Record<string, any> = {}) {
   return {
-    _id: 'checkout-1', userId: USER, status: 'pending', expiredAt: null, currency: 'USD', totalAmount: 120, fxSnapshots: [],
+    _id: 'checkout-1', userId: USER, status: 'pending', expiredAt: null, currency: 'USD', totalAmount: 120, fxSnapshots: [],
+    addressId: 'addr-1', shippingZoneId: 'zone-1',
     items: [{ type: 'digital', storeId: STORE, variantId: 'v1', productId: 'p1', quantity: 1, name: 'E-book', totalPrice: 100, taxUSD: 5, currency: 'USD' }],
     ...over,
   };

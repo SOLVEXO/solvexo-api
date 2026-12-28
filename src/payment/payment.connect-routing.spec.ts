@@ -77,6 +77,8 @@ describe('GiftCardsService.createPurchaseIntent — gift-card money goes to the 
     const r = {
       storeModel: { findOne: jest.fn().mockResolvedValue(store) },
       giftCardSettingsModel: { findOne: jest.fn().mockResolvedValue({ purchaseEnabled: true }), create: jest.fn() },
+      // The store sells no gift card product, so the older card-purchase route is still open.
+      productModel: { findOne: jest.fn().mockReturnValue({ select: () => ({ lean: async () => null }) }) },
     };
     const db = { repositories: r } as any;
     const stripeConnect = { getEligibleConnectAccountForStore: jest.fn().mockResolvedValue(connect) };
