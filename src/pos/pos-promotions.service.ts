@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
+import { productsInCollections } from '../checkout/coupon-targets.util';
 
 /**
  * L5 — the till's cache of the store's automatic promotions. A delta read (`updatedSince`), tombstones for deleted/paused ones. The app applies them
@@ -26,6 +27,15 @@ export class PosPromotionsService {
     };
   }
 
+  /** The till only knows products and categories: a collection discount is sent as the products those collections hold. */
+  static async expandCollections(repos: any, storeId: string, discounts: any[]): Promise<any[]> {
+    if (!discounts.some((d) => d.target === 'collections')) return discounts;
+    const all: string[] = (await repos.productModel.find({ storeId, isDelete: false }).select('_id').limit(5000).lean()).map((p: any) => String(p._id));
+    return Promise.all(discounts.map(async (d) => (d.target === 'collections'
+      ? { ...d, target: 'products', productIds: [...(await productsInCollections(repos, storeId, (d.collectionIds ?? []).map(String), all))] }
+      : d)));
+  }
+
   async sync(req: any, storeId: string, q: any) {
     if (req?.user?.posDevice && req.user.posDevice.storeId !== storeId) throw new ForbiddenException({ code: 'POS_WRONG_STORE', message: 'This device belongs to another store' });
     const since = q?.updatedSince ? new Date(String(q.updatedSince)) : null;
@@ -33,7 +43,7 @@ export class PosPromotionsService {
     if (since && !isNaN(since.getTime())) filter.updatedAt = { $gt: since };
     const rows: any[] = await this.r.automaticDiscountModel.find(filter).sort({ updatedAt: 1 }).limit(500).lean();
     const live: any[] = []; const removed: string[] = [];
-    for (const d of rows) {
+    for (const d of await PosPromotionsService.expandCollections(this.r, storeId, rows)) {
       if (d.isDelete || !d.isActive) removed.push(String(d._id));
       else if (d.discountType !== 'free_shipping') live.push(PosPromotionsService.shape(d));
     }

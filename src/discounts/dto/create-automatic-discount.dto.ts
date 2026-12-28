@@ -36,15 +36,21 @@ export class CreateAutomaticDiscountDto {
   @Min(1)
   getDiscountPercent?: number;
 
-  @ApiProperty({ enum: ['store', 'category', 'products'] })
-  @IsEnum(['store', 'category', 'products'])
-  target: 'store' | 'category' | 'products';
+  @ApiProperty({ enum: ['store', 'category', 'products', 'collections'] })
+  @IsEnum(['store', 'category', 'products', 'collections'])
+  target: 'store' | 'category' | 'products' | 'collections';
 
   @ApiProperty({ required: false, type: [String] })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
   categoryIds?: string[];
+
+  @ApiProperty({ required: false, type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsMongoId({ each: true })
+  collectionIds?: string[];
 
   @ApiProperty({ required: false, type: [String] })
   @IsOptional()

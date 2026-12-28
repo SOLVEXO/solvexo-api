@@ -48,7 +48,7 @@ import { StripeConnectService } from '@/stripe-connect/stripe-connect.service';
 import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { shouldShowDutiesNotice } from '@/shipping-rates/customs.util';
 import { selectCouponEligibleItems } from './coupon-eligibility.util';
-import { TargetCollection, TargetProduct, buyXGetYDiscounts, fixedProductDiscounts, freeShippingApplies, targetedProductIds } from './coupon-targets.util';
+import { TargetCollection, TargetProduct, buyXGetYDiscounts, fixedProductDiscounts, freeShippingApplies, productsInCollections, targetedProductIds } from './coupon-targets.util';
 import { MarketsService, isProductAvailableInMarket } from '@/markets/markets.service';
 import { MarketPricingService, fixedPriceFor, type FixedMarketPrice } from '@/markets/market-pricing.service';
 import {
@@ -735,6 +735,7 @@ export class CheckoutService {
           const products = await productModel.find({ _id: { $in: productIds } }).select('categoryId').lean();
           return new Map(products.map((p: any) => [String(p._id), p.categoryId]));
         },
+        loadCollectionProducts: (collectionIds, productIds) => productsInCollections(this.databaseService.repositories, sId, collectionIds, productIds),
       });
       if (best) {
         this.distributeAutoDiscount(best.items, best.amount, String(best.discount._id));

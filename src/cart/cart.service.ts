@@ -19,6 +19,7 @@ import { TicketsService } from '../tickets/tickets.service';
 import { B2BContextService } from '../b2b/b2b-context.service';
 import { DiscountsService } from '../discounts/discounts.service';
 import { pickBestAutoDiscount } from '../discounts/auto-discount.util';
+import { productsInCollections } from '../checkout/coupon-targets.util';
 
 @Injectable()
 export class CartService {
@@ -416,6 +417,7 @@ export class CartService {
               const rows = await this.databaseService.repositories.productModel.find({ _id: { $in: ids } }).select('categoryId').lean();
               return new Map((rows as any[]).map((p) => [String(p._id), p.categoryId]));
             },
+            loadCollectionProducts: (collectionIds, productIds) => productsInCollections(this.databaseService.repositories, storeId, collectionIds, productIds),
           });
           if (best && best.amount > 0) autoDiscount = { amount: best.amount, name: String(best.discount.name ?? ''), currency: items[0]?.currency ?? null };
         } catch { /* estimate only */ }

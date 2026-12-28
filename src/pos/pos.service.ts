@@ -2881,7 +2881,7 @@ export class PosService {
 
   private async serverPromotions(storeId: string, items: Array<{ productId?: any; price: number; qty: number; isCustom?: boolean }>, exp: number, at: Date) {
     const rows: any[] = await this.r.automaticDiscountModel.find({ storeId, isActive: true, isDelete: false }).lean();
-    const promotions = rows.filter((d) => d.discountType !== 'free_shipping').map((d) => PosPromotionsService.shape(d));
+    const promotions = (await PosPromotionsService.expandCollections(this.r, storeId, rows.filter((d) => d.discountType !== 'free_shipping'))).map((d) => PosPromotionsService.shape(d));
     const pids = [...new Set(items.filter((i) => !i.isCustom && i.productId).map((i) => String(i.productId)))];
     const cats = new Map<string, string>((await this.r.productModel.find({ _id: { $in: pids } }).select('categoryId').lean() as any[]).map((p) => [String(p._id), String(p.categoryId ?? '')]));
     const lines = items.map((it, i) => ({ id: String(i), productId: String(it.productId ?? ''), categoryId: cats.get(String(it.productId)) || null, unitMinor: toMinor(it.price, exp), qty: it.qty }));
