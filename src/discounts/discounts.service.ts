@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { activeClause, visitorOverrides } from '../common/rollout-context';
 import { diffFields } from '@/activity-log/activity-log-format.util';
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { DatabaseService } from '@/database/databaseservice';
@@ -222,15 +223,19 @@ export class DiscountsService {
 
     const uniqueIds = [...new Set(storeIds)];
     const now = new Date();
+    // An A/B test may switch a discount on or off for this browser only.
+    const overrides = await Promise.all(uniqueIds.map((id) => visitorOverrides(id)));
+    const active = activeClause({ discountsOn: overrides.flatMap((o) => o.discountsOn), discountsOff: overrides.flatMap((o) => o.discountsOff), catalogsOn: [], catalogsOff: [] }) as { isActive?: boolean; $and?: unknown[] };
     const discounts = await this.r.automaticDiscountModel
       .find({
         storeId: { $in: uniqueIds },
-        isActive: true,
+        ...(active.isActive ? { isActive: true } : {}),
         isDelete: false,
         'pos.onlyPos': { $ne: true }, // till-only promotions never reach the storefront checkout
         $and: [
           { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
           { $or: [{ endsAt: null }, { endsAt: { $gte: now } }] },
+          ...((active.$and ?? []) as any[]),
         ],
       })
       .lean();

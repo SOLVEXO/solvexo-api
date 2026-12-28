@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { setRolloutResolver, type VisitorOverrides } from '../common/rollout-context';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { EntitlementsService } from '../platform-plans/entitlements.service';
 import { InjectModel } from '@nestjs/mongoose';
@@ -21,6 +22,8 @@ export interface Assignment {
   /** 'a' / 'b' for a running test (the visitor's exposure is reported); 'winner' = the applied winner, shown to everyone. */
   variant: 'a' | 'b' | 'winner';
   overrides: Record<string, string | number | boolean>;
+  /** Theme test, version B: the installed theme this visitor sees. */
+  themeId?: string | null;
 }
 
 @Injectable()
@@ -37,7 +40,9 @@ export class ExperimentsService {
   private async settle(storeId: string, id: unknown): Promise<void> {
     const e: any = await this.exps.findOne({ _id: id as any, storeId }).lean();
     if (!e || e.kind !== 'store' || !this.changes) return;
-    const wanted = e.status === 'running' || (e.status === 'stopped' && e.winner === 'b');
+    this.storeTests.delete(storeId);
+    // An experiment changes nothing in the database while it runs (version B is applied per visitor); only "apply" does.
+    const wanted = (e.status === 'running' && (e.rolloutType ?? 'experiment') !== 'experiment') || (e.status === 'stopped' && e.winner === 'b');
     if (wanted === !!e.changesApplied) return;
     const claimed = await this.exps.updateOne({ _id: e._id, storeId, changesApplied: !wanted }, { $set: { changesApplied: wanted } });
     if (!claimed.modifiedCount) return;
@@ -60,6 +65,36 @@ export class ExperimentsService {
   /** Ids of the stores that have a rollout due to start or end (for the cron job). */
   async dueStores(now = new Date()): Promise<string[]> {
     return this.exps.distinct('storeId', { $or: [{ status: 'scheduled', startAt: { $lte: now } }, { status: { $in: ['running', 'paused'] }, endAt: { $ne: null, $lte: now } }] });
+  }
+
+  private storeTests = new Map<string, { at: number; rows: any[] }>();
+  onModuleInit() { setRolloutResolver({ overrides: (s, b) => this.visitorChanges(s, b), themeFor: (s, id) => this.testTheme(s, id) }); }
+
+  /** Running store-wide A/B tests of a store (cached 15 s: asked on every cart and checkout read). */
+  private async runningStoreTests(storeId: string): Promise<any[]> {
+    const hit = this.storeTests.get(storeId);
+    if (hit && Date.now() - hit.at < 15_000) return hit.rows;
+    const rows: any[] = await this.exps.find({ storeId, kind: 'store', rolloutType: 'experiment', status: 'running' }).lean();
+    if (this.storeTests.size >= 500) this.storeTests.clear();
+    this.storeTests.set(storeId, { at: Date.now(), rows });
+    return rows;
+  }
+
+  /** What store experiments switch on or off for this browser (version B only). */
+  async visitorChanges(storeId: string, bucket: string): Promise<VisitorOverrides> {
+    const out: VisitorOverrides = { discountsOn: [], discountsOff: [], catalogsOn: [], catalogsOff: [] };
+    for (const e of await this.runningStoreTests(storeId)) {
+      if (e.endAt && e.endAt <= new Date()) continue;
+      if (assignVariant(String(e._id), bucket, e.trafficPercent, e.splitB) !== 'b') continue;
+      for (const d of e.changes?.discounts ?? []) (d.on ? out.discountsOn : out.discountsOff).push(d.id);
+      for (const c of e.changes?.catalogs ?? []) (c.on ? out.catalogsOn : out.catalogsOff).push(c.id);
+    }
+    return out;
+  }
+
+  async testTheme(storeId: string, rolloutId: string): Promise<string | null> {
+    const e = (await this.runningStoreTests(storeId)).find((x) => String(x._id) === rolloutId);
+    return e?.changes?.themeId ?? null;
   }
 
   /** Launches and events are on every plan; A/B experiments start at Grow. */
@@ -166,7 +201,7 @@ export class ExperimentsService {
       return e;
     }
     // Store-wide changes are either kept or rolled back: not choosing means rolled back.
-    const keep = cur.kind === 'store' ? apply === true : apply;
+    const keep = cur.kind === 'store' && type !== 'experiment' ? apply === true : apply;
     const ended = typeof keep === 'boolean' ? { winner: keep ? 'b' : 'a', appliedAt: now } : {};
     const map = { pause: { from: ['running'], set: { status: 'paused' } }, stop: { from: ['running', 'paused'], set: { status: 'stopped', stoppedAt: now, ...ended } } } as const;
     const m = map[action];
@@ -184,6 +219,7 @@ export class ExperimentsService {
     if (winner !== 'a' && winner !== 'b') throw new BadRequestException('Winner must be a or b');
     const e: any = await this.exps.findOneAndUpdate({ _id: id, storeId, status: 'stopped', winner: null }, { $set: { winner, appliedAt: new Date() } }, { new: true }).lean();
     if (!e) throw new ConflictException('Stop the experiment first (and a winner can be picked only once).');
+    await this.settle(storeId, id);
     await this.audit(storeId, actor, 'experiment_winner', `Experiment "${e.name}": variant ${winner.toUpperCase()} chosen`, id);
     return e;
   }
@@ -210,7 +246,7 @@ export class ExperimentsService {
     if (!isOid(id)) throw new NotFoundException('Experiment not found');
     const e: any = await this.exps.findOne({ _id: id, storeId }).lean();
     if (!e) throw new NotFoundException('Experiment not found');
-    if (e.kind === 'store') throw new BadRequestException('Preview a theme from the theme library; discounts and catalogs have no preview.');
+    if (e.kind === 'store' && !(e.rolloutType === 'experiment' && e.changes?.themeId)) throw new BadRequestException('Only a section, theme setting or theme test has a preview link.');
     const store: any = await (this.db.repositories as any).storeModel.findOne({ _id: storeId }).select('slug primaryDomain').lean();
     return { url: `${storefrontOrigin(store ?? {})}/?rollout_preview=${signRolloutPreviewToken(id)}`, expiresAt: new Date(Date.now() + ROLLOUT_PREVIEW_MS) };
   }
@@ -221,12 +257,14 @@ export class ExperimentsService {
     if (!isOid(storeId)) return [];
     const previewId = preview ? verifyRolloutPreviewToken(preview) : null;
     if (isOid(previewId)) {
-      const p: any = await this.exps.findOne({ _id: previewId, storeId, kind: { $ne: 'store' } }).lean();
+      const p: any = await this.exps.findOne({ _id: previewId, storeId }).lean();
       // Only the previewed change: other tests would blur what is being looked at.
-      if (p) return [{ experimentId: String(p._id), kind: p.kind, sectionId: p.sectionId ?? null, variant: 'winner', overrides: p.overrides ?? {} }];
+      if (p) return [{ experimentId: String(p._id), kind: p.kind, sectionId: p.sectionId ?? null, variant: 'winner', overrides: p.overrides ?? {}, ...(p.kind === 'store' ? { themeId: p.changes?.themeId ?? null } : {}) }];
     }
     await this.sync(storeId);
-    const exps: any[] = await this.exps.find({ storeId, kind: { $ne: 'store' }, $or: [{ status: 'running' }, { status: 'stopped', winner: 'b' }] }).lean();
+    const all: any[] = await this.exps.find({ storeId, $or: [{ status: 'running' }, { status: 'stopped', winner: 'b' }] }).lean();
+    // Store-wide launches and events (and applied winners) are already in the database; only a running store TEST is per visitor.
+    const exps = all.filter((e) => e.kind !== 'store' || (e.rolloutType === 'experiment' && e.status === 'running'));
     const out: Assignment[] = [];
     for (const e of exps) {
       const base = { experimentId: String(e._id), kind: e.kind, sectionId: e.sectionId ?? null };
@@ -234,7 +272,7 @@ export class ExperimentsService {
       // A launch or event for everyone also reaches visitors who did not allow analytics (they are just not counted).
       if (!isAnalyticsId(visitorId)) { if ((e.rolloutType ?? 'experiment') !== 'experiment' && e.trafficPercent >= 100) out.push({ ...base, variant: 'winner', overrides: e.overrides ?? {} }); continue; }
       const v = assignVariant(String(e._id), visitorId, e.trafficPercent, e.splitB);
-      if (v) out.push({ ...base, variant: v, overrides: v === 'b' ? e.overrides ?? {} : {} });
+      if (v) out.push({ ...base, variant: v, overrides: v === 'b' ? e.overrides ?? {} : {}, ...(e.kind === 'store' ? { themeId: v === 'b' ? e.changes?.themeId ?? null : null } : {}) });
     }
     return out;
   }

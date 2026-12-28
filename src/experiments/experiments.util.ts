@@ -110,7 +110,6 @@ export function validateExperiment(body: any, kind?: ExperimentKind): Ok<any> | 
   if (k === 'store') {
     if (body?.changes !== undefined || kind === undefined) { const c = cleanChanges(body?.changes); if (!c.ok) return c; data.changes = c.data; }
     if (kind === undefined) data.overrides = {};
-    if (data.rolloutType === 'experiment') return { ok: false, error: 'Theme, discount and catalog changes are for a launch or an event' };
     return { ok: true, data };
   }
   if (body?.overrides !== undefined || kind === undefined) { const o = cleanOverrides(k as ExperimentKind, body?.overrides); if (!o.ok) return o; data.overrides = o.data; }

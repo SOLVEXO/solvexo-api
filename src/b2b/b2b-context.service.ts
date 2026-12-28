@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { visitorOverrides } from '../common/rollout-context';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -79,7 +80,9 @@ export class B2BContextService {
     const settings = effectiveCompanySettings(company, location);
     let catalog: BuyerContext['catalog'] = null;
     if (settings.catalogId && isOid(settings.catalogId)) {
-      const c: any = await this.catalogs.findOne({ _id: settings.catalogId, storeId, status: 'active', isDelete: false }).lean();
+      const o = await visitorOverrides(storeId);
+      const id = String(settings.catalogId);
+      const c: any = o.catalogsOff.includes(id) ? null : await this.catalogs.findOne({ _id: id, storeId, ...(o.catalogsOn.includes(id) ? {} : { status: 'active' }), isDelete: false }).lean();
       if (c) catalog = { id: String(c._id), includeAllProducts: !!c.includeAllProducts, defaultAdjustmentPercent: c.defaultAdjustmentPercent ?? null };
     }
     return {

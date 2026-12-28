@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { rolloutContextMiddleware } from './common/rollout-context';
 import { NestFactory } from '@nestjs/core';
 import { CastErrorFilter } from './common/cast-error.filter';
 import { parsePortalOrigins } from './common/portal-origins.util';
@@ -164,7 +165,7 @@ async function bootstrap() {
     // mutation (plan change, manual payment, stock counts, purchase orders…).
     // Without it the browser's CORS preflight is rejected and the call surfaces only as
     // a generic "Network Error" — no request ever reaches the API.
-    allowedHeaders: ['Content-Type','Authorization','X-Requested-With','Accept','Origin','Idempotency-Key','X-Storefront-Token','X-CSRF-Token','X-Auth-Mode'],
+    allowedHeaders: ['Content-Type','Authorization','X-Requested-With','Accept','Origin','Idempotency-Key','X-Storefront-Token','X-CSRF-Token','X-Auth-Mode','X-Sx-Rollout'],
     exposedHeaders: ['Content-Length','X-Request-Id'],
     // Cache the preflight for a day so the browser doesn't spend an extra round trip (~300 ms) on every API call.
     maxAge: 86400,
@@ -173,6 +174,8 @@ async function bootstrap() {
   // Shopify password page, enforced server-side for buyer-facing storefront routes. Registered AFTER enableCors so its 403
   // (storefrontLocked) carries the CORS headers and the storefront can read it; the JSON parser above it is already in place.
   app.use(createStorefrontAccessMiddleware(app.get(StorefrontAccessService)));
+  // Which A/B test version this browser sees (discounts, codes and wholesale catalogs read it).
+  app.use(rolloutContextMiddleware);
 
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api', app, document, {

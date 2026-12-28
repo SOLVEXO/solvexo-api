@@ -615,10 +615,10 @@ export class StorePagesService {
 
   // ── Public ───────────────────────────────────────────────────────────────
 
-  async getPublicHome(storeId: string) {
+  async getPublicHome(storeId: string, themeId?: string | null) {
     // Independent lookups: run together (one database round trip instead of two).
     const [installedThemeId, page] = await Promise.all([
-      this.resolveInstalledThemeId(storeId),
+      themeId ? Promise.resolve(themeId) : this.resolveInstalledThemeId(storeId),
       this.storePageModel.findOne({ storeId, type: 'home', status: 'published', isDelete: false }),
     ]);
     if (page) {
@@ -665,11 +665,11 @@ export class StorePagesService {
     };
   }
 
-  async getPublicPage(storeId: string, slug: string, locale?: string, viewer?: Viewer | null) {
+  async getPublicPage(storeId: string, slug: string, locale?: string, viewer?: Viewer | null, themeId?: string | null) {
     const translated = translatedHandleClause(locale, slug);
     const [page, installedThemeId] = await Promise.all([
       this.storePageModel.findOne({ storeId, type: 'custom', status: 'published', isDelete: false, ...(translated ? { $or: [{ slug }, translated] } : { slug }) }),
-      this.resolveInstalledThemeId(storeId),
+      themeId ? Promise.resolve(themeId) : this.resolveInstalledThemeId(storeId),
     ]);
     if (!page) throw new NotFoundException('Page not found');
     if ((page as any).requiresPlan && this.membersGate) {

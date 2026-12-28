@@ -1,3 +1,4 @@
+import { activeClause, visitorOverrides, NO_OVERRIDES } from '@/common/rollout-context';
 import { preorderCanFill } from '../common/preorder.util';
 import { cleanValues } from './checkout-custom-fields.util';
 import { assertBundleInStock, componentDisplayName } from '../common/bundle.util';
@@ -1776,9 +1777,10 @@ export class CheckoutService {
     // any one seller — it must be matched by an explicit scope:'platform'
     // branch, since `{$in: storeIdsInCheckout}` (real ids only) can never
     // match a null storeId.
+    const perStore = await Promise.all(storeIdsInCheckout.map((id) => visitorOverrides(String(id))));
     const coupon = await couponModel.findOne({
       code: normalizedCode,
-      isActive: true,
+      ...activeClause({ ...NO_OVERRIDES, discountsOn: perStore.flatMap((o) => o.discountsOn), discountsOff: perStore.flatMap((o) => o.discountsOff) }),
       isDelete: false,
       $or: [{ scope: 'platform' }, { storeId: { $in: storeIdsInCheckout } }],
     });
