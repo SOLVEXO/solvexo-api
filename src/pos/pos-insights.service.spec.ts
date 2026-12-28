@@ -62,6 +62,15 @@ describe('L11 computeInsights', () => {
     expect(r.slowMovers[0]).toMatchObject({ variantId: 'w', stock: 19.25, unit: 'kg' });
   });
 
+  it('FIX-10c: a weighed item at its reorder point is suggested in kg, with the unit', () => {
+    const r = computeInsights([{ ...sold('w', 3, 600, 360, 'Tomatoes'), unit: 'kg' }], [v('w', 1.5, { unit: 'kg', reorderPoint: 5 })], 30, now);
+    const x: any = r.reorder.find((q) => q.variantId === 'w');
+    expect(x).toBeTruthy();
+    expect(x.unit).toBe('kg');
+    expect(x.stock).toBe(1.5);
+    expect(x.suggestedQty).toBeGreaterThan(0);
+  });
+
   it('FIX-10c: weighed quantities add exactly (0.3 + 0.4 kg = 0.7 kg)', () => {
     expect(addQty(0.3, 0.4)).toBe(0.7);
     expect(addQty(0.1, 0.2)).toBe(0.3);
