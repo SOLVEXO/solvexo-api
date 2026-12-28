@@ -1,3 +1,4 @@
+import { ExperimentsModule } from '../experiments/experiments.module';
 import { WooMigrationModule } from '../woo-migration/woo-migration.module';
 import { ShopifyMigrationModule } from '../shopify-migration/shopify-migration.module';
 import { MerchandisingModule } from '../merchandising/merchandising.module';
@@ -34,7 +35,7 @@ import { SellerTrustModule } from '../seller-trust/seller-trust.module';
 import { KycRetentionModule } from '../seller-trust/kyc-retention.module';
 
 @Module({
-  imports: [ScheduleModule.forRoot(), MerchandisingModule, SubscriptionsModule, FinanceModule, RedisModule, SeoModule, PromotionsModule, ExchangeRateModule, AdminFinanceModule, BookingsModule, IntegrationsModule, AbandonedCartModule, AnalyticsModule, EmailCampaignsModule, InventoryModule, PurchaseOrdersModule, DraftOrdersModule, OrdersModule, MarketingAutomationsModule, MarketingFlowsModule, AdminAnnouncementsModule, AuthModule, StoreModule, StorePagesModule, GiftCardsModule, MembershipsModule, FbrDiModule, SellerTrustModule, KycRetentionModule, WooMigrationModule, ShopifyMigrationModule],
+  imports: [ScheduleModule.forRoot(), MerchandisingModule, SubscriptionsModule, FinanceModule, RedisModule, SeoModule, PromotionsModule, ExchangeRateModule, AdminFinanceModule, BookingsModule, IntegrationsModule, AbandonedCartModule, AnalyticsModule, EmailCampaignsModule, InventoryModule, PurchaseOrdersModule, DraftOrdersModule, OrdersModule, MarketingAutomationsModule, MarketingFlowsModule, AdminAnnouncementsModule, AuthModule, StoreModule, StorePagesModule, GiftCardsModule, MembershipsModule, FbrDiModule, SellerTrustModule, KycRetentionModule, WooMigrationModule, ShopifyMigrationModule, ExperimentsModule],
   providers: [SchedulerService],
 })
 export class SchedulerModule {}

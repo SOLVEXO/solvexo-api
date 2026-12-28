@@ -2853,6 +2853,7 @@ export class PosService {
     if (c.startsAt && new Date(c.startsAt) > now) throw moneyError('COUPON_NOT_STARTED', 'This coupon is not active yet', { startsAt: c.startsAt });
     if (c.expiresAt && new Date(c.expiresAt) < now) throw moneyError('COUPON_EXPIRED', 'This coupon has expired');
     if (c.usageLimit != null && (c.usageCount ?? 0) >= c.usageLimit) throw moneyError('COUPON_LIMIT_REACHED', 'This coupon has been used the maximum number of times');
+    if (c.discountType === 'bogo' || c.discountType === 'free_shipping' || (c.appliesTo && c.appliesTo !== 'order')) throw moneyError('COUPON_INVALID', 'This coupon code works on the online store only');
     const cur = String(c.currency ?? money.currency).toUpperCase();
     if ((c.discountType === 'fixed' || c.minOrderAmount != null) && cur !== String(money.currency).toUpperCase()) throw moneyError('COUPON_CURRENCY_MISMATCH', 'This coupon is in a different currency than this store');
     if (c.minOrderAmount != null && subtotalMinor < toMinor(c.minOrderAmount, money.exp)) throw moneyError('COUPON_MIN_SPEND', 'The sale is below this coupon\'s minimum spend', { minSpend: c.minOrderAmount });

@@ -25,16 +25,73 @@ export class MarketingService {
     return store;
   }
 
+  /** The rules each code type needs (Shopify), checked on the final merged coupon. Returns the cleaned fields. */
+  private async checkCouponRules(storeId: string, c: any) {
+    const type = c.discountType;
+    const appliesTo = type === 'free_shipping' ? 'order' : (c.appliesTo ?? 'order');
+    const ids = (kind: string, productIds?: string[], collectionIds?: string[]) => ({
+      productIds: kind === 'products' ? [...new Set<string>(productIds ?? [])] : [],
+      collectionIds: kind === 'collections' ? [...new Set<string>(collectionIds ?? [])] : [],
+    });
+    const assertOwn = async (set: { productIds: string[]; collectionIds: string[] }, what: string) => {
+      if (set.productIds.length) {
+        const n = await this.r.productModel.countDocuments({ _id: { $in: set.productIds }, storeId, isDelete: false });
+        if (n !== set.productIds.length) throw new BadRequestException(`Some of the ${what} products are not in this store`);
+      }
+      if (set.collectionIds.length) {
+        const n = await this.r.collectionModel.countDocuments({ _id: { $in: set.collectionIds }, storeId, isDelete: false });
+        if (n !== set.collectionIds.length) throw new BadRequestException(`Some of the ${what} collections are not in this store`);
+      }
+    };
+
+    const target = ids(appliesTo, c.productIds, c.collectionIds);
+    if (appliesTo !== 'order' && !target.productIds.length && !target.collectionIds.length) {
+      throw new BadRequestException(`Choose at least one ${appliesTo === 'products' ? 'product' : 'collection'}`);
+    }
+    await assertOwn(target, 'selected');
+
+    const bogo = type === 'bogo';
+    const getAppliesTo = c.getAppliesTo ?? 'products';
+    const get = bogo ? ids(getAppliesTo, c.getProductIds, c.getCollectionIds) : { productIds: [], collectionIds: [] };
+    if (bogo) {
+      if (appliesTo === 'order') throw new BadRequestException('Choose which products or collections the customer must buy');
+      if (!c.buyQuantity || !c.getQuantity) throw new BadRequestException('Enter the quantity to buy and the quantity to get');
+      if (!get.productIds.length && !get.collectionIds.length) throw new BadRequestException('Choose what the customer gets');
+      await assertOwn(get, 'free');
+    }
+    if (type === 'percentage' && c.discountValue > 100) throw new BadRequestException('Percentage discount cannot exceed 100');
+    const valueless = bogo || type === 'free_shipping';
+
+    return {
+      discountValue: valueless ? 0 : c.discountValue,
+      appliesTo,
+      productIds: target.productIds,
+      collectionIds: target.collectionIds,
+      oncePerOrder: type === 'fixed' && appliesTo !== 'order' && c.oncePerOrder === true,
+      buyQuantity: bogo ? c.buyQuantity : null,
+      getQuantity: bogo ? c.getQuantity : null,
+      getDiscountPercent: bogo ? (c.getDiscountPercent ?? 100) : 100,
+      getAppliesTo,
+      getProductIds: get.productIds,
+      getCollectionIds: get.collectionIds,
+      maxUsesPerOrder: bogo ? (c.maxUsesPerOrder ?? null) : null,
+      shippingCountries: type === 'free_shipping' ? [...new Set<string>(c.shippingCountries ?? [])] : [],
+      maxShippingRate: type === 'free_shipping' ? (c.maxShippingRate ?? null) : null,
+      // Buy X get Y has no minimum purchase of its own (the "buy" rule is the requirement).
+      ...(bogo ? { minOrderAmount: null, minQuantity: null } : {}),
+      // The till only understands a plain amount or percentage off the whole sale.
+      ...(valueless || appliesTo !== 'order' ? { posEnabled: false } : {}),
+    };
+  }
+
   async createCoupon(sellerId: string, storeId: string, dto: CreateCouponDto, ip?: string, userAgent?: string) {
-    await this.verifyStoreOwnership(storeId, sellerId);
+    const store = await this.verifyStoreOwnership(storeId, sellerId);
 
     const code = dto.code.trim().toUpperCase();
     const existing = await this.r.couponModel.findOne({ storeId, code, isDelete: false });
     if (existing) throw new ConflictException(`Coupon code "${code}" already exists for this store`);
 
-    if (dto.discountType === 'percentage' && dto.discountValue > 100) {
-      throw new BadRequestException('Percentage discount cannot exceed 100');
-    }
+    const rules = await this.checkCouponRules(storeId, dto);
 
     if (dto.customerSegmentId && !(await this.r.customerSegmentModel.exists({ _id: dto.customerSegmentId, storeId }))) {
       throw new BadRequestException('Customer segment not found for this store');
@@ -44,7 +101,8 @@ export class MarketingService {
       sellerId,
       code,
       discountType: dto.discountType,
-      discountValue: dto.discountValue,
+      // Amounts the seller types (fixed value, minimum purchase, delivery limit) are in the store's own currency.
+      currency: store.baseCurrency ?? 'USD',
       minOrderAmount: dto.minOrderAmount ?? null,
       usageLimit: dto.usageLimit ?? null,
       minQuantity: dto.minQuantity ?? null,
@@ -54,9 +112,13 @@ export class MarketingService {
       customerSegmentId: dto.customerSegmentId ?? null,
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
       expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+      ...rules,
     });
 
-    const discountLabel = dto.discountType === 'percentage' ? `${dto.discountValue}% off` : `$ ${dto.discountValue} off`;
+    const discountLabel = dto.discountType === 'percentage' ? `${dto.discountValue}% off`
+      : dto.discountType === 'bogo' ? `buy ${rules.buyQuantity} get ${rules.getQuantity}`
+      : dto.discountType === 'free_shipping' ? 'free shipping'
+      : `${dto.discountValue} off`;
     const expiryLabel = coupon.expiresAt ? ` — expires ${formatStoreDate(coupon.expiresAt, await loadStoreClock(this.r.storeModel, storeId))}` : '';
 
     this.activityLogService.log({
@@ -100,7 +162,7 @@ export class MarketingService {
   }
 
   async updateCoupon(sellerId: string, storeId: string, couponId: string, dto: UpdateCouponDto, ip?: string, userAgent?: string) {
-    await this.verifyStoreOwnership(storeId, sellerId);
+    const store = await this.verifyStoreOwnership(storeId, sellerId);
 
     const coupon = await this.r.couponModel.findOne({ _id: couponId, storeId, isDelete: false });
     if (!coupon) throw new NotFoundException('Coupon not found');
@@ -130,9 +192,17 @@ export class MarketingService {
     }
     if (dto.startsAt !== undefined) update.startsAt = dto.startsAt ? new Date(dto.startsAt) : null;
     if (dto.expiresAt !== undefined) update.expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
-    const finalType = update.discountType ?? coupon.discountType;
-    const finalValue = update.discountValue ?? coupon.discountValue;
-    if (finalType === 'percentage' && finalValue > 100) throw new BadRequestException('Percentage discount cannot exceed 100');
+    for (const key of ['appliesTo', 'productIds', 'collectionIds', 'oncePerOrder', 'buyQuantity', 'getQuantity', 'getDiscountPercent', 'getAppliesTo', 'getProductIds', 'getCollectionIds', 'maxUsesPerOrder', 'shippingCountries', 'maxShippingRate'] as const) {
+      if (dto[key] !== undefined) update[key] = dto[key];
+    }
+    // Switching a code on or off must not fail because a product it covers was deleted since.
+    if (Object.keys(update).length > 0) {
+      const merged = { ...(coupon.toObject() as any), ...update };
+      Object.assign(update, await this.checkCouponRules(storeId, merged));
+    }
+    if (dto.discountValue !== undefined || dto.minOrderAmount !== undefined || dto.maxShippingRate !== undefined) {
+      update.currency = store.baseCurrency ?? 'USD';
+    }
     if (dto.isActive !== undefined) update.isActive = dto.isActive;
 
     // The seller changed a rule (dates, limit, requirements...): the old "buyers refused" warning no longer applies.

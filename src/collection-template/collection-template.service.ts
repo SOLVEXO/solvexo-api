@@ -423,8 +423,8 @@ export class CollectionTemplateService implements OnModuleInit {
   /** Unauthenticated — must never leak `draft` (unpublished edits) or
    *  `versions` (full publish history) to a public visitor, same reasoning
    *  as `StoreThemeService.getPublic`. */
-  async getPublic(storeId: string, resourceType: ResourceTemplateType = 'collection', templateKey = DEFAULT_TEMPLATE_KEY): Promise<any> {
-    const resolvedThemeId = await this.resolveInstalledThemeId(storeId);
+  async getPublic(storeId: string, resourceType: ResourceTemplateType = 'collection', templateKey = DEFAULT_TEMPLATE_KEY, themeId?: string | null): Promise<any> {
+    const resolvedThemeId = themeId ?? (await this.resolveInstalledThemeId(storeId));
     const template = await this.collectionTemplateModel
       .findOne({ storeId, resourceType, templateKey, ...(resolvedThemeId ? { installedThemeId: resolvedThemeId } : {}), status: 'published' }, { draft: 0, versions: 0 })
       .lean();

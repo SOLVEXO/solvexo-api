@@ -38,7 +38,7 @@ export function policyTemplate(type: StorePagePolicyType, ctx: PolicyTemplateCon
           h('Sharing your information'),
           p('We only share your information with the services we need to run the store, such as payment providers, delivery partners and email services, and when the law requires it. We do not sell your personal information.'),
           h('Cookies'),
-          p('We use cookies to remember your cart, keep you signed in, and understand how the site is used. You can control cookies in your browser settings.'),
+          p('We use cookies to remember your cart, keep you signed in, show you the same version of the store while we test changes, and understand how the site is used. You can control cookies in your browser settings.'),
           h('Your rights'),
           p('You can ask to see, correct or delete the personal information we hold about you. Please contact us and we will respond as soon as we can.'),
           h('Contact us'),

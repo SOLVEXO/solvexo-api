@@ -6,7 +6,8 @@
 import mongoose, { Connection } from 'mongoose';
 import { ExperimentSchema } from './experiment.schema';
 import { ExperimentsService } from './experiments.service';
-import { assignVariant, cleanOverrides, validateExperiment, verdict, zTest } from './experiments.util';
+import { assignVariant, cleanOverrides, validateExperiment, verdict, zTest, scheduleProblem, defaultEnd, winnerAtEnd, interval } from './experiments.util';
+import { signRolloutPreviewToken, verifyRolloutPreviewToken } from '../common/rollout-preview-token.util';
 
 const URI = process.env.MONGO_TEST_URI;
 const d = URI ? describe : describe.skip;
@@ -82,7 +83,7 @@ d('experiments service (real Mongo, direct calls)', () => {
     conn = await mongoose.createConnection(URI as string, { dbName: `exp_it_${Date.now()}` }).asPromise();
     m = { exps: conn.model('Experiment', ExperimentSchema), sessions: conn.model('StorefrontSession', new mongoose.Schema({}, { strict: false })) };
     await m.exps.init();
-  });
+  }, 60_000);
   afterAll(async () => { await conn.dropDatabase(); await conn.close(); });
   beforeEach(async () => {
     for (const x of Object.values(m) as any[]) await x.deleteMany({});
@@ -195,5 +196,60 @@ d('experiments service (real Mongo, direct calls)', () => {
     expect(await svc.assignments(B, '')).toEqual([]);
     const e2 = await run({ sectionId: S2, name: 'Other' }); await svc.transition(A, seller, String(e2._id), 'stop'); await svc.applyWinner(A, seller, String(e2._id), 'a');
     expect((await svc.assignments(A, '')).map((x) => x.experimentId)).toEqual([id]);
+  });
+
+  it('rollouts follow their schedule: scheduled start, event rolls back, launch stays, launch reaches non-consenting visitors', async () => {
+    const soon = new Date(Date.now() + 3_600_000).toISOString(); const end = new Date(Date.now() + 7_200_000).toISOString();
+    await expect(run({ rolloutType: 'event', name: 'No end' })).rejects.toThrow(/end date/);
+    const ev: any = await run({ rolloutType: 'event', startAt: soon, endAt: end, splitB: 50 });
+    expect((await m.exps.findById(ev._id).lean() as any)).toMatchObject({ status: 'scheduled', splitB: 100 });
+    expect(await svc.assignments(A, '')).toEqual([]);
+    await svc.sync(A, new Date(Date.now() + 3_700_000));
+    expect((await m.exps.findById(ev._id).lean() as any).status).toBe('running');
+    expect((await svc.assignments(A, ''))[0]).toMatchObject({ variant: 'winner' });
+    expect((await svc.assignments(A, vid(1)))[0]).toMatchObject({ variant: 'b' });
+    await svc.sync(A, new Date(Date.now() + 7_300_000));
+    expect((await m.exps.findById(ev._id).lean() as any)).toMatchObject({ status: 'stopped', winner: 'a' });
+    expect(await svc.assignments(A, vid(1))).toEqual([]);
+    const la: any = await run({ rolloutType: 'launch', sectionId: S2 });
+    await svc.transition(A, seller, String(la._id), 'stop', true);
+    expect((await svc.assignments(A, ''))[0]).toMatchObject({ variant: 'winner', experimentId: String(la._id) });
+    const ex: any = await run({ sectionId: 'e5'.repeat(12) });
+    const saved: any = await m.exps.findById(ex._id).lean();
+    expect(Math.round((saved.endAt - saved.startedAt) / 86_400_000)).toBe(90);
+  });
+});
+
+describe('rollout schedule (pure)', () => {
+  const now = new Date('2026-01-10T00:00:00Z');
+  const later = new Date('2026-01-20T00:00:00Z');
+  it('an event needs an end; a partial launch needs an end; the end must be ahead', () => {
+    expect(scheduleProblem('event', now, null, 100, now)).toBeTruthy();
+    expect(scheduleProblem('event', now, later, 100, now)).toBeNull();
+    expect(scheduleProblem('launch', now, null, 50, now)).toBeTruthy();
+    expect(scheduleProblem('launch', now, null, 100, now)).toBeNull();
+    expect(scheduleProblem('launch', later, now, 100, now)).toBeTruthy();
+  });
+  it('experiments default to 90 days; an event rolls back, a launch stays', () => {
+    expect(defaultEnd('experiment', now)!.getTime() - now.getTime()).toBe(90 * 86_400_000);
+    expect(defaultEnd('launch', now)).toBeNull();
+    expect([winnerAtEnd('event'), winnerAtEnd('launch'), winnerAtEnd('experiment')]).toEqual(['a', 'b', null]);
+  });
+});
+
+describe('confidence range and preview token (pure)', () => {
+  it('narrows as visits grow and stays inside 0-100', () => {
+    const small = interval(5, 100); const big = interval(500, 10000);
+    expect(small[0]).toBeLessThan(5); expect(small[1]).toBeGreaterThan(5);
+    expect(big[1] - big[0]).toBeLessThan(small[1] - small[0]);
+    expect(interval(0, 0)).toEqual([0, 0]);
+    expect(interval(10, 10)[1]).toBe(100);
+  });
+  it('a preview link lasts 2 days and cannot be forged', () => {
+    process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
+    const token = signRolloutPreviewToken('abc', 1000);
+    expect(verifyRolloutPreviewToken(token, 2000)).toBe('abc');
+    expect(verifyRolloutPreviewToken(token, 1000 + 3 * 86_400_000)).toBeNull();
+    expect(verifyRolloutPreviewToken(token + 'x', 2000)).toBeNull();
   });
 });

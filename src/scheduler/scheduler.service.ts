@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { WooMigrationService } from '../woo-migration/woo-migration.service';
+import { ExperimentsService } from '../experiments/experiments.service';
 import { ShopifyMigrationService } from '../shopify-migration/shopify-migration.service';
 import { MerchandisingService } from '@/merchandising/merchandising.service';
 import { SellerTrustService } from '@/seller-trust/seller-trust.service';
@@ -109,7 +110,18 @@ export class SchedulerService {
     private readonly kycRetention: KycRetentionService,
     private readonly wooMigrationService: WooMigrationService,
     private readonly shopifyMigrationService: ShopifyMigrationService,
+    private readonly experimentsService: ExperimentsService,
   ) {}
+
+  // Rollouts — every minute: start the scheduled ones and end those whose end date passed (also when nobody is visiting).
+  @Cron('* * * * *')
+  async runDueRollouts() {
+    await this.runLocked('rollout-schedule', 50_000, async () => {
+      for (const storeId of await this.experimentsService.dueStores()) {
+        try { await this.experimentsService.sync(storeId); } catch (e: any) { this.logger.error(`Rollouts of ${storeId}: ${e?.message}`); }
+      }
+    });
+  }
 
   // Seller trust — daily: recompute every store's verification deadline,
   // marketplace visibility and risk level (refund rate / reports / order-value

@@ -38,6 +38,8 @@ export interface PlatformPlanLimits {
   maxMarkets: number;
   /** Gates creating courses (Digital hub). */
   digitalCoursesAllowed: boolean;
+  /** A/B experiments (Rollouts). Launches and events are on every plan. */
+  rolloutExperimentsAllowed: boolean;
   /** Wholesale catalogs per store (Shopify caps non-Plus plans at 3). -1 = unlimited. */
   maxB2BCatalogs: number;
   /** Marketing-campaign emails per calendar month. Automations and abandoned-cart mails are not counted (Shopify does not count abandoned checkout mails either). */
@@ -48,11 +50,12 @@ export interface PlatformPlanLimits {
  *  saved before that field existed). Merged under the plan's own limits so
  *  a missing field never reads as `undefined`. Deliberately generous: an old
  *  plan document must not suddenly lose something it never had a limit on. */
-const NEW_FIELD_DEFAULTS: Pick<PlatformPlanLimits, 'calculatedShippingRatesAllowed' | 'maxMarkets' | 'digitalCoursesAllowed' | 'maxB2BCatalogs' | 'monthlyEmailSends' | 'posAllowed'> = {
+const NEW_FIELD_DEFAULTS: Pick<PlatformPlanLimits, 'calculatedShippingRatesAllowed' | 'maxMarkets' | 'digitalCoursesAllowed' | 'rolloutExperimentsAllowed' | 'maxB2BCatalogs' | 'monthlyEmailSends' | 'posAllowed'> = {
   posAllowed: true,
   calculatedShippingRatesAllowed: false,
   maxMarkets: 3,
   digitalCoursesAllowed: true,
+  rolloutExperimentsAllowed: true,
   maxB2BCatalogs: -1,
   monthlyEmailSends: 10000,
 };
@@ -95,7 +98,7 @@ const FALLBACK_LIMITS: PlatformPlanLimits = {
   maxActiveStoreBanners: -1, maxActivePromotions: -1,
   calculatedShippingRatesAllowed: false, maxMarkets: 1,
   // A store with no resolvable plan (e.g. a standalone trial) can try wholesale and courses, but sends only a few campaign emails.
-  digitalCoursesAllowed: true, maxB2BCatalogs: 3, monthlyEmailSends: 500,
+  digitalCoursesAllowed: true, rolloutExperimentsAllowed: false, maxB2BCatalogs: 3, monthlyEmailSends: 500,
 };
 
 const BOOLEAN_FEATURES: Array<{ key: keyof PlatformPlanLimits; label: string }> = [
@@ -108,6 +111,7 @@ const BOOLEAN_FEATURES: Array<{ key: keyof PlatformPlanLimits; label: string }> 
   { key: 'digitalMembershipsAllowed', label: 'Memberships & access plans' },
   { key: 'digitalLicensesAllowed', label: 'License keys' }, { key: 'digitalCoursesAllowed', label: 'Courses' },
   { key: 'b2bWholesaleAllowed', label: 'Wholesale (B2B)' },
+  { key: 'rolloutExperimentsAllowed', label: 'A/B experiments (Rollouts)' },
   { key: 'apiWebhooksAllowed', label: 'API access & webhooks' },
   { key: 'posAllowed', label: 'Point of sale (POS)' },
   { key: 'advancedSeoToolsAllowed', label: 'Advanced SEO tools (audit, score, checklist)' },
@@ -222,6 +226,7 @@ export class EntitlementsService {
       calculatedShippingRatesAllowed: true,
       maxMarkets: -1,
       digitalCoursesAllowed: true,
+      rolloutExperimentsAllowed: true,
       maxB2BCatalogs: -1,
       aiCreditsPerMonth: Math.max(limits.aiCreditsPerMonth, TRIAL_AI_CREDITS),
     };

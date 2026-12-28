@@ -71,7 +71,7 @@ export class PublicSearchController {
     const skuProductIds: string[] = await productVariantModel.distinct('productId', { storeId, isDelete: false, sku: rx });
     const boostedIds = (await this.discovery?.boosted(storeId, q)) ?? [];
     const [matched, collections, content, tagRows, boosted] = await Promise.all([
-      productModel.find({ storeId, isDelete: false, status: 'active', $or: [{ name: rx }, { vendor: rx }, { productType: rx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 200) } }] : [])] }).select('name slug images').sort({ createdAt: -1 }).limit(read).lean(),
+      productModel.find({ storeId, isDelete: false, status: 'active', $or: [{ name: rx }, { vendor: rx }, { productType: rx }, { merchantType: rx }, { tags: rx }, ...(skuProductIds.length ? [{ _id: { $in: skuProductIds.slice(0, 200) } }] : [])] }).select('name slug images').sort({ createdAt: -1 }).limit(read).lean(),
       collectionModel.find({ storeId, isDelete: false, status: 'active', name: rx }).select('name slug image').limit(limit).lean(),
       this.contentMatches(storeId, rx, limit),
       productModel.aggregate([
@@ -98,11 +98,13 @@ export class PublicSearchController {
 
     // Query suggestions: matching tags + the title words/phrases that start with what was typed.
     const lower = q.toLowerCase();
+    // A misspelled word suggests from its correction.
+    const needles = [...new Set([lower, ...((await this.discovery?.terms(storeId, q)) ?? [])])];
     const queries = new Set<string>();
     for (const row of tagRows as any[]) {
-      for (const t of row.tags ?? []) if (String(t).toLowerCase().includes(lower)) queries.add(String(t).toLowerCase());
+      for (const t of row.tags ?? []) if (needles.some((n) => String(t).toLowerCase().includes(n))) queries.add(String(t).toLowerCase());
       const name = String(row.name ?? '').toLowerCase();
-      const at = name.indexOf(lower);
+      const at = needles.map((n) => name.indexOf(n)).find((i) => i >= 0) ?? -1;
       if (at >= 0) {
         const tail = name.slice(at).split(/\s+/).slice(0, 3).join(' ').replace(/[^\p{L}\p{N}\s-]/gu, '').trim();
         if (tail) queries.add(tail);
@@ -137,7 +139,8 @@ export class PublicSearchController {
     if (!q) return { success: true, data: { articles: [], pages: [], totals: { articles: 0, pages: 0 } } };
     const limit = Math.min(30, Math.max(1, parseInt(limitRaw as string) || 12));
     const page = Math.max(1, parseInt(pageRaw as string) || 1);
-    const data = await this.contentMatches(storeId, new RegExp(escapeRegex(q), 'i'), limit, (page - 1) * limit);
+    const rx = new RegExp((await this.discovery?.typoSource(storeId, q)) ?? escapeRegex(q), 'i');
+    const data = await this.contentMatches(storeId, rx, limit, (page - 1) * limit);
     const { resultTypes } = (await this.discovery?.behaviour(storeId)) ?? searchBehaviour(null);
     if (!resultTypes.includes('article')) { data.articles = []; data.totals.articles = 0; }
     if (!resultTypes.includes('page')) { data.pages = []; data.totals.pages = 0; }

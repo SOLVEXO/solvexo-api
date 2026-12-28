@@ -1,3 +1,4 @@
+import { rolloutThemeFor } from '../common/rollout-context';
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CollectionTemplateService } from '../collection-template/collection-template.service';
@@ -14,10 +15,10 @@ export class PublicCollectionTemplateController {
   ) {}
 
   @Get(':storeId')
-  get(@Param('storeId') storeId: string, @Query('resourceType') resourceType?: string, @Query('templateKey') templateKey?: string): Promise<any> {
+  async get(@Param('storeId') storeId: string, @Query('resourceType') resourceType?: string, @Query('templateKey') templateKey?: string, @Query('rollout') rollout?: string): Promise<any> {
     // The public storefront always resolves the active theme. Accepting an
     // installed-theme ID here would expose published templates from private,
-    // inactive theme drafts through an unauthenticated endpoint.
-    return this.collectionTemplateService.getPublic(storeId, (resourceType as ResourceTemplateType) ?? 'collection', templateKey);
+    // inactive theme drafts through an unauthenticated endpoint. Only the theme of a RUNNING theme test can be named (by the test).
+    return this.collectionTemplateService.getPublic(storeId, (resourceType as ResourceTemplateType) ?? 'collection', templateKey, await rolloutThemeFor(storeId, rollout));
   }
 }

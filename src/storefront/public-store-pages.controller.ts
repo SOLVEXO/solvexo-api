@@ -1,3 +1,4 @@
+import { rolloutThemeFor } from '../common/rollout-context';
 import { Controller, Get, Param, UseGuards, UseInterceptors, Query, Req } from '@nestjs/common';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { ApiTags } from '@nestjs/swagger';
@@ -18,8 +19,8 @@ export class PublicStorePagesController {
   @UseInterceptors(PublicCacheInterceptor)
   @PublicCache(15, undefined, { cdn: false })
   @Get(':storeId/home')
-  getHome(@Param('storeId') storeId: string) {
-    return this.storePagesService.getPublicHome(storeId);
+  async getHome(@Param('storeId') storeId: string, @Query('rollout') rollout?: string) {
+    return this.storePagesService.getPublicHome(storeId, await rolloutThemeFor(storeId, rollout));
   }
 
   @UseInterceptors(PublicCacheInterceptor)
@@ -35,7 +36,7 @@ export class PublicStorePagesController {
   @UseInterceptors(PublicCacheInterceptor)
   @PublicCache(15, undefined, { cdn: false })
   @Get(':storeId/page/:slug')
-  getPage(@Req() req: any, @Param('storeId') storeId: string, @Param('slug') slug: string, @Query('locale') locale?: string) {
-    return this.storePagesService.getPublicPage(storeId, slug, locale, req.user ?? null);
+  async getPage(@Req() req: any, @Param('storeId') storeId: string, @Param('slug') slug: string, @Query('locale') locale?: string, @Query('rollout') rollout?: string) {
+    return this.storePagesService.getPublicPage(storeId, slug, locale, req.user ?? null, await rolloutThemeFor(storeId, rollout));
   }
 }

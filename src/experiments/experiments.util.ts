@@ -1,10 +1,24 @@
 /* eslint-disable prettier/prettier */
 import { createHash } from 'crypto';
-import type { ExperimentKind } from './experiment.schema';
+import { ROLLOUT_TYPES, type ExperimentKind, type RolloutChanges, type RolloutType } from './experiment.schema';
 
 export const MAX_EXPERIMENTS_PER_STORE = 10;
 export const MAX_RUNNING = 3;
 export const MAX_OVERRIDES = 20;
+export const DEFAULT_EXPERIMENT_DAYS = 90;
+const DAY = 86_400_000;
+
+/** What the dates of a rollout must look like once it goes live (at `start`). Returns the problem, or null. */
+export function scheduleProblem(type: RolloutType, start: Date, end: Date | null, traffic: number, now = new Date()): string | null {
+  if (end && end.getTime() <= Math.max(start.getTime(), now.getTime())) return 'The end must be after the start and in the future';
+  if (type === 'event' && !end) return 'An event needs an end date';
+  if (type === 'launch' && traffic < 100 && !end) return 'A launch to only some visitors needs an end date (then everyone gets it)';
+  return null;
+}
+export const defaultEnd = (type: RolloutType, start: Date): Date | null => (type === 'experiment' ? new Date(start.getTime() + DEFAULT_EXPERIMENT_DAYS * DAY) : null);
+
+/** How a rollout ends by itself: an event rolls back, a launch stays, an experiment waits for the seller. */
+export const winnerAtEnd = (type: RolloutType): 'a' | 'b' | null => (type === 'event' ? 'a' : type === 'launch' ? 'b' : null);
 export const MIN_VISITS_PER_VARIANT = 100;
 export const MIN_TOTAL_CONVERSIONS = 10;
 
@@ -50,21 +64,72 @@ export function cleanOverrides(kind: ExperimentKind, input: unknown): Ok<Record<
   return { ok: true, data: out };
 }
 
+const OID = /^[a-f0-9]{24}$/i;
+/** Store-wide changes: at least one, ids only, each discount/catalog once. */
+export function cleanChanges(input: unknown): Ok<RolloutChanges> | Err {
+  const c: any = input ?? {};
+  const list = (v: unknown, max: number): any[] | null => (v === undefined || v === null ? [] : Array.isArray(v) && v.length <= max ? v : null);
+  const discounts = list(c.discounts, 50); const catalogs = list(c.catalogs, 20);
+  if (!discounts || !catalogs) return { ok: false, error: 'Too many changes' };
+  const out: RolloutChanges = { themeId: null, discounts: [], catalogs: [] };
+  if (c.themeId) { if (typeof c.themeId !== 'string' || !OID.test(c.themeId)) return { ok: false, error: 'Choose an installed theme' }; out.themeId = c.themeId; }
+  for (const d of discounts) {
+    if (!d || typeof d.id !== 'string' || !OID.test(d.id) || !['automatic', 'code'].includes(d.type) || typeof d.on !== 'boolean') return { ok: false, error: 'A discount change is not valid' };
+    if (!out.discounts!.some((x) => x.id === d.id)) out.discounts!.push({ id: d.id, type: d.type, on: d.on });
+  }
+  for (const d of catalogs) {
+    if (!d || typeof d.id !== 'string' || !OID.test(d.id) || typeof d.on !== 'boolean') return { ok: false, error: 'A catalog change is not valid' };
+    if (!out.catalogs!.some((x) => x.id === d.id)) out.catalogs!.push({ id: d.id, on: d.on });
+  }
+  if (!out.themeId && !out.discounts!.length && !out.catalogs!.length) return { ok: false, error: 'Add at least one change' };
+  return { ok: true, data: out };
+}
+
 export function validateExperiment(body: any, kind?: ExperimentKind): Ok<any> | Err {
   const data: any = {};
   const k: ExperimentKind | undefined = kind ?? body?.kind;
-  if (kind === undefined) { if (!['section', 'theme_settings'].includes(body?.kind)) return { ok: false, error: 'Choose what to test' }; data.kind = body.kind; }
+  if (kind === undefined) { if (!['section', 'theme_settings', 'store'].includes(body?.kind)) return { ok: false, error: 'Choose what to test' }; data.kind = body.kind; }
   if (body?.name !== undefined || kind === undefined) { const n = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : ''; if (!n) return { ok: false, error: 'Name is required' }; data.name = n; }
   const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
   if (body?.trafficPercent !== undefined) { const t = num(body.trafficPercent); if (!Number.isInteger(t) || t < 1 || t > 100) return { ok: false, error: 'Traffic must be a whole number 1-100' }; data.trafficPercent = t; }
   if (body?.splitB !== undefined) { const s = num(body.splitB); if (!Number.isInteger(s) || s < 1 || s > 99) return { ok: false, error: 'The split must be a whole number 1-99' }; data.splitB = s; }
   if (k === 'section' && (body?.sectionId !== undefined || kind === undefined)) { const s = typeof body?.sectionId === 'string' ? body.sectionId.trim() : ''; if (!/^[a-f0-9]{24}$/i.test(s)) return { ok: false, error: 'Choose the section to test' }; data.sectionId = s; }
+  if (kind === undefined) {
+    const t = body?.rolloutType ?? 'experiment';
+    if (!ROLLOUT_TYPES.includes(t)) return { ok: false, error: 'Choose launch, event or experiment' };
+    data.rolloutType = t;
+  }
+  for (const key of ['startAt', 'endAt'] as const) {
+    if (body?.[key] === undefined) continue;
+    if (body[key] === null || body[key] === '') { data[key] = null; continue; }
+    const d = typeof body[key] === 'string' ? new Date(body[key]) : null;
+    if (!d || Number.isNaN(d.getTime()) || d.getUTCFullYear() > 2100) return { ok: false, error: 'That date is not valid' };
+    data[key] = d;
+  }
   if (body?.variantBName !== undefined) data.variantBName = typeof body.variantBName === 'string' ? body.variantBName.trim().slice(0, 80) : '';
+  if (k === 'store') {
+    if (body?.changes !== undefined || kind === undefined) { const c = cleanChanges(body?.changes); if (!c.ok) return c; data.changes = c.data; }
+    if (kind === undefined) data.overrides = {};
+    return { ok: true, data };
+  }
   if (body?.overrides !== undefined || kind === undefined) { const o = cleanOverrides(k as ExperimentKind, body?.overrides); if (!o.ok) return o; data.overrides = o.data; }
   return { ok: true, data };
 }
 
-export interface VariantCounts { visits: number; addedToCart: number; reachedCheckout: number; orders: number }
+export interface VariantCounts { visits: number; addedToCart: number; reachedCheckout: number; orders: number; bounced?: number }
+
+const pct = (v: number) => Math.round(v * 10000) / 100;
+/** 95% Wilson score interval of x out of n, as percentages. */
+export function interval(x: number, n: number): [number, number] {
+  if (n <= 0) return [0, 0];
+  const z = 1.959964; const p = x / n; const d = 1 + (z * z) / n;
+  const mid = (p + (z * z) / (2 * n)) / d; const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [pct(Math.max(0, mid - half)), pct(Math.min(1, mid + half))];
+}
+export const METRICS = [['conversion', 'orders'], ['bounce', 'bounced'], ['addedToCart', 'addedToCart'], ['reachedCheckout', 'reachedCheckout']] as const;
+export function metricsOf(c: VariantCounts) {
+  return Object.fromEntries(METRICS.map(([name, key]) => { const x = c[key] ?? 0; return [name, { rate: c.visits ? pct(x / c.visits) : 0, range: interval(x, c.visits) }]; }));
+}
 
 /** Two-proportion z-test of `b` against `a`. */
 export function zTest(a: { n: number; x: number }, b: { n: number; x: number }): { z: number; p: number } | null {

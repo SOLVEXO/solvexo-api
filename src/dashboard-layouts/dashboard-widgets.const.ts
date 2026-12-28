@@ -12,7 +12,7 @@ const SMALL_MEDIUM: readonly WidgetSize[] = ['small', 'medium'];
 const WIDE: readonly WidgetSize[] = ['medium', 'large', 'full'];
 
 /** Widgets a merchant can place on the Store Dashboard. Keep ids in sync with solvexo-web
- *  `features/seller/store/Dashboard/storeDashboardWidgets.tsx` (no shared package between the two projects). */
+ *  `features/seller/store/Dashboard/homeMetrics.ts` (no shared package between the two projects). */
 export const STORE_WIDGETS: Record<string, WidgetSpec> = {
   'metric.revenue_30d': { sizes: SMALL_MEDIUM },
   'metric.orders_30d': { sizes: SMALL_MEDIUM },
@@ -25,6 +25,9 @@ export const STORE_WIDGETS: Record<string, WidgetSpec> = {
   'metric.today_orders': { sizes: SMALL_MEDIUM },
   'metric.today_avg_order_value': { sizes: SMALL_MEDIUM },
   'metric.conversion_rate': { sizes: SMALL_MEDIUM },
+  'metric.sessions': { sizes: SMALL_MEDIUM },
+  'metric.visitors': { sizes: SMALL_MEDIUM },
+  'metric.page_views': { sizes: SMALL_MEDIUM },
   sales_chart: { sizes: WIDE, settings: { range: { type: 'enum', values: RANGES } } },
   needs_attention: { sizes: ['third', 'medium', 'large'] },
   insights: { sizes: ['large', 'full'] },

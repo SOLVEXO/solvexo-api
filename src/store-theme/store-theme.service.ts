@@ -632,9 +632,9 @@ export class StoreThemeService {
    *  with. The disclosed cost: the editor's own live preview doesn't yet
    *  reflect an attached menu's real items, only the true published
    *  storefront does — a follow-up, not a correctness risk. */
-  async getPublic(storeId: string): Promise<{ success: boolean; data: any }> {
+  async getPublic(storeId: string, themeId?: string | null): Promise<{ success: boolean; data: any }> {
     const theme = await this.storeThemeModel
-      .findOne({ storeId, status: 'active' }, { draft: 0, versions: 0, previewToken: 0 })
+      .findOne(themeId ? { storeId, _id: themeId } : { storeId, status: 'active' }, { draft: 0, versions: 0, previewToken: 0 })
       .lean();
     // The two menu lookups do not depend on each other: one round trip instead of two.
     if (theme?.header || theme?.footer) {

@@ -1,4 +1,5 @@
-import { Controller, Get, Param, UseInterceptors } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseInterceptors } from '@nestjs/common';
+import { rolloutThemeFor } from '../common/rollout-context';
 import { ApiTags } from '@nestjs/swagger';
 import { PublicCache, PublicCacheInterceptor } from './public-cache.interceptor';
 import { Throttle } from '@nestjs/throttler';
@@ -17,8 +18,8 @@ export class PublicStoreThemeController {
   @UseInterceptors(PublicCacheInterceptor)
   @PublicCache(15, undefined, { cdn: false })
   @Get(':storeId')
-  get(@Param('storeId') storeId: string): Promise<{ success: boolean; data: any }> {
-    return this.storeThemeService.getPublic(storeId);
+  async get(@Param('storeId') storeId: string, @Query('rollout') rollout?: string): Promise<{ success: boolean; data: any }> {
+    return this.storeThemeService.getPublic(storeId, await rolloutThemeFor(storeId, rollout));
   }
 
   // Real, shareable "see this before it's live" link — see `PreviewToken`'s

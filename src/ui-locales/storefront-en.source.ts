@@ -524,7 +524,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "marketingDesc": " — used for ads and retargeting on other platforms",
   "message": "We use cookies to improve your experience and for analytics. Choose which categories you allow.",
   "necessary": "Necessary",
-  "necessaryDesc": " — required for the store to function, always on",
+  "necessaryDesc": " — required for the store to function, always on; includes a cookie that keeps the version of the store you see the same",
   "rejectAll": "Reject All",
   "save": "Save Preferences"
  },
@@ -1071,6 +1071,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "applied_amount_used": "Applied - {{amount}} used.",
   "applied_amount_used_2": "Applied — {{amount}} used.",
   "applied_you_saved_amount": "Applied - you saved {{amount}}.",
+  "free_shipping_code_applied": "Applied - free delivery.",
   "approve_in_wallet": "Approve the payment in your {{wallet}} app",
   "approve_the_payment_in_your": "Approve the payment in your",
   "are_you_sure_you_want_to_delete_this_rev": "Are you sure you want to delete this review? This cannot be undone.",

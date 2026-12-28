@@ -1,3 +1,4 @@
+import { liveForVisitor, visitorOverrides } from '../common/rollout-context';
 import { formatStoreDate } from '../common/store-timezone.util';
 import { preorderCanFill } from '../common/preorder.util';
 import { copiesLeft } from '../common/digital-copies.util';
@@ -1965,7 +1966,7 @@ export class PaymentService {
       )
       .lean();
     const now = new Date();
-    if (!coupon || coupon.isActive === false) throw new BadRequestException('This coupon is no longer valid — remove it to continue.');
+    if (!coupon || !liveForVisitor(coupon, await visitorOverrides(String(coupon.storeId ?? '')))) throw new BadRequestException('This coupon is no longer valid — remove it to continue.');
     if (coupon.expiresAt && new Date(coupon.expiresAt) < now) throw new BadRequestException('This coupon has expired — remove it to continue.');
     if (coupon.usageLimit != null && (coupon.usageCount ?? 0) >= coupon.usageLimit) {
       throw new BadRequestException('This coupon has reached its usage limit — remove it to continue.');
@@ -2941,7 +2942,7 @@ export class PaymentService {
         taxAmount: taxTotal,
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
-        couponCode: couponDiscountTotal > 0 ? checkout.couponCode : null,
+        couponCode: couponDiscountTotal > 0 || checkout.couponFreeShipping ? checkout.couponCode : null,
         couponDiscountTotal,
         giftCardCode: giftCardDiscountTotal > 0 ? checkout.giftCardCode : null,
         giftCardDiscountTotal,
