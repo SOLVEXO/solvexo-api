@@ -3086,6 +3086,8 @@ export class PaymentService {
       // orderCurrency the same way (a no-op when they're the same, as in
       // every case except manual-bank-transfer).
       const shippingFee = convFrom(checkout.shippingFee || 0, checkout.currency) ?? 0;
+      // One store's parcel carries the whole fee, so it can be refunded. A multi-store cart keeps it on the order only.
+      if (sellerOrders.length === 1) Object.assign(sellerOrders[0], { shippingFee });
       const subscriberDiscountTotal = convertedSum(physicalItems, 'subscriberDiscountUSD');
       const couponDiscountTotal = convertedSum(physicalItems, 'couponDiscountUSD');
       const giftCardDiscountTotal = convertedSum(physicalItems, 'giftCardDiscountUSD');

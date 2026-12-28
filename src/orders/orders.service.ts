@@ -16,7 +16,8 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { isValidObjectId, Types } from 'mongoose';
-import { reserveRefundCapacity, releaseRefundCapacity } from '@/common/refund-cap.util';
+import { reserveRefundCapacity, releaseRefundCapacity, refundSummary, assertGoodsStillToSend } from '@/common/refund-cap.util';
+import { periodTotals, storeReportingCurrency } from '@/analytics/utils/order-aggregation.util';
 import { reopenReturnsForCancelledExchange } from './order-exchange-reopen.util';
 import { buyerEmail } from '@/common/buyer-email.util';
 import { effectiveReturnStatus, withEffectiveReturnStatus } from '@/common/return-status.util';
@@ -466,18 +467,6 @@ export class OrdersService {
       {
         $group: {
           _id: null,
-          count: { $sum: 1 },
-          // `so.settlementAmount` is this sub-order's own figure ALREADY
-          // converted into the seller's own Store.baseCurrency (see
-          // PaymentService's buildSellerOrders) — `so.subtotal` is instead
-          // in the BUYER's checkout currency (Order.currency), which can
-          // differ per order even within one store (every buyer picks their
-          // own display currency at checkout). Summing `subtotal` raw mixed
-          // real dollars with real rupees into one number; `settlementAmount`
-          // is what this store is actually credited, so it's the only safe
-          // thing to add across orders. Falls back to `subtotal` only for
-          // orders placed before this field existed.
-          revenue: { $sum: { $cond: [{ $in: ['$so.status', ['completed', 'delivered']] }, { $ifNull: ['$so.settlementAmount', { $ifNull: ['$so.subtotal', 0] }] }, 0] } },
           pending: { $sum: { $cond: [{ $in: ['$so.status', ['pending', 'processing']] }, 1, 0] }, },
           // Handed over (shipped / delivered / completed) but the money is not recorded yet — typically COD or a bank
           // transfer the seller still has to mark as paid.
@@ -485,10 +474,20 @@ export class OrdersService {
         },
       },
     ]);
-    const totalRevenue: number = statRow?.revenue ?? 0;
+    // Revenue = all-time Net sales, the same definition Analytics and Finance use; the average divides it by the
+    // orders that are counted in it (cancelled ones are not).
+    const { exchangeRateModel } = this.databaseService.repositories;
+    const statStore: any = storeIds.length === 1 ? await storeModel.findOne({ _id: storeIds[0] }).select('baseCurrency').lean() : null;
+    const totals = await periodTotals(
+      orderModel,
+      new Date(0),
+      new Date(),
+      { 'sellerOrders.storeId': { $in: storeIds } },
+      await storeReportingCurrency(exchangeRateModel, statStore?.baseCurrency),
+    );
+    const totalRevenue: number = totals.netRevenue;
     const pendingCount: number = statRow?.pending ?? 0;
-    const allOrdersCount: number = statRow?.count ?? 0;
-    const avgOrder = allOrdersCount > 0 ? totalRevenue / allOrdersCount : 0;
+    const avgOrder = totals.avgOrderValue;
 
     // order rows format
     const rows = await Promise.all(
@@ -536,6 +535,7 @@ export class OrdersService {
           status: so.status,
           isPaid: order.isPaid,
           paymentType: order.paymentType,
+          refundStatus: refundSummary(order, so).status,
         };
       }),
     );
@@ -635,6 +635,7 @@ export class OrdersService {
         sellerOrder: { ...sellerOrder, items: ((sellerOrder as any).items ?? []).map((it: any) => withEffectiveReturnStatus(it)) },
         // Print-ready money lines for the invoice (one function, so slip/invoice/screen agree).
         totals: computeOrderDocumentTotals(order, sellerOrder),
+        refund: refundSummary(order, sellerOrder),
         couponCode: (order as any).couponCode ?? null,
         paymentMethodName: (order as any).paymentMethodName ?? null,
         // Merchant-only: the Shopify order timeline (events + comments) and the internal note.
@@ -647,6 +648,13 @@ export class OrdersService {
         b2b: (order as any).b2b ?? null,
       },
     };
+  }
+
+  /** Label / courier paths: the same "nothing left to send" rule as the status and fulfil paths. */
+  private async assertNotRefundedBeforeShipping(orderId: string, storeId: string): Promise<void> {
+    const order: any = await this.databaseService.repositories.orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    const so = order?.sellerOrders?.find((s: any) => s.storeId === storeId);
+    if (so) assertGoodsStillToSend(order, so);
   }
 
   /**
@@ -1150,6 +1158,7 @@ export class OrdersService {
     const ctx = await this.prepareLabelContext(sellerId, orderId, storeId, opts.items);
 
     // Refuse BEFORE spending money on a label for an order that can't be shipped.
+    await this.assertNotRefundedBeforeShipping(orderId, storeId);
     if (!ctx.partial && !isAllowedSellerOrderTransition(ctx.sellerOrder.status, 'shipped')) {
       throw new BadRequestException(`Cannot buy a label for an order that is "${ctx.sellerOrder.status}".`);
     }
@@ -1346,6 +1355,7 @@ export class OrdersService {
     const ctx = await this.prepareLabelContext(sellerId, orderId, storeId, ctxItems);
     const order: any = await orderModel.findOne({ _id: orderId, isDelete: false }).lean();
     if (order.fulfillmentMethod === 'pickup') throw new BadRequestException('This is a pickup order — mark it ready for pickup instead of shipping it.');
+    if (!rebookOf) await this.assertNotRefundedBeforeShipping(orderId, storeId);
     if (!ctx.partial && !rebookOf && !isAllowedSellerOrderTransition(ctx.sellerOrder.status, 'shipped')) {
       throw new BadRequestException(`Cannot book a courier for an order that is "${ctx.sellerOrder.status}".`);
     }
@@ -1638,6 +1648,10 @@ export class OrdersService {
     // the `order.isPaid` guard already used in `markPaid` below for the same reason.
     const wasAlreadyCompleted =
       order.sellerOrders[sellerOrderIndex].status === 'completed';
+
+    if (['shipped', 'delivered', 'completed'].includes(status)) {
+      assertGoodsStillToSend(order, order.sellerOrders[sellerOrderIndex]);
+    }
 
     // Forward-only state machine — a cancelled/refunded sub-order is final and
     // a fulfilled one never moves backwards (see isAllowedSellerOrderTransition).
@@ -1998,6 +2012,7 @@ export class OrdersService {
     if (!OrdersService.FULFILLABLE_STATUSES.includes(current)) {
       throw new BadRequestException(`Cannot fulfil an order that is "${current}".`);
     }
+    assertGoodsStillToSend(order, so);
     assertCodConfirmedForFulfilment(order);
     // Wholesale deposit (seller-set): the required deposit must be recorded before anything ships, partial shipments included.
     if (order.b2b?.terms && (order.b2b.depositRequired ?? 0) > (order.b2b.paidTotal ?? 0) + 0.004) {

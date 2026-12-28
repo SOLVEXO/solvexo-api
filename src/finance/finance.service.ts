@@ -23,6 +23,7 @@ import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { StripeConnectService } from '@/stripe-connect/stripe-connect.service';
 import { PdfReportBuilder } from '@/analytics/utils/pdf-report.util';
+import { periodTotals, storeReportingCurrency } from '@/analytics/utils/order-aggregation.util';
 import { SellerTrustService } from '@/seller-trust/seller-trust.service';
 
 // ── Platform fee constants ───────────────────────────────────────────────────
@@ -443,9 +444,22 @@ export class FinanceService implements OnModuleInit {
       // hold money here (older platform-held sales) or have payout history.
       const hasLegacyBalance = (balance.availableBalance ?? 0) !== 0 || (balance.pendingBalance ?? 0) !== 0
         || (balance.totalPayouts ?? 0) > 0 || !!hasPayoutHistory || !!pendingPayout;
-      const revenueGrowth = lastMonth.sale > 0
-        ? this.round(((thisMonth.sale - lastMonth.sale) / lastMonth.sale) * 100)
-        : 0;
+      // The store's own currency shows the SAME "Net sales" as Analytics (cancelled and refunded money left out).
+      // A legacy wallet in another currency has no order-based figure, so it keeps its ledger sales.
+      let netThis = thisMonth.sale;
+      let netLast = lastMonth.sale;
+      if (currency === storeCurrency) {
+        const scope = { 'sellerOrders.storeId': storeId };
+        const { orderModel, exchangeRateModel } = this.db.repositories;
+        const rc = await storeReportingCurrency(exchangeRateModel, storeCurrency);
+        const [a, b] = await Promise.all([
+          periodTotals(orderModel, thisMonthStart, now, scope, rc),
+          periodTotals(orderModel, lastMonthStart, lastMonthEnd, scope, rc),
+        ]);
+        netThis = a.netRevenue;
+        netLast = b.netRevenue;
+      }
+      const revenueGrowth = netLast > 0 ? this.round(((netThis - netLast) / netLast) * 100) : 0;
 
       return {
         currency,
@@ -462,7 +476,7 @@ export class FinanceService implements OnModuleInit {
             : null,
         },
         summary: {
-          thisMonthRevenue: thisMonth.sale,
+          thisMonthRevenue: netThis,
           revenueGrowthPercent: revenueGrowth,
           platformFees: thisMonth.fee,
           totalPaidOut: balance.totalPayouts,

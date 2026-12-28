@@ -96,7 +96,7 @@ describe('FinanceService', () => {
       })),
     };
     sellerModel = { findById: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue({ name: 'Jane Seller' }) }) }) };
-    orderModel = { find: jest.fn().mockReturnValue(makeChainableFind([])) };
+    orderModel = { find: jest.fn().mockReturnValue(makeChainableFind([])), aggregate: jest.fn().mockResolvedValue([]) };
 
     const db = {
       repositories: {
@@ -925,6 +925,15 @@ describe('FinanceService', () => {
   });
 
   describe('getDashboard', () => {
+    it('shows this month\'s revenue as Net sales from orders (refunds taken off), not the gross ledger sales', async () => {
+      txModel.aggregate.mockResolvedValue([{ _id: 'sale', total: 1000, count: 4 }]);
+      orderModel.aggregate.mockResolvedValue([{ orderCount: 2, grossRevenue: 800, refundAmount: 200, buyerIds: [] }]);
+
+      const result = await service.getDashboard(SELLER_ID, STORE_ID);
+
+      expect(result.wallets[0].summary.thisMonthRevenue).toBe(600);
+    });
+
     it('defaults to a single zeroed USD wallet for a brand-new store with no balance/schedule docs yet', async () => {
       const result = await service.getDashboard(SELLER_ID, STORE_ID);
 
@@ -947,6 +956,7 @@ describe('FinanceService', () => {
         if (group?.tax) return match?.type === 'refund' ? [] : [{ _id: null, tax: 37.5 }];
         return [{ _id: 'sale', total: 1000, count: 4 }];
       });
+      orderModel.aggregate.mockResolvedValue([{ orderCount: 4, grossRevenue: 1000, refundAmount: 0, buyerIds: [] }]);
 
       const result: any = await service.getDashboard(SELLER_ID, STORE_ID);
 

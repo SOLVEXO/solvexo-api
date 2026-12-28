@@ -829,7 +829,7 @@ export class DraftOrdersService {
       currency: draft.currency,
       fxSnapshots: draftFxSnapshots,
       ratePerUSD: draftRatePerUSD,
-      sellerOrders: [sellerOrder],
+      sellerOrders: [{ ...sellerOrder, shippingFee: draft.shippingAmount }],
       shippingAddress: draft.shippingAddress ?? null,
       subtotal: netSubtotal,
       shippingFee: draft.shippingAmount,
