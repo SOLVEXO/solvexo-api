@@ -68,7 +68,7 @@ export class StripeMembershipProvider {
     const country = resolveStoreCountry(store);
     if (country && stripeConnectCountries().includes(country)) {
       const account = await this.connect.getEligibleConnectAccountForStore(storeId);
-      if (!account) return { reason: 'Connect your Stripe account (Settings -> Integrations) and finish its setup to charge members automatically.' };
+      if (!account) return { reason: 'Connect your Stripe account (Settings -> Payments) and finish its setup to charge members automatically.' };
       return { rail: 'destination', account };
     }
     if (country && paymentAvailability('stripe_standard', country).available) {
@@ -77,7 +77,7 @@ export class StripeMembershipProvider {
         .select('config')
         .lean();
       const account = integration?.config?.accountId;
-      if (!account) return { reason: 'Connect Stripe (Settings -> Integrations) and finish its setup to charge members automatically.' };
+      if (!account) return { reason: 'Connect Stripe (Settings -> Payments) and finish its setup to charge members automatically.' };
       return { rail: 'direct', account: String(account) };
     }
     return { reason: `Auto billing is not available in ${country ? countryName(country) : 'your country'} yet; use Manual billing.` };

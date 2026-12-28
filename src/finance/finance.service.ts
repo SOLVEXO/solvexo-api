@@ -1164,7 +1164,7 @@ export class FinanceService implements OnModuleInit {
     if (!method) throw new NotFoundException('Payout method not found');
     if (method.autoManaged) {
       throw new BadRequestException(
-        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Integrations page) to remove it instead.',
+        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Settings -> Payments) to remove it instead.',
       );
     }
 
@@ -1206,7 +1206,7 @@ export class FinanceService implements OnModuleInit {
     if (!method) throw new NotFoundException('Payout method not found');
     if (method.autoManaged) {
       throw new BadRequestException(
-        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Integrations page) to remove it instead.',
+        'This payout method is managed automatically from your Stripe Connect account — disconnect Stripe (Settings -> Payments) to remove it instead.',
       );
     }
     if (method.isDefault) throw new BadRequestException('Cannot delete the default payout method — set another as default first');
