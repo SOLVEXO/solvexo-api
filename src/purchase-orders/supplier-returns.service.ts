@@ -16,13 +16,14 @@ import { refreshExpiredStock } from '../common/expired-stock.util';
 import { SUPPLIER_RETURN_REASONS } from './schemas/supplier-return.schema';
 import { costTwin, expOf, recordCostMinor } from '../common/cost-minor.util';
 import { roundMoney } from '../common/money-minor.util';
+import { incField, isValidQty, pipeOpts, q3 } from '../common/qty.util';
 import { toCsv } from '../analytics/utils/csv.util';
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
 export class SupplierReturnLineDto {
   @IsString() variantId: string;
-  @IsInt() @Min(1) quantity: number;
+  @IsNumber({ maxDecimalPlaces: 3 }) @Min(0.001) quantity: number; // whole units; up to 3 decimals for a weighed (kg) item — the service refuses a fraction on a unit item
   /** optional override; defaults to the lot's / PO line's / variant's cost */
   @IsOptional() @IsNumber() @Min(0) unitCost?: number;
   @IsOptional() @IsString() lotId?: string;
@@ -158,6 +159,7 @@ export class SupplierReturnsService implements OnModuleInit {
           const product: any = await productModel.findOne({ _id: variant.productId, storeId, isDelete: false }).select('name').session(session).lean();
           const name = product?.name ?? 'Product';
           const qty = line.quantity;
+          if (!isValidQty(qty, variant.soldByWeight === true)) throw new BadRequestException(`${name}: ${variant.soldByWeight === true ? 'quantity must be greater than 0 (up to 3 decimals)' : 'this item is counted in whole units'}`);
 
           // PO line: a return can never exceed what was received on that line, minus what was already returned
           let poItem: any = null;
@@ -165,7 +167,7 @@ export class SupplierReturnsService implements OnModuleInit {
             poItem = line.purchaseOrderItemId ? po.items.id(line.purchaseOrderItemId) : po.items.find((i: any) => i.variantId === line.variantId);
             if (!poItem || poItem.variantId !== line.variantId) throw new BadRequestException(`${name} is not on that purchase order`);
             const returnable = (poItem.quantityReceived ?? 0) - (poItem.quantityReturned ?? 0);
-            if (qty > returnable) throw new BadRequestException(`${name}: only ${Math.max(0, returnable)} unit(s) can still be returned against ${po.poNumber}`);
+            if (qty > returnable) throw new BadRequestException(`${name}: only ${Math.max(0, q3(returnable))} unit(s) can still be returned against ${po.poNumber}`);
           }
 
           // 1) variant total, with the floor enforced inside the filter
@@ -178,7 +180,11 @@ export class SupplierReturnsService implements OnModuleInit {
           } else {
             filter.$expr = { $gte: [AVAILABLE_STOCK_EXPR, qty] };
           }
-          const before = await productVariantModel.findOneAndUpdate(filter, { $inc: inc }, { new: false, session });
+          // a kg quantity is applied as an exact 3-decimal add (no float drift); whole units keep the plain $inc
+          const variantUpdate: any = Number.isInteger(qty)
+            ? { $inc: inc }
+            : [{ $set: Object.fromEntries(Object.keys(inc).map((k) => [k, { $round: [{ $add: [{ $ifNull: [`$${k}`, 0] }, inc[k]] }, 3] }])) }];
+          const before = await productVariantModel.findOneAndUpdate(filter, variantUpdate, { new: false, session, ...pipeOpts(qty) });
           if (!before) {
             throw new BadRequestException(line.fromDamaged
               ? `${name}: fewer than ${qty} damaged unit(s) on record, or the rest is reserved by open orders`
@@ -189,8 +195,8 @@ export class SupplierReturnsService implements OnModuleInit {
           if (dto.locationId) {
             const row = await variantLocationStockModel.findOneAndUpdate(
               { variantId: String(variant._id), locationId: dto.locationId, stock: { $gte: qty } },
-              { $inc: { stock: -qty } },
-              { session },
+              incField('stock', -qty),
+              { session, ...pipeOpts(qty) },
             );
             if (!row) throw new BadRequestException(`${name}: not enough stock at the chosen location`);
           } else {
@@ -202,8 +208,8 @@ export class SupplierReturnsService implements OnModuleInit {
           if (line.lotId) {
             const lot: any = await this.r.stockLotModel.findOneAndUpdate(
               { _id: line.lotId, variantId: String(variant._id), storeId, status: 'active', quantityRemaining: { $gte: qty } },
-              { $inc: { quantityRemaining: -qty } },
-              { new: true, session },
+              incField('quantityRemaining', -qty),
+              { new: true, session, ...pipeOpts(qty) },
             );
             if (!lot) throw new BadRequestException(`${name}: that lot has fewer than ${qty} unit(s) left`);
             if (lot.quantityRemaining <= 0) await this.r.stockLotModel.updateOne({ _id: lot._id }, { $set: { status: 'depleted' } }, { session });
@@ -216,14 +222,16 @@ export class SupplierReturnsService implements OnModuleInit {
           const finalCost: number = unitCost ?? poItem?.unitCost ?? variant.costPrice ?? 0;
 
           // 4) average cost: remove these units at the cost the supplier credits, so the remaining units keep their true value
-          const newStock = (before.stock ?? 0) - qty;
+          const newStock = q3((before.stock ?? 0) - qty);
           if (variant.costPrice != null && newStock > 0) {
             const newAvg = ((before.stock ?? 0) * variant.costPrice - qty * finalCost) / newStock;
             if (Number.isFinite(newAvg) && newAvg >= 0) await productVariantModel.updateOne({ _id: variant._id }, { $set: { costPrice: roundMoney(newAvg, returnExp), costPriceMinor: costTwin(roundMoney(newAvg, returnExp), returnExp) } }, { session });
           }
 
-          if (poItem) await purchaseOrderModel.updateOne({ _id: poId, 'items._id': poItem._id }, { $inc: { 'items.$.quantityReturned': qty } }, { session });
-          if (poItem) poItem.quantityReturned = (poItem.quantityReturned ?? 0) + qty;
+          if (poItem) {
+            poItem.quantityReturned = q3((poItem.quantityReturned ?? 0) + qty);
+            await purchaseOrderModel.updateOne({ _id: poId, 'items._id': poItem._id }, { $set: { 'items.$.quantityReturned': poItem.quantityReturned } }, { session });
+          }
 
           await (this.r.stockAdjustmentModel as any).create([{
             storeId, productId: variant.productId, variantId: String(variant._id), locationId: dto.locationId ?? null,

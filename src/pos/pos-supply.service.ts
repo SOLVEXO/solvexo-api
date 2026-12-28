@@ -75,7 +75,7 @@ export class PosSupplyService {
   private supplierView(s: any, extra: object = {}) {
     return { id: String(s._id), name: s.name, contactName: s.contactName ?? null, phone: s.phone ?? null, email: s.email ?? null, address: s.address ?? null, ntn: s.ntn ?? null, strn: s.strn ?? null, paymentTerms: s.paymentTerms ?? null, leadTimeDays: s.leadTimeDays ?? null, notes: s.notes ?? null, status: s.status, ...extra };
   }
-  private poView(po: any, exp: number, costs: boolean, lotVariants?: Set<string>, serialVariants?: Set<string>) {
+  private poView(po: any, exp: number, costs: boolean, lotVariants?: Set<string>, serialVariants?: Set<string>, weighedVariants?: Set<string>) {
     const items = (po.items ?? []).map((i: any) => {
       const unitCostMinor = i.unitCostMinor ?? toMinor(i.unitCost ?? 0, exp);
       const done = (i.quantityReceived ?? 0) + (i.quantityDamaged ?? 0);
@@ -83,6 +83,7 @@ export class PosSupplyService {
         id: String(i._id), productId: i.productId, variantId: i.variantId, name: i.name, sku: i.sku ?? null, image: i.image ?? null, options: i.options ?? [],
         trackLots: lotVariants?.has(String(i.variantId)) ?? false,
         trackSerials: serialVariants?.has(String(i.variantId)) ?? false, // G5.2: one serial per unit when received
+        soldByWeight: weighedVariants?.has(String(i.variantId)) ?? false, // a kg item: quantities take up to 3 decimals
         quantityOrdered: i.quantityOrdered, quantityReceived: i.quantityReceived ?? 0, quantityDamaged: i.quantityDamaged ?? 0, quantityReturned: i.quantityReturned ?? 0, quantityRemaining: Math.max(0, i.quantityOrdered - done),
         ...(costs ? { unitCostMinor, lineTotalMinor: unitCostMinor * i.quantityOrdered } : {}),
       };
@@ -208,10 +209,11 @@ export class PosSupplyService {
     if (!costs && !RECEIVABLE.includes(po.status)) throw err(404, 'PO_NOT_FOUND', 'Purchase order not found');
     const c = await this.cur(storeId);
     const receipts: any[] = await this.r.purchaseReceiptModel.find({ storeId, purchaseOrderId: id }).sort({ createdAt: 1 }).lean();
-    const flagRows: any[] = await this.r.productVariantModel.find({ _id: { $in: po.items.map((i: any) => i.variantId) }, $or: [{ trackLots: true }, { trackSerials: true }] }).select('_id trackLots trackSerials').lean();
+    const flagRows: any[] = await this.r.productVariantModel.find({ _id: { $in: po.items.map((i: any) => i.variantId) }, $or: [{ trackLots: true }, { trackSerials: true }, { soldByWeight: true }] }).select('_id trackLots trackSerials soldByWeight').lean();
     const lots = new Set(flagRows.filter((v) => v.trackLots).map((v) => String(v._id)));
     const serials = new Set(flagRows.filter((v) => v.trackSerials).map((v) => String(v._id)));
-    return { success: true, data: { ...c, order: this.poView(po.toObject ? po.toObject() : po, c.currencyExponent, costs, lots, serials), receipts: receipts.map((x) => this.receiptView(x, costs)) } };
+    const weighed = new Set(flagRows.filter((v) => v.soldByWeight === true).map((v) => String(v._id)));
+    return { success: true, data: { ...c, order: this.poView(po.toObject ? po.toObject() : po, c.currencyExponent, costs, lots, serials, weighed), receipts: receipts.map((x) => this.receiptView(x, costs)) } };
   }
   private async resolveLines(storeId: string, items: any, exp: number) {
     if (!Array.isArray(items) || items.length === 0) throw err(400, 'ITEMS_REQUIRED', 'A purchase order needs at least one line');
@@ -529,7 +531,7 @@ export class PosSupplyService {
         const line = (receipt.lines ?? []).find((l: any) => l.variantId === String(it.variantId));
         if (!line) throw err(400, 'NOT_ON_RECEIPT', 'A returned product was not on that receipt');
         const left = line.qtyGood + (line.qtyDamaged ?? 0) - (back.get(line.variantId) ?? 0);
-        if (qtyOf(it.quantity, 'quantity', 1) > left) throw err(409, 'EXCEEDS_RECEIPT', `${line.name}: only ${Math.max(0, left)} unit(s) of this receipt can still be returned.`);
+        if (qtyOf(it.quantity, 'quantity', 1, true) > left) throw err(409, 'EXCEEDS_RECEIPT', `${line.name}: only ${Math.max(0, left)} unit(s) of this receipt can still be returned.`);
         if (it.lotId) { const lot: any = await this.r.stockLotModel.findOne({ _id: it.lotId, storeId }).select('receiptId').lean(); if (!lot || lot.receiptId !== String(receipt._id)) throw err(400, 'LOT_NOT_ON_RECEIPT', 'That lot did not come in on this receipt'); }
       }
     }
@@ -539,7 +541,7 @@ export class PosSupplyService {
       items: body.items.map((it: any) => {
         const line = receipt?.lines?.find((l: any) => l.variantId === String(it.variantId));
         const unitMinor = it.unitCostMinor !== undefined ? minorOf(it.unitCostMinor, 'unitCostMinor') : line?.unitCostMinor;
-        return { variantId: String(it.variantId), quantity: qtyOf(it.quantity, 'quantity', 1), lotId: it.lotId, fromDamaged: !!it.fromDamaged, purchaseOrderItemId: line?.poItemId ?? it.purchaseOrderItemId, ...(unitMinor !== undefined ? { unitCost: fromMinor(unitMinor, exp) } : {}) };
+        return { variantId: String(it.variantId), quantity: qtyOf(it.quantity, 'quantity', 1, true), lotId: it.lotId, fromDamaged: !!it.fromDamaged, purchaseOrderItemId: line?.poItemId ?? it.purchaseOrderItemId, ...(unitMinor !== undefined ? { unitCost: fromMinor(unitMinor, exp) } : {}) };
       }),
     };
     const out: any = await this.returns.create(storeId, req.user.userId, dto, a.employeeId ?? req.user.userId, undefined, {
