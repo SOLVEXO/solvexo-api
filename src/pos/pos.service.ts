@@ -18,7 +18,7 @@ import {
   ForbiddenException,
   ConflictException,
 } from '@nestjs/common';
-import { availableStock, AVAILABLE_STOCK_EXPR, AVAILABLE_STOCK_INCL_EXPIRED_EXPR, expiredUnits } from '@/common/stock-availability.util';
+import { availableStock, sellableStock, AVAILABLE_STOCK_EXPR, AVAILABLE_STOCK_INCL_EXPIRED_EXPR, expiredUnits } from '@/common/stock-availability.util';
 import { allocateLotsFefo, restoreToLots, returnPartsFor, LotAllocation } from '@/common/lot-allocation.util';
 import { drainLocationStock, restoreLocationStock } from '@/common/location-stock.util';
 import { ClientSession, Types } from 'mongoose';
@@ -696,7 +696,7 @@ export class PosService {
         hsCode: v.hsCode ?? null,
         price: v.price,
         compareAtPrice: v.compareAtPrice,
-        stock: v.stock,
+        stock: sellableStock(v),
         unlimitedStock: v.unlimitedStock === true,
         soldByWeight: v.soldByWeight === true,
         options: v.options,
@@ -762,7 +762,7 @@ export class PosService {
       if (!sellableP(p) || v.isDelete || v.status !== 'active') { deleted.variantIds.push(String(v._id)); continue; }
       variants.push({
         productId: String(v.productId), variantId: String(v._id), sku: v.sku, barcode: v.barcode ?? null, hsCode: v.hsCode ?? null, price: v.price, compareAtPrice: v.compareAtPrice,
-        stock: v.stock, unlimitedStock: v.unlimitedStock === true, soldByWeight: v.soldByWeight === true, options: v.options, isDefault: v.isDefault, images: v.images, updatedAt: v.updatedAt,
+        stock: sellableStock(v), unlimitedStock: v.unlimitedStock === true, soldByWeight: v.soldByWeight === true, options: v.options, isDefault: v.isDefault, images: v.images, updatedAt: v.updatedAt,
       });
     }
     for (const id of productIds) {
@@ -839,7 +839,7 @@ export class PosService {
         hsCode: v.hsCode ?? null,
         price: v.price,
         compareAtPrice: v.compareAtPrice,
-        stock: v.stock,
+        stock: sellableStock(v),
         unlimitedStock: v.unlimitedStock === true,
         soldByWeight: v.soldByWeight === true,
         options: v.options,

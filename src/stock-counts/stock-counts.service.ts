@@ -92,7 +92,7 @@ export class StockCountsService {
       actorId: sellerId, actorRole: 'seller', targetId: count._id.toString(), targetType: 'stock_count',
     });
 
-    return count.toObject();
+    return this.withVariantLabels(count.toObject());
   }
 
   async list(storeId: string, sellerId: string) {

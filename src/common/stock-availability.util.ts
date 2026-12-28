@@ -66,3 +66,8 @@ export function isPurchasableOnline(v: { unlimitedStock?: boolean | null; allowB
   const available = availableStock(v);
   return available > 0 && available >= qty;
 }
+
+/** What a till may show and sell, to 3 decimals (kg items): on-hand minus damaged / reserved / in-transit / expired units. Never the raw `stock`, which still includes damaged-on-arrival units. */
+export function sellableStock(v: Parameters<typeof availableStock>[0]): number {
+  return Math.round(availableStock(v) * 1000) / 1000;
+}

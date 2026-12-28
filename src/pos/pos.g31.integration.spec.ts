@@ -277,6 +277,7 @@ describe('stock count by scan', () => {
     await r.productVariantModel.collection.updateOne({ _id: new Types.ObjectId(s.variantId) }, { $set: { barcode: '8964000012345' } });
     expect(await code(inv.countStart(device(s), s.storeId, undefined, { employee: tok(s, 'cashier') }))).toBe('POS_ACTION_FORBIDDEN');
     const started: any = (await inv.countStart(device(s), s.storeId, undefined, { employee: tok(s, 'manager') })).data;
+    expect(started.items.every((i: any) => typeof i.soldByWeight === 'boolean')).toBe(true); // FIX-11: the weighed flag is there from the very start (kg input without reopening)
     const id = String(started._id);
     expect(await code(inv.countStart(device(s), s.storeId, undefined, { employee: tok(s, 'manager') }))).not.toBeNull(); // one open count per store
     const found: any = (await inv.countFind(device(s), s.storeId, id, '8964000012345', { employee: tok(s, 'cashier') })).data;

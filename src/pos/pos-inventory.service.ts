@@ -9,7 +9,7 @@ import { PosAuthorizer } from './pos-authorizer.service';
 import { APPROVAL_LIMITS, PosAction } from './pos-permissions.config';
 import { STOCK_MOVEMENT_TYPES } from '../inventory/schemas/stock-movement.schema';
 import { previewLotsFefo } from '../common/lot-allocation.util';
-import { expiredUnits } from '../common/stock-availability.util';
+import { availableStock, expiredUnits } from '../common/stock-availability.util';
 
 export const POS_ADJUST_REASONS = ['restocked', 'damaged', 'correction', 'other'] as const;
 type Req = any;
@@ -63,15 +63,17 @@ export class PosInventoryService {
     return new Map(rows.map((p) => [String(p._id), p]));
   }
   private row(v: any, p: any, cost: boolean, exp: number) {
-    const stock = Math.max(0, v.stock ?? 0);
+    const onHand = Math.max(0, v.stock ?? 0);
+    // `stock` is what can be SOLD (damaged / reserved / in-transit / expired units are not); `onHand` is everything physically held.
+    const stock = Math.max(0, Math.round(availableStock(v) * 1000) / 1000);
     const reorder = v.reorderPoint ?? 0;
     const costMinor = v.costPriceMinor ?? (v.costPrice != null ? toMinor(v.costPrice, exp) : null);
     return {
       variantId: String(v._id), productId: v.productId, productName: p?.name ?? '', image: p?.images?.[0] ?? null, sku: v.sku ?? null, barcode: v.barcode ?? null, priceMinor: v.priceMinor ?? (v.price != null ? toMinor(v.price, exp) : null), options: v.options ?? [],
-      stock, committed: v.committedStock ?? 0, damaged: v.damagedStock ?? 0, unlimited: !!v.unlimitedStock, trackLots: !!v.trackLots, trackSerials: !!v.trackSerials, soldByWeight: v.soldByWeight === true, reorderPoint: reorder,
+      stock, onHand, committed: v.committedStock ?? 0, damaged: v.damagedStock ?? 0, unlimited: !!v.unlimitedStock, trackLots: !!v.trackLots, trackSerials: !!v.trackSerials, soldByWeight: v.soldByWeight === true, reorderPoint: reorder,
       expiredUnits: v.trackLots ? expiredUnits(v) : 0, nextExpiryAt: v.trackLots ? (v.expiryBuckets ?? []).find((b: any) => b?.at && new Date(b.at).getTime() > Date.now())?.at ?? null : null,
       out: !v.unlimitedStock && stock <= 0, low: !v.unlimitedStock && reorder > 0 && stock <= reorder,
-      ...(cost ? { costMinor, valueMinor: costMinor != null ? costMinor * stock : null } : {}),
+      ...(cost ? { costMinor, valueMinor: costMinor != null ? Math.round(costMinor * onHand) : null } : {}),
     };
   }
 
