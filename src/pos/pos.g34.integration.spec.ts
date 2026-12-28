@@ -153,6 +153,22 @@ describe('receiving: partial receipts, caps, lots, bills', () => {
     expect(await code(sup.receive(device(w.s), w.s.storeId, { purchaseOrderId: po.id, lines: [{ poItemId: po.items[0].id, qtyGood: 1 }] }, w.M))).toBe('PO_NOT_RECEIVABLE');
   });
 
+  it('FIX-11 / B3: damaged-on-arrival units never raise what the till can SELL: the catalogue shows stock − damaged, the damaged bucket + a "damaged" movement hold them', async () => {
+    const w = await world({ stock: 0 });
+    const po = await w.approved(10, 100);
+    const sellable = async () => {
+      const d: any = await svc.getCatalogDelta(w.s.sellerId, w.s.storeId, {});
+      return (d.data?.variants ?? []).find((x: any) => String(x.variantId) === String(w.s.variantId))?.stock;
+    };
+    await w.recv(po, 6, {}, w.M, { qtyDamaged: 3 }); // 6 good + 3 damaged
+    const v = await w.variant();
+    expect([v.stock, v.damagedStock]).toEqual([9, 3]); // on hand holds all 9; 3 sit in the damaged bucket
+    expect(await sellable()).toBe(6); // what the till shows / sells is only the good units
+    const mv: any[] = await r.stockAdjustmentModel.find({ storeId: w.s.storeId, reason: 'damaged' }).lean();
+    expect(mv).toHaveLength(1);
+    expect(mv[0].delta).toBe(3);
+  });
+
   it('a retried receipt (same requestId) is returned, not applied twice', async () => {
     const w = await world();
     const po = await w.approved(10, 100);
