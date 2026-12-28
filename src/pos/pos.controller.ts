@@ -56,6 +56,7 @@ import { CreateStoreLocationDto } from './dto/create-store-location.dto';
 import { UpdateStoreLocationDto } from './dto/update-store-location.dto';
 import { FeatureFlagGuard } from '../admin-config/guards/feature-flag.guard';
 import { RequireFeature } from '../admin-config/decorators/require-feature.decorator';
+import { FirebaseAdminService } from '../firebase/firebase.config';
 
 @ApiTags('POS')
 @ApiBearerAuth()
@@ -76,6 +77,7 @@ export class PosController {
     private readonly authorizer: PosAuthorizer,
     private readonly posInv: PosInventoryService,
     @Optional() private readonly fiscal?: PosFiscalService, // G5.5
+    @Optional() private readonly firebase?: FirebaseAdminService, // push status / test (manager PIN)
   ) {}
 
   /** G5.5: a refund / void made a credit note → fiscalise it when the store's fiscal switch is on. Never fails the request (the sweep retries). */
@@ -114,6 +116,33 @@ export class PosController {
   devicePushToken(@Req() req: any, @Body() body: any) {
     if (!req.user.posDevice) throw new ForbiddenException('Only a registered device can register for push');
     return this.devices.setPushToken(req.user.posDevice.deviceId, req.user.posDevice.storeId, body?.token ?? null);
+  }
+
+  /** Can the server send FCM at all? (credentials parsed + project id). Manager PIN. No key material in the answer. Also says whether THIS till has a token. */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @RequireManagerPin()
+  @Get('push/status')
+  async pushStatus(@Req() req: any) {
+    const st = this.firebase?.status() ?? { configured: false, ready: false, projectId: null, problem: 'Push is not available' };
+    const d = req.user.posDevice;
+    const row: any = d ? await this.devices.pushTokenRow(d.deviceId, d.storeId) : null;
+    return { success: true, data: { ...st, deviceRegistered: !!row?.pushToken, deviceTokenAt: row?.pushTokenAt ?? null } };
+  }
+
+  /** Sends a harmless test push to THIS till's own token. Manager PIN. */
+  @UseGuards(PosAuthGuard, RolesGuard)
+  @Roles('seller')
+  @RequireManagerPin()
+  @Post('push/test')
+  async pushTest(@Req() req: any) {
+    const d = req.user.posDevice;
+    if (!d) throw new ForbiddenException('Only a registered device can receive a test push');
+    if (!this.firebase?.status().ready) throw new BadRequestException({ code: 'PUSH_NOT_CONFIGURED', message: 'The server cannot send push yet' });
+    const row: any = await this.devices.pushTokenRow(d.deviceId, d.storeId);
+    if (!row?.pushToken) throw new BadRequestException({ code: 'PUSH_TOKEN_MISSING', message: 'This till has not registered for push yet' });
+    const r = await this.firebase.sendTestToToken(row.pushToken);
+    return { success: r.sent, data: { sent: r.sent, code: r.code ?? null } };
   }
 
   @UseGuards(PosAuthGuard, RolesGuard)
