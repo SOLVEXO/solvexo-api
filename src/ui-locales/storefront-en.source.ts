@@ -1829,7 +1829,9 @@ export const STOREFRONT_EN: Record<string, any> = {
    "received": "Received",
    "refunded": "Refunded",
    "requested": "Requested"
-  }
+  },
+  "howMany": "Quantity to return",
+  "partOf": "Returning {{qty}} of {{total}}"
  },
  "reviewLink": {
   "about": "What is your review about?",

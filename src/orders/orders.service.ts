@@ -58,7 +58,7 @@ import { FulfilOrderDto } from './dto/fulfil-order.dto';
 import {
   cleanTrackingInput, isFullyShipped, isShippableItem, shippedQtyByItem, unshippedLines, validateFulfilRequest, validateReturnLabelItems, FulfilLine,
 } from './shipments.util';
-import { returnQty } from '../common/return-quantity.util';
+import { returnQty, returnedPortion } from '../common/return-quantity.util';
 import { buildDeliveredEmail, buildReadyForPickupEmail, buildReturnLabelEmail, buildShippedEmail, customerEmailExtras, orderCustomerName } from './shipping-email.util';
 
 /** A sellerOrder's true payout basis for FinanceService.recordSale, in the
@@ -3846,7 +3846,8 @@ export class OrdersService {
           productImage: item.image || null,
           returnReason: item.returnReason,
           returnQuantity: item.returnQuantity ?? null,
-          amount: item.totalPrice,
+          // Amount and quantity are the units being returned, not the whole line.
+          amount: returnedPortion(item).totalPrice,
           refundedAmount: item.refundedAmount || 0,
           returnStatus: item.returnStatus,
           returnRejectReason: item.returnRejectReason || null,
@@ -3860,7 +3861,8 @@ export class OrdersService {
           itemType: item.type ?? 'physical',
           exchangeOrderId: item.exchangeOrderId ?? null,
           exchangeOrderNumber: item.exchangeOrderNumber ?? null,
-          quantity: item.quantity,
+          quantity: returnQty(item),
+          orderedQuantity: item.quantity,
           variantId: item.variantId ?? null,
           returnRequestedAt: item.returnRequestedAt,
         };
