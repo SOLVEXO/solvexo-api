@@ -16,7 +16,8 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { isValidObjectId, Types } from 'mongoose';
-import { reserveRefundCapacity, releaseRefundCapacity, refundSummary, assertGoodsStillToSend } from '@/common/refund-cap.util';
+import { reserveRefundCapacity, releaseRefundCapacity, refundSummary, assertGoodsStillToSend, sellerShippingFee } from '@/common/refund-cap.util';
+import { orderAmountDue } from '@/common/order-amount-due.util';
 import { periodTotals, storeReportingCurrency } from '@/analytics/utils/order-aggregation.util';
 import { reopenReturnsForCancelledExchange } from './order-exchange-reopen.util';
 import { buyerEmail } from '@/common/buyer-email.util';
@@ -792,6 +793,9 @@ export class OrdersService {
       );
       if (!so) continue;
       const user = userMap.get(String(order.userId));
+      // Same figures as the order screen and invoice. A cancelled order still shows what it was for.
+      const totals = computeOrderDocumentTotals(order, so.status === 'cancelled' ? { ...so, items: (so.items ?? []).map((i: any) => ({ ...i, status: 'listed' })) } : so);
+      const shipping = sellerShippingFee(order, so);
       rows.push([
         order.orderNumber,
         storeDayKey(order.createdAt, clock),
@@ -799,7 +803,11 @@ export class OrdersService {
         buyerEmail(user as any) ?? '',
         so.fulfillmentType,
         so.status,
-        so.subtotal.toFixed(2),
+        totals.subtotal.toFixed(2),
+        totals.discount.toFixed(2),
+        shipping.toFixed(2),
+        totals.tax.toFixed(2),
+        (totals.subtotal - totals.discount + shipping + totals.tax).toFixed(2),
         order.currency ?? 'USD',
         order.paymentType,
         order.isPaid ? 'Yes' : 'No',
@@ -816,7 +824,11 @@ export class OrdersService {
         'Email',
         'Type',
         'Status',
-        'Amount',
+        'Subtotal',
+        'Discount',
+        'Shipping',
+        'Tax',
+        'Total',
         'Currency',
         'Payment Type',
         'Paid',
@@ -2384,6 +2396,27 @@ export class OrdersService {
    *  the buyer. Used by both the legacy one-click `markPaid()` and
    *  `recordOrderPayment()` once its cumulative recorded total reaches the
    *  order's full amount. */
+  /**
+   * Runs `fn` as the only manual payment write on this order (two tabs, two staff, a double click). `fn` gets the order as
+   * it is after the claim, so "already paid" and "how much is left" are judged on fresh data. A claim left by a crashed
+   * request expires after a minute.
+   */
+  private async withPaymentClaim<T>(orderId: string, fn: (order: any) => Promise<T>): Promise<T> {
+    const { orderModel } = this.databaseService.repositories;
+    const now = new Date();
+    const claimed = await orderModel.findOneAndUpdate(
+      { _id: orderId, isPaid: { $ne: true }, $or: [{ paymentClaimedAt: null }, { paymentClaimedAt: { $lt: new Date(now.getTime() - 60_000) } }] },
+      { $set: { paymentClaimedAt: now } },
+      { new: true },
+    );
+    if (!claimed) throw new ConflictException('A payment is already being recorded for this order, or it is already paid. Refresh the order.');
+    try {
+      return await fn(claimed);
+    } finally {
+      await orderModel.updateOne({ _id: orderId, paymentClaimedAt: now }, { $set: { paymentClaimedAt: null } });
+    }
+  }
+
   private async finalizeOrderPayment(order: any, orderId: string) {
     const { orderModel } = this.databaseService.repositories;
     await this.pushTimeline(orderId, 'payment', 'Payment received', null, 'system');
@@ -2598,16 +2631,21 @@ export class OrdersService {
       throw new BadRequestException('A cancelled or refunded order cannot be marked as paid');
     }
 
-    await this.finalizeOrderPayment(order, orderId);
-
-    await orderPaymentRecordModel.create({
-      orderId, storeId, sellerId,
-      amount: order.totalAmount, currency: order.currency || 'USD',
-      method: 'other', reference: null, note: 'Marked as paid (quick action)',
-      recordedBy: actor.actorId, recordedByRole: actor.actorRole,
+    return this.withPaymentClaim(orderId, async (fresh) => {
+      // Part of the money may already be on record: only the rest is recorded now.
+      const rows: any[] = await orderPaymentRecordModel.aggregate([{ $match: { orderId } }, { $group: { _id: null, total: { $sum: '$amount' } } }]);
+      const remaining = Math.max(0, round(orderAmountDue(fresh) - (rows[0]?.total ?? 0)));
+      await this.finalizeOrderPayment(fresh, orderId);
+      if (remaining > 0) {
+        await orderPaymentRecordModel.create({
+          orderId, storeId, sellerId,
+          amount: remaining, currency: fresh.currency || 'USD',
+          method: 'other', reference: null, note: 'Marked as paid (quick action)',
+          recordedBy: actor.actorId, recordedByRole: actor.actorRole,
+        });
+      }
+      return { success: true, message: 'Order marked as paid' };
     });
-
-    return { success: true, message: 'Order marked as paid' };
   }
 
   /**
@@ -2645,12 +2683,14 @@ export class OrdersService {
       throw new BadRequestException('A cancelled or refunded order cannot receive payments');
     }
 
+    return this.withPaymentClaim(orderId, async (fresh) => {
     const existingTotal = await orderPaymentRecordModel.aggregate([
       { $match: { orderId } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]);
     const alreadyRecorded = existingTotal[0]?.total ?? 0;
-    const remaining = round(order.totalAmount - alreadyRecorded);
+    const due = orderAmountDue(fresh);
+    const remaining = round(due - alreadyRecorded);
     if (amount > remaining) {
       throw new BadRequestException(`Amount exceeds what's left to record on this order (max ${remaining}).`);
     }
@@ -2663,9 +2703,9 @@ export class OrdersService {
     });
 
     const newTotal = round(alreadyRecorded + amount);
-    const fullyPaid = newTotal >= round(order.totalAmount);
+    const fullyPaid = newTotal >= due;
     if (fullyPaid) {
-      await this.finalizeOrderPayment(order, orderId);
+      await this.finalizeOrderPayment(fresh, orderId);
     } else {
       await orderModel.updateOne({ _id: orderId }, { $set: { paymentStatus: 'partially_paid' } });
     }
@@ -2673,8 +2713,9 @@ export class OrdersService {
     return {
       success: true,
       message: fullyPaid ? 'Payment recorded — order is now fully paid' : 'Payment recorded',
-      data: { orderId, amount, totalRecorded: newTotal, remaining: round(order.totalAmount - newTotal), fullyPaid },
+      data: { orderId, amount, totalRecorded: newTotal, remaining: round(due - newTotal), fullyPaid },
     };
+    });
   }
 
   /** Real payment-ledger list for an order — every manually-recorded entry

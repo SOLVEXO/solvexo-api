@@ -719,6 +719,10 @@ export class Order {
   @Prop({ enum: ['unpaid', 'pending_verification', 'partially_paid', 'paid', 'failed', 'refunded'], default: 'unpaid' })
   paymentStatus: string;
 
+  /** Set while a manual payment is being recorded, so two requests cannot both record it. */
+  @Prop({ type: Date, default: null })
+  paymentClaimedAt: Date | null;
+
   @Prop({ default: false })
   isPaid: boolean;
 

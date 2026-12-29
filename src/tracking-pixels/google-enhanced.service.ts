@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { toCountryCode } from '@/common/country-code.util';
 import { Injectable } from '@nestjs/common';
 import { isValidObjectId } from 'mongoose';
 import { DatabaseService } from '@/database/databaseservice';
@@ -20,8 +21,8 @@ export function buildGoogleUserData(buyer: any, addr: any, storeCountry?: string
   const out: GoogleUserData = {};
   const email = normEmail(buyerEmail(buyer)); if (email) out.email = email;
   // Only a real 2-letter ISO code counts: a country NAME must never be cut down to its first two letters ("Pakistan" is not "PA").
-  const iso2 = (v: unknown) => (/^[A-Za-z]{2}$/.test(text(v, 60)) ? text(v, 60).toUpperCase() : '');
-  const country = iso2(addr?.country) || iso2(storeCountry);
+  // A saved country NAME is looked up, never cut down to its first two letters ("Pakistan" is PK, not "PA").
+  const country = toCountryCode(text(addr?.country, 60)) || toCountryCode(storeCountry) || '';
   // E.164 needs the leading "+": normPhone already prefixes the right dial code or refuses a number it cannot place.
   const phone = normPhone(addr?.phoneNumber ?? buyer?.phone, country || storeCountry); if (phone) out.phone_number = `+${phone}`;
   const parts = text(addr?.recipientName ?? buyer?.name).split(/\s+/).filter(Boolean);

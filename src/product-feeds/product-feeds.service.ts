@@ -67,7 +67,7 @@ export class ProductFeedsService {
       let bundleAvail: number | null = null;
       if (p.isBundle && (p.bundleComponents ?? []).length) bundleAvail = Math.min(...p.bundleComponents.map((c: any) => Math.floor((compAvail.get(String(c.variantId)) ?? 0) / Math.max(1, c.quantity ?? 1))));
       for (const v of byProduct.get(String(p._id)) ?? []) {
-        const r = mapVariant(p, v, { baseUrl, currency: cur, price: rate, componentAvail: bundleAvail });
+        const r = mapVariant(p, v, { baseUrl, currency: cur, price: rate, componentAvail: bundleAvail, storeName: store.name });
         if (r.item) items.push(r.item); else if (r.issue) issues.push(r.issue);
       }
     }
