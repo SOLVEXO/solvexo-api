@@ -16,6 +16,8 @@ export class ProductQuestion {
   @Prop({ required: true, trim: true, maxlength: 500 }) question: string;
   @Prop({ type: String, default: '', trim: true, maxlength: 1500 }) answer: string;
   @Prop({ type: Date, default: null }) answeredAt: Date | null;
+  /** Set once when the asker is emailed the answer, so editing an answer never mails them again. */
+  @Prop({ type: Date, default: null }) answerEmailedAt: Date | null;
   @Prop({ type: String, enum: QUESTION_STATUSES, default: 'pending', index: true }) status: QuestionStatus;
 }
 export type ProductQuestionDocument = HydratedDocument<ProductQuestion>;

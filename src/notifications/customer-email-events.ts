@@ -16,6 +16,7 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'order_edited',
   'return_update',
   'review_request',
+  'question_answered',
   'b2b_invoice_reminder',
   'b2b_application_approved',
   'subscription_renewal_placed',
@@ -117,6 +118,16 @@ export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEve
       'Hi {{customerName}},\n\nOrder #{{orderNumber}} from {{storeName}} has been {{deliveryStatus}}. Thank you for shopping with us.',
     variables: [...COMMON, 'deliveryStatus'],
     resendable: true,
+  },
+  question_answered: {
+    group: 'orders',
+    label: 'Product question answered',
+    description: 'Sent when you answer a product question for the first time, if the shopper left an email address.',
+    defaultSubject: '{{storeName}} answered your question about {{productName}}',
+    defaultBody:
+      'Hi {{customerName}},\n\nYou asked about {{productName}}:\n{{questionText}}\n\n{{storeName}} answered:\n{{answerText}}\n\n{{productUrl}}',
+    variables: ['storeName', 'customerName', 'productName', 'questionText', 'answerText', 'productUrl'],
+    resendable: false,
   },
   review_request: {
     group: 'orders',
@@ -545,6 +556,9 @@ export function templateTags(text: string): string[] {
 
 /** Sample values used by the Preview button. */
 export const CUSTOMER_EMAIL_SAMPLE_VARS: Record<string, string> = {
+  questionText: 'Does it shrink after washing?',
+  answerText: 'No, the fabric is pre-washed.',
+  productUrl: 'https://example.com/product/classic-t-shirt',
   customerName: 'Alex',
   orderNumber: '1001',
   orderUrl: 'https://example.com/order-status/sample',

@@ -78,3 +78,46 @@ describe('ProductQuestionsService', () => {
     await expect(svc.ask('S1', 'P1', { name: 'Sara', question: 'One more please?' })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('ProductQuestionsService: telling people', () => {
+  const setup = (sendResult: 'sent' | 'failed' = 'sent') => {
+    const model = fakeModel();
+    model.updateOne = (async (f: any, u: any) => {
+      const r = model.rows.find((x: any) => Object.entries(f).every(([k, v]) => (v === null ? x[k] == null : x[k] === v)));
+      if (r) Object.assign(r, u.$set);
+      return { modifiedCount: r ? 1 : 0 };
+    }) as any;
+    const d: any = db([{ _id: 'P1', storeId: 'S1', name: 'Tee', slug: 'tee' }]);
+    d.repositories.storeModel = { findById: () => ({ select: () => ({ lean: async () => ({ sellerId: 'SELL', name: 'Shop', slug: 'shop' }) }) }) };
+    const notes: any[] = []; const mails: any[] = [];
+    const notifications = { notify: async (p: any) => { notes.push(p); }, sendCustomerEmail: async (p: any) => { mails.push(p); return sendResult; } };
+    return { model, notes, mails, svc: new ProductQuestionsService(model as any, d, notifications as any) };
+  };
+  const firstId = async (svc: ProductQuestionsService) => (await svc.sellerList('S1', {})).items[0].id;
+
+  it('tells the seller about a new question, and emails the shopper the first answer only', async () => {
+    const { svc, notes, mails } = setup();
+    await svc.ask('S1', 'P1', { name: 'Sara', question: 'Does it shrink?', email: 'sara@example.com' });
+    expect(notes).toHaveLength(1);
+    expect(notes[0].recipientId).toBe('SELL');
+    expect(notes[0].type).toBe('product_question');
+    const id = await firstId(svc);
+    await svc.answer('S1', id, { answer: 'No.' });
+    await svc.answer('S1', id, { answer: 'No, pre-washed.' });
+    expect(mails).toHaveLength(1);
+    expect(mails[0].to).toBe('sara@example.com');
+    expect(mails[0].vars.productUrl).toBe('https://shop.solvexo.store/product/tee');
+  });
+  it('sends nothing without an email address', async () => {
+    const { svc, mails } = setup();
+    await svc.ask('S1', 'P1', { name: 'Sara', question: 'Does it shrink?' });
+    await svc.answer('S1', await firstId(svc), { answer: 'No.' });
+    expect(mails).toHaveLength(0);
+  });
+  it('a failed send is not marked as sent', async () => {
+    const { svc, model } = setup('failed');
+    await svc.ask('S1', 'P1', { name: 'Sara', question: 'Does it shrink?', email: 'sara@example.com' });
+    await svc.answer('S1', await firstId(svc), { answer: 'No.' });
+    expect(model.rows[0].answerEmailedAt).toBe(null);
+  });
+});
