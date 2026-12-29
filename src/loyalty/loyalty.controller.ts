@@ -15,6 +15,7 @@ import { UpdateRewardDto } from './dto/update-reward.dto';
 import { AwardPointsDto } from './dto/award-points.dto';
 import { RedeemRewardDto } from './dto/redeem-reward.dto';
 import { BirthdayDto } from './dto/birthday.dto';
+import { ClaimReferralDto } from './dto/claim-referral.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { actingSellerId } from '../common/acting-seller-id.util';
 
@@ -153,6 +154,18 @@ export class LoyaltyController {
   setMyBirthday(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: BirthdayDto) {
     const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
     return this.loyaltyService.setMyBirthday(scopedStoreId, req.user.userId, dto.month, dto.day);
+  }
+
+  @Post(':storeId/my-referral-code')
+  getMyReferralCode(@Req() req: any, @Param('storeId') storeId: string) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.getMyReferralCode(scopedStoreId, req.user.userId);
+  }
+
+  @Post(':storeId/referral/claim')
+  claimReferral(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: ClaimReferralDto) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.claimReferral(scopedStoreId, req.user.userId, dto.code);
   }
 
   @Post(':storeId/redeem')

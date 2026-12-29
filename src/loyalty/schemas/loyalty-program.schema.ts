@@ -37,6 +37,13 @@ export class LoyaltyProgram {
   @Prop({ type: Number, default: 0 })
   pointsPerSignup: number;
 
+  /** What a referred friend gets on their first order; 0 = nothing. */
+  @Prop({ type: Number, default: 0 })
+  referralFriendDiscount: number;
+
+  @Prop({ type: String, enum: ['fixed_discount', 'percentage_discount'], default: 'fixed_discount' })
+  referralFriendDiscountType: 'fixed_discount' | 'percentage_discount';
+
   @Prop({ type: Number, default: 0 })
   birthdayBonusPoints: number;
 

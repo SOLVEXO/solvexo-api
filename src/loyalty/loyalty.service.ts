@@ -104,6 +104,11 @@ export class LoyaltyService {
     if (dto.pointsPerReview !== undefined) program.pointsPerReview = dto.pointsPerReview;
     if (dto.pointsPerReferral !== undefined) program.pointsPerReferral = dto.pointsPerReferral;
     if (dto.pointsPerSignup !== undefined) program.pointsPerSignup = dto.pointsPerSignup;
+    if (dto.referralFriendDiscount !== undefined) program.referralFriendDiscount = dto.referralFriendDiscount;
+    if (dto.referralFriendDiscountType !== undefined) program.referralFriendDiscountType = dto.referralFriendDiscountType;
+    if (program.referralFriendDiscountType === 'percentage_discount' && program.referralFriendDiscount > 100) {
+      throw new BadRequestException('A percentage discount cannot be more than 100');
+    }
     if (dto.birthdayBonusPoints !== undefined) program.birthdayBonusPoints = dto.birthdayBonusPoints;
     await program.save();
 
@@ -253,6 +258,84 @@ export class LoyaltyService {
     return this.awardPoints(storeId, userId, 'signup', program.pointsPerSignup, { description: 'Welcome — account created' });
   }
 
+  // ── REFERRALS ─────────────────────────────────────────────────────────────
+
+  /** The customer's share code, made the first time they ask for their link. */
+  async getMyReferralCode(storeId: string, userId: string) {
+    const program = await this.getOrCreateProgram(storeId);
+    if (!program.isEnabled || !(program.pointsPerReferral > 0 || program.referralFriendDiscount > 0)) {
+      throw new BadRequestException('This store does not have a referral program right now.');
+    }
+    await this.entitlementsService.assertFeatureAllowed(storeId, 'loyaltyProgramAllowed', 'The Loyalty & Rewards program');
+    for (let i = 0; i < 3; i++) {
+      const member: any = await this.r.loyaltyMemberModel.findOne({ storeId, userId }).select('referralCode').lean();
+      if (member?.referralCode) return { success: true, data: { code: member.referralCode } };
+      try {
+        await this.claimOnce(storeId, userId, { referralCode: null }, { referralCode: randomBytes(4).toString('hex').toUpperCase() });
+      } catch (e: any) {
+        if (e?.code !== 11000) throw e;
+      }
+    }
+    throw new BadRequestException('Could not create your link, please try again');
+  }
+
+  /** A new customer who arrived through a friend's link: remember who sent them and give the welcome reward. */
+  async claimReferral(storeId: string, userId: string, rawCode: string) {
+    const program = await this.getOrCreateProgram(storeId);
+    if (!program.isEnabled || !(await this.planAllowsLoyalty(storeId))) throw new BadRequestException('This store does not have a referral program right now.');
+    const code = String(rawCode ?? '').trim().toUpperCase();
+    const referrer: any = code ? await this.r.loyaltyMemberModel.findOne({ storeId, referralCode: code }).select('userId').lean() : null;
+    if (!referrer) throw new BadRequestException('This referral link is not valid');
+    if (referrer.userId === userId) throw new BadRequestException('You cannot use your own referral link');
+
+    const [me, friend]: any[] = await Promise.all([
+      this.r.userModel.findById(userId).select('isGuest storeId createdAt phone').lean(),
+      this.r.userModel.findById(referrer.userId).select('phone').lean(),
+    ]);
+    if (!me || me.isGuest || me.storeId !== storeId) throw new BadRequestException('Create an account to use a referral link');
+    const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '').slice(-9);
+    if (digits(me.phone).length >= 7 && digits(me.phone) === digits(friend?.phone)) throw new BadRequestException('You cannot use your own referral link');
+    const tooOld = me.createdAt && Date.now() - new Date(me.createdAt).getTime() > 30 * DAY_MS;
+    if (tooOld || (await this.r.orderModel.countDocuments({ userId, 'sellerOrders.storeId': storeId }))) {
+      throw new BadRequestException('Referral links are only for new customers');
+    }
+    if (!(await this.claimOnce(storeId, userId, { referredBy: null }, { referredBy: referrer.userId }))) {
+      throw new BadRequestException('You have already used a referral link');
+    }
+
+    let voucherCode: string | null = null;
+    if (program.referralFriendDiscount > 0) {
+      const voucher = await this.r.rewardVoucherModel.create({
+        storeId, userId, rewardId: 'referral', code: generateVoucherCode(),
+        type: program.referralFriendDiscountType, discountValue: program.referralFriendDiscount,
+        expiresAt: new Date(Date.now() + REWARD_VOUCHER_VALIDITY_DAYS * DAY_MS),
+      });
+      voucherCode = voucher.code;
+    }
+    return { success: true, message: 'Welcome! Your friend\'s link is applied.', data: { voucherCode } };
+  }
+
+  /** The friend's first completed order pays the referrer, once. */
+  private async rewardReferrer(storeId: string, userId: string, orderId: string, points: number) {
+    if (!(points > 0)) return;
+    const friend: any = await this.r.loyaltyMemberModel.findOneAndUpdate(
+      { storeId, userId, referredBy: { $type: 'string' }, referralRewardedAt: null },
+      { $set: { referralRewardedAt: new Date(), referralOrderId: orderId, referralPointsGiven: points } },
+    ).lean();
+    if (friend?.referredBy) await this.awardPoints(storeId, friend.referredBy, 'referral', points, { orderId, description: 'A friend you referred placed their first order' });
+  }
+
+  /** The friend sent the whole first order back: the referral points go back too. */
+  private async revokeReferral(storeId: string, userId: string, orderId: string) {
+    const friend: any = await this.r.loyaltyMemberModel.findOneAndUpdate(
+      { storeId, userId, referralOrderId: orderId, referralPointsGiven: { $gt: 0 } },
+      { $set: { referralPointsGiven: 0 } },
+    ).lean();
+    if (friend?.referralPointsGiven > 0 && friend.referredBy) {
+      await this.awardPoints(storeId, friend.referredBy, 'adjustment', -friend.referralPointsGiven, { orderId, description: 'A referred order was returned' });
+    }
+  }
+
   /** Marks a member (creating one if needed) only when `when` still holds. False = someone else already did. */
   private async claimOnce(storeId: string, userId: string, when: Record<string, unknown>, set: Record<string, unknown>): Promise<boolean> {
     try {
@@ -336,6 +419,7 @@ export class LoyaltyService {
     const program = await this.getOrCreateProgram(storeId);
     if (!program.isEnabled) return null;
     if (!(await this.planAllowsLoyalty(storeId))) return null;
+    await this.rewardReferrer(storeId, userId, orderId, program.pointsPerReferral);
     if (await this.r.loyaltyTransactionModel.findOne({ storeId, orderId, type: 'purchase' }).lean()) return null;
     // The level the customer is in before this order decides its multiplier.
     const member: any = await this.r.loyaltyMemberModel.findOne({ storeId, userId }).select('currentTier').lean();
@@ -360,8 +444,10 @@ export class LoyaltyService {
     const multiplier = rows.find(t => t.type === 'purchase')?.multiplier ?? 1;
     const earned = rows.filter(t => t.type === 'purchase').reduce((n, t) => n + t.points, 0);
     const takenBack = rows.filter(t => t.type === 'adjustment' && t.points < 0).reduce((n, t) => n - t.points, 0);
+    const everything = await this.allSentBack(storeId, orderId, refundAmount);
+    if (everything) await this.revokeReferral(storeId, userId, orderId);
     // Everything sent back: exactly what the order gave, even if the earning rate has changed since (as Smile.io does).
-    const points = (await this.allSentBack(storeId, orderId, refundAmount))
+    const points = everything
       ? earned - takenBack
       : Math.min(Math.round(refundAmount * program.pointsPerDollar * multiplier), earned - takenBack);
     if (points <= 0) return null;
@@ -439,6 +525,14 @@ export class LoyaltyService {
       .sort((a, b) => a.minPoints - b.minPoints)[0] ?? null;
 
     const multiplier = this.tierOf(program, member.currentTier)?.pointsMultiplier ?? 1;
+    const referralOn = program.pointsPerReferral > 0 || program.referralFriendDiscount > 0;
+    const referral = referralOn ? {
+      points: program.pointsPerReferral,
+      friendDiscount: program.referralFriendDiscount,
+      friendDiscountType: program.referralFriendDiscountType,
+      code: member.referralCode ?? null,
+      friendsJoined: await this.r.loyaltyMemberModel.countDocuments({ storeId, referredBy: userId }),
+    } : null;
     return {
       success: true,
       data: {
@@ -447,6 +541,7 @@ export class LoyaltyService {
           pointsMultiplier: t.pointsMultiplier ?? 1, entryBonusPoints: t.entryBonusPoints ?? 0,
         })),
         multiplier,
+        referral,
         pointsBalance: member.pointsBalance,
         lifetimePoints: member.lifetimePoints,
         currentTier: member.currentTier,
@@ -497,9 +592,9 @@ export class LoyaltyService {
   async getMyVouchers(storeId: string, userId: string) {
     const rows: any[] = await this.r.rewardVoucherModel
       .find({ storeId, userId, status: 'active', isDelete: false, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).limit(20).lean();
-    const rewards: any[] = rows.length ? await this.r.rewardModel.find({ _id: { $in: rows.map(v => v.rewardId) } }).select('name').lean() : [];
+    const rewards: any[] = rows.length ? await this.r.rewardModel.find({ _id: { $in: rows.map(v => v.rewardId).filter(id => id !== 'referral') } }).select('name').lean() : [];
     const names = new Map(rewards.map(x => [String(x._id), x.name]));
-    return { success: true, data: rows.map(v => ({ code: v.code, type: v.type, value: v.discountValue, name: names.get(v.rewardId) ?? 'Reward', expiresAt: v.expiresAt })) };
+    return { success: true, data: rows.map(v => ({ code: v.code, type: v.type, value: v.discountValue, name: v.rewardId === 'referral' ? 'Welcome reward' : names.get(v.rewardId) ?? 'Reward', expiresAt: v.expiresAt })) };
   }
 
   async getRewards(storeId: string, activeOnly = false) {
@@ -672,7 +767,7 @@ export class LoyaltyService {
     const rewardIds = [...new Set(vouchers.map(v => v.rewardId))];
     const userIds = [...new Set(vouchers.map(v => v.userId))];
     const [rewards, users] = await Promise.all([
-      this.r.rewardModel.find({ _id: { $in: rewardIds } }).select('name').lean(),
+      this.r.rewardModel.find({ _id: { $in: rewardIds.filter(id => id !== 'referral') } }).select('name').lean(),
       this.r.userModel.find({ _id: { $in: userIds } }).select('name email').lean(),
     ]);
     const rewardMap = new Map(rewards.map((r: any) => [String(r._id), r]));
@@ -686,7 +781,7 @@ export class LoyaltyService {
     const enriched = vouchers.map((v: any) => ({
       ...v,
       isExpired: v.status === 'active' && new Date(v.expiresAt) < now,
-      reward: rewardMap.get(v.rewardId) ?? null,
+      reward: v.rewardId === 'referral' ? { name: 'Referral welcome reward' } : rewardMap.get(v.rewardId) ?? null,
       user: userMap.get(v.userId) ?? null,
     }));
 

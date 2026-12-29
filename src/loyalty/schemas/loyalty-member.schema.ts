@@ -41,9 +41,28 @@ export class LoyaltyMember {
   /** Levels whose entry bonus this member already had. */
   @Prop({ type: [String], default: [] })
   rewardedTiers: string[];
+
+  /** This member's own share code. */
+  @Prop({ type: String, default: null })
+  referralCode: string | null;
+
+  /** userId of the member whose link brought this customer. */
+  @Prop({ type: String, default: null })
+  referredBy: string | null;
+
+  @Prop({ type: Date, default: null })
+  referralRewardedAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  referralOrderId: string | null;
+
+  @Prop({ type: Number, default: 0 })
+  referralPointsGiven: number;
 }
 
 export const LoyaltyMemberSchema = SchemaFactory.createForClass(LoyaltyMember);
 
 LoyaltyMemberSchema.index({ storeId: 1, userId: 1 }, { unique: true });
 LoyaltyMemberSchema.index({ storeId: 1, lastActivityAt: 1 });
+LoyaltyMemberSchema.index({ storeId: 1, referralCode: 1 }, { unique: true, partialFilterExpression: { referralCode: { $type: 'string' } } });
+LoyaltyMemberSchema.index({ storeId: 1, referredBy: 1 });
