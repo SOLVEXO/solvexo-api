@@ -563,6 +563,10 @@ export class Order {
   @Prop({ type: OrderShippingAddressSchema, default: null })
   shippingAddress: OrderShippingAddress | null;
 
+  // Shopify billing address when it differs from the shipping address; null = same as shipping.
+  @Prop({ type: Object, default: null })
+  billingAddress: Record<string, any> | null;
+
   // Shopify local pickup: 'pickup' orders have no shippingAddress; the pickup point is snapshotted here.
   @Prop({ type: String, enum: ['ship', 'pickup'], default: 'ship' })
   fulfillmentMethod: 'ship' | 'pickup';

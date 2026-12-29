@@ -617,6 +617,7 @@ export class OrdersService {
         isPaid: order.isPaid,
         paidAt: order.paidAt,
         shippingAddress: order.shippingAddress ?? null,
+        billingAddress: (order as any).billingAddress ?? null,
         fulfillmentMethod: (order as any).fulfillmentMethod ?? 'ship',
         localDelivery: (order as any).localDelivery === true,
         localDeliveryEta: (order as any).localDeliveryEta ?? null,

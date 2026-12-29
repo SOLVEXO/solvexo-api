@@ -330,6 +330,10 @@ export class Checkout {
   @Prop({ default: 0 })
   shippingIncludedTaxAmount: number;
 
+  // Shopify billing address when it differs from the shipping address; null = same as shipping.
+  @Prop({ type: Object, default: null })
+  billingAddress: Record<string, any> | null;
+
   // Shopify cart note: what the buyer asks of the seller (gift message, delivery hint); copied onto the order.
   @Prop({ type: String, default: '', maxlength: 500 })
   customerNote: string;

@@ -335,6 +335,14 @@ export const STOREFRONT_EN: Record<string, any> = {
   "notFoundHint": "This category may have been removed or renamed."
  },
  "checkout": {
+  "billingAddress": "Billing address",
+  "billingSame": "Same as delivery address",
+  "billingNone": "No billing address",
+  "billingDifferent": "Use a different billing address",
+  "saveBilling": "Save billing address",
+  "billingSaved": "Billing address saved",
+  "billingError": "Could not save the billing address.",
+  "saveBillingFirst": "Save your billing address to continue to payment.",
   "accentWord": "checkout",
   "addAddress": "Add a new address",
   "address": "Address",

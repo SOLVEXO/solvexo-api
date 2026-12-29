@@ -1,3 +1,4 @@
+import { cleanBillingAddress } from '../common/billing-address.util';
 import { activeClause, visitorOverrides, NO_OVERRIDES } from '@/common/rollout-context';
 import { preorderCanFill } from '../common/preorder.util';
 import { cleanValues } from './checkout-custom-fields.util';
@@ -2562,6 +2563,14 @@ export class CheckoutService {
     const note = String(body?.note ?? '').trim().slice(0, 500);
     await checkoutModel.updateOne({ _id: checkout._id }, { $set: { customerNote: note } });
     return { success: true, message: 'Note saved', data: { customerNote: note } };
+  }
+
+  /** Shopify billing address: `null` puts it back to "same as shipping". Copied onto the order. */
+  async setBillingAddress(userId: string, body: any) {
+    const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
+    const billingAddress = cleanBillingAddress(body?.billingAddress);
+    await checkoutModel.updateOne({ _id: checkout._id }, { $set: { billingAddress } });
+    return { success: true, message: 'Billing address saved', data: { billingAddress } };
   }
 
   /** Wholesale buyers: the purchase-order number printed on their order and invoice. Only for a checkout that carries a company snapshot. */
