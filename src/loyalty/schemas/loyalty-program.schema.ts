@@ -9,6 +9,10 @@ export class LoyaltyTier {
   @Prop({ required: true }) name: string;
   @Prop({ required: true }) minPoints: number;
   @Prop({ type: [String], default: [] }) benefits: string[];
+  /** Members of this level earn this many times the normal points on orders. */
+  @Prop({ type: Number, default: 1 }) pointsMultiplier: number;
+  /** Given once, when a member first reaches this level. */
+  @Prop({ type: Number, default: 0 }) entryBonusPoints: number;
 }
 export const LoyaltyTierSchema = SchemaFactory.createForClass(LoyaltyTier);
 

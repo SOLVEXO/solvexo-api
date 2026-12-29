@@ -37,6 +37,10 @@ export class LoyaltyMember {
   /** Set once, so sign-up points are never given twice. */
   @Prop({ type: Date, default: null })
   signupAwardedAt: Date | null;
+
+  /** Levels whose entry bonus this member already had. */
+  @Prop({ type: [String], default: [] })
+  rewardedTiers: string[];
 }
 
 export const LoyaltyMemberSchema = SchemaFactory.createForClass(LoyaltyMember);

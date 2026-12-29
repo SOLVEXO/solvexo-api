@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { returnedPortion, wholeLineReturned } from '../common/return-quantity.util';
 import { diffFields } from '@/activity-log/activity-log-format.util';
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { StoreCreditService } from '@/store-credit/store-credit.service';
@@ -174,7 +175,7 @@ export class LoyaltyService {
    * Earn types (purchase/review/referral/birthday) grow lifetimePoints (and can raise tier).
    * redeem/expire/adjustment only move the spendable balance — they never affect tier.
    */
-  async awardPoints(storeId: string, userId: string, type: LoyaltyTransactionType, points: number, opts: { orderId?: string; description?: string } = {}) {
+  async awardPoints(storeId: string, userId: string, type: LoyaltyTransactionType, points: number, opts: { orderId?: string; description?: string; multiplier?: number } = {}) {
     const program = await this.getOrCreateProgram(storeId);
     // A switched-off program earns nothing, but points given for goods that came back are still taken away.
     const takingBack = type === 'adjustment' && points < 0 && !!opts.orderId;
@@ -195,6 +196,7 @@ export class LoyaltyService {
     const tx = await this.r.loyaltyTransactionModel.create({
       storeId, memberId: String(member._id), userId, type, points,
       orderId: opts.orderId ?? null,
+      multiplier: opts.multiplier ?? 1,
       balanceAfter: member.pointsBalance,
       description: opts.description ?? null,
     });
@@ -207,6 +209,7 @@ export class LoyaltyService {
 
     if (isEarn && points > 0) {
       if (member.currentTier && member.currentTier !== previousTier) {
+        await this.giveEntryBonus(storeId, userId, member, program);
         this.notificationsService.notify({
           recipientId: userId,
           recipientRole: 'user',
@@ -312,6 +315,21 @@ export class LoyaltyService {
     return this.awardPoints(storeId, userId, 'review', program.pointsPerReview, { description: 'Verified purchase review' });
   }
 
+  private tierOf(program: { tiers?: any[] }, name: string | null): any {
+    return (program.tiers ?? []).find(t => t.name === name) ?? null;
+  }
+
+  /** Once per member per level, even if they drop out of it and come back. */
+  private async giveEntryBonus(storeId: string, userId: string, member: any, program: { tiers?: any[] }) {
+    const bonus = this.tierOf(program, member.currentTier)?.entryBonusPoints ?? 0;
+    if (!(bonus > 0)) return;
+    const claim: any = await this.r.loyaltyMemberModel.updateOne(
+      { _id: member._id, rewardedTiers: { $ne: member.currentTier } },
+      { $addToSet: { rewardedTiers: member.currentTier } },
+    );
+    if (claim.modifiedCount) await this.awardPoints(storeId, userId, 'tier_bonus', bonus, { description: `Welcome to ${member.currentTier}` });
+  }
+
   /** Called by OrdersService when a sub-order is marked completed — computes the points from the store's own rate. */
   /** `multiplier` (default 1x) — subscribers with a loyalty_multiplier benefit earn more per dollar. */
   async awardPurchasePoints(storeId: string, userId: string, orderId: string, subtotal: number, multiplier = 1) {
@@ -319,12 +337,15 @@ export class LoyaltyService {
     if (!program.isEnabled) return null;
     if (!(await this.planAllowsLoyalty(storeId))) return null;
     if (await this.r.loyaltyTransactionModel.findOne({ storeId, orderId, type: 'purchase' }).lean()) return null;
+    // The level the customer is in before this order decides its multiplier.
+    const member: any = await this.r.loyaltyMemberModel.findOne({ storeId, userId }).select('currentTier').lean();
+    multiplier *= Math.max(1, this.tierOf(program, member?.currentTier ?? null)?.pointsMultiplier ?? 1);
     const points = Math.round(await this.keptAmount(storeId, orderId, subtotal) * program.pointsPerDollar * multiplier);
     if (points <= 0) return null;
     const description = multiplier > 1
       ? `Order #${orderId} completed (${multiplier}x member bonus)`
       : `Order #${orderId} completed`;
-    return this.awardPoints(storeId, userId, 'purchase', points, { orderId, description });
+    return this.awardPoints(storeId, userId, 'purchase', points, { orderId, description, multiplier });
   }
 
   /**
@@ -335,13 +356,14 @@ export class LoyaltyService {
   async clawbackPurchasePoints(storeId: string, userId: string, orderId: string, refundAmount: number) {
     const program = await this.getOrCreateProgram(storeId);
     // Never more than this order actually gave, minus what was already taken back.
-    const rows: any[] = await this.r.loyaltyTransactionModel.find({ storeId, userId, orderId }).select('type points').lean();
+    const rows: any[] = await this.r.loyaltyTransactionModel.find({ storeId, userId, orderId }).select('type points multiplier').lean();
+    const multiplier = rows.find(t => t.type === 'purchase')?.multiplier ?? 1;
     const earned = rows.filter(t => t.type === 'purchase').reduce((n, t) => n + t.points, 0);
     const takenBack = rows.filter(t => t.type === 'adjustment' && t.points < 0).reduce((n, t) => n - t.points, 0);
     // Everything sent back: exactly what the order gave, even if the earning rate has changed since (as Smile.io does).
     const points = (await this.allSentBack(storeId, orderId, refundAmount))
       ? earned - takenBack
-      : Math.min(Math.round(refundAmount * program.pointsPerDollar), earned - takenBack);
+      : Math.min(Math.round(refundAmount * program.pointsPerDollar * multiplier), earned - takenBack);
     if (points <= 0) return null;
     return this.awardPoints(storeId, userId, 'adjustment', -points, { orderId, description: `Refund adjustment — Order #${orderId}` });
   }
@@ -352,7 +374,7 @@ export class LoyaltyService {
     if (!so) return false;
     const items: any[] = so.items ?? [];
     return amount >= (so.subtotal || 0) - 0.005
-      || (items.length > 0 && items.every((i) => i.status === 'cancelled' || i.status === 'refunded' || i.returnStatus === 'refunded'));
+      || (items.length > 0 && items.every((i) => i.status === 'cancelled' || i.status === 'refunded' || wholeLineReturned(i)));
   }
 
   /** The order's subtotal without lines that were cancelled or sent back before the points were given. */
@@ -361,7 +383,7 @@ export class LoyaltyService {
     const so = order?.sellerOrders?.find((s: any) => s.storeId === storeId);
     const gone = (so?.items ?? [])
       .filter((i: any) => i.status === 'cancelled' || i.status === 'refunded' || i.returnStatus === 'refunded')
-      .reduce((n: number, i: any) => n + (i.totalPrice || 0), 0);
+      .reduce((n: number, i: any) => n + ((i.status === 'cancelled' || i.status === 'refunded' ? i : returnedPortion(i)).totalPrice || 0), 0);
     return Math.max(0, subtotal - gone);
   }
 
@@ -416,9 +438,15 @@ export class LoyaltyService {
       .filter(t => t.minPoints > member.lifetimePoints)
       .sort((a, b) => a.minPoints - b.minPoints)[0] ?? null;
 
+    const multiplier = this.tierOf(program, member.currentTier)?.pointsMultiplier ?? 1;
     return {
       success: true,
       data: {
+        tiers: (program.tiers as any[]).map(t => ({
+          name: t.name, minPoints: t.minPoints, benefits: t.benefits ?? [],
+          pointsMultiplier: t.pointsMultiplier ?? 1, entryBonusPoints: t.entryBonusPoints ?? 0,
+        })),
+        multiplier,
         pointsBalance: member.pointsBalance,
         lifetimePoints: member.lifetimePoints,
         currentTier: member.currentTier,
@@ -426,7 +454,7 @@ export class LoyaltyService {
         birthday: member.birthday ?? null,
         // "Ways to earn", for the storefront.
         earn: {
-          perCurrency: program.pointsPerDollar, review: program.pointsPerReview,
+          perCurrency: program.pointsPerDollar * multiplier, review: program.pointsPerReview,
           signup: program.pointsPerSignup, birthday: program.birthdayBonusPoints,
         },
         nextTier: nextTier ? { name: nextTier.name, pointsNeeded: nextTier.minPoints - member.lifetimePoints } : null,
