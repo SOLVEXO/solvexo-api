@@ -3,6 +3,8 @@
 // ui-locales.source.spec.ts fails when the two drift apart; refresh with the node one-liner in that spec.
 export const STOREFRONT_EN: Record<string, any> = {
  "account": {
+  "logoutAll": "Log out of all devices",
+  "logoutAllConfirm": "Press again to log out everywhere",
   "addresses": "Addresses",
   "confirmNewPassword": "Confirm New Password",
   "currentPassword": "Current Password",
@@ -1046,6 +1048,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "noContent": "This page has no content yet."
  },
  "pg": {
+  "skip_to_content": "Skip to content",
   "add": "Add",
   "add_audio": "Add audio",
   "add_photos": "Add photos",
