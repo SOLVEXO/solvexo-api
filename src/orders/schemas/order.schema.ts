@@ -200,6 +200,10 @@ export class OrderItem {
   })
   returnStatus!: string;
 
+  // Units the buyer is sending back; null = the whole line.
+  @Prop({ type: Number, default: null })
+  returnQuantity!: number | null;
+
   @Prop({ type: Date, default: null })
   returnApprovedAt!: Date | null;
 

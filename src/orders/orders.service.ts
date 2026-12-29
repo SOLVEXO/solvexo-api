@@ -58,6 +58,7 @@ import { FulfilOrderDto } from './dto/fulfil-order.dto';
 import {
   cleanTrackingInput, isFullyShipped, isShippableItem, shippedQtyByItem, unshippedLines, validateFulfilRequest, validateReturnLabelItems, FulfilLine,
 } from './shipments.util';
+import { returnQty } from '../common/return-quantity.util';
 import { buildDeliveredEmail, buildReadyForPickupEmail, buildReturnLabelEmail, buildShippedEmail, customerEmailExtras, orderCustomerName } from './shipping-email.util';
 
 /** A sellerOrder's true payout basis for FinanceService.recordSale, in the
@@ -246,7 +247,7 @@ export class OrdersService {
             quantityOfferDiscountUSD: item.quantityOfferDiscountUSD ?? 0,
             subscriberDiscountUSD: item.subscriberDiscountUSD ?? 0,
             status: item.status,
-            returnStatus: effectiveReturnStatus(item), returnApprovedAt: item.returnApprovedAt ?? null, returnReceivedAt: item.returnReceivedAt ?? null, returnResolvedAt: item.returnResolvedAt ?? null, returnResolution: item.returnResolution ?? null, returnRefundTo: item.returnRefundTo ?? null, returnRejectReason: item.returnRejectReason ?? null, exchangeOrderId: item.exchangeOrderId ?? null, exchangeOrderNumber: item.exchangeOrderNumber ?? null,
+            returnStatus: effectiveReturnStatus(item), returnApprovedAt: item.returnApprovedAt ?? null, returnQuantity: item.returnQuantity ?? null, returnReceivedAt: item.returnReceivedAt ?? null, returnResolvedAt: item.returnResolvedAt ?? null, returnResolution: item.returnResolution ?? null, returnRefundTo: item.returnRefundTo ?? null, returnRejectReason: item.returnRejectReason ?? null, exchangeOrderId: item.exchangeOrderId ?? null, exchangeOrderNumber: item.exchangeOrderNumber ?? null,
             // Prepaid return label (link + tracking only, never its cost) — this buyer's own order only.
             returnLabel: toBuyerReturnLabel(item.returnLabel),
             isReviewed: reviewedProductIds.has(item.productId),
@@ -2245,7 +2246,7 @@ export class OrdersService {
     if (!check.ok) throw new BadRequestException(check.error);
 
     const totalWeightKg = await this.weightKgForLines(
-      check.indexes.map((i) => ({ variantId: so.items[i]?.variantId, quantity: so.items[i]?.quantity ?? 1 })),
+      check.indexes.map((i) => ({ variantId: so.items[i]?.variantId, quantity: so.items[i] ? returnQty(so.items[i]) : 1 })),
     );
     return {
       order, so, soIndex, store, indexes: check.indexes, totalWeightKg,
@@ -3844,6 +3845,7 @@ export class OrdersService {
           productName: item.name,
           productImage: item.image || null,
           returnReason: item.returnReason,
+          returnQuantity: item.returnQuantity ?? null,
           amount: item.totalPrice,
           refundedAmount: item.refundedAmount || 0,
           returnStatus: item.returnStatus,
@@ -3950,7 +3952,15 @@ export class OrdersService {
 
     const updateData: any = {};
 
-    for (const { soIndex, itemIndex } of targetItems) {
+    // Optional `quantities: { [itemId]: n }`: how many units of a line come back (default all of them).
+    const quantities = body.quantities && typeof body.quantities === 'object' ? body.quantities : {};
+    for (const { soIndex, itemIndex, item } of targetItems) {
+      const asked = quantities[String(item._id)];
+      if (asked !== undefined && asked !== null) {
+        if (!Number.isInteger(asked) || asked < 1 || asked > item.quantity)
+          throw new BadRequestException(`"${item.name}": return quantity must be between 1 and ${item.quantity}`);
+        updateData[`sellerOrders.${soIndex}.items.${itemIndex}.returnQuantity`] = asked < item.quantity ? asked : null;
+      }
       updateData[`sellerOrders.${soIndex}.items.${itemIndex}.returnStatus`] =
         'requested';
       updateData[`sellerOrders.${soIndex}.items.${itemIndex}.returnReason`] =
