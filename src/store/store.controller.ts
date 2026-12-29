@@ -594,7 +594,7 @@ export class StoreController {
     @Req() req: any,
     @Param('storeId') storeId: string,
     @Param('customerId') customerId: string,
-    @Body() dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean },
+    @Body() dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean; taxExempt?: boolean },
   ) {
     return this.storeService.updateStoreCustomerMeta(actingSellerId(req.user), storeId, customerId, dto, req.ip, req.headers['user-agent']);
   }

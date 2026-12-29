@@ -3076,6 +3076,7 @@ export class StoreService {
           tags: { $ifNull: ['$meta.tags', []] },
           notes: { $ifNull: ['$meta.notes', ''] },
           isArchived: { $ifNull: ['$meta.isArchived', false] },
+          taxExempt: { $ifNull: ['$meta.taxExempt', false] },
           smsMarketingOptIn: { $ifNull: ['$meta.smsMarketingOptIn', false] },
           whatsappMarketingOptIn: { $ifNull: ['$meta.whatsappMarketingOptIn', false] },
           // Shopify's four states: subscribed · pending (double opt-in not
@@ -3693,7 +3694,7 @@ export class StoreService {
     const notes = noteParts.length === 2 && noteParts[0] === noteParts[1] ? noteParts[0] : noteParts.join('\n\n');
     await storeCustomerMetaModel.updateOne(
       { storeId, userId: primaryId },
-      { $set: { tags, notes, ...(sm.isBlocked ? { isBlocked: true } : {}) }, $setOnInsert: { storeId, userId: primaryId } },
+      { $set: { tags, notes, ...(sm.isBlocked ? { isBlocked: true } : {}), ...(sm.taxExempt ? { taxExempt: true } : {}) }, $setOnInsert: { storeId, userId: primaryId } },
       { upsert: true, setDefaultsOnInsert: true },
     );
     await storeCustomerMetaModel.updateOne(
@@ -3947,7 +3948,7 @@ export class StoreService {
     sellerId: string,
     storeId: string,
     customerId: string,
-    dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean },
+    dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean; taxExempt?: boolean },
     ip?: string,
     userAgent?: string,
   ) {
@@ -3963,6 +3964,7 @@ export class StoreService {
     const set: Record<string, unknown> = {};
     if (dto.tags !== undefined) set.tags = dto.tags.slice(0, 20).map((t) => t.trim()).filter(Boolean);
     if (dto.notes !== undefined) set.notes = dto.notes.slice(0, 2000);
+    if (dto.taxExempt !== undefined) set.taxExempt = dto.taxExempt === true;
     if (dto.marketingOptIn !== undefined) set.marketingOptIn = !!dto.marketingOptIn;
     if (Object.keys(set).length === 0) throw new BadRequestException('Nothing to update');
 
@@ -4028,7 +4030,7 @@ export class StoreService {
       ? undefined
       : dto.marketingOptIn ? 'subscribed' : marketingRow ? 'unsubscribed' : 'not_subscribed';
 
-    return { success: true, message: 'Customer notes updated', data: { tags: meta.tags, notes: meta.notes, marketingOptIn: meta.marketingOptIn, ...(marketingStatus ? { marketingStatus } : {}) } };
+    return { success: true, message: 'Customer notes updated', data: { tags: meta.tags, notes: meta.notes, taxExempt: !!meta.taxExempt, marketingOptIn: meta.marketingOptIn, ...(marketingStatus ? { marketingStatus } : {}) } };
   }
 
   /** Real GDPR "right to access" — a downloadable bundle of everything THIS

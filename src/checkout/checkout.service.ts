@@ -1,3 +1,4 @@
+import { taxExemptStoreIds } from '../common/tax-exempt.util';
 import { cleanBillingAddress } from '../common/billing-address.util';
 import { activeClause, visitorOverrides, NO_OVERRIDES } from '@/common/rollout-context';
 import { preorderCanFill } from '../common/preorder.util';
@@ -909,6 +910,7 @@ export class CheckoutService {
     // override, else region rate, else flat Store.taxRate (see tax/tax-rules.util.ts). A live TaxJar quote is always
     // added on top and ignores overrides/inclusive mode (TaxJar owns the jurisdiction rules), but still skips
     // non-taxable items.
+    const exemptStores = await taxExemptStoreIds(this.databaseService.repositories.storeCustomerMetaModel, userId, taxRateStoreIds);
     let taxAmount = 0;
     let includedTaxAmount = 0;
     const toCheckoutCcy = (amount: number, item: any) => this.exchangeRateService.convertWithSnapshots(
@@ -919,7 +921,7 @@ export class CheckoutService {
       const storeItems = checkoutItems.filter((item: any) => item.storeId === sid);
       // A seller who is not tax-registered collects no tax at all (rates stay saved for when they register).
       // A seller who is not tax-registered, or a tax-exempt wholesale company, is charged no tax (rates stay saved).
-      if (isTaxCollectionOff(cfg as any) || (b2bCtx?.taxExempt && sid === storeId)) {
+      if (isTaxCollectionOff(cfg as any) || exemptStores.has(String(sid)) || (b2bCtx?.taxExempt && sid === storeId)) {
         for (const item of storeItems) { item.taxUSD = 0; item.includedTaxUSD = 0; }
         continue;
       }
@@ -1553,6 +1555,8 @@ export class CheckoutService {
       .select('taxRate taxRegions taxShipping taxPricesIncludeTax taxRegistered')
       .lean();
     if (!store?.taxShipping || isTaxCollectionOff(store) || checkout?.b2b?.taxExempt) return { added: 0, included: 0 };
+    const exempt = await taxExemptStoreIds(this.databaseService.repositories.storeCustomerMetaModel, checkout?.userId, [storeId]);
+    if (exempt.has(String(storeId))) return { added: 0, included: 0 };
     if (address?.country) {
       const storeSubtotal = items
         .filter((i) => i.storeId === storeId)
