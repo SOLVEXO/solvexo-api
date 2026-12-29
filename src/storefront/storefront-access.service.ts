@@ -119,6 +119,12 @@ export class StorefrontAccessService {
     return null;
   }
 
+  private isPasswordPageTemplate(req: Req): boolean {
+    const path = req.path || (req.originalUrl || '').split('?')[0] || '';
+    return req.method === 'GET' && /^\/api\/public\/collection-template\/[^/]+\/?$/.test(path)
+      && req.query?.resourceType === 'page' && req.query?.templateKey === 'password' && !req.query?.rollout;
+  }
+
   /** Throws 403 `{ storefrontLocked: true }` when the request targets a password-protected store without a valid token. */
   async assertAccess(req: Req): Promise<void> {
     if (req.method === 'OPTIONS') return;
@@ -128,6 +134,8 @@ export class StorefrontAccessService {
     // Remembered for the public-cache interceptor: a CDN may only keep a response whose store is known to be public.
     (req as any).storefrontGateMode = gate.mode;
     if (gate.mode !== 'password' && gate.mode !== 'coming_soon') return;
+    // The password page is the one thing a locked store shows: its own sections (published ones only) may be read.
+    if (this.isPasswordPageTemplate(req)) return;
     const comingSoon = gate.mode === 'coming_soon';
     const hdr = req.headers?.[STOREFRONT_TOKEN_HEADER];
     // coming_soon has no password, so no storefront token can unlock it.

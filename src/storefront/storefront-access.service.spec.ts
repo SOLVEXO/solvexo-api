@@ -31,6 +31,22 @@ describe('StorefrontAccessService', () => {
     expect(locked.storefrontGateMode).toBe('password');
   });
 
+  it('shows the password page sections of a locked store, and nothing else of its templates', async () => {
+    for (const mode of ['password', 'coming_soon']) {
+      const { svc } = make(mode);
+      const path = '/api/public/collection-template/s1';
+      await expect(svc.assertAccess(req(path, {}, { resourceType: 'page', templateKey: 'password' }))).resolves.toBeUndefined();
+      const blocked = [
+        req(path, {}, { resourceType: 'page', templateKey: 'cart' }),
+        req(path, {}, { resourceType: 'collection', templateKey: 'password' }),
+        req(path, {}, { resourceType: 'page', templateKey: 'password', rollout: 'r1' }),
+        req(path, {}, { resourceType: 'page', templateKey: ['password', 'cart'] }),
+        { ...req(path, {}, { resourceType: 'page', templateKey: 'password' }), method: 'POST' },
+      ];
+      for (const r of blocked) await expect(svc.assertAccess(r)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+  });
+
   it('ignores routes that are not gated (store basic info, verify route)', async () => {
     const { svc, db } = make('password');
     await svc.assertAccess(req('/api/store/public/my-slug'));
