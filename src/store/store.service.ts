@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { seedNewStorePosDefaults } from '../pos/pos-new-store-defaults';
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
 import { publicDigitalView } from '../products/digital-input.util';
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
@@ -314,6 +315,7 @@ export class StoreService {
     // Seller trust: once enforcement has started a new store is limited until verified (no grace period).
     await this.sellerTrust?.onStoreCreated(store._id.toString(), (store as any).createdAt ?? new Date());
 
+    await seedNewStorePosDefaults(this.databaseService.repositories, store._id.toString()); // new stores lock the till when the app goes to the background; existing stores unchanged
     await this.storeThemeService.ensureDefaultTheme(store._id.toString());
     await this.storePagesService.ensureHomePage(store._id.toString());
 
