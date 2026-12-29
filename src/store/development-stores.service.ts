@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { seedNewStorePosDefaults } from '../pos/pos-new-store-defaults';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomInt } from 'crypto';
 import * as bcrypt from 'bcrypt';
@@ -75,6 +76,7 @@ export class DevelopmentStoresService {
     const storeId = String(store._id);
     try {
       await this.r.sellerPlatformSubscriptionModel.create({ storeId, sellerId, platformPlanId: null, billingInterval: 'monthly', amountUSD: 0, status: 'development', startedAt: new Date(), isDelete: false });
+      await seedNewStorePosDefaults(this.r, storeId);
       await this.themes.ensureDefaultTheme(storeId);
       await this.pages.ensureHomePage(storeId);
       await this.seedSampleProducts(sellerId, storeId, currency);
