@@ -216,6 +216,16 @@ export class DraftOrdersService {
     return { items, total, page, limit };
   }
 
+  async previewTax(storeId: string, sellerId: string, dto: UpdateDraftOrderDto) {
+    await verifyStoreOwnershipStrict(this.repos.storeModel, storeId, sellerId);
+    const items = await this.resolveItems(storeId, dto.items ?? []);
+    const priced = { items, discountType: dto.discountType ?? null, discountValue: dto.discountValue ?? 0, shippingAmount: dto.shippingAmount ?? 0, taxAmount: 0 };
+    return computeDraftTax(this.repos, storeId, {
+      items, discountAmount: this.recalculate(priced).discountAmount, shippingAmount: priced.shippingAmount,
+      customerId: dto.customerId, shippingAddress: dto.shippingAddress,
+    });
+  }
+
   private async getOwned(storeId: string, sellerId: string, id: string) {
     await verifyStoreOwnershipStrict(this.repos.storeModel, storeId, sellerId);
     const draft = await this.repos.draftOrderModel.findOne({ _id: id, storeId, isDelete: false }).lean();

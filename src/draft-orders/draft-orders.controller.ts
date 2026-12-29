@@ -41,6 +41,15 @@ export class DraftOrdersController {
     return { success: true, data: draft };
   }
 
+  /** The automatic tax for what is on the form, before it is saved. Writes nothing. */
+  @UseGuards(PermissionsGuard)
+  @Roles('seller', 'staff')
+  @RequirePermission('draft_orders.manage')
+  @Post(':storeId/tax/preview')
+  async previewTax(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: UpdateDraftOrderDto) {
+    return { success: true, data: await this.draftOrdersService.previewTax(storeId, actingSellerId(req.user), dto) };
+  }
+
   @UseGuards(PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('draft_orders.view')
