@@ -45,7 +45,7 @@ describe('till push tokens', () => {
 describe('sendToPosTills', () => {
   const make = (send: jest.Mock) => {
     const svc: any = Object.create(FirebaseAdminService.prototype);
-    svc.databaseService = { repositories: h.repos }; svc.logger = { error: jest.fn() };
+    svc.databaseService = { repositories: h.repos }; svc.logger = { error: jest.fn(), log: jest.fn(), warn: jest.fn() }; svc.pushLog = [];
     svc.messaging = { sendEachForMulticast: send };
     return svc as FirebaseAdminService;
   };
@@ -121,5 +121,35 @@ describe('push status + test (FIX-12)', () => {
     expect(((await devices.pushTokenRow(a.deviceId, s.storeId)) as any).pushToken).toBe('tok-z');
     await devices.revoke(s.sellerId, s.storeId, a.deviceId);
     expect(await devices.pushTokenRow(a.deviceId, s.storeId)).toBeNull();
+  });
+});
+
+describe('till push log (FIX-12e)', () => {
+  const make = (send: jest.Mock) => {
+    const svc: any = Object.create(FirebaseAdminService.prototype);
+    svc.databaseService = { repositories: h.repos }; svc.logger = { error: jest.fn(), log: jest.fn(), warn: jest.fn() };
+    svc.messaging = { sendEachForMulticast: send }; svc.pushLog = [];
+    return svc as FirebaseAdminService;
+  };
+  it('records order number, store, targeted / accepted and FCM error codes — never tokens', async () => {
+    const s = await seedStore(h); const a = await reg(s, 'A'); const b = await reg(s, 'B');
+    await devices.setPushToken(a.deviceId, s.storeId, 'SECRET-TOKEN-A'); await devices.setPushToken(b.deviceId, s.storeId, 'SECRET-TOKEN-B');
+    const send = jest.fn(async (m: any) => ({ successCount: 1, failureCount: 1, responses: m.tokens.map((t: string) => t === 'SECRET-TOKEN-B' ? { success: false, error: { code: 'messaging/third-party-auth-error' } } : { success: true }) }));
+    const svc = make(send as any);
+    await svc.sendToPosTills(s.storeId, { title: 't', body: 'b', data: { type: 'pos_online_order', orderNumber: 'ORD-1', storeId: s.storeId } });
+    const [e] = svc.recentPushes();
+    expect(e).toMatchObject({ type: 'pos_online_order', orderNumber: 'ORD-1', storeId: s.storeId, targeted: 2, accepted: 1, failed: 1, errorCodes: ['messaging/third-party-auth-error'] });
+    expect(JSON.stringify(svc.recentPushes())).not.toContain('SECRET');
+  });
+  it('records "no registered tills" and "not configured", and keeps only the last 10', async () => {
+    const s = await seedStore(h);
+    const svc = make(jest.fn() as any);
+    await svc.sendToPosTills(s.storeId, { title: 't', body: 'b', data: { type: 'pos_online_order', orderNumber: 'ORD-2' } });
+    expect(svc.recentPushes()[0]).toMatchObject({ orderNumber: 'ORD-2', targeted: 0, errorCodes: ['no_registered_tills'] });
+    (svc as any).messaging = null;
+    await svc.sendToPosTills(s.storeId, { title: 't', body: 'b', data: { orderNumber: 'ORD-3' } });
+    expect(svc.recentPushes()[0].errorCodes).toEqual(['not_configured']);
+    for (let i = 0; i < 12; i++) await svc.sendToPosTills(s.storeId, { title: 't', body: 'b', data: { orderNumber: `N${i}` } });
+    expect(svc.recentPushes()).toHaveLength(10);
   });
 });
