@@ -7,6 +7,8 @@ import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { verifyStoreOwnershipStrict } from '../common/store-ownership.util';
 import { slugify } from '../common/slug.util';
+import { hasPriceRule } from '../common/collection-rules.util';
+import { AVAILABLE_STOCK_EXPR } from '../common/stock-availability.util';
 import { CreateCollectionDto } from './dto/create-collection.dto';
 import { UpdateCollectionDto } from './dto/update-collection.dto';
 import { UpdateCollectionProductsDto } from './dto/update-collection-products.dto';
@@ -76,7 +78,7 @@ export class CollectionsService {
       productIds: dto.type === 'manual' ? (dto.productIds ?? []) : [],
       defaultSort: dto.defaultSort ?? 'manual',
       seo: { metaTitle: dto.seo?.metaTitle?.trim() || undefined, metaDescription: dto.seo?.metaDescription?.trim() || undefined },
-      rules: dto.type === 'automatic' ? { categoryId: dto.rules?.categoryId ?? null, tags: dto.rules?.tags ?? [], matchType: dto.rules?.matchType ?? 'any', titleContains: dto.rules?.titleContains?.trim() || null } : undefined,
+      rules: dto.type === 'automatic' ? { categoryId: dto.rules?.categoryId ?? null, tags: dto.rules?.tags ?? [], matchType: dto.rules?.matchType ?? 'any', titleContains: dto.rules?.titleContains?.trim() || null, vendor: dto.rules?.vendor?.trim() || null, productType: dto.rules?.productType?.trim() || null, priceMin: dto.rules?.priceMin ?? null, priceMax: dto.rules?.priceMax ?? null, inStock: dto.rules?.inStock === true } : undefined,
       status: dto.status ?? 'draft',
     });
 
@@ -128,7 +130,7 @@ export class CollectionsService {
     if (dto.image !== undefined) set.image = dto.image;
     if (dto.type !== undefined) set.type = dto.type;
     if (dto.rules !== undefined) {
-      set.rules = { categoryId: dto.rules.categoryId ?? null, tags: dto.rules.tags ?? [], matchType: dto.rules.matchType ?? 'any', titleContains: dto.rules.titleContains?.trim() || null };
+      set.rules = { categoryId: dto.rules.categoryId ?? null, tags: dto.rules.tags ?? [], matchType: dto.rules.matchType ?? 'any', titleContains: dto.rules.titleContains?.trim() || null, vendor: dto.rules.vendor?.trim() || null, productType: dto.rules.productType?.trim() || null, priceMin: dto.rules.priceMin ?? null, priceMax: dto.rules.priceMax ?? null, inStock: dto.rules.inStock === true };
     }
     if (dto.defaultSort !== undefined) set.defaultSort = dto.defaultSort;
     if (dto.seo?.metaTitle !== undefined) set['seo.metaTitle'] = dto.seo.metaTitle?.trim() || null;
@@ -273,6 +275,20 @@ export class CollectionsService {
     }
     if (collection.rules?.tags?.length) clauses.push({ tags: collection.rules.matchType === 'all' ? { $all: collection.rules.tags } : { $in: collection.rules.tags } });
     if (collection.rules?.titleContains?.trim()) clauses.push({ name: { $regex: escapeRegex(collection.rules.titleContains.trim()), $options: 'i' } });
+    const rules: any = collection.rules ?? {};
+    for (const [field, value] of [['vendor', rules.vendor], ['merchantType', rules.productType]] as const) {
+      if (value?.trim()) clauses.push({ [field]: { $regex: `^\\s*${escapeRegex(value.trim())}\\s*$`, $options: 'i' } });
+    }
+    // Price and stock live on the variants: find the products that have a matching one.
+    if (hasPriceRule(rules)) {
+      const price: Record<string, number> = {};
+      if (typeof rules.priceMin === 'number') price.$gte = rules.priceMin;
+      if (typeof rules.priceMax === 'number') price.$lte = rules.priceMax;
+      clauses.push({ _id: { $in: await this.r.productVariantModel.distinct('productId', { storeId, isDelete: false, price }) } });
+    }
+    if (rules.inStock === true) {
+      clauses.push({ _id: { $in: await this.r.productVariantModel.distinct('productId', { storeId, isDelete: false, $or: [{ unlimitedStock: true }, { $expr: { $gt: [AVAILABLE_STOCK_EXPR, 0] } }] }) } });
+    }
     if (clauses.length > 0) {
       filter[collection.rules.matchType === 'all' ? '$and' : '$or'] = clauses;
     }

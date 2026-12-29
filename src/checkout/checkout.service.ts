@@ -1,4 +1,5 @@
 import { taxExemptStoreIds } from '../common/tax-exempt.util';
+import { attachRuleVariants, RULE_PRODUCT_FIELDS, type RuleProduct } from '../common/collection-rules.util';
 import { cleanBillingAddress } from '../common/billing-address.util';
 import { activeClause, visitorOverrides, NO_OVERRIDES } from '@/common/rollout-context';
 import { preorderCanFill } from '../common/preorder.util';
@@ -190,13 +191,14 @@ export class CheckoutService {
     const variants: any[] = variantIds.length ? await productVariantModel.find({ _id: { $in: variantIds } }).select('taxable').lean() : [];
     const nonTaxable = new Set(variants.filter((v) => v.taxable === false).map((v) => String(v._id)));
     const storesWithOverrides = [...cfgByStore.entries()].filter(([, c]) => (c.taxOverrides ?? []).length > 0).map(([id]) => id);
-    const productInfo = new Map<string, { categoryId: string | null; subCategoryId: string | null; name: string; tags: string[] }>();
+    const productInfo = new Map<string, { categoryId: string | null; subCategoryId: string | null; name: string; tags: string[] } & RuleProduct>();
     const collectionsByStore = new Map<string, any[]>();
     if (storesWithOverrides.length > 0) {
       const productIds = [...new Set(items.filter((i) => storesWithOverrides.includes(i.storeId)).map((i) => i.productId).filter(Boolean))] as string[];
-      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId name tags').lean() : [];
-      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [] });
+      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select(`categoryId subCategoryId name tags ${RULE_PRODUCT_FIELDS}`).lean() : [];
+      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [], vendor: p.vendor, merchantType: p.merchantType });
       const cols: any[] = await collectionModel.find({ storeId: { $in: storesWithOverrides }, isDelete: false }).select('storeId productIds type rules').lean();
+      await attachRuleVariants(productVariantModel, [...productInfo].map(([id, facts]) => ({ id, facts })), cols);
       for (const c of cols) collectionsByStore.set(c.storeId, [...(collectionsByStore.get(c.storeId) ?? []), c]);
     }
     for (const item of items) {
@@ -1818,13 +1820,12 @@ export class CheckoutService {
     const productIds = [...new Set(lines.map((i) => String(i.productId)))];
     if (collectionIds.length === 0) return { products: productIds.map((id) => ({ id })), collections: [] };
     const [products, collections] = await Promise.all([
-      this.databaseService.repositories.productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId tags name').lean(),
+      this.databaseService.repositories.productModel.find({ _id: { $in: productIds } }).select(`categoryId subCategoryId tags name ${RULE_PRODUCT_FIELDS}`).lean(),
       this.databaseService.repositories.collectionModel.find({ _id: { $in: collectionIds }, storeId: coupon.storeId, isDelete: false }).select('type productIds rules').lean(),
     ]);
-    return {
-      products: (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name })),
-      collections: collections as any[],
-    };
+    const facts: TargetProduct[] = (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name, vendor: p.vendor, merchantType: p.merchantType }));
+    await attachRuleVariants(this.databaseService.repositories.productVariantModel, facts.map((f) => ({ id: f.id, facts: f })), collections as any[]);
+    return { products: facts, collections: collections as any[] };
   }
 
   /** Price the already-chosen delivery option again (a free-shipping code was added or removed). Null = none chosen yet. */

@@ -6,6 +6,7 @@ import {
   baseTaxRate, collectionIdsForProduct, isTaxCollectionOff, pricesIncludeTaxFor, resolveItemTaxRate, splitLineTax,
   type StoreTaxConfig, type TaxItemContext,
 } from '../tax/tax-rules.util';
+import { attachRuleVariants, RULE_PRODUCT_FIELDS } from '../common/collection-rules.util';
 import { taxExemptStoreIds } from '../common/tax-exempt.util';
 
 export interface DraftTaxInput {
@@ -43,11 +44,12 @@ export async function computeDraftTax(repos: any, storeId: string, input: DraftT
   const info = new Map<string, TaxItemContext>();
   if ((cfg.taxOverrides ?? []).length > 0 && real.length > 0) {
     const [products, collections]: any[][] = await Promise.all([
-      repos.productModel.find({ _id: { $in: real.map((i) => i.productId) } }).select('categoryId subCategoryId name tags').lean(),
+      repos.productModel.find({ _id: { $in: real.map((i) => i.productId) } }).select(`categoryId subCategoryId name tags ${RULE_PRODUCT_FIELDS}`).lean(),
       repos.collectionModel.find({ storeId, isDelete: false }).select('storeId productIds type rules').lean(),
     ]);
-    for (const p of products) {
-      const product = { id: String(p._id), categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [] };
+    const facts = products.map((p: any) => ({ id: String(p._id), categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [], vendor: p.vendor, merchantType: p.merchantType }));
+    await attachRuleVariants(repos.productVariantModel, facts.map((f) => ({ id: f.id, facts: f })), collections);
+    for (const product of facts) {
       info.set(product.id, { categoryId: product.categoryId, subCategoryId: product.subCategoryId, collectionIds: collectionIdsForProduct(product, collections) });
     }
   }
