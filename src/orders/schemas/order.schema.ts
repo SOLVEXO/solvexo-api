@@ -32,6 +32,10 @@ export class OrderItem {
   @Prop({ type: String, default: null })
   variantId: string | null;
 
+  // A draft order's custom item: not a catalog product (no stock, no reviews).
+  @Prop({ type: Boolean, default: false })
+  custom?: boolean;
+
   // Product bundles (common/bundle.util.ts): snapshot of the components at purchase time (per ONE bundle).
   @Prop({ type: [{ _id: false, productId: String, variantId: String, quantity: Number, name: { type: String, default: null } }], default: [] })
   bundleComponents: { productId: string; variantId: string; quantity: number; name?: string | null }[];
