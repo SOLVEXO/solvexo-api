@@ -37,8 +37,12 @@ export class RewardVoucher {
   @Prop({ type: String, default: null })
   productId: string | null;
 
-  @Prop({ type: String, enum: ['active', 'used', 'expired'], default: 'active' })
-  status: 'active' | 'used' | 'expired';
+  @Prop({ type: String, enum: ['active', 'used', 'expired', 'cancelled'], default: 'active' })
+  status: 'active' | 'used' | 'expired' | 'cancelled';
+
+  /** Given back to the customer if the seller cancels an unused code. */
+  @Prop({ type: Number, default: null })
+  pointsSpent: number | null;
 
   @Prop({ type: String, default: null })
   checkoutId: string | null;

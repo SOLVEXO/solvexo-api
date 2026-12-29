@@ -16,9 +16,16 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { randomBytes } from 'crypto';
-import { loadStoreClock, storeDayKey } from '@/common/store-timezone.util';
+import { formatStoreDate, loadStoreClock, storeDayKey } from '@/common/store-timezone.util';
+import { storefrontOrigin } from '@/common/storefront-origin.util';
+import { isValidObjectId } from 'mongoose';
+import type { CustomerEmailEvent } from '../notifications/customer-email-events';
 
-const EARN_TYPES: LoyaltyTransactionType[] = ['purchase', 'signup', 'review', 'referral', 'birthday'];
+const EARN_TYPES: LoyaltyTransactionType[] = ['purchase', 'signup', 'social', 'review', 'referral', 'birthday'];
+export const SOCIAL_NETWORKS = ['instagram', 'facebook', 'tiktok'] as const;
+export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
+/** How long before points run out the customer is warned. */
+const EXPIRY_WARNING_DAYS = 30;
 /** A birthday must have been saved this long before the day itself, or points start the next year. */
 const BIRTHDAY_NOTICE_DAYS = 30;
 const DAY_MS = 24 * 3600 * 1000;
@@ -104,6 +111,9 @@ export class LoyaltyService {
     if (dto.pointsPerReview !== undefined) program.pointsPerReview = dto.pointsPerReview;
     if (dto.pointsPerReferral !== undefined) program.pointsPerReferral = dto.pointsPerReferral;
     if (dto.pointsPerSignup !== undefined) program.pointsPerSignup = dto.pointsPerSignup;
+    for (const key of ['showRewardsButton', 'rewardsButtonPosition', 'socialFollowPoints', 'instagramUrl', 'facebookUrl', 'tiktokUrl'] as const) {
+      if (dto[key] !== undefined) (program as any)[key] = dto[key];
+    }
     if (dto.referralFriendDiscount !== undefined) program.referralFriendDiscount = dto.referralFriendDiscount;
     if (dto.referralFriendDiscountType !== undefined) program.referralFriendDiscountType = dto.referralFriendDiscountType;
     if (program.referralFriendDiscountType === 'percentage_discount' && program.referralFriendDiscount > 100) {
@@ -222,6 +232,7 @@ export class LoyaltyService {
           title: `You've reached ${member.currentTier} tier!`,
           body: `Congrats — your loyalty tier was upgraded to ${member.currentTier}.`,
           data: { storeId, tier: member.currentTier },
+          email: await this.customerEmail(storeId, userId, 'loyalty_vip_level', { tierName: member.currentTier, pointsBalance: String(member.pointsBalance) }),
         }).catch(() => {});
       } else {
         this.notificationsService.notify({
@@ -231,6 +242,7 @@ export class LoyaltyService {
           title: 'Points earned',
           body: `You earned ${points} loyalty point${points === 1 ? '' : 's'}.`,
           data: { storeId, points },
+          email: await this.customerEmail(storeId, userId, 'loyalty_points_earned', { points: String(points), pointsBalance: String(member.pointsBalance) }),
         }).catch(() => {});
       }
     }
@@ -337,9 +349,10 @@ export class LoyaltyService {
   }
 
   /** Marks a member (creating one if needed) only when `when` still holds. False = someone else already did. */
-  private async claimOnce(storeId: string, userId: string, when: Record<string, unknown>, set: Record<string, unknown>): Promise<boolean> {
+  private async claimOnce(storeId: string, userId: string, when: Record<string, unknown>, set: Record<string, unknown>, addTo?: Record<string, unknown>): Promise<boolean> {
     try {
-      const res: any = await this.r.loyaltyMemberModel.updateOne({ storeId, userId, ...when }, { $set: set }, { upsert: true });
+      const update = addTo ? { $addToSet: addTo } : { $set: set };
+      const res: any = await this.r.loyaltyMemberModel.updateOne({ storeId, userId, ...when }, update, { upsert: true });
       return (res.modifiedCount ?? 0) > 0 || (res.upsertedCount ?? 0) > 0;
     } catch (e: any) {
       if (e?.code === 11000) return false; // the member exists and no longer matches
@@ -396,6 +409,90 @@ export class LoyaltyService {
     if (!program.isEnabled || program.pointsPerReview <= 0) return null;
     if (!(await this.planAllowsLoyalty(storeId))) return null;
     return this.awardPoints(storeId, userId, 'review', program.pointsPerReview, { description: 'Verified purchase review' });
+  }
+
+  /** The store's own customer email for a loyalty event (the store switches it on/off and edits it). Never throws. */
+  private async customerEmail(storeId: string, userId: string, event: CustomerEmailEvent, vars: Record<string, string>) {
+    try {
+      const [user, store]: any[] = await Promise.all([
+        this.r.userModel.findById(userId).select('name').lean(),
+        this.r.storeModel.findById(storeId).select('slug primaryDomain').lean(),
+      ]);
+      if (!store) return undefined;
+      const rewardsUrl = `${storefrontOrigin(store)}/loyalty`;
+      // `subject`/`html` are only used if the store's template cannot be built.
+      return {
+        subject: 'Your rewards were updated', html: `<p><a href="${rewardsUrl}">View your rewards</a></p>`,
+        event, vars: { ...vars, customerName: user?.name ?? '', rewardsUrl }, cta: { label: 'View your rewards', url: rewardsUrl },
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ── SOCIAL FOLLOW ─────────────────────────────────────────────────────────
+
+  async claimSocialFollow(storeId: string, userId: string, network: SocialNetwork) {
+    const program = await this.getOrCreateProgram(storeId);
+    if (!program.isEnabled || !(program.socialFollowPoints > 0) || !program[`${network}Url`] || !(await this.planAllowsLoyalty(storeId))) {
+      throw new BadRequestException('This store does not give points for that right now.');
+    }
+    if (!(await this.claimOnce(storeId, userId, { socialClaimed: { $ne: network } }, {}, { socialClaimed: network }))) {
+      throw new BadRequestException('You already have the points for that.');
+    }
+    await this.awardPoints(storeId, userId, 'social', program.socialFollowPoints, { description: `Followed on ${network}` });
+    return { success: true, message: 'Points added', data: { points: program.socialFollowPoints } };
+  }
+
+  /** What the floating storefront button needs; safe for anyone to read. */
+  async getPublicProgram(storeId: string) {
+    const program: any = await this.r.loyaltyProgramModel.findOne({ storeId }).lean();
+    if (!program?.isEnabled || !program.showRewardsButton || !(await this.planAllowsLoyalty(storeId))) {
+      return { success: true, data: { show: false } };
+    }
+    return {
+      success: true,
+      data: {
+        show: true,
+        position: program.rewardsButtonPosition ?? 'left',
+        earn: {
+          perCurrency: program.pointsPerDollar, review: program.pointsPerReview,
+          signup: program.pointsPerSignup, birthday: program.birthdayBonusPoints,
+          referral: program.pointsPerReferral,
+        },
+      },
+    };
+  }
+
+  // ── CANCELLING A REDEEMED CODE ────────────────────────────────────────────
+
+  /** The seller cancels an unused code; the customer gets the points back. */
+  async cancelVoucher(sellerId: string, storeId: string, voucherId: string) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    if (!isValidObjectId(voucherId)) throw new NotFoundException('Voucher not found');
+    const voucher: any = await this.r.rewardVoucherModel.findOneAndUpdate(
+      { _id: voucherId, storeId, status: 'active', isDelete: false }, { $set: { status: 'cancelled' } },
+    ).lean();
+    if (!voucher) throw new BadRequestException('Only a code that has not been used can be cancelled');
+    let points = 0;
+    if (voucher.rewardId !== 'referral') {
+      const reward: any = await this.r.rewardModel.findById(voucher.rewardId).select('pointsCost').lean();
+      points = voucher.pointsSpent ?? reward?.pointsCost ?? 0;
+      await this.r.rewardModel.updateOne({ _id: voucher.rewardId, redeemedCount: { $gt: 0 } }, { $inc: { redeemedCount: -1 } });
+    }
+    if (points > 0) {
+      // Straight to the balance, also when the program has since been switched off; it never counts towards a level.
+      const member = await this.changeBalance(storeId, voucher.userId, points, false, false);
+      await this.r.loyaltyTransactionModel.create({
+        storeId, memberId: String(member._id), userId: voucher.userId, type: 'adjustment', points,
+        balanceAfter: member.pointsBalance, description: `Reward code ${voucher.code} cancelled, points returned`,
+      });
+    }
+    this.activityLogService.log({
+      storeId, category: 'loyalty', action: 'voucher_cancelled',
+      description: `Reward code ${voucher.code} cancelled (${points} points returned)`, actorId: sellerId, actorRole: 'seller',
+    });
+    return { success: true, message: points > 0 ? `Code cancelled, ${points} points returned` : 'Code cancelled' };
   }
 
   private tierOf(program: { tiers?: any[] }, name: string | null): any {
@@ -525,6 +622,10 @@ export class LoyaltyService {
       .sort((a, b) => a.minPoints - b.minPoints)[0] ?? null;
 
     const multiplier = this.tierOf(program, member.currentTier)?.pointsMultiplier ?? 1;
+    const links = Object.fromEntries(SOCIAL_NETWORKS.map(n => [n, (program as any)[`${n}Url`] ?? '']).filter(([, url]) => url));
+    const social = program.socialFollowPoints > 0 && Object.keys(links).length
+      ? { points: program.socialFollowPoints, links, claimed: member.socialClaimed ?? [] }
+      : null;
     const referralOn = program.pointsPerReferral > 0 || program.referralFriendDiscount > 0;
     const referral = referralOn ? {
       points: program.pointsPerReferral,
@@ -542,6 +643,7 @@ export class LoyaltyService {
         })),
         multiplier,
         referral,
+        social,
         pointsBalance: member.pointsBalance,
         lifetimePoints: member.lifetimePoints,
         currentTier: member.currentTier,
@@ -719,6 +821,7 @@ export class LoyaltyService {
         voucher = await this.r.rewardVoucherModel.create({
           storeId, userId, rewardId, code: generateVoucherCode(),
           type: reward.type === 'incremental_discount' ? 'fixed_discount' : reward.type,
+          pointsSpent: cost,
           discountValue: value, productId: reward.productId, expiresAt,
         });
       } catch (e: any) {
@@ -757,7 +860,7 @@ export class LoyaltyService {
     const skip = (page - 1) * limit;
 
     const filter: Record<string, unknown> = { storeId };
-    if (query.status && ['active', 'used', 'expired'].includes(query.status)) {
+    if (query.status && ['active', 'used', 'expired', 'cancelled'].includes(query.status)) {
       filter.status = query.status;
     }
 
@@ -802,6 +905,7 @@ export class LoyaltyService {
       if (!((program.pointsExpiryMonths as number) >= 1)) continue;
       const cutoff = new Date();
       cutoff.setMonth(cutoff.getMonth() - (program.pointsExpiryMonths as number));
+      await this.warnOfExpiry(program.storeId, program.pointsExpiryMonths as number, cutoff);
 
       const stale = await this.r.loyaltyMemberModel.find({
         storeId: program.storeId, lastActivityAt: { $lt: cutoff }, pointsBalance: { $gt: 0 },
@@ -818,6 +922,30 @@ export class LoyaltyService {
           description: `${expiring} points expired after ${program.pointsExpiryMonths} months of inactivity`,
         });
       }
+    }
+  }
+
+  /** Once per quiet period: tell customers whose points run out within a month. */
+  private async warnOfExpiry(storeId: string, months: number, cutoff: Date) {
+    const soon = new Date(cutoff.getTime() + EXPIRY_WARNING_DAYS * DAY_MS);
+    const members: any[] = await this.r.loyaltyMemberModel.find({
+      storeId, pointsBalance: { $gt: 0 }, lastActivityAt: { $gte: cutoff, $lt: soon },
+      $expr: { $or: [{ $eq: [{ $ifNull: ['$expiryWarnedAt', null] }, null] }, { $lt: ['$expiryWarnedAt', '$lastActivityAt'] }] },
+    }).select('userId pointsBalance lastActivityAt').lean();
+    if (!members.length) return;
+    const clock = await loadStoreClock(this.r.storeModel, storeId);
+    for (const member of members) {
+      await this.r.loyaltyMemberModel.updateOne({ _id: member._id }, { $set: { expiryWarnedAt: new Date() } });
+      const expires = new Date(member.lastActivityAt);
+      expires.setMonth(expires.getMonth() + months);
+      const expiryDate = formatStoreDate(expires, clock);
+      this.notificationsService.notify({
+        recipientId: member.userId, recipientRole: 'user', type: NOTIFICATION_TYPES.LOYALTY_POINTS_EXPIRING,
+        title: 'Your points expire soon',
+        body: `${member.pointsBalance} points expire on ${expiryDate}.`,
+        data: { storeId, points: member.pointsBalance },
+        email: await this.customerEmail(storeId, member.userId, 'loyalty_points_expiring', { pointsBalance: String(member.pointsBalance), expiryDate }),
+      }).catch(() => {});
     }
   }
 

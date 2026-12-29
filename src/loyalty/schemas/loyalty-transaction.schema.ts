@@ -7,6 +7,7 @@ export type LoyaltyTransactionDocument = LoyaltyTransaction & Document;
 export const LOYALTY_TRANSACTION_TYPES = [
   'purchase',   // earned from a completed order
   'signup',     // earned once for creating an account
+  'social',     // earned once per social network
   'review',     // earned from a verified-purchase review
   'referral',   // earned from a successful referral (awarded manually until an affiliate/referral system exists)
   'birthday',   // birthday bonus, once a year

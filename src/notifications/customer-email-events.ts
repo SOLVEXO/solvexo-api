@@ -53,11 +53,14 @@ export const CUSTOMER_EMAIL_EVENTS = [
   'booking_advance_expired',
   'booking_balance_reminder',
   'booking_run_confirmed',
+  'loyalty_points_earned',
+  'loyalty_points_expiring',
+  'loyalty_vip_level',
 ] as const;
 
 export type CustomerEmailEvent = (typeof CUSTOMER_EMAIL_EVENTS)[number];
 
-export type CustomerEmailGroup = 'orders' | 'returns' | 'invoices' | 'digital' | 'bookings';
+export type CustomerEmailGroup = 'orders' | 'returns' | 'invoices' | 'digital' | 'bookings' | 'loyalty';
 
 export interface CustomerEmailEventDef {
   /** Where the email is listed on the seller's Customer emails page. */
@@ -79,6 +82,34 @@ export interface CustomerEmailEventDef {
 const COMMON = ['storeName', 'customerName', 'orderNumber', 'orderUrl'];
 
 export const CUSTOMER_EMAIL_CATALOG: Record<CustomerEmailEvent, CustomerEmailEventDef> = {
+  loyalty_points_earned: {
+    group: 'loyalty',
+    label: 'Points earned',
+    description: 'Sent each time a customer earns loyalty points. Off until you switch it on.',
+    defaultSubject: 'You earned {{points}} points at {{storeName}}',
+    defaultBody: 'Hi {{customerName}},\n\nYou just earned {{points}} points at {{storeName}}. Your balance is now {{pointsBalance}} points.\n\nSpend them here: {{rewardsUrl}}',
+    variables: ['storeName', 'customerName', 'points', 'pointsBalance', 'rewardsUrl'],
+    resendable: false,
+    defaultEnabled: false,
+  },
+  loyalty_points_expiring: {
+    group: 'loyalty',
+    label: 'Points about to expire',
+    description: 'Sent a month before a customer\'s points expire (only if your program has an expiry).',
+    defaultSubject: 'Your {{storeName}} points expire soon',
+    defaultBody: 'Hi {{customerName}},\n\nYou have {{pointsBalance}} points at {{storeName}} and they expire on {{expiryDate}}.\n\nUse them here: {{rewardsUrl}}',
+    variables: ['storeName', 'customerName', 'pointsBalance', 'expiryDate', 'rewardsUrl'],
+    resendable: false,
+  },
+  loyalty_vip_level: {
+    group: 'loyalty',
+    label: 'New VIP level',
+    description: 'Sent when a customer reaches a new VIP level.',
+    defaultSubject: 'You reached {{tierName}} at {{storeName}}',
+    defaultBody: 'Hi {{customerName}},\n\nCongratulations! You are now a {{tierName}} member of {{storeName}}. Your balance is {{pointsBalance}} points.\n\nSee your level: {{rewardsUrl}}',
+    variables: ['storeName', 'customerName', 'tierName', 'pointsBalance', 'rewardsUrl'],
+    resendable: false,
+  },
   order_confirmation: {
     group: 'orders',
     label: 'Order confirmation',
@@ -556,6 +587,7 @@ export function templateTags(text: string): string[] {
 
 /** Sample values used by the Preview button. */
 export const CUSTOMER_EMAIL_SAMPLE_VARS: Record<string, string> = {
+  points: '120', pointsBalance: '540', expiryDate: '30 Jan 2027', tierName: 'Gold', rewardsUrl: 'https://your-store.example/loyalty',
   questionText: 'Does it shrink after washing?',
   answerText: 'No, the fabric is pre-washed.',
   productUrl: 'https://example.com/product/classic-t-shirt',

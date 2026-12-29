@@ -37,6 +37,21 @@ export class LoyaltyProgram {
   @Prop({ type: Number, default: 0 })
   pointsPerSignup: number;
 
+  /** Floating "Rewards" button on every storefront page; off until the seller switches it on. */
+  @Prop({ type: Boolean, default: false })
+  showRewardsButton: boolean;
+
+  @Prop({ type: String, enum: ['left', 'right'], default: 'left' })
+  rewardsButtonPosition: 'left' | 'right';
+
+  /** Points for opening one of the store's social pages (given once per network; a follow cannot be verified). */
+  @Prop({ type: Number, default: 0 })
+  socialFollowPoints: number;
+
+  @Prop({ type: String, default: '' }) instagramUrl: string;
+  @Prop({ type: String, default: '' }) facebookUrl: string;
+  @Prop({ type: String, default: '' }) tiktokUrl: string;
+
   /** What a referred friend gets on their first order; 0 = nothing. */
   @Prop({ type: Number, default: 0 })
   referralFriendDiscount: number;

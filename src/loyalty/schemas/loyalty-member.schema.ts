@@ -42,6 +42,13 @@ export class LoyaltyMember {
   @Prop({ type: [String], default: [] })
   rewardedTiers: string[];
 
+  /** Networks already paid for. */
+  @Prop({ type: [String], default: [] })
+  socialClaimed: string[];
+
+  @Prop({ type: Date, default: null })
+  expiryWarnedAt: Date | null;
+
   /** This member's own share code. */
   @Prop({ type: String, default: null })
   referralCode: string | null;

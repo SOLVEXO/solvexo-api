@@ -16,6 +16,7 @@ import { AwardPointsDto } from './dto/award-points.dto';
 import { RedeemRewardDto } from './dto/redeem-reward.dto';
 import { BirthdayDto } from './dto/birthday.dto';
 import { ClaimReferralDto } from './dto/claim-referral.dto';
+import { SocialFollowDto } from './dto/social-follow.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { actingSellerId } from '../common/acting-seller-id.util';
 
@@ -166,6 +167,19 @@ export class LoyaltyController {
   claimReferral(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: ClaimReferralDto) {
     const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
     return this.loyaltyService.claimReferral(scopedStoreId, req.user.userId, dto.code);
+  }
+
+  @Post(':storeId/social-follow')
+  claimSocialFollow(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: SocialFollowDto) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.claimSocialFollow(scopedStoreId, req.user.userId, dto.network);
+  }
+
+  @Roles('seller', 'staff')
+  @RequirePermission('loyalty.manage')
+  @Post(':storeId/vouchers/:voucherId/cancel')
+  cancelVoucher(@Req() req: any, @Param('storeId') storeId: string, @Param('voucherId') voucherId: string) {
+    return this.loyaltyService.cancelVoucher(actingSellerId(req.user), storeId, voucherId);
   }
 
   @Post(':storeId/redeem')
