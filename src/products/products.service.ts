@@ -2,6 +2,8 @@ import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge
 import { bundleAvailability } from '../common/bundle.util';
 import { preorderPublicView } from '../common/preorder.util';
 import { availableStock } from '../common/stock-availability.util';
+import { omitCostPriceFromVariants } from '../common/product-cost-visibility.util';
+import { compareCheapestVariant } from '../markets/browse-price.util';
 import { normalizeDigital, publicDigitalView } from './digital-input.util';
 import { PREVIEW_PDF_PAGE_COUNT, PREVIEW_WATERMARK_MAX_LENGTH } from './constants/preview.constants';
 import { parseDigitalVersions, VERSION_OPTION_NAME } from './digital-versions.util';
@@ -633,7 +635,7 @@ export class ProductsService {
           ...p,
           sellerName: seller ? seller.name : null,
           sellerVerified: seller ? !!seller.isVerified : false,
-          variants: variantMap[p._id.toString()] || [],
+          variants: omitCostPriceFromVariants(variantMap[p._id.toString()] || []),
         });
       })
     );
@@ -691,11 +693,19 @@ export class ProductsService {
     return (
       products.map((p) => {
         const seller = sellerMap.get(p.sellerId?.toString());
+        const list = variantMap[p._id.toString()] || [];
+        // The same card fields as the store's product list: cards read these, not the variants.
+        const cheapest = [...list].sort(compareCheapestVariant)[0];
         return this.sanitizeDigitalForPublicView({
           ...p,
           sellerName: seller ? seller.name : null,
           sellerVerified: seller ? !!seller.isVerified : false,
-          variants: variantMap[p._id.toString()] || [],
+          variants: omitCostPriceFromVariants(list),
+          defaultVariantPrice: cheapest?.price ?? null,
+          compareAtPrice: cheapest?.compareAtPrice ?? null,
+          variantId: cheapest?._id ?? null,
+          stock: cheapest ? Math.max(0, cheapest.stock ?? 0) : null,
+          inStock: p.type === 'digital' || list.some((v: any) => v.unlimitedStock || v.allowBackorder || availableStock(v) > 0),
         });
       })
     );
