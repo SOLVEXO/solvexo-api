@@ -36,7 +36,8 @@ export interface BuiltCustomerEmail {
 
 export interface NotifyParams {
   recipientId: string;
-  recipientRole: 'user' | 'seller' | 'admin';
+  /** 'staff' gets the in-app bell (and push), never an automatic alert email. */
+  recipientRole: 'user' | 'seller' | 'admin' | 'staff';
   /** The store this notification belongs to — omit for an account-wide event with no single store. */
   storeId?: string;
   type: string;
@@ -240,7 +241,8 @@ export class NotificationsService {
     }
   }
 
-  private async findRecipient(recipientId: string, recipientRole: 'user' | 'seller' | 'admin'): Promise<{ email: string | null } | null> {
+  private async findRecipient(recipientId: string, recipientRole: 'user' | 'seller' | 'admin' | 'staff'): Promise<{ email: string | null } | null> {
+    if (recipientRole === 'staff') return null;
     if (recipientRole === 'admin') {
       const admin: any = await this.databaseService.repositories.adminModel.findById(recipientId).select('email').lean();
       return admin ? { email: admin.email ?? null } : null;

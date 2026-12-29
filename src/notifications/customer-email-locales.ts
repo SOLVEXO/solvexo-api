@@ -387,6 +387,10 @@ export const EMAIL_UI_STRINGS: Record<string, EmailUiStrings> = {
 
 const BASE_DEFAULTS_BY_LOCALE: Record<string, Partial<Record<CustomerEmailEvent, { subject: string; body: string }>>> = {
   ur: {
+    question_answered: {
+      subject: '{{storeName}} نے {{productName}} کے بارے میں آپ کے سوال کا جواب دیا',
+      body: 'سلام {{customerName}},\n\nآپ نے {{productName}} کے بارے میں پوچھا تھا:\n{{questionText}}\n\n{{storeName}} کا جواب:\n{{answerText}}\n\n{{productUrl}}',
+    },
     digital_purchase_delivered: {
       subject: "{{storeName}} سے آپ کی ڈاؤن لوڈز تیار ہیں",
       body: "سلام {{customerName}}،\n\nآپ کی خریداری کا شکریہ! {{productName}} اب آپ کی لائبریری سے ڈاؤن لوڈ کے لیے تیار ہے:\n{{libraryUrl}}\n\nکوئی مسئلہ ہو تو اس ای میل کا جواب دیں۔",

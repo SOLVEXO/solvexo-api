@@ -1831,6 +1831,12 @@ export function validateBlockSettings(blockType: string, settings: Record<string
       break;
     case 'product_questions':
       maxLen(settings.heading, 60, 'settings.heading');
+      maxLen(settings.askLabel, 60, 'settings.askLabel');
+      maxLen(settings.buttonLabel, 30, 'settings.buttonLabel');
+      for (const k of ['buttonColor', 'buttonTextColor']) {
+        const v = (settings as Record<string, unknown>)[k];
+        if (v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v))) throw new BadRequestException(`settings.${k} must be a colour like #AABBCC`);
+      }
       if (settings.showForm !== undefined && typeof settings.showForm !== 'boolean') throw new BadRequestException('settings.showForm must be true or false');
       break;
     case 'product_frequently_bought':
