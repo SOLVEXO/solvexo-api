@@ -228,6 +228,7 @@ export class LoyaltyService {
         this.notificationsService.notify({
           recipientId: userId,
           recipientRole: 'user',
+          storeId,
           type: NOTIFICATION_TYPES.LOYALTY_TIER_UPGRADE,
           title: `You've reached ${member.currentTier} tier!`,
           body: `Congrats — your loyalty tier was upgraded to ${member.currentTier}.`,
@@ -238,6 +239,7 @@ export class LoyaltyService {
         this.notificationsService.notify({
           recipientId: userId,
           recipientRole: 'user',
+          storeId,
           type: NOTIFICATION_TYPES.LOYALTY_POINTS_EARNED,
           title: 'Points earned',
           body: `You earned ${points} loyalty point${points === 1 ? '' : 's'}.`,
@@ -940,7 +942,7 @@ export class LoyaltyService {
       expires.setMonth(expires.getMonth() + months);
       const expiryDate = formatStoreDate(expires, clock);
       this.notificationsService.notify({
-        recipientId: member.userId, recipientRole: 'user', type: NOTIFICATION_TYPES.LOYALTY_POINTS_EXPIRING,
+        recipientId: member.userId, recipientRole: 'user', storeId, type: NOTIFICATION_TYPES.LOYALTY_POINTS_EXPIRING,
         title: 'Your points expire soon',
         body: `${member.pointsBalance} points expire on ${expiryDate}.`,
         data: { storeId, points: member.pointsBalance },
