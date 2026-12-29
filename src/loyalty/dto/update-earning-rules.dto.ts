@@ -24,5 +24,11 @@ export class UpdateEarningRulesDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  pointsPerSignup?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
   birthdayBonusPoints?: number;
 }

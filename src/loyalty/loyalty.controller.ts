@@ -14,6 +14,7 @@ import { CreateRewardDto } from './dto/create-reward.dto';
 import { UpdateRewardDto } from './dto/update-reward.dto';
 import { AwardPointsDto } from './dto/award-points.dto';
 import { RedeemRewardDto } from './dto/redeem-reward.dto';
+import { BirthdayDto } from './dto/birthday.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { actingSellerId } from '../common/acting-seller-id.util';
 
@@ -146,6 +147,12 @@ export class LoyaltyController {
   getMyVouchers(@Req() req: any, @Param('storeId') storeId: string) {
     const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
     return this.loyaltyService.getMyVouchers(scopedStoreId, req.user.userId);
+  }
+
+  @Put(':storeId/my-birthday')
+  setMyBirthday(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: BirthdayDto) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.setMyBirthday(scopedStoreId, req.user.userId, dto.month, dto.day);
   }
 
   @Post(':storeId/redeem')

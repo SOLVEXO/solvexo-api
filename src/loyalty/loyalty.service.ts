@@ -15,8 +15,12 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '@/notifications/notification.types';
 import { randomBytes } from 'crypto';
+import { loadStoreClock, storeDayKey } from '@/common/store-timezone.util';
 
-const EARN_TYPES: LoyaltyTransactionType[] = ['purchase', 'review', 'referral', 'birthday'];
+const EARN_TYPES: LoyaltyTransactionType[] = ['purchase', 'signup', 'review', 'referral', 'birthday'];
+/** A birthday must have been saved this long before the day itself, or points start the next year. */
+const BIRTHDAY_NOTICE_DAYS = 30;
+const DAY_MS = 24 * 3600 * 1000;
 // How long a redeemed reward's voucher code stays claimable at checkout —
 // generous enough that "redeem now, check out later" is never punished, but
 // bounded so an abandoned redemption doesn't sit as a forever-valid code.
@@ -98,6 +102,7 @@ export class LoyaltyService {
     if (dto.pointsPerDollar !== undefined) program.pointsPerDollar = dto.pointsPerDollar;
     if (dto.pointsPerReview !== undefined) program.pointsPerReview = dto.pointsPerReview;
     if (dto.pointsPerReferral !== undefined) program.pointsPerReferral = dto.pointsPerReferral;
+    if (dto.pointsPerSignup !== undefined) program.pointsPerSignup = dto.pointsPerSignup;
     if (dto.birthdayBonusPoints !== undefined) program.birthdayBonusPoints = dto.birthdayBonusPoints;
     await program.save();
 
@@ -236,6 +241,69 @@ export class LoyaltyService {
     }
   }
 
+  /** Once per customer, when their account is first confirmed. */
+  async awardSignupPoints(storeId: string, userId: string) {
+    const program = await this.getOrCreateProgram(storeId);
+    if (!program.isEnabled || !(program.pointsPerSignup > 0)) return null;
+    if (!(await this.planAllowsLoyalty(storeId))) return null;
+    if (!(await this.claimOnce(storeId, userId, { signupAwardedAt: null }, { signupAwardedAt: new Date() }))) return null;
+    return this.awardPoints(storeId, userId, 'signup', program.pointsPerSignup, { description: 'Welcome — account created' });
+  }
+
+  /** Marks a member (creating one if needed) only when `when` still holds. False = someone else already did. */
+  private async claimOnce(storeId: string, userId: string, when: Record<string, unknown>, set: Record<string, unknown>): Promise<boolean> {
+    try {
+      const res: any = await this.r.loyaltyMemberModel.updateOne({ storeId, userId, ...when }, { $set: set }, { upsert: true });
+      return (res.modifiedCount ?? 0) > 0 || (res.upsertedCount ?? 0) > 0;
+    } catch (e: any) {
+      if (e?.code === 11000) return false; // the member exists and no longer matches
+      throw e;
+    }
+  }
+
+  /** The customer saves (or changes) their birthday. */
+  async setMyBirthday(storeId: string, userId: string, month: number, day: number) {
+    const days = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(day) || day < 1 || day > days[month - 1]) {
+      throw new BadRequestException('Choose a real date');
+    }
+    const birthday = `${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const current: any = await this.r.loyaltyMemberModel.findOne({ storeId, userId }).select('birthday').lean();
+    // Saving the same date again must not restart the 30 days.
+    if (current?.birthday !== birthday) {
+      await this.r.loyaltyMemberModel.updateOne({ storeId, userId }, { $set: { birthday, birthdaySetAt: new Date() } }, { upsert: true });
+    }
+    return { success: true, message: 'Birthday saved', data: { birthday } };
+  }
+
+  /** Gives today's birthday points, in each store's own time zone. Safe to run many times a day. */
+  async awardBirthdayPoints(now = new Date()): Promise<number> {
+    const programs: any[] = await this.r.loyaltyProgramModel.find({ isEnabled: true, birthdayBonusPoints: { $gt: 0 } }).lean();
+    let given = 0;
+    for (const program of programs) {
+      if (!(await this.planAllowsLoyalty(program.storeId))) continue;
+      const today = storeDayKey(now, await loadStoreClock(this.r.storeModel, program.storeId));
+      const monthDay = today.slice(5);
+      const year = Number(today.slice(0, 4));
+      // Born on 29 February: celebrated on the 28th in other years.
+      const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+      const days = monthDay === '02-28' && !leap ? ['02-28', '02-29'] : [monthDay];
+      const due: any = {
+        storeId: program.storeId, birthday: { $in: days },
+        birthdaySetAt: { $lte: new Date(now.getTime() - BIRTHDAY_NOTICE_DAYS * DAY_MS) },
+        $or: [{ birthdayAwardedAt: null }, { birthdayAwardedAt: { $lt: new Date(now.getTime() - 360 * DAY_MS) } }],
+      };
+      const members: any[] = await this.r.loyaltyMemberModel.find(due).select('userId').lean();
+      for (const m of members) {
+        const claim: any = await this.r.loyaltyMemberModel.updateOne({ _id: m._id, ...due }, { $set: { birthdayAwardedAt: now } });
+        if (!claim.modifiedCount) continue;
+        await this.awardPoints(program.storeId, m.userId, 'birthday', program.birthdayBonusPoints, { description: 'Happy birthday!' });
+        given++;
+      }
+    }
+    return given;
+  }
+
   /** Called by RatingService after a verified-purchase review with a star rating is created. */
   async awardReviewPoints(storeId: string, userId: string) {
     const program = await this.getOrCreateProgram(storeId);
@@ -355,6 +423,12 @@ export class LoyaltyService {
         lifetimePoints: member.lifetimePoints,
         currentTier: member.currentTier,
         programEnabled: !!program.isEnabled,
+        birthday: member.birthday ?? null,
+        // "Ways to earn", for the storefront.
+        earn: {
+          perCurrency: program.pointsPerDollar, review: program.pointsPerReview,
+          signup: program.pointsPerSignup, birthday: program.birthdayBonusPoints,
+        },
         nextTier: nextTier ? { name: nextTier.name, pointsNeeded: nextTier.minPoints - member.lifetimePoints } : null,
       },
     };

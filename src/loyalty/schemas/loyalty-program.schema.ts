@@ -31,6 +31,9 @@ export class LoyaltyProgram {
   pointsPerReferral: number;
 
   @Prop({ type: Number, default: 0 })
+  pointsPerSignup: number;
+
+  @Prop({ type: Number, default: 0 })
   birthdayBonusPoints: number;
 
   // ── At the till (G3.3, D2) — integers only, in MINOR units of the store currency; null = off ──

@@ -23,6 +23,20 @@ export class LoyaltyMember {
 
   @Prop({ type: Date, default: Date.now })
   lastActivityAt: Date;
+
+  /** 'MM-DD' (no year is asked). Points come once a year, and only if it was saved 30 days before the day (Smile.io's rules). */
+  @Prop({ type: String, default: null })
+  birthday: string | null;
+
+  @Prop({ type: Date, default: null })
+  birthdaySetAt: Date | null;
+
+  @Prop({ type: Date, default: null })
+  birthdayAwardedAt: Date | null;
+
+  /** Set once, so sign-up points are never given twice. */
+  @Prop({ type: Date, default: null })
+  signupAwardedAt: Date | null;
 }
 
 export const LoyaltyMemberSchema = SchemaFactory.createForClass(LoyaltyMember);

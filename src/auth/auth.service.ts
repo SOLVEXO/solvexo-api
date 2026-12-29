@@ -41,6 +41,7 @@ export { reauthMethodsOf };
 import { UsedReauthToken } from './schemas/used-reauth-token.schema';
 import { AppleTokenService } from './apple-token.service';
 import { hashJti } from './portal-cookie.util';
+import { LoyaltyService } from '../loyalty/loyalty.service';
 
 /** An HttpException that already carries a machine-readable `code` (e.g. ACCOUNT_NOT_FOUND) must reach the client unchanged. */
 function hasErrorCode(error: any): boolean {
@@ -78,6 +79,8 @@ export class AuthService {
     @Optional() @InjectModel(UsedReauthToken.name) private readonly usedReauthTokens?: Model<any>,
     // Appended last and optional (positional specs).
     @Optional() private readonly emailService?: EmailService,
+    // Global module; appended last and optional (positional specs).
+    @Optional() private readonly loyaltyService?: LoyaltyService,
   ) {}
 
   /** Shopify's "Log out of all devices": every session of this account ends, this one too. */
@@ -617,6 +620,7 @@ export class AuthService {
   /** Activity log entry "<name> signed up with <method>" for a store buyer's new account (never blocks sign-up). */
   private logCustomerSignup(account: any, method: string): void {
     if (!account?.storeId) return;
+    this.loyaltyService?.awardSignupPoints(String(account.storeId), String(account._id)).catch(() => undefined);
     this.activityLogService
       .log({
         storeId: String(account.storeId),
