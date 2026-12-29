@@ -787,11 +787,17 @@ export class RatingService {
     if (review.status !== 'pending')
       throw new BadRequestException('Only a pending review can be approved');
 
-    await ratingModel.findByIdAndUpdate(reviewId, { status: 'published' });
+    // Conditional, so two approvals at once give the points once.
+    const approved = await ratingModel.findOneAndUpdate({ _id: reviewId, status: 'pending' }, { status: 'published' });
+    if (!approved) throw new BadRequestException('Only a pending review can be approved');
 
     if (review.rating) {
       await this.recalcProductRating(review.productId);
       await this.recalcStoreRating(review.storeId);
+    }
+
+    if (review.isVerifiedPurchase && review.rating && review.storeId && review.userId) {
+      this.loyaltyService.awardReviewPoints(String(review.storeId), String(review.userId)).catch(() => {});
     }
 
     return { success: true, message: 'Review approved and published' };

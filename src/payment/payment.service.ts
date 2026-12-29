@@ -2117,7 +2117,14 @@ export class PaymentService {
   }
 
   private async assertCouponStillUsable(checkout: any) {
-    if (checkout?.couponSourceType === 'reward_voucher') return;
+    if (checkout?.couponSourceType === 'reward_voucher') {
+      const voucher: any = await this.databaseService.repositories.rewardVoucherModel
+        .findOne({ storeId: checkout.couponStoreId, code: checkout.couponCode, isDelete: false }).select('status checkoutId').lean();
+      if (!voucher || (voucher.status !== 'active' && voucher.checkoutId !== String(checkout._id))) {
+        throw new BadRequestException('This reward code has already been used — remove it to continue.');
+      }
+      return;
+    }
     for (const code of appliedCodes(checkout)) await this.assertOneCouponUsable(checkout, code);
   }
 
@@ -2672,15 +2679,46 @@ export class PaymentService {
       }
       throw new BadRequestException('This checkout is already being placed. Please check your orders.');
     }
+    let tookReward = false;
     try {
+      tookReward = await this.takeRewardVoucher(checkout, !!(rest[2]?.isPaid || rest[3]?.isPaid));
       const created = await this.createOrderUnclaimed(userId, checkout, ...(rest as [any, any]));
       await this.stampB2B(checkout, created, orderModel, rest[2]?.paymentType);
       if (rest[2]?.paymentType === 'cash_on_delivery') await this.codProtection?.stampOrders(checkout, created, userId).catch((e: any) => console.error('COD protection stamp failed (order placed):', e?.message));
       return created;
     } catch (err) {
       await checkoutModel.updateOne({ _id: checkout._id }, { $set: { orderPlacementClaimedAt: null } }).catch(() => undefined);
+      if (tookReward) await this.releaseRewardVoucher(checkout);
       throw err;
     }
+  }
+
+  /**
+   * Marks the reward code used BEFORE the order exists, in one conditional write, so two open checkouts cannot both use it.
+   * With nothing paid yet the second order is refused; when money was already taken the order stands and the seller is told.
+   */
+  private async takeRewardVoucher(checkout: any, alreadyPaid: boolean): Promise<boolean> {
+    if (checkout?.couponSourceType !== 'reward_voucher' || !checkout.couponCode) return false;
+    const taken: any = await this.databaseService.repositories.rewardVoucherModel.updateOne(
+      { storeId: checkout.couponStoreId, code: checkout.couponCode, isDelete: false, $or: [{ status: 'active' }, { checkoutId: String(checkout._id) }] },
+      { status: 'used', usedAt: new Date(), checkoutId: String(checkout._id) },
+    );
+    if ((taken.matchedCount ?? taken.modifiedCount ?? 0) > 0) return true;
+    if (!alreadyPaid) throw new BadRequestException('This reward code has already been used — remove it to continue.');
+    this.activityLogService.log({
+      storeId: checkout.couponStoreId, category: 'loyalty', action: 'reward_code_used_twice',
+      description: `Reward code ${checkout.couponCode} was already used when a second paid order was placed with it`,
+      actorId: String(checkout.userId), actorRole: 'user', isSecurityAlert: true, targetId: String(checkout._id), targetType: 'checkout',
+    });
+    return false;
+  }
+
+  /** The order was not placed after all: the code is usable again. */
+  private async releaseRewardVoucher(checkout: any): Promise<void> {
+    await this.databaseService.repositories.rewardVoucherModel.updateOne(
+      { storeId: checkout.couponStoreId, code: checkout.couponCode, checkoutId: String(checkout._id), orderId: null },
+      { status: 'active', usedAt: null, checkoutId: null },
+    ).catch(() => undefined);
   }
 
   /**
@@ -3291,8 +3329,8 @@ export class PaymentService {
     if (checkout.couponCode) {
       if (checkout.couponSourceType === 'reward_voucher') {
         await this.databaseService.repositories.rewardVoucherModel.updateOne(
-          { storeId: checkout.couponStoreId, code: checkout.couponCode, status: 'active' },
-          { status: 'used', usedAt: new Date(), checkoutId: String(checkout._id), orderId: String(createdOrders[0]?._id ?? '') },
+          { storeId: checkout.couponStoreId, code: checkout.couponCode, checkoutId: String(checkout._id) },
+          { orderId: String(createdOrders[0]?._id ?? '') },
         );
       } else {
         for (const usedCode of appliedCodes(checkout)) {

@@ -137,12 +137,29 @@ export class LoyaltyService {
 
   // ── MEMBERS & LEDGER ──────────────────────────────────────────────────────
 
-  private async getOrCreateMember(storeId: string, userId: string) {
-    let member = await this.r.loyaltyMemberModel.findOne({ storeId, userId });
-    if (!member) {
-      member = await this.r.loyaltyMemberModel.create({ storeId, userId });
+  /**
+   * One database write, so awards arriving together never overwrite each other. Only taking back points for returned goods
+   * may push a balance below zero (the customer already spent them); they cannot redeem again until it is positive.
+   */
+  private async changeBalance(storeId: string, userId: string, points: number, isEarn: boolean, mayGoNegative: boolean): Promise<any> {
+    const sum = { $add: [{ $ifNull: ['$pointsBalance', 0] }, points] };
+    const run = () => this.r.loyaltyMemberModel.findOneAndUpdate(
+      { storeId, userId },
+      [{ $set: {
+        // A manual debit stops at zero, and never "repairs" a balance that is already below it.
+        pointsBalance: mayGoNegative ? sum : { $max: [{ $min: [0, { $ifNull: ['$pointsBalance', 0] }] }, sum] },
+        lifetimePoints: { $add: [{ $ifNull: ['$lifetimePoints', 0] }, isEarn ? points : 0] },
+        currentTier: { $ifNull: ['$currentTier', null] },
+        lastActivityAt: new Date(),
+      } }],
+      { upsert: true, new: true, updatePipeline: true },
+    );
+    try {
+      return await run();
+    } catch (e: any) {
+      if (e?.code !== 11000) throw e; // two first awards created the member together
+      return await run();
     }
-    return member;
   }
 
   /**
@@ -152,20 +169,21 @@ export class LoyaltyService {
    */
   async awardPoints(storeId: string, userId: string, type: LoyaltyTransactionType, points: number, opts: { orderId?: string; description?: string } = {}) {
     const program = await this.getOrCreateProgram(storeId);
-    if (!program.isEnabled) return null;
+    // A switched-off program earns nothing, but points given for goods that came back are still taken away.
+    const takingBack = type === 'adjustment' && points < 0 && !!opts.orderId;
+    if (!program.isEnabled && !takingBack) return null;
     if (points === 0) return null;
 
-    const member = await this.getOrCreateMember(storeId, userId);
     const isEarn = EARN_TYPES.includes(type);
+    const member = await this.changeBalance(storeId, userId, points, isEarn, takingBack);
     const previousTier = member.currentTier;
-
-    member.pointsBalance = Math.max(0, member.pointsBalance + points);
     if (isEarn) {
-      member.lifetimePoints += points;
-      member.currentTier = this.computeTier(member.lifetimePoints, program.tiers as any);
+      const tier = this.computeTier(member.lifetimePoints, program.tiers as any);
+      if (tier !== previousTier) {
+        await this.r.loyaltyMemberModel.updateOne({ _id: member._id }, { $set: { currentTier: tier } });
+        member.currentTier = tier;
+      }
     }
-    member.lastActivityAt = new Date();
-    await member.save();
 
     const tx = await this.r.loyaltyTransactionModel.create({
       storeId, memberId: String(member._id), userId, type, points,
@@ -230,7 +248,8 @@ export class LoyaltyService {
     const program = await this.getOrCreateProgram(storeId);
     if (!program.isEnabled) return null;
     if (!(await this.planAllowsLoyalty(storeId))) return null;
-    const points = Math.round(subtotal * program.pointsPerDollar * multiplier);
+    if (await this.r.loyaltyTransactionModel.findOne({ storeId, orderId, type: 'purchase' }).lean()) return null;
+    const points = Math.round(await this.keptAmount(storeId, orderId, subtotal) * program.pointsPerDollar * multiplier);
     if (points <= 0) return null;
     const description = multiplier > 1
       ? `Order #${orderId} completed (${multiplier}x member bonus)`
@@ -245,9 +264,35 @@ export class LoyaltyService {
    */
   async clawbackPurchasePoints(storeId: string, userId: string, orderId: string, refundAmount: number) {
     const program = await this.getOrCreateProgram(storeId);
-    const points = Math.round(refundAmount * program.pointsPerDollar);
+    // Never more than this order actually gave, minus what was already taken back.
+    const rows: any[] = await this.r.loyaltyTransactionModel.find({ storeId, userId, orderId }).select('type points').lean();
+    const earned = rows.filter(t => t.type === 'purchase').reduce((n, t) => n + t.points, 0);
+    const takenBack = rows.filter(t => t.type === 'adjustment' && t.points < 0).reduce((n, t) => n - t.points, 0);
+    // Everything sent back: exactly what the order gave, even if the earning rate has changed since (as Smile.io does).
+    const points = (await this.allSentBack(storeId, orderId, refundAmount))
+      ? earned - takenBack
+      : Math.min(Math.round(refundAmount * program.pointsPerDollar), earned - takenBack);
     if (points <= 0) return null;
     return this.awardPoints(storeId, userId, 'adjustment', -points, { orderId, description: `Refund adjustment — Order #${orderId}` });
+  }
+
+  private async allSentBack(storeId: string, orderId: string, amount: number): Promise<boolean> {
+    const order: any = await this.r.orderModel.findById(orderId).select('sellerOrders').lean();
+    const so = order?.sellerOrders?.find((s: any) => s.storeId === storeId);
+    if (!so) return false;
+    const items: any[] = so.items ?? [];
+    return amount >= (so.subtotal || 0) - 0.005
+      || (items.length > 0 && items.every((i) => i.status === 'cancelled' || i.status === 'refunded' || i.returnStatus === 'refunded'));
+  }
+
+  /** The order's subtotal without lines that were cancelled or sent back before the points were given. */
+  private async keptAmount(storeId: string, orderId: string, subtotal: number): Promise<number> {
+    const order: any = await this.r.orderModel.findById(orderId).select('sellerOrders').lean();
+    const so = order?.sellerOrders?.find((s: any) => s.storeId === storeId);
+    const gone = (so?.items ?? [])
+      .filter((i: any) => i.status === 'cancelled' || i.status === 'refunded' || i.returnStatus === 'refunded')
+      .reduce((n: number, i: any) => n + (i.totalPrice || 0), 0);
+    return Math.max(0, subtotal - gone);
   }
 
   /** Seller manually credits/debits a member — covers birthday/referral bonuses until those flows are automated. */
@@ -295,7 +340,8 @@ export class LoyaltyService {
   /** Buyer-facing — their own balance/tier for this store. */
   async getMyBalance(storeId: string, userId: string) {
     const program = await this.getOrCreateProgram(storeId);
-    const member = await this.getOrCreateMember(storeId, userId);
+    const member: any = (await this.r.loyaltyMemberModel.findOne({ storeId, userId }).lean())
+      ?? { pointsBalance: 0, lifetimePoints: 0, currentTier: null };
     const nextTier = (program.tiers as any[])
       .filter(t => t.minPoints > member.lifetimePoints)
       .sort((a, b) => a.minPoints - b.minPoints)[0] ?? null;
@@ -399,6 +445,7 @@ export class LoyaltyService {
    */
   async redeemReward(storeId: string, userId: string, rewardId: string) {
     await this.entitlementsService.assertFeatureAllowed(storeId, 'loyaltyProgramAllowed', 'The Loyalty & Rewards program');
+    if (!(await this.getOrCreateProgram(storeId)).isEnabled) throw new BadRequestException('This store\'s rewards program is not active right now.');
     const reward = await this.r.rewardModel.findOne({ _id: rewardId, storeId, isActive: true, isDelete: false });
     if (!reward) throw new NotFoundException('Reward not found or inactive');
 
@@ -519,6 +566,8 @@ export class LoyaltyService {
     const programs = await this.r.loyaltyProgramModel.find({ isEnabled: true, pointsExpiryMonths: { $ne: null } });
 
     for (const program of programs) {
+      // A saved 0 (from before it was refused) must never wipe everyone's points.
+      if (!((program.pointsExpiryMonths as number) >= 1)) continue;
       const cutoff = new Date();
       cutoff.setMonth(cutoff.getMonth() - (program.pointsExpiryMonths as number));
 

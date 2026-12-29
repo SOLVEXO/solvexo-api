@@ -378,7 +378,6 @@ export class OrderReturnsService {
             refundNote = `${granted.toFixed(2)} ${buyerCurrency} was paid outside the platform - refund it to the customer yourself`;
           }
         }
-        this.loyalty.clawbackPurchasePoints(storeId, order.userId, orderId, granted).catch(() => {});
       }
 
       // Gift-card / store-credit balances the buyer used on these lines come back - a return is a refund too.
@@ -395,6 +394,8 @@ export class OrderReturnsService {
           .catch((e: any) => console.error('Store credit reversal failed (return refund):', e?.message));
       }
     }
+    // Points go back with the goods, also when nothing was paid yet (cash on delivery never marked paid).
+    this.loyalty.clawbackPurchasePoints(storeId, order.userId, orderId, order.isPaid ? granted : wanted).catch(() => {});
     await this.recomputeRollup(orderId, soIndex);
 
     const names = lines.map((l) => l.item.name).join(', ');
