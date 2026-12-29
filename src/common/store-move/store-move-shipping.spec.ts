@@ -71,7 +71,7 @@ describe('Shopify delivery profile mapping', () => {
     expect(p.zones[0]).toMatchObject({ country: 'PK', province: 'Sindh', price: 300 });
     expect(mapShopifyShipping(profile([rate('5', [], 'USD')]), 'PKR')[0].zones).toEqual([]);
     expect(mapShopifyShipping(profile([rate('5', [{ field: 'TOTAL_WEIGHT', operator: 'LESS_THAN_OR_EQUAL_TO', conditionCriteria: { value: 2 } }])]), 'PKR')[0].problems.join(' ')).toMatch(/weight or order value/);
-    expect(mapShopifyShipping(profile([rate('5')], [{ code: { restOfWorld: true } }]), 'PKR')[0].problems.join(' ')).toMatch(/Rest of world/);
+    expect(mapShopifyShipping(profile([rate('5')], [{ code: { restOfWorld: true } }]), 'PKR')[0].zones[0]).toMatchObject({ country: 'Rest of world', price: 5 });
     expect(mapShopifyShipping({ default: false, name: 'Heavy' }, 'PKR')[0].problems.join(' ')).toMatch(/product-specific/);
   });
 });

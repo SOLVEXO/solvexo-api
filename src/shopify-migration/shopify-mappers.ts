@@ -349,7 +349,8 @@ export function mapShopifyShipping(profile: any, storeCurrency: string): MovedSh
       const zones: MovedShippingZone[] = [];
       if (price != null) {
         for (const c of zn?.zone?.countries ?? []) {
-          if (c?.code?.restOfWorld || !c?.code?.countryCode) { problems.push('"Rest of world" was not brought over: add the countries you ship to.'); continue; }
+          if (c?.code?.restOfWorld) { zones.push({ country: 'Rest of world', province: null, name: title, price, freeAbove }); continue; }
+          if (!c?.code?.countryCode) { problems.push('A zone entry without a country was not brought over: add the countries you ship to.'); continue; }
           const provinces: any[] = c.provinces ?? [];
           if (provinces.length) for (const p of provinces) zones.push({ country: c.code.countryCode, province: String(p.name ?? p.code), name: title, price, freeAbove });
           else zones.push({ country: c.code.countryCode, province: null, name: title, price, freeAbove });

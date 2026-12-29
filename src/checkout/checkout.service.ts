@@ -21,7 +21,7 @@ import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
 import { copiesLeft } from '@/common/digital-copies.util';
 import { isValidObjectId } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
-import { localAreaMatch, meetsMinOrderAmount, postcodeMatch, zoneCoversAddress } from '@/shipping-zones/shipping-zone-match.util';
+import { countriesServedElsewhere, isRestOfWorld, localAreaMatch, meetsMinOrderAmount, postcodeMatch, restOfWorldCovers, zoneCoversAddress } from '@/shipping-zones/shipping-zone-match.util';
 import { GENERAL_GROUP_KEY, ShippingSelection, addressRequired, groupItemsByProfile, normalizeSelections, radiusMatch, zoneInGroup } from '@/shipping-zones/shipping-profile.util';
 import { ShippingProfilesService } from '@/shipping-zones/shipping-profiles.service';
 import { resolveRegionRate as resolveTaxRegionRate, shippingTaxFromRate } from '@/tax/shipping-tax.util';
@@ -1276,7 +1276,14 @@ export class CheckoutService {
           ?? (await addressModel.findOne({ userId, isDelete: false }).sort({ createdAt: 1 }));
       if (!deliveryAddress) throw new BadRequestException('Please add a delivery address, or choose local pickup.');
       for (const s of selectedZones) {
-        if (s.zone.zoneType === 'shipping' && !zoneCoversAddress(s.zone, deliveryAddress)) {
+        let covered = true;
+        if (s.zone.zoneType === 'shipping' && isRestOfWorld(s.zone)) {
+          const others: any[] = await this.databaseService.repositories.shippingZoneModel.find({ storeId: s.zone.storeId, isDelete: false, status: 'active' }).select('country profileId zoneType').lean();
+          covered = restOfWorldCovers(deliveryAddress, countriesServedElsewhere(s.zone, others));
+        } else if (s.zone.zoneType === 'shipping') {
+          covered = zoneCoversAddress(s.zone, deliveryAddress);
+        }
+        if (!covered) {
           throw new BadRequestException('This shipping option does not deliver to your address.');
         }
         if (s.zone.zoneType !== 'local_delivery') continue;
@@ -1668,6 +1675,8 @@ export class CheckoutService {
         if (userId && !meetsMinOrderAmount(plain, zoneCtx.subtotal)) return null; // below this option's minimum order
         if (price == null) return null; // weight/price zone with no tier covering this cart — not offered
         const extra: Record<string, unknown> = { profileId: plain.profileId ?? null, groupKey };
+        // Worked out from every zone, also ones hidden from this cart, so the buyer is offered exactly what checkout accepts.
+        if (isRestOfWorld(plain)) extra.excludedCountries = countriesServedElsewhere(plain, ownZones as any[]);
         if (plain.zoneType === 'local_delivery' && plain.radiusKm != null) {
           if (!originCoords.has(groupKey)) {
             originCoords.set(groupKey, await this.profilesService.resolveOriginCoords(storeId, groupKey === GENERAL_GROUP_KEY ? null : groupKey));

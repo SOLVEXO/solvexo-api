@@ -32,6 +32,26 @@ export function meetsMinOrderAmount(zone: { minOrderAmount?: number | null }, su
 const norm = (v?: string | null) => String(v ?? '').trim().toLowerCase();
 type Place = { country?: string | null; city?: string | null; state?: string | null; addressLine1?: string | null };
 
+/** Shopify "Rest of world": stored as the zone's country; it serves every country no other zone of that profile names. */
+export const REST_OF_WORLD = 'Rest of world';
+export const isRestOfWorld = (zone: { country?: string | null }) => norm(zone.country) === norm(REST_OF_WORLD);
+
+const countryKey = (c?: string | null) => toCountryCode(c) ?? norm(c);
+
+/** The countries the other (named) zones of the same profile already serve. */
+export function countriesServedElsewhere(zone: { profileId?: unknown }, zones: { country?: string | null; profileId?: unknown; zoneType?: string | null }[]): string[] {
+  const profile = String(zone.profileId ?? '');
+  return [...new Set(zones
+    .filter((z) => (z.zoneType ?? 'shipping') === 'shipping' && !isRestOfWorld(z) && String(z.profileId ?? '') === profile)
+    .map((z) => countryKey(z.country))
+    .filter(Boolean))];
+}
+
+export function restOfWorldCovers(address: Place, servedElsewhere: string[]): boolean {
+  const got = countryKey(address.country);
+  return !!got && !servedElsewhere.includes(got);
+}
+
 /**
  * A normal shipping zone applies only inside its own country, and, when the seller narrowed it, only to that city (or
  * that province). The buyer's browser picks the zone id, so this is checked on the server.
