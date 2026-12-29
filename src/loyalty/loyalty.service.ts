@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { diffFields } from '@/activity-log/activity-log-format.util';
-import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { StoreCreditService } from '@/store-credit/store-credit.service';
 import { DatabaseService } from '@/database/databaseservice';
 import { ActivityLogService } from '@/activity-log/activity-log.service';
 import { UpdateProgramDto } from './dto/update-program.dto';
@@ -32,6 +33,7 @@ export class LoyaltyService {
     private readonly activityLogService: ActivityLogService,
     private readonly entitlementsService: EntitlementsService,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly storeCreditService?: StoreCreditService,
   ) {}
 
   private get r() {
@@ -352,6 +354,7 @@ export class LoyaltyService {
         pointsBalance: member.pointsBalance,
         lifetimePoints: member.lifetimePoints,
         currentTier: member.currentTier,
+        programEnabled: !!program.isEnabled,
         nextTier: nextTier ? { name: nextTier.name, pointsNeeded: nextTier.minPoints - member.lifetimePoints } : null,
       },
     };
@@ -363,12 +366,7 @@ export class LoyaltyService {
     await this.verifyStoreOwnership(storeId, sellerId);
     await this.entitlementsService.assertFeatureAllowed(storeId, 'loyaltyProgramAllowed', 'The Loyalty & Rewards program');
 
-    if (dto.type === 'fixed_discount' && dto.discountValue === undefined) {
-      throw new BadRequestException('discountValue is required for fixed_discount rewards');
-    }
-    if (dto.type === 'free_product' && !dto.productId) {
-      throw new BadRequestException('productId is required for free_product rewards');
-    }
+    this.assertRewardMakesSense(dto);
 
     const reward = await this.r.rewardModel.create({
       storeId, name: dto.name, description: dto.description ?? null,
@@ -384,6 +382,22 @@ export class LoyaltyService {
     });
 
     return { success: true, message: 'Reward created', data: reward };
+  }
+
+  private assertRewardMakesSense(r: { type: string; discountValue?: number | null; productId?: string | null }) {
+    const value = Number(r.discountValue);
+    if (r.type === 'free_product' && !r.productId) throw new BadRequestException('Choose the free product for this reward');
+    if (['fixed_discount', 'store_credit', 'incremental_discount'].includes(r.type) && !(value > 0)) throw new BadRequestException('Enter an amount greater than 0');
+    if (r.type === 'percentage_discount' && !(value > 0 && value <= 100)) throw new BadRequestException('Enter a percentage between 1 and 100');
+  }
+
+  /** The buyer's reward codes that can still be used. */
+  async getMyVouchers(storeId: string, userId: string) {
+    const rows: any[] = await this.r.rewardVoucherModel
+      .find({ storeId, userId, status: 'active', isDelete: false, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).limit(20).lean();
+    const rewards: any[] = rows.length ? await this.r.rewardModel.find({ _id: { $in: rows.map(v => v.rewardId) } }).select('name').lean() : [];
+    const names = new Map(rewards.map(x => [String(x._id), x.name]));
+    return { success: true, data: rows.map(v => ({ code: v.code, type: v.type, value: v.discountValue, name: names.get(v.rewardId) ?? 'Reward', expiresAt: v.expiresAt })) };
   }
 
   async getRewards(storeId: string, activeOnly = false) {
@@ -405,6 +419,7 @@ export class LoyaltyService {
     if (!reward) throw new NotFoundException('Reward not found');
 
     const rewardBefore = reward.toObject();
+    this.assertRewardMakesSense({ ...rewardBefore, ...dto } as any);
     Object.assign(reward, dto);
     await reward.save();
     const rewardChanges = diffFields(rewardBefore, reward.toObject(), Object.keys(dto));
@@ -443,15 +458,20 @@ export class LoyaltyService {
    * matching this codebase's existing convention of compensating actions over Mongo
    * sessions). If stock runs out after points were deducted, the points are refunded.
    */
-  async redeemReward(storeId: string, userId: string, rewardId: string) {
+  async redeemReward(storeId: string, userId: string, rewardId: string, stepsInput?: number) {
     await this.entitlementsService.assertFeatureAllowed(storeId, 'loyaltyProgramAllowed', 'The Loyalty & Rewards program');
     if (!(await this.getOrCreateProgram(storeId)).isEnabled) throw new BadRequestException('This store\'s rewards program is not active right now.');
     const reward = await this.r.rewardModel.findOne({ _id: rewardId, storeId, isActive: true, isDelete: false });
     if (!reward) throw new NotFoundException('Reward not found or inactive');
 
+    // "Choose your amount": the buyer spends N steps; every other reward is exactly one.
+    const steps = reward.type === 'incremental_discount' ? Math.max(1, Math.floor(Number(stepsInput) || 1)) : 1;
+    const cost = reward.pointsCost * steps;
+    const value = reward.discountValue == null ? null : Math.round(reward.discountValue * steps * 100) / 100;
+
     const member = await this.r.loyaltyMemberModel.findOneAndUpdate(
-      { storeId, userId, pointsBalance: { $gte: reward.pointsCost } },
-      { $inc: { pointsBalance: -reward.pointsCost }, $set: { lastActivityAt: new Date() } },
+      { storeId, userId, pointsBalance: { $gte: cost } },
+      { $inc: { pointsBalance: -cost }, $set: { lastActivityAt: new Date() } },
       { new: true },
     );
     if (!member) throw new BadRequestException('Insufficient points balance');
@@ -463,7 +483,7 @@ export class LoyaltyService {
       );
       if (!stockOk) {
         // compensating action — refund the points we just deducted
-        await this.r.loyaltyMemberModel.updateOne({ _id: member._id }, { $inc: { pointsBalance: reward.pointsCost } });
+        await this.r.loyaltyMemberModel.updateOne({ _id: member._id }, { $inc: { pointsBalance: cost } });
         throw new BadRequestException('Reward is out of stock');
       }
     } else {
@@ -471,7 +491,7 @@ export class LoyaltyService {
     }
 
     const tx = await this.r.loyaltyTransactionModel.create({
-      storeId, memberId: String(member._id), userId, type: 'redeem', points: -reward.pointsCost,
+      storeId, memberId: String(member._id), userId, type: 'redeem', points: -cost,
       balanceAfter: member.pointsBalance, description: `Redeemed: ${reward.name}`,
     });
 
@@ -480,14 +500,29 @@ export class LoyaltyService {
     // that's this voucher. Redeemable exactly once, at this store's
     // checkout, by this same buyer (see CheckoutService.applyCoupon's
     // reward-voucher fallback).
+    // Store credit has no code: it lands on the customer's balance and checkout uses it from there.
+    if (reward.type === 'store_credit') {
+      try {
+        if (!this.storeCreditService) throw new BadRequestException('Store credit is not available');
+        await this.storeCreditService.adjust(storeId, userId, { amount: value as number, note: `Reward: ${reward.name}` }, { actorId: userId, actorRole: 'user' });
+      } catch (e) {
+        await this.r.loyaltyMemberModel.updateOne({ _id: member._id }, { $inc: { pointsBalance: cost } });
+        await this.r.loyaltyTransactionModel.deleteOne({ _id: tx._id });
+        await this.r.rewardModel.updateOne({ _id: rewardId }, { $inc: { redeemedCount: -1 } });
+        throw e;
+      }
+      return { success: true, message: 'Store credit added', data: { transaction: tx, remainingBalance: member.pointsBalance, voucherCode: null, voucherExpiresAt: null, storeCredit: value } };
+    }
+
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + REWARD_VOUCHER_VALIDITY_DAYS);
     let voucher: any = null;
     for (let attempt = 0; attempt < 3 && !voucher; attempt++) {
       try {
         voucher = await this.r.rewardVoucherModel.create({
-          storeId, userId, rewardId, code: generateVoucherCode(), type: reward.type,
-          discountValue: reward.discountValue, productId: reward.productId, expiresAt,
+          storeId, userId, rewardId, code: generateVoucherCode(),
+          type: reward.type === 'incremental_discount' ? 'fixed_discount' : reward.type,
+          discountValue: value, productId: reward.productId, expiresAt,
         });
       } catch (e: any) {
         if (e?.code !== 11000) throw e; // duplicate code — regenerate and retry
@@ -497,7 +532,7 @@ export class LoyaltyService {
 
     this.activityLogService.log({
       storeId, category: 'loyalty', action: 'reward_redeemed',
-      description: `${reward.name} — ${reward.pointsCost} points`, actorId: userId, actorRole: 'user',
+      description: `${reward.name} — ${cost} points`, actorId: userId, actorRole: 'user',
       targetId: rewardId, targetType: 'reward',
     });
 

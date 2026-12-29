@@ -1402,7 +1402,13 @@ export class CheckoutService {
       }
     }
     // A free-shipping discount CODE (after the automatic one): only its own store's fee, chosen countries, up to its rate limit.
-    if ((checkout as any).couponFreeShipping && checkout.couponStoreId) {
+    if ((checkout as any).couponFreeShipping && checkout.couponStoreId && (checkout as any).couponSourceType === 'reward_voucher') {
+      const rewardStore = String(checkout.couponStoreId);
+      if ((feeByStore.get(rewardStore) ?? 0) > 0) {
+        feeByStore.set(rewardStore, 0);
+        for (const sel of selections) if (sel.storeId === rewardStore) sel.fee = 0;
+      }
+    } else if ((checkout as any).couponFreeShipping && checkout.couponStoreId) {
       const code: any = await this.databaseService.repositories.couponModel
         .findOne({ storeId: checkout.couponStoreId, code: (checkout as any).couponShippingCode ?? checkout.couponCode, discountType: 'free_shipping', isDelete: false })
         .lean();
@@ -2700,7 +2706,48 @@ export class CheckoutService {
     this.revertCouponFromItems(items);
     const storeItems = items.filter((i) => i.storeId === voucher.storeId && i.giftCardValue == null);
 
-    if (voucher.type === 'fixed_discount') {
+    if (voucher.type === 'free_shipping') {
+      // Re-priced below when a delivery option was already chosen; otherwise applied when it is.
+      const chosen = before ?? this.snapshotCheckout(checkout);
+      const sc = await this.settleStoreCredit(checkout, items);
+      const newSubtotal = this.convertedSubtotal(items, checkout.currency, checkout.fxSnapshots as any);
+      this.requoteItemTax(items, checkout);
+      const newTotal = this.checkoutTotal(newSubtotal, checkout);
+      await checkoutModel.findByIdAndUpdate(checkout._id, {
+        items: items.map((i: any) => (i.toObject ? i.toObject() : i)),
+        subtotal: newSubtotal,
+        storeCreditDiscountTotalUSD: sc.applied,
+        totalAmount: newTotal,
+        taxAmount: checkout.taxAmount,
+        includedTaxAmount: checkout.includedTaxAmount ?? 0,
+        couponCode: normalizedCode,
+        couponStoreId: voucher.storeId,
+        couponSourceType: 'reward_voucher',
+        couponFreeShipping: true,
+        couponCodes: [],
+        couponShippingCode: null,
+        couponDiscountTotalUSD: 0,
+      });
+      const shipping = await this.repriceShippingOrRestore(userId, String(checkout._id), chosen);
+      return {
+        success: true,
+        message: 'Reward applied',
+        data: {
+          checkoutId: checkout._id,
+          couponCode: normalizedCode,
+          couponDiscountUSD: 0,
+          freeShipping: true,
+          subtotal: newSubtotal,
+          shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+          taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+          totalAmount: shipping ? shipping.data.totalAmount : newTotal,
+          storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
+          ...this.splitSubtotalsByType(items),
+        },
+      };
+    }
+
+    if (voucher.type === 'fixed_discount' || voucher.type === 'percentage_discount') {
       const eligibleItems = storeItems.filter((i) => !(i.campaignDiscountUSD > 0));
       if (eligibleItems.length === 0) {
         throw new BadRequestException(
@@ -2708,7 +2755,9 @@ export class CheckoutService {
         );
       }
       const eligibleSubtotal = this.round(eligibleItems.reduce((s, i) => s + i.totalPrice, 0));
-      const totalDiscount = Math.min(voucher.discountValue ?? 0, eligibleSubtotal);
+      const totalDiscount = voucher.type === 'percentage_discount'
+        ? this.round(eligibleSubtotal * Math.min(100, voucher.discountValue ?? 0) / 100)
+        : Math.min(voucher.discountValue ?? 0, eligibleSubtotal);
       if (totalDiscount <= 0) {
         throw new BadRequestException("This reward doesn't apply any discount to your cart.");
       }

@@ -25,8 +25,8 @@ export class RewardVoucher {
   @Prop({ required: true, uppercase: true, trim: true })
   code: string;
 
-  @Prop({ required: true, enum: ['fixed_discount', 'free_product'] })
-  type: 'fixed_discount' | 'free_product';
+  @Prop({ required: true, enum: ['fixed_discount', 'percentage_discount', 'free_shipping', 'free_product'] })
+  type: 'fixed_discount' | 'percentage_discount' | 'free_shipping' | 'free_product';
 
   // Denominated in the issuing store's own baseCurrency (mirrors Coupon.currency's
   // seller-scope convention) — captured at redemption time so a later reward-catalog

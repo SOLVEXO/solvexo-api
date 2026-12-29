@@ -141,9 +141,16 @@ export class LoyaltyController {
     return this.loyaltyService.getMyBalance(scopedStoreId, req.user.userId);
   }
 
+  /** The buyer's unused reward codes, so checkout can apply one with a click. */
+  @Get(':storeId/my-vouchers')
+  getMyVouchers(@Req() req: any, @Param('storeId') storeId: string) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.getMyVouchers(scopedStoreId, req.user.userId);
+  }
+
   @Post(':storeId/redeem')
   redeem(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: RedeemRewardDto) {
     const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
-    return this.loyaltyService.redeemReward(scopedStoreId, req.user.userId, dto.rewardId);
+    return this.loyaltyService.redeemReward(scopedStoreId, req.user.userId, dto.rewardId, dto.steps);
   }
 }
