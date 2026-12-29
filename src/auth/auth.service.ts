@@ -3,11 +3,14 @@ import { AdminSecurityService } from './admin-security.service';
 import { AdminTwoFactorService } from './admin-two-factor.service';
 import { MemberTwoFactorService } from './member-two-factor.service';
 import { buildStaffProfile } from '../common/staff-profile.util';
+import { alertNewSignIn } from '../common/login-device.util';
+import { EmailService } from '../otp/services/email.service';
 import {
   Injectable,
   HttpException,
   Optional,
   UnauthorizedException,
+  ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -73,7 +76,20 @@ export class AuthService {
     @Optional() private readonly memberTwoFactor?: MemberTwoFactorService,
     // G6.7: used-token ledger for owner re-authentication with Google/Apple. Appended last and optional (positional specs).
     @Optional() @InjectModel(UsedReauthToken.name) private readonly usedReauthTokens?: Model<any>,
+    // Appended last and optional (positional specs).
+    @Optional() private readonly emailService?: EmailService,
   ) {}
+
+  /** Shopify's "Log out of all devices": every session of this account ends, this one too. */
+  async logoutAll(user: { userId: string; role: string; viewAs?: string }, token?: string) {
+    const repos = this.databaseService.repositories;
+    const model: any = user.viewAs ? null : user.role === 'seller' ? repos.sellerModel : user.role === 'staff' ? repos.staffMemberModel : user.role === 'user' ? repos.userModel : null;
+    if (!model) throw new ForbiddenException('Not available for this account');
+    await model.updateOne({ _id: user.userId }, { $inc: { tokenVersion: 1 } });
+    await this.revokeFamiliesForUser(user.userId, 'logout_all');
+    if (token) await this.redisService.del(token);
+    return { success: true, message: 'Logged out of all devices', data: null };
+  }
 
   /** Tells the platform admins a new seller joined (in-app + email per their preferences). Never throws. */
   private notifyAdminsNewSeller(name: string | undefined, email: string) {
@@ -615,8 +631,15 @@ export class AuthService {
       .catch(() => undefined);
   }
 
+  private alertSellerSignIn(seller: any, ip?: string, userAgent?: string) {
+    const mail = this.emailService;
+    if (!mail) return;
+    void alertNewSignIn(this.databaseService.repositories.sellerModel, seller, (to, subject, html) => mail.sendMail(to, subject, html), userAgent, ip);
+  }
+
   private async issueLoginSession(existingUser: any, role: string, ip?: string, userAgent?: string) {
     if (role === 'user') this.touchBuyerSignIn(existingUser._id);
+    if (role === 'seller') this.alertSellerSignIn(existingUser, ip, userAgent);
     // tokenVersion is embedded so a suspend/deactivate action elsewhere
     // (which bumps the DB value) invalidates this token on its very next
     // request — see JwtAuthGuard's comparison against the current DB value.
@@ -868,7 +891,7 @@ export class AuthService {
   }
 
   /** Social login resolves against the buyer (User) or seller (Seller) collection based on dto.role (default 'user') — same role-picks-the-model pattern as login()/signup(). */
-  async socialLogin(dto: SocialLoginDto, opts: { loginOnly?: boolean } = {}) {
+  async socialLogin(dto: SocialLoginDto, opts: { loginOnly?: boolean; ip?: string; userAgent?: string } = {}) {
     try {
       const meta: { aud?: string } = {};
       const verifiedEmail = await this.verifySocialToken(dto.authProvider, dto.socialId, dto.token, meta);
@@ -896,7 +919,7 @@ export class AuthService {
    * customer-social-login/ for a store's own Google/Facebook app). `verifiedEmail` must come from the
    * provider, never from the client.
    */
-  async finishSocialLogin(dto: SocialLoginDto, verifiedEmail: string | null, opts: { loginOnly?: boolean } = {}) {
+  async finishSocialLogin(dto: SocialLoginDto, verifiedEmail: string | null, opts: { loginOnly?: boolean; ip?: string; userAgent?: string } = {}) {
     try {
       const {
         authProvider,
@@ -1037,6 +1060,7 @@ export class AuthService {
           undefined,
           false,
         );
+        this.alertSellerSignIn(account, opts.ip, opts.userAgent);
       }
 
       const payload = {

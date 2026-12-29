@@ -19,15 +19,15 @@ export class StaffController {
 
   // Public — a staff member has no seller/buyer JWT to present yet.
   @Post(':storeId/login')
-  async login(@Param('storeId') storeId: string, @Body() body: { email: string; password: string }) {
-    return this.staffService.login(storeId, body.email, body.password);
+  async login(@Param('storeId') storeId: string, @Body() body: { email: string; password: string }, @Req() req: any) {
+    return this.staffService.login(storeId, body.email, body.password, { ip: req.ip, userAgent: req.headers['user-agent'] });
   }
 
   // Public: second step of a staff sign-in when two-factor is on.
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('2fa/verify')
-  verifyTwoFactor(@Body() body: { challengeToken: string; code: string }) {
-    return this.staffService.completeTwoFactorLogin(String(body?.challengeToken ?? ''), String(body?.code ?? ''));
+  verifyTwoFactor(@Body() body: { challengeToken: string; code: string }, @Req() req: any) {
+    return this.staffService.completeTwoFactorLogin(String(body?.challengeToken ?? ''), String(body?.code ?? ''), { ip: req.ip, userAgent: req.headers['user-agent'] });
   }
 
   @Get('permissions')

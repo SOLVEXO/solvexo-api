@@ -13,6 +13,7 @@ import { randomBytes, createHash } from 'crypto';
 import { escapeHtml } from '../newsletter/marketing-email.util';
 import { solvexoEmail } from '../notifications/templates/notification-email.template';
 import { buildStaffProfile } from '../common/staff-profile.util';
+import { alertNewSignIn } from '../common/login-device.util';
 import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '../database/databaseservice';
 import { RedisService } from '../redis/redis.service';
@@ -71,7 +72,7 @@ export class StaffService {
    *  `storeId` claim, and `permissions` (resolved from the staff member's
    *  assigned `Role` at THIS moment, not cached anywhere) embedded directly
    *  (see JwtStrategy/PermissionsGuard). */
-  async login(storeId: string, email: string, password: string): Promise<any> {
+  async login(storeId: string, email: string, password: string, from: { ip?: string; userAgent?: string } = {}): Promise<any> {
     const staff = await this.repos.staffMemberModel
       .findOne({ storeId, email: email.toLowerCase().trim(), isDelete: false })
       .select('+passwordHash');
@@ -110,11 +111,11 @@ export class StaffService {
     if (this.memberTwoFactor && (await this.memberTwoFactor.isEnabled('staff', String(staff._id)))) {
       return { success: true, message: 'Enter the code from your authenticator app', data: { twoFactorRequired: true, challengeToken: this.memberTwoFactor.signChallenge('staff', String(staff._id), { tokenVersion: staff.tokenVersion ?? 0, storeId }) } };
     }
-    return this.issueStaffSession(staff, storeId);
+    return this.issueStaffSession(staff, storeId, from);
   }
 
   /** Second login step for staff with two-factor on. */
-  async completeTwoFactorLogin(challengeToken: string, code: string) {
+  async completeTwoFactorLogin(challengeToken: string, code: string, from: { ip?: string; userAgent?: string } = {}) {
     if (!this.memberTwoFactor) throw new UnauthorizedException('Two-factor sign-in is unavailable');
     const c = this.memberTwoFactor.verifyChallenge(challengeToken);
     if (c.kind !== 'staff' || !c.storeId) throw new UnauthorizedException('Your sign-in step expired. Enter your email and password again.');
@@ -124,12 +125,13 @@ export class StaffService {
     if (!owner || owner.isDelete || (owner.status && owner.status !== 'active')) throw new UnauthorizedException('This staff account is inactive');
     const r = await this.memberTwoFactor.verifyCode('staff', c.memberId, code);
     if (!r.ok) throw new UnauthorizedException("That code didn't match. Use the newest code from your app, or a recovery code.");
-    const session: any = await this.issueStaffSession(staff, c.storeId);
+    const session: any = await this.issueStaffSession(staff, c.storeId, from);
     session.data.twoFactor = { usedRecoveryCode: r.usedRecoveryCode, recoveryCodesLeft: r.recoveryCodesLeft };
     return session;
   }
 
-  private async issueStaffSession(staff: any, storeId: string) {
+  private async issueStaffSession(staff: any, storeId: string, from: { ip?: string; userAgent?: string } = {}) {
+    if (from.userAgent) void alertNewSignIn(this.repos.staffMemberModel, staff, (to, subject, html) => this.emailService.sendMail(to, subject, html), from.userAgent, from.ip);
     const permissions = await this.resolvePermissions(storeId, (staff as any).roleId);
     // The owner can ask staff to use two-factor: until they have, the login says so and the app sends them to the setup page.
     const store: any = await this.repos.storeModel.findById(storeId).select('requireStaffTwoFactor').lean();
