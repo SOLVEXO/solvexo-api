@@ -3,6 +3,8 @@ import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '../common/pay-what
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
 import { pickTier, tierUnitPrice } from '../common/quantity-offers.util';
 import { availableStock } from '../common/stock-availability.util';
+import { omitCostPrice } from '../common/product-cost-visibility.util';
+import { publicDigitalView } from '../products/digital-input.util';
 import {
   Injectable,
   Optional,
@@ -21,6 +23,18 @@ import { DiscountsService } from '../discounts/discounts.service';
 import { normalizeGiftRecipient, sameRecipient } from '../common/gift-card-recipient.util';
 import { pickBestAutoDiscount } from '../discounts/auto-discount.util';
 import { productsInCollections } from '../checkout/coupon-targets.util';
+
+/** A buyer's copy of a variant: never the seller's cost price. */
+function buyerVariant(v: any) {
+  return v ? omitCostPrice(v.toObject ? v.toObject() : v) : v;
+}
+
+/** A buyer's copy of a product: digital files and links stay private. */
+function buyerProduct(p: any) {
+  if (!p) return p;
+  const plain = p.toObject ? p.toObject() : p;
+  return plain.digital ? { ...plain, digital: publicDigitalView(plain.digital) } : plain;
+}
 
 @Injectable()
 export class CartService {
@@ -574,8 +588,8 @@ export class CartService {
           message: 'Product already in wishlist',
           data: {
             wishlist: wishlistItem,
-            product,
-            variant,
+            product: buyerProduct(product),
+            variant: buyerVariant(variant),
           },
         };
       }
@@ -608,7 +622,7 @@ export class CartService {
             );
           return {
             message: 'Product already in wishlist',
-            data: { wishlist: existing, product, variant },
+            data: { wishlist: existing, product: buyerProduct(product), variant: buyerVariant(variant) },
           };
         }
         throw err;
@@ -637,8 +651,8 @@ export class CartService {
         message: 'Product added to wishlist successfully',
         data: {
           wishlist: newItem,
-          product,
-          variant,
+          product: buyerProduct(product),
+          variant: buyerVariant(variant),
         },
       };
     } catch (error: any) {
@@ -689,13 +703,13 @@ export class CartService {
         if (existingProduct) {
           // Variant push karo
           if (variant) {
-            existingProduct.variants.push(variant);
+            existingProduct.variants.push(buyerVariant(variant));
           }
         } else {
           // 5️⃣ Naya product add karo
           groupedWishlist.push({
-            product: product,
-            variants: variant ? [variant] : [],
+            product: buyerProduct(product),
+            variants: variant ? [buyerVariant(variant)] : [],
           });
         }
       }
@@ -747,8 +761,8 @@ export class CartService {
         message: 'Wishlist item fetched successfully',
         data: {
           wishlist: wishlistItem,
-          product,
-          variant,
+          product: buyerProduct(product),
+          variant: buyerVariant(variant),
         },
       };
     } catch (error: any) {

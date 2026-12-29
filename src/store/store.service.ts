@@ -2,6 +2,7 @@
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
 import { buyerEmail } from '@/common/buyer-email.util';
 import { publicDigitalView } from '../products/digital-input.util';
+import { omitCostPrice } from '../common/product-cost-visibility.util';
 import { loadOfferContext, tiersForProduct } from '../common/quantity-offers.loader';
 import { maxSavePct } from '../common/quantity-offers.util';
 import { StorefrontCachePurgeService } from '@/storefront/storefront-cache-purge.service';
@@ -2697,7 +2698,8 @@ export class StoreService {
       if (typeof v.stock === 'number' && v.stock < 0) v.stock = 0;
       if (!cheapestByProduct.has(v.productId)) cheapestByProduct.set(v.productId, v);
       if (!variantsByProduct.has(v.productId)) variantsByProduct.set(v.productId, []);
-      variantsByProduct.get(v.productId)!.push(v);
+      // Buyers never get the seller's cost price.
+      variantsByProduct.get(v.productId)!.push(omitCostPrice(v));
     }
 
     // Every product on this page belongs to the same store/seller — one
