@@ -24,6 +24,11 @@ describe('feed mapping', () => {
     expect(r.item).toBeUndefined();
     expect(r.issue!.missing).toEqual(expect.arrayContaining(['description', 'image', 'price', 'brand or gtin']));
   });
+  it('a product with no vendor goes out under the store name, without claiming an identifier', () => {
+    const { item } = mapVariant({ ...P, vendor: '' }, { ...V, barcode: null }, { ...ctx, storeName: 'My  Shop' });
+    expect(item!.brand).toBe('My Shop');
+    expect(item!.identifierExists).toBe(false);
+  });
   it('only https images are used', () => { expect(mapVariant({ ...P, images: ['http://x/1.jpg'] }, V, ctx).issue!.missing).toContain('image'); });
   it('gtin must be 8/12/13/14 digits', () => { expect(validGtin('4006381333931')).toBeDefined(); expect(validGtin('12345')).toBeUndefined(); expect(validGtin('ABCDEFGH')).toBeUndefined(); });
   it('no brand and no gtin identifier is flagged; brand + sku counts as an identifier', () => {

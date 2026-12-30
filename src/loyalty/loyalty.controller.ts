@@ -14,6 +14,9 @@ import { CreateRewardDto } from './dto/create-reward.dto';
 import { UpdateRewardDto } from './dto/update-reward.dto';
 import { AwardPointsDto } from './dto/award-points.dto';
 import { RedeemRewardDto } from './dto/redeem-reward.dto';
+import { BirthdayDto } from './dto/birthday.dto';
+import { ClaimReferralDto } from './dto/claim-referral.dto';
+import { SocialFollowDto } from './dto/social-follow.dto';
 import { resolveBuyerStoreScope } from '../common/store-scope.util';
 import { actingSellerId } from '../common/acting-seller-id.util';
 
@@ -141,9 +144,47 @@ export class LoyaltyController {
     return this.loyaltyService.getMyBalance(scopedStoreId, req.user.userId);
   }
 
+  /** The buyer's unused reward codes, so checkout can apply one with a click. */
+  @Get(':storeId/my-vouchers')
+  getMyVouchers(@Req() req: any, @Param('storeId') storeId: string) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.getMyVouchers(scopedStoreId, req.user.userId);
+  }
+
+  @Put(':storeId/my-birthday')
+  setMyBirthday(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: BirthdayDto) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.setMyBirthday(scopedStoreId, req.user.userId, dto.month, dto.day);
+  }
+
+  @Post(':storeId/my-referral-code')
+  getMyReferralCode(@Req() req: any, @Param('storeId') storeId: string) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.getMyReferralCode(scopedStoreId, req.user.userId);
+  }
+
+  @Post(':storeId/referral/claim')
+  claimReferral(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: ClaimReferralDto) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.claimReferral(scopedStoreId, req.user.userId, dto.code);
+  }
+
+  @Post(':storeId/social-follow')
+  claimSocialFollow(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: SocialFollowDto) {
+    const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
+    return this.loyaltyService.claimSocialFollow(scopedStoreId, req.user.userId, dto.network);
+  }
+
+  @Roles('seller', 'staff')
+  @RequirePermission('loyalty.manage')
+  @Post(':storeId/vouchers/:voucherId/cancel')
+  cancelVoucher(@Req() req: any, @Param('storeId') storeId: string, @Param('voucherId') voucherId: string) {
+    return this.loyaltyService.cancelVoucher(actingSellerId(req.user), storeId, voucherId);
+  }
+
   @Post(':storeId/redeem')
   redeem(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: RedeemRewardDto) {
     const scopedStoreId = resolveBuyerStoreScope(req.user.storeId, storeId);
-    return this.loyaltyService.redeemReward(scopedStoreId, req.user.userId, dto.rewardId);
+    return this.loyaltyService.redeemReward(scopedStoreId, req.user.userId, dto.rewardId, dto.steps);
   }
 }

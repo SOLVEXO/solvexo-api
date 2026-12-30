@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { createHash } from 'crypto';
+import { toCountryCode } from '@/common/country-code.util';
 
 /**
  * Meta Conversions API ("server-side Purchase") building blocks. Pure functions, no I/O.
@@ -31,7 +32,7 @@ export function normPhone(v: unknown, countryIso2?: string | null): string | nul
   const hadPlus = raw.startsWith('+') || raw.startsWith('00');
   let d = raw.replace(/\D/g, '');
   if (raw.startsWith('00')) d = d.slice(2);
-  const code = countryIso2 ? DIAL[String(countryIso2).toUpperCase()] : undefined;
+  const code = DIAL[toCountryCode(countryIso2) ?? ''];
   if (!hadPlus) {
     if (!code) return null; // a local number without a country code cannot be matched: send nothing rather than a wrong value
     d = d.replace(/^0+/, '');
@@ -50,7 +51,8 @@ export function splitName(full: unknown): { fn: string | null; ln: string | null
 }
 const city = (v: unknown): string | null => { const s = clean(v).replace(/[^\p{L}\p{N}]/gu, ''); return s || null; };
 const zip = (v: unknown): string | null => { const s = clean(v).replace(/[\s-]/g, ''); return s || null; };
-const country = (v: unknown): string | null => { const s = clean(v); return /^[a-z]{2}$/.test(s) ? s : null; };
+// Addresses hold the country's English name ("Pakistan"); Meta wants the 2-letter code.
+const country = (v: unknown): string | null => toCountryCode(String(v ?? ''))?.toLowerCase() ?? null;
 
 export interface CapiBuyer {
   email?: string | null;
@@ -86,7 +88,7 @@ export function safeSourceUrl(v: unknown, allowedHosts: string[]): string | null
 export function buildUserData(buyer: CapiBuyer, req: CapiRequestInfo, storeCountry?: string | null): Record<string, unknown> {
   const ud: Record<string, unknown> = {};
   const em = normEmail(buyer.email); if (em) ud.em = [sha256(em)];
-  const ph = normPhone(buyer.phone, buyer.country || storeCountry); if (ph) ud.ph = [sha256(ph)];
+  const ph = normPhone(buyer.phone, toCountryCode(buyer.country) ?? storeCountry); if (ph) ud.ph = [sha256(ph)];
   const { fn, ln } = splitName(buyer.name);
   if (fn) ud.fn = [sha256(fn)];
   if (ln) ud.ln = [sha256(ln)];

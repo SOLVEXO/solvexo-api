@@ -1,16 +1,29 @@
 /* eslint-disable prettier/prettier */
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, ValidateNested,
+  IsArray, IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { DraftOrderShippingAddressDto } from './create-draft-order.dto';
 
 class DraftOrderItemDto {
-  @IsString() @IsNotEmpty()
-  productId: string;
+  // A custom item (Shopify "Add custom item") is not a catalog product: it carries its own name and price.
+  @IsOptional() @IsBoolean()
+  custom?: boolean;
 
-  @IsString() @IsNotEmpty()
-  variantId: string;
+  @ValidateIf((o) => !o.custom) @IsString() @IsNotEmpty()
+  productId?: string;
+
+  @ValidateIf((o) => !o.custom) @IsString() @IsNotEmpty()
+  variantId?: string;
+
+  @ValidateIf((o) => !!o.custom) @IsString() @IsNotEmpty() @MaxLength(255)
+  name?: string;
+
+  @IsOptional() @IsBoolean()
+  taxable?: boolean;
+
+  @IsOptional() @IsBoolean()
+  requiresShipping?: boolean;
 
   @IsNumber() @Min(1)
   quantity: number;
@@ -46,6 +59,9 @@ export class UpdateDraftOrderDto {
 
   @IsOptional() @IsNumber() @Min(0)
   taxAmount?: number;
+
+  @IsOptional() @IsBoolean()
+  autoTax?: boolean;
 
   @IsOptional() @IsString()
   notes?: string;

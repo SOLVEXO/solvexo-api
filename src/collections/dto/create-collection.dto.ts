@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsOptional, IsEnum, IsArray, ValidateNested, IsIn, MaxLength } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsEnum, IsArray, ValidateNested, IsIn, MaxLength, IsNumber, Min, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 import { SEO_LIMITS } from '@/seo/seo-limits';
 
@@ -26,6 +26,21 @@ class CollectionRulesDto {
   @IsString()
   @MaxLength(60)
   titleContains?: string | null;
+
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(120)
+  vendor?: string | null;
+
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsString() @MaxLength(120)
+  productType?: string | null;
+
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsNumber() @Min(0)
+  priceMin?: number | null;
+
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsNumber() @Min(0)
+  priceMax?: number | null;
+
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @IsBoolean()
+  inStock?: boolean | null;
 }
 
 class CollectionSeoDto {

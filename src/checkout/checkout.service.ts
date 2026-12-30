@@ -1,3 +1,7 @@
+import { computeTip } from '../common/tipping.util';
+import { taxExemptStoreIds } from '../common/tax-exempt.util';
+import { attachRuleVariants, RULE_PRODUCT_FIELDS, type RuleProduct } from '../common/collection-rules.util';
+import { cleanBillingAddress } from '../common/billing-address.util';
 import { activeClause, visitorOverrides, NO_OVERRIDES } from '@/common/rollout-context';
 import { preorderCanFill } from '../common/preorder.util';
 import { cleanValues } from './checkout-custom-fields.util';
@@ -18,7 +22,7 @@ import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
 import { copiesLeft } from '@/common/digital-copies.util';
 import { isValidObjectId } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
-import { localAreaMatch, meetsMinOrderAmount, postcodeMatch, zoneCoversAddress } from '@/shipping-zones/shipping-zone-match.util';
+import { countriesServedElsewhere, isRestOfWorld, localAreaMatch, meetsMinOrderAmount, postcodeMatch, restOfWorldCovers, zoneCoversAddress } from '@/shipping-zones/shipping-zone-match.util';
 import { GENERAL_GROUP_KEY, ShippingSelection, addressRequired, groupItemsByProfile, normalizeSelections, radiusMatch, zoneInGroup } from '@/shipping-zones/shipping-profile.util';
 import { ShippingProfilesService } from '@/shipping-zones/shipping-profiles.service';
 import { resolveRegionRate as resolveTaxRegionRate, shippingTaxFromRate } from '@/tax/shipping-tax.util';
@@ -128,8 +132,8 @@ export class CheckoutService {
    * Coupon / reward-voucher changes re-quote item tax first (`requoteItemTax`),
    * so tax follows the discounted price; gift card / store credit never touch it.
    */
-  checkoutTotal(subtotal: number, parts: { shippingFee?: number | null; taxAmount?: number | null }): number {
-    return this.round((subtotal || 0) + (parts.shippingFee || 0) + (parts.taxAmount || 0));
+  checkoutTotal(subtotal: number, parts: { shippingFee?: number | null; taxAmount?: number | null; tipAmount?: number | null }): number {
+    return this.round((subtotal || 0) + (parts.shippingFee || 0) + (parts.taxAmount || 0) + (parts.tipAmount || 0));
   }
 
   /**
@@ -188,13 +192,14 @@ export class CheckoutService {
     const variants: any[] = variantIds.length ? await productVariantModel.find({ _id: { $in: variantIds } }).select('taxable').lean() : [];
     const nonTaxable = new Set(variants.filter((v) => v.taxable === false).map((v) => String(v._id)));
     const storesWithOverrides = [...cfgByStore.entries()].filter(([, c]) => (c.taxOverrides ?? []).length > 0).map(([id]) => id);
-    const productInfo = new Map<string, { categoryId: string | null; subCategoryId: string | null; name: string; tags: string[] }>();
+    const productInfo = new Map<string, { categoryId: string | null; subCategoryId: string | null; name: string; tags: string[] } & RuleProduct>();
     const collectionsByStore = new Map<string, any[]>();
     if (storesWithOverrides.length > 0) {
       const productIds = [...new Set(items.filter((i) => storesWithOverrides.includes(i.storeId)).map((i) => i.productId).filter(Boolean))] as string[];
-      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId name tags').lean() : [];
-      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [] });
+      const products: any[] = productIds.length ? await productModel.find({ _id: { $in: productIds } }).select(`categoryId subCategoryId name tags ${RULE_PRODUCT_FIELDS}`).lean() : [];
+      for (const p of products) productInfo.set(String(p._id), { categoryId: p.categoryId ? String(p.categoryId) : null, subCategoryId: p.subCategoryId ? String(p.subCategoryId) : null, name: p.name ?? '', tags: p.tags ?? [], vendor: p.vendor, merchantType: p.merchantType });
       const cols: any[] = await collectionModel.find({ storeId: { $in: storesWithOverrides }, isDelete: false }).select('storeId productIds type rules').lean();
+      await attachRuleVariants(productVariantModel, [...productInfo].map(([id, facts]) => ({ id, facts })), cols);
       for (const c of cols) collectionsByStore.set(c.storeId, [...(collectionsByStore.get(c.storeId) ?? []), c]);
     }
     for (const item of items) {
@@ -908,6 +913,7 @@ export class CheckoutService {
     // override, else region rate, else flat Store.taxRate (see tax/tax-rules.util.ts). A live TaxJar quote is always
     // added on top and ignores overrides/inclusive mode (TaxJar owns the jurisdiction rules), but still skips
     // non-taxable items.
+    const exemptStores = await taxExemptStoreIds(this.databaseService.repositories.storeCustomerMetaModel, userId, taxRateStoreIds);
     let taxAmount = 0;
     let includedTaxAmount = 0;
     const toCheckoutCcy = (amount: number, item: any) => this.exchangeRateService.convertWithSnapshots(
@@ -918,7 +924,7 @@ export class CheckoutService {
       const storeItems = checkoutItems.filter((item: any) => item.storeId === sid);
       // A seller who is not tax-registered collects no tax at all (rates stay saved for when they register).
       // A seller who is not tax-registered, or a tax-exempt wholesale company, is charged no tax (rates stay saved).
-      if (isTaxCollectionOff(cfg as any) || (b2bCtx?.taxExempt && sid === storeId)) {
+      if (isTaxCollectionOff(cfg as any) || exemptStores.has(String(sid)) || (b2bCtx?.taxExempt && sid === storeId)) {
         for (const item of storeItems) { item.taxUSD = 0; item.includedTaxUSD = 0; }
         continue;
       }
@@ -1271,7 +1277,14 @@ export class CheckoutService {
           ?? (await addressModel.findOne({ userId, isDelete: false }).sort({ createdAt: 1 }));
       if (!deliveryAddress) throw new BadRequestException('Please add a delivery address, or choose local pickup.');
       for (const s of selectedZones) {
-        if (s.zone.zoneType === 'shipping' && !zoneCoversAddress(s.zone, deliveryAddress)) {
+        let covered = true;
+        if (s.zone.zoneType === 'shipping' && isRestOfWorld(s.zone)) {
+          const others: any[] = await this.databaseService.repositories.shippingZoneModel.find({ storeId: s.zone.storeId, isDelete: false, status: 'active' }).select('country profileId zoneType').lean();
+          covered = restOfWorldCovers(deliveryAddress, countriesServedElsewhere(s.zone, others));
+        } else if (s.zone.zoneType === 'shipping') {
+          covered = zoneCoversAddress(s.zone, deliveryAddress);
+        }
+        if (!covered) {
           throw new BadRequestException('This shipping option does not deliver to your address.');
         }
         if (s.zone.zoneType !== 'local_delivery') continue;
@@ -1399,7 +1412,13 @@ export class CheckoutService {
       }
     }
     // A free-shipping discount CODE (after the automatic one): only its own store's fee, chosen countries, up to its rate limit.
-    if ((checkout as any).couponFreeShipping && checkout.couponStoreId) {
+    if ((checkout as any).couponFreeShipping && checkout.couponStoreId && (checkout as any).couponSourceType === 'reward_voucher') {
+      const rewardStore = String(checkout.couponStoreId);
+      if ((feeByStore.get(rewardStore) ?? 0) > 0) {
+        feeByStore.set(rewardStore, 0);
+        for (const sel of selections) if (sel.storeId === rewardStore) sel.fee = 0;
+      }
+    } else if ((checkout as any).couponFreeShipping && checkout.couponStoreId) {
       const code: any = await this.databaseService.repositories.couponModel
         .findOne({ storeId: checkout.couponStoreId, code: (checkout as any).couponShippingCode ?? checkout.couponCode, discountType: 'free_shipping', isDelete: false })
         .lean();
@@ -1458,7 +1477,7 @@ export class CheckoutService {
     }
     const taxAmount = this.round((checkout.taxAmount || 0) - (checkout.shippingTaxAmount || 0) + shippingTax);
     const includedTaxAmount = this.round((checkout.includedTaxAmount || 0) - (checkout.shippingIncludedTaxAmount || 0) + shippingIncludedTax);
-    const totalAmount = this.checkoutTotal(checkout.subtotal, { shippingFee, taxAmount });
+    const totalAmount = this.checkoutTotal(checkout.subtotal, { shippingFee, taxAmount, tipAmount: (checkout as any).tipAmount });
 
     let pickupLocation: { name: string | null; address: string | null; instructions: string | null } | null = null;
     if (isPickup) {
@@ -1552,6 +1571,8 @@ export class CheckoutService {
       .select('taxRate taxRegions taxShipping taxPricesIncludeTax taxRegistered')
       .lean();
     if (!store?.taxShipping || isTaxCollectionOff(store) || checkout?.b2b?.taxExempt) return { added: 0, included: 0 };
+    const exempt = await taxExemptStoreIds(this.databaseService.repositories.storeCustomerMetaModel, checkout?.userId, [storeId]);
+    if (exempt.has(String(storeId))) return { added: 0, included: 0 };
     if (address?.country) {
       const storeSubtotal = items
         .filter((i) => i.storeId === storeId)
@@ -1655,6 +1676,8 @@ export class CheckoutService {
         if (userId && !meetsMinOrderAmount(plain, zoneCtx.subtotal)) return null; // below this option's minimum order
         if (price == null) return null; // weight/price zone with no tier covering this cart — not offered
         const extra: Record<string, unknown> = { profileId: plain.profileId ?? null, groupKey };
+        // Worked out from every zone, also ones hidden from this cart, so the buyer is offered exactly what checkout accepts.
+        if (isRestOfWorld(plain)) extra.excludedCountries = countriesServedElsewhere(plain, ownZones as any[]);
         if (plain.zoneType === 'local_delivery' && plain.radiusKm != null) {
           if (!originCoords.has(groupKey)) {
             originCoords.set(groupKey, await this.profilesService.resolveOriginCoords(storeId, groupKey === GENERAL_GROUP_KEY ? null : groupKey));
@@ -1807,13 +1830,12 @@ export class CheckoutService {
     const productIds = [...new Set(lines.map((i) => String(i.productId)))];
     if (collectionIds.length === 0) return { products: productIds.map((id) => ({ id })), collections: [] };
     const [products, collections] = await Promise.all([
-      this.databaseService.repositories.productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId tags name').lean(),
+      this.databaseService.repositories.productModel.find({ _id: { $in: productIds } }).select(`categoryId subCategoryId tags name ${RULE_PRODUCT_FIELDS}`).lean(),
       this.databaseService.repositories.collectionModel.find({ _id: { $in: collectionIds }, storeId: coupon.storeId, isDelete: false }).select('type productIds rules').lean(),
     ]);
-    return {
-      products: (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name })),
-      collections: collections as any[],
-    };
+    const facts: TargetProduct[] = (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name, vendor: p.vendor, merchantType: p.merchantType }));
+    await attachRuleVariants(this.databaseService.repositories.productVariantModel, facts.map((f) => ({ id: f.id, facts: f })), collections as any[]);
+    return { products: facts, collections: collections as any[] };
   }
 
   /** Price the already-chosen delivery option again (a free-shipping code was added or removed). Null = none chosen yet. */
@@ -2564,6 +2586,27 @@ export class CheckoutService {
     return { success: true, message: 'Note saved', data: { customerNote: note } };
   }
 
+  /** Shopify billing address: `null` puts it back to "same as shipping". Copied onto the order. */
+  async setBillingAddress(userId: string, body: any) {
+    const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
+    const billingAddress = cleanBillingAddress(body?.billingAddress);
+    await checkoutModel.updateOne({ _id: checkout._id }, { $set: { billingAddress } });
+    return { success: true, message: 'Billing address saved', data: { billingAddress } };
+  }
+
+  /** Shopify tipping: `{ percent }` for one of the store's options, `{ amount }` for the buyer's own, `{ amount: 0 }` to remove. */
+  async setTip(userId: string, body: any) {
+    const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
+    const storeIds = [...new Set((checkout.items as any[]).map((i) => String(i.storeId)))];
+    if (storeIds.length !== 1) throw new BadRequestException('Tips are only available when buying from one store.');
+    const store: any = await this.databaseService.repositories.storeModel.findById(storeIds[0]).select('tipping').lean();
+    const tip = computeTip(checkout.subtotal ?? 0, { percent: body?.percent, amount: body?.amount });
+    if (tip.tipAmount > 0 && !store?.tipping?.enabled) throw new BadRequestException('This store does not take tips.');
+    const totalAmount = this.checkoutTotal(checkout.subtotal, { shippingFee: checkout.shippingFee, taxAmount: checkout.taxAmount, tipAmount: tip.tipAmount });
+    await checkoutModel.updateOne({ _id: checkout._id }, { $set: { ...tip, totalAmount } });
+    return { success: true, message: 'Tip updated', data: { ...tip, totalAmount } };
+  }
+
   /** Wholesale buyers: the purchase-order number printed on their order and invoice. Only for a checkout that carries a company snapshot. */
   async setB2BPoNumber(userId: string, body: any) {
     const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
@@ -2687,7 +2730,48 @@ export class CheckoutService {
     this.revertCouponFromItems(items);
     const storeItems = items.filter((i) => i.storeId === voucher.storeId && i.giftCardValue == null);
 
-    if (voucher.type === 'fixed_discount') {
+    if (voucher.type === 'free_shipping') {
+      // Re-priced below when a delivery option was already chosen; otherwise applied when it is.
+      const chosen = before ?? this.snapshotCheckout(checkout);
+      const sc = await this.settleStoreCredit(checkout, items);
+      const newSubtotal = this.convertedSubtotal(items, checkout.currency, checkout.fxSnapshots as any);
+      this.requoteItemTax(items, checkout);
+      const newTotal = this.checkoutTotal(newSubtotal, checkout);
+      await checkoutModel.findByIdAndUpdate(checkout._id, {
+        items: items.map((i: any) => (i.toObject ? i.toObject() : i)),
+        subtotal: newSubtotal,
+        storeCreditDiscountTotalUSD: sc.applied,
+        totalAmount: newTotal,
+        taxAmount: checkout.taxAmount,
+        includedTaxAmount: checkout.includedTaxAmount ?? 0,
+        couponCode: normalizedCode,
+        couponStoreId: voucher.storeId,
+        couponSourceType: 'reward_voucher',
+        couponFreeShipping: true,
+        couponCodes: [],
+        couponShippingCode: null,
+        couponDiscountTotalUSD: 0,
+      });
+      const shipping = await this.repriceShippingOrRestore(userId, String(checkout._id), chosen);
+      return {
+        success: true,
+        message: 'Reward applied',
+        data: {
+          checkoutId: checkout._id,
+          couponCode: normalizedCode,
+          couponDiscountUSD: 0,
+          freeShipping: true,
+          subtotal: newSubtotal,
+          shippingFee: shipping ? shipping.data.shippingFee : checkout.shippingFee || 0,
+          taxAmount: shipping ? shipping.data.taxAmount : checkout.taxAmount,
+          totalAmount: shipping ? shipping.data.totalAmount : newTotal,
+          storeCreditDiscountUSD: this.toCheckoutCurrency(sc.applied, sc.currency ?? checkout.currency, checkout),
+          ...this.splitSubtotalsByType(items),
+        },
+      };
+    }
+
+    if (voucher.type === 'fixed_discount' || voucher.type === 'percentage_discount') {
       const eligibleItems = storeItems.filter((i) => !(i.campaignDiscountUSD > 0));
       if (eligibleItems.length === 0) {
         throw new BadRequestException(
@@ -2695,7 +2779,9 @@ export class CheckoutService {
         );
       }
       const eligibleSubtotal = this.round(eligibleItems.reduce((s, i) => s + i.totalPrice, 0));
-      const totalDiscount = Math.min(voucher.discountValue ?? 0, eligibleSubtotal);
+      const totalDiscount = voucher.type === 'percentage_discount'
+        ? this.round(eligibleSubtotal * Math.min(100, voucher.discountValue ?? 0) / 100)
+        : Math.min(voucher.discountValue ?? 0, eligibleSubtotal);
       if (totalDiscount <= 0) {
         throw new BadRequestException("This reward doesn't apply any discount to your cart.");
       }

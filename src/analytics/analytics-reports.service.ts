@@ -6,7 +6,7 @@ import { AnalyticsService } from './analytics.service';
 import { bucketExpr, enumerateBuckets, localDateKey, percentChange, rangeCacheKey, resolveDateRange, zonedParts, zonedStartOfDay } from './utils/analytics-date.util';
 import { round } from './utils/analytics-number.util';
 import { buildAnalyticsCacheKey, withAnalyticsCache } from './utils/analytics-cache.util';
-import { itemRefundSumField, num, rawRefundedField, taxFreeShareExpr, ReportingCurrency, sellerOrderMatchStage, sumUSD } from './utils/order-aggregation.util';
+import { cancelledLineSumField, liveRawRefundedField, itemRefundSumField, num, rawRefundedField, taxFreeShareExpr, ReportingCurrency, sellerOrderMatchStage, sumUSD } from './utils/order-aggregation.util';
 import { toCsv } from './utils/csv.util';
 import { availableStock } from '../common/stock-availability.util';
 
@@ -18,8 +18,9 @@ export type SalesByDimension = typeof SALES_BY_DIMENSIONS[number];
 export const REPORT_EXPORT_SECTIONS = ['sales-summary', 'sales-by-variant', 'sales-by-discount', 'sales-by-channel', 'cohorts', 'inventory-abc'] as const;
 
 /** Sum over a sellerOrder's line items of an expression on `$$i` (each line). */
-// Items removed/cancelled on their own (order edit, partial cancel) are not sales — leave them out.
-const liveItems = { $filter: { input: { $ifNull: ['$sellerOrders.items', []] }, as: 'it', cond: { $ne: ['$$it.status', 'cancelled'] } } };
+// Items removed/cancelled on their own (order edit, partial cancel) are not sales — leave them out. Nor are gift card
+// products (Shopify): the sale is booked when the card is spent.
+const liveItems = { $filter: { input: { $ifNull: ['$sellerOrders.items', []] }, as: 'it', cond: { $and: [{ $ne: ['$$it.status', 'cancelled'] }, { $eq: [{ $ifNull: ['$$it.giftCardValue', null] }, null] }] } } };
 const sumItems = (inExpr: any) => ({ $sum: { $map: { input: liveItems, as: 'i', in: inExpr } } });
 const n = (field: string) => num(field);
 /** Discounts Shopify reports as "Discounts": codes, automatic discounts, campaigns, member pricing. */
@@ -75,7 +76,7 @@ export class AnalyticsReportsService {
         ],
       },
       // Tax net of the tax share that was refunded with returns.
-      taxes: { $max: [0, { $subtract: [n('$sellerOrders.taxAmount'), { $subtract: [rawRefundedField(), itemRefundSumField()] }] }] },
+      taxes: { $max: [0, { $subtract: [{ $subtract: [n('$sellerOrders.taxAmount'), cancelledLineSumField('taxUSD')] }, { $subtract: [liveRawRefundedField(), itemRefundSumField()] }] }] },
     };
   }
 

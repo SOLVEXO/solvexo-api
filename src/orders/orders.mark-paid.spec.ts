@@ -35,7 +35,8 @@ describe('OrdersService.markPaid — store/seller scoping', () => {
   let finalizeSpy: jest.SpyInstance;
 
   beforeEach(() => {
-    orderModel = { findOne: jest.fn() };
+    // The claim hands back the same order findOne returned.
+    orderModel = { findOne: jest.fn(), findOneAndUpdate: jest.fn().mockImplementation(() => orderModel.findOne()), updateOne: jest.fn().mockResolvedValue({}) };
     // Store lookup honours the sellerId filter like Mongo would.
     storeModel = {
       findOne: jest.fn().mockImplementation((filter: any) => ({
@@ -44,7 +45,7 @@ describe('OrdersService.markPaid — store/seller scoping', () => {
         }),
       })),
     };
-    orderPaymentRecordModel = { create: jest.fn().mockResolvedValue({}) };
+    orderPaymentRecordModel = { create: jest.fn().mockResolvedValue({}), aggregate: jest.fn().mockResolvedValue([]) };
 
     const db = { repositories: { orderModel, storeModel, orderPaymentRecordModel } } as unknown as DatabaseService;
     service = new OrdersService(
@@ -64,6 +65,25 @@ describe('OrdersService.markPaid — store/seller scoping', () => {
     expect(orderPaymentRecordModel.create).toHaveBeenCalledWith(
       expect.objectContaining({ orderId: ORDER_ID, storeId: STORE_ID, sellerId: SELLER_ID, recordedBy: SELLER_ID }),
     );
+  });
+
+  it('records only what is still owed: cancelled lines and earlier part payments are taken off', async () => {
+    orderModel.findOne.mockResolvedValue(makeOrder({ sellerOrders: [{ storeId: STORE_ID, sellerId: SELLER_ID, status: 'pending', items: [{ status: 'cancelled', totalPrice: 18, taxUSD: 2 }] }] }));
+    orderPaymentRecordModel.aggregate.mockResolvedValue([{ total: 10 }]);
+
+    await service.markPaid(SELLER_ID, STORE_ID, ORDER_ID, ACTOR);
+
+    expect(orderPaymentRecordModel.create).toHaveBeenCalledWith(expect.objectContaining({ amount: 20 }));
+  });
+
+  it('a second request while one is being recorded writes nothing', async () => {
+    orderModel.findOne.mockResolvedValue(makeOrder());
+    orderModel.findOneAndUpdate.mockResolvedValue(null);
+
+    await expect(service.markPaid(SELLER_ID, STORE_ID, ORDER_ID, ACTOR)).rejects.toThrow('already being recorded');
+
+    expect(finalizeSpy).not.toHaveBeenCalled();
+    expect(orderPaymentRecordModel.create).not.toHaveBeenCalled();
   });
 
   it('REGRESSION: a different seller cannot mark someone else\'s store order paid', async () => {

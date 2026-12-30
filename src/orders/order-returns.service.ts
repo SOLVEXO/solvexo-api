@@ -18,6 +18,7 @@ import { GiftCardsService } from '../gift-cards/gift-cards.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { round } from '../common/number.util';
+import { returnedPortion } from '../common/return-quantity.util';
 import { releaseRefundCapacity, reserveRefundCapacity } from '../common/refund-cap.util';
 import { effectiveReturnStatus } from '../common/return-status.util';
 import { refundGiftCreditShare } from '../common/seller-payout-basis.util';
@@ -245,7 +246,7 @@ export class OrderReturnsService {
       const choice = choices[k];
       if (choice === 'none' || item.type !== 'physical' || !item.variantId) continue;
       try {
-        await this.restockReturnedUnits(storeId, item, choice, `Return received for order #${order.orderNumber}`, actor.actorId, seller?.name ?? null);
+        await this.restockReturnedUnits(storeId, returnedPortion(item), choice, `Return received for order #${order.orderNumber}`, actor.actorId, seller?.name ?? null);
       } catch (e: any) {
         stockProblems.push(item.name);
         await this.activityLog.log({
@@ -285,7 +286,9 @@ export class OrderReturnsService {
     const sortedIds = lines.map((l) => String(l.item._id)).sort();
     const refKey = `return:${orderId}:${sortedIds.join(',')}`;
     const buyerCurrency: string = order.currency || 'USD';
-    const wantedPerLine = lines.map((l) => round((l.item.totalPrice || 0) + (l.item.taxUSD || 0)));
+    // Only the units being returned: money, gift-card and store-credit shares are scaled to them.
+    const portions: any[] = lines.map((l) => returnedPortion(l.item));
+    const wantedPerLine = portions.map((p) => round((p.totalPrice || 0) + (p.taxUSD || 0)));
     const wanted = round(wantedPerLine.reduce((s, w) => s + w, 0));
 
     // Money first comes out of the ONE shared refund budget (clamped to what is left - part of these items may already
@@ -341,7 +344,7 @@ export class OrderReturnsService {
           // The amount is in the order's own charge currency; the seller's wallet is debited in THEIR settlement currency.
           const settlementCurrency = so.settlementCurrency ?? buyerCurrency;
           const sellerDebitAmount = this.exchangeRate.convertWithSnapshots(granted, buyerCurrency, settlementCurrency, order.fxSnapshots ?? [])
-            + refundGiftCreditShare(so, order, lines.map((l) => l.item), wanted > 0 ? granted / wanted : 1);
+            + refundGiftCreditShare(so, order, portions, wanted > 0 ? granted / wanted : 1);
           try {
             await this.finance.recordRefund(storeId, sellerId, orderId, sellerDebitAmount, sellerId, 'seller', {
               description: `Return refunded - Order #${order.orderNumber}`, targetType: 'order', currency: settlementCurrency,
@@ -378,23 +381,24 @@ export class OrderReturnsService {
             refundNote = `${granted.toFixed(2)} ${buyerCurrency} was paid outside the platform - refund it to the customer yourself`;
           }
         }
-        this.loyalty.clawbackPurchasePoints(storeId, order.userId, orderId, granted).catch(() => {});
       }
 
       // Gift-card / store-credit balances the buyer used on these lines come back - a return is a refund too.
       if (order.giftCardCode) {
-        const amt = lines.reduce((s, l) => s + (l.item.giftCardDiscountUSD || 0), 0);
+        const amt = portions.reduce((s, p) => s + (p.giftCardDiscountUSD || 0), 0);
         if (amt > 0) {
           await this.giftCards.restoreOnRefund(storeId, order.giftCardCode, amt, orderId, refKey, `Order #${order.orderNumber} - return refunded`)
             .catch((e: any) => console.error('Gift card reversal failed (return refund):', e?.message));
         }
       }
-      const scAmt = lines.reduce((s, l) => s + (l.item.storeCreditDiscountUSD || 0), 0);
+      const scAmt = portions.reduce((s, p) => s + (p.storeCreditDiscountUSD || 0), 0);
       if (scAmt > 0) {
         await this.storeCredit.restoreOnRefund(storeId, order.userId, scAmt, orderId, refKey, `Order #${order.orderNumber} - return refunded`)
           .catch((e: any) => console.error('Store credit reversal failed (return refund):', e?.message));
       }
     }
+    // Points go back with the goods, also when nothing was paid yet (cash on delivery never marked paid).
+    this.loyalty.clawbackPurchasePoints(storeId, order.userId, orderId, order.isPaid ? granted : wanted).catch(() => {});
     await this.recomputeRollup(orderId, soIndex);
 
     const names = lines.map((l) => l.item.name).join(', ');

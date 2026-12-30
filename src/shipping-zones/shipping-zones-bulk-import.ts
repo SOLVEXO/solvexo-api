@@ -7,6 +7,7 @@ import {
   runBulkImport,
 } from '../common/bulk-import/bulk-import.util';
 import { COUNTRY_NAMES } from '../common/country-names.const';
+import { REST_OF_WORLD, isRestOfWorld } from './shipping-zone-match.util';
 import { CreateShippingZoneDto } from './dto/create-shipping-zone.dto';
 
 export const SHIPPING_ZONE_IMPORT_MAX_ROWS = 1000;
@@ -47,6 +48,7 @@ function countryLookup(): Map<string, string> {
 
 /** Returns the country to store, or throws a BulkRowError. A recognised NAME is stored as typed (it matches the dropdown the checkout compares against); a code is expanded. */
 export function resolveImportCountry(raw: string): string {
+  if (isRestOfWorld({ country: String(raw ?? '') })) return REST_OF_WORLD;
   const v = raw.trim();
   if (!v) throw new BulkRowError('Country is required');
   const hit = countryLookup().get(v.toLowerCase());

@@ -10,6 +10,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { OtpModule } from '@/otp/otp.module';
+import { EmailService } from '@/otp/services/email.service';
 import { AdminSecurityService } from './admin-security.service';
 
 import { User, UserSchema } from '../users/schemas/user.schema';

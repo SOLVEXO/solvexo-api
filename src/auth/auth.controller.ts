@@ -134,7 +134,7 @@ export class AuthController {
     if (cookie) assertCsrf(req);
     // The POS app identifies itself with `X-Solvexo-Client: pos` and is login-only: it never creates an account.
     const loginOnly = String(req.headers?.['x-solvexo-client'] ?? '').trim().toLowerCase() === 'pos';
-    const result = await this.authService.socialLogin(socialLoginDto, { loginOnly });
+    const result = await this.authService.socialLogin(socialLoginDto, { loginOnly, ip: req.ip, userAgent: req.headers['user-agent'] });
     if ((socialLoginDto.role ?? 'user') === 'user') await this.guestSessions.mergeFromAuthResult(result, socialLoginDto.storeId);
     return cookie ? this.finishCookieSession(req, res, result) : result;
   }
@@ -239,6 +239,12 @@ export class AuthController {
   async logout(@Req() req: any, @Body('refreshToken') refreshToken?: unknown) {
     const token = req.headers.authorization?.split(' ')[1];
     return this.authService.logout(token, req.cookies?.[REFRESH_COOKIE], typeof refreshToken === 'string' ? refreshToken : undefined);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('logout-all')
+  async logoutAll(@Req() req: any) {
+    return this.authService.logoutAll(req.user, req.headers.authorization?.split(' ')[1]);
   }
 
   @UseGuards(JwtAuthGuard)

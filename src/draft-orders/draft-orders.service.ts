@@ -7,6 +7,8 @@ import { emailUiStrings, isRtlLocale } from '../notifications/customer-email-loc
 import { resolveStoreAccent } from '../common/store-brand-accent.util';
 import { buildInvoiceItemsHtml, buildInvoicePdf, fetchInvoiceLogo, invoiceNumber, type InvoiceStore } from './draft-order-invoice.util';
 import { Injectable, BadRequestException, NotFoundException, Optional } from '@nestjs/common';
+import { Types } from 'mongoose';
+import { computeDraftTax } from './draft-tax.util';
 import { B2BContextService, type BuyerContext } from '../b2b/b2b-context.service';
 import { buildOrderB2B } from '../b2b/b2b-order.util';
 import { toStripeAmount } from '@/common/stripe-amount.util';
@@ -88,10 +90,29 @@ export class DraftOrdersService {
    *  options/type snapshot + current price as the default), same "snapshot at
    *  the moment it's added" convention every other order-shaped document in
    *  this app already follows — never a live join read at display time. */
-  private async resolveItems(storeId: string, items: { productId: string; variantId: string; quantity: number; unitPrice?: number }[], b2bCtx?: BuyerContext | null) {
+  private async resolveItems(storeId: string, items: { productId?: string; variantId?: string; quantity: number; unitPrice?: number; custom?: boolean; name?: string; taxable?: boolean; requiresShipping?: boolean; type?: string }[], b2bCtx?: BuyerContext | null) {
     const resolved: any[] = [];
-    const entries = b2bCtx && this.b2bContext ? await this.b2bContext.loadEntries(b2bCtx, items.map((i) => String(i.variantId))) : null;
+    const entries = b2bCtx && this.b2bContext ? await this.b2bContext.loadEntries(b2bCtx, items.filter((i) => !i.custom).map((i) => String(i.variantId))) : null;
     for (const item of items) {
+      if (item.custom) {
+        if (!item.name?.trim()) throw new BadRequestException('A custom item needs a name.');
+        if (item.unitPrice === undefined) throw new BadRequestException(`Add a price for "${item.name.trim()}".`);
+        resolved.push({
+          // Keeps its placeholder id across edits, so an unchanged line does not look changed.
+          productId: /^[a-f\d]{24}$/i.test(item.productId ?? '') ? item.productId : new Types.ObjectId().toString(),
+          variantId: null,
+          custom: true,
+          taxable: item.taxable !== false,
+          type: item.requiresShipping === false ? 'digital' : 'physical',
+          name: item.name.trim(),
+          image: null,
+          sku: null,
+          options: [],
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+        });
+        continue;
+      }
       const [product, variant] = await Promise.all([
         this.repos.productModel.findOne({ _id: item.productId, storeId, isDelete: { $ne: true } }).lean(),
         this.repos.productVariantModel.findOne({ _id: item.variantId, productId: item.productId, isDelete: false }).lean(),
@@ -136,14 +157,22 @@ export class DraftOrdersService {
       if (!company) throw new BadRequestException('Company not found, not approved, or the customer is not one of its buyers.');
     }
     const items = await this.resolveItems(storeId, dto.items, company?.ctx);
-    const base = {
+    const base: Record<string, any> = {
       discountType: dto.discountType ?? null,
       discountValue: dto.discountValue ?? 0,
       shippingAmount: dto.shippingAmount ?? 0,
       // A tax-exempt company is never charged tax.
       taxAmount: company?.ctx.taxExempt ? 0 : dto.taxAmount ?? 0,
+      autoTax: dto.autoTax === true,
+      includedTaxAmount: 0,
     };
-    const { subtotal, discountAmount, total } = this.recalculate({ items, ...base });
+    if (base.autoTax && !company?.ctx.taxExempt) {
+      Object.assign(base, await computeDraftTax(this.repos, storeId, {
+        items, discountAmount: this.recalculate({ items, ...(base as any) }).discountAmount, shippingAmount: base.shippingAmount,
+        customerId: dto.customerId, shippingAddress: dto.shippingAddress,
+      }));
+    }
+    const { subtotal, discountAmount, total } = this.recalculate({ items, ...(base as any) });
 
     const draft = await this.repos.draftOrderModel.create({
       storeId,
@@ -187,6 +216,16 @@ export class DraftOrdersService {
     return { items, total, page, limit };
   }
 
+  async previewTax(storeId: string, sellerId: string, dto: UpdateDraftOrderDto) {
+    await verifyStoreOwnershipStrict(this.repos.storeModel, storeId, sellerId);
+    const items = await this.resolveItems(storeId, dto.items ?? []);
+    const priced = { items, discountType: dto.discountType ?? null, discountValue: dto.discountValue ?? 0, shippingAmount: dto.shippingAmount ?? 0, taxAmount: 0 };
+    return computeDraftTax(this.repos, storeId, {
+      items, discountAmount: this.recalculate(priced).discountAmount, shippingAmount: priced.shippingAmount,
+      customerId: dto.customerId, shippingAddress: dto.shippingAddress,
+    });
+  }
+
   private async getOwned(storeId: string, sellerId: string, id: string) {
     await verifyStoreOwnershipStrict(this.repos.storeModel, storeId, sellerId);
     const draft = await this.repos.draftOrderModel.findOne({ _id: id, storeId, isDelete: false }).lean();
@@ -211,7 +250,16 @@ export class DraftOrdersService {
       discountValue: dto.discountValue !== undefined ? dto.discountValue : draft.discountValue,
       shippingAmount: dto.shippingAmount !== undefined ? dto.shippingAmount : draft.shippingAmount,
       taxAmount: (draft as any).b2b?.taxExempt ? 0 : dto.taxAmount !== undefined ? dto.taxAmount : draft.taxAmount,
+      autoTax: dto.autoTax ?? !!(draft as any).autoTax,
+      includedTaxAmount: 0,
     };
+    if (merged.autoTax && !(draft as any).b2b?.taxExempt) {
+      Object.assign(merged, await computeDraftTax(this.repos, storeId, {
+        items: items as any, discountAmount: this.recalculate({ items: items as any, ...(merged as any) }).discountAmount, shippingAmount: merged.shippingAmount,
+        customerId: dto.customerId !== undefined ? dto.customerId : draft.customerId,
+        shippingAddress: dto.shippingAddress !== undefined ? dto.shippingAddress : draft.shippingAddress,
+      }));
+    }
     const { subtotal, discountAmount, total } = this.recalculate({ items, ...merged });
 
     const update: Record<string, any> = {
@@ -268,6 +316,8 @@ export class DraftOrdersService {
       discountValue: source.discountValue,
       shippingAmount: source.shippingAmount,
       taxAmount: source.taxAmount,
+      autoTax: !!(source as any).autoTax,
+      includedTaxAmount: (source as any).includedTaxAmount ?? 0,
       notes: source.notes,
       currency: source.currency,
       subtotal: source.subtotal,
@@ -722,7 +772,7 @@ export class DraftOrdersService {
     const stockItems = physicalItems.flatMap((i: any) => {
       const comps = bundleByProduct.get(String(i.productId));
       return comps && comps.length > 0 ? comps.map((c: any) => ({ variantId: String(c.variantId), quantity: c.quantity * i.quantity, name: c.name ?? i.name })) : [i];
-    });
+    }).filter((i: any) => !i.custom);
     for (const item of stockItems) {
       const variant = await this.repos.productVariantModel.findOne({ _id: item.variantId, isDelete: false }).select('unlimitedStock').lean();
       if (!variant || (variant as any).unlimitedStock) continue;
@@ -746,7 +796,7 @@ export class DraftOrdersService {
     }
 
     const toOrderItem = (i: any) => ({
-      productId: i.productId, variantId: i.variantId, type: i.type, productType: i.type,
+      productId: i.productId, variantId: i.variantId ?? null, custom: !!i.custom, type: i.type, productType: i.type,
       name: i.name, image: i.image, sku: i.sku, options: i.options, licenseType: null,
       quantity: i.quantity, price: i.unitPrice, totalPrice: round(i.unitPrice * i.quantity),
       bundleComponents: (bundleByProduct.get(String(i.productId)) ?? []).map((c: any) => ({ productId: c.productId, variantId: c.variantId, quantity: c.quantity, name: c.name ?? null })),
@@ -773,6 +823,8 @@ export class DraftOrdersService {
       fulfillmentType: physicalItems.length > 0 && digitalItems.length > 0 ? 'mixed' : physicalItems.length > 0 ? 'physical' : 'digital',
       items: orderItems,
       subtotal: netSubtotal,
+      taxAmount: draft.taxAmount ?? 0,
+      includedTaxAmount: (draft as any).includedTaxAmount ?? 0,
       status: 'pending',
       // Set only when this completion is the direct result of a real online
       // Stripe invoice payment (see finalizeInvoicePayment) — lets
@@ -834,6 +886,7 @@ export class DraftOrdersService {
       subtotal: netSubtotal,
       shippingFee: draft.shippingAmount,
       taxAmount: draft.taxAmount,
+      includedTaxAmount: (draft as any).includedTaxAmount ?? 0,
       couponDiscountTotal: draft.discountAmount,
       totalAmount: draft.total,
       paymentTerms: draft.paymentTerms ?? null,

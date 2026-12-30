@@ -10,6 +10,7 @@
  */
 import { BadRequestException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { extraRuleChecks, type CollectionRuleSet, type RuleProduct } from '../common/collection-rules.util';
 
 export interface TaxRegionEntry { country: string; state: string | null; rate: number; pricesIncludeTax?: boolean | null }
 export interface TaxOverrideEntry {
@@ -113,8 +114,8 @@ export function parseTaxOverrides(raw: unknown): TaxOverrideEntry[] {
 /** Ids of the collections a product belongs to: manual `productIds` list, or an automatic collection's rules
  *  (category and/or tags, matchType all|any — same semantics as the collection page). */
 export function collectionIdsForProduct(
-  product: { id: string; categoryId: string | null; subCategoryId?: string | null; name?: string | null; tags: string[] },
-  collections: { _id?: unknown; id?: unknown; type?: string; productIds?: string[]; rules?: { categoryId?: string | null; tags?: string[]; titleContains?: string | null; matchType?: 'all' | 'any' } | null }[],
+  product: { id: string; categoryId: string | null; subCategoryId?: string | null; name?: string | null; tags: string[] } & RuleProduct,
+  collections: { _id?: unknown; id?: unknown; type?: string; productIds?: string[]; rules?: CollectionRuleSet | null }[],
 ): string[] {
   const out: string[] = [];
   const tags = new Set((product.tags ?? []).map((t) => norm(t)));
@@ -128,6 +129,7 @@ export function collectionIdsForProduct(
       if (title) checks.push(String(product.name ?? '').toLowerCase().includes(title));
       const ruleTags = (rules.tags ?? []).map((t) => norm(t)).filter(Boolean);
       if (ruleTags.length > 0) checks.push(rules.matchType === 'all' ? ruleTags.every((t) => tags.has(t)) : ruleTags.some((t) => tags.has(t)));
+      checks.push(...extraRuleChecks(rules, product));
       if (checks.length > 0 && (rules.matchType === 'all' ? checks.every(Boolean) : checks.some(Boolean))) out.push(id);
     } else if ((c.productIds ?? []).map(String).includes(product.id)) {
       out.push(id);

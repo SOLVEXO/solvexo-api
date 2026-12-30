@@ -12,6 +12,7 @@ export interface StoreEmailTotals {
   subtotal: number;
   shipping: number;
   tax: number;
+  tip: number;
   total: number;
   orderNumbers: string[];
   firstOrderId: string;
@@ -29,11 +30,12 @@ export function buildStoreEmailTotals(orders: any[]): Map<string, StoreEmailTota
       const share = sellerOrders.length <= 1 ? 1 : orderSubtotal > 0 ? (so.subtotal ?? 0) / orderSubtotal : 1 / sellerOrders.length;
       const entry =
         byStore.get(so.storeId) ??
-        { items: [], subtotal: 0, shipping: 0, tax: 0, total: 0, orderNumbers: [], firstOrderId: String(order._id), _nums: new Set<string>() };
+        { items: [], subtotal: 0, shipping: 0, tax: 0, tip: 0, total: 0, orderNumbers: [], firstOrderId: String(order._id), _nums: new Set<string>() };
       entry.items.push(...(so.items ?? []));
       entry.subtotal += so.subtotal ?? 0;
       entry.shipping += shippingFee * share;
       entry.tax += so.taxAmount ?? 0;
+      entry.tip += so.tipAmount ?? 0;
       entry._nums.add(order.orderNumber);
       byStore.set(so.storeId, entry);
     }
@@ -43,9 +45,10 @@ export function buildStoreEmailTotals(orders: any[]): Map<string, StoreEmailTota
     const subtotal = round2(e.subtotal);
     const shipping = round2(e.shipping);
     const tax = round2(e.tax);
+    const tip = round2(e.tip);
     out.set(storeId, {
-      items: e.items, subtotal, shipping, tax,
-      total: round2(subtotal + shipping + tax),
+      items: e.items, subtotal, shipping, tax, tip,
+      total: round2(subtotal + shipping + tax + tip),
       orderNumbers: [...e._nums], firstOrderId: e.firstOrderId,
     });
   }

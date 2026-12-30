@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsNumber, Min } from 'class-validator';
+import { IsBoolean, IsOptional, IsInt, Min } from 'class-validator';
 
 export class UpdateProgramDto {
   @ApiProperty({ required: false })
@@ -9,7 +9,7 @@ export class UpdateProgramDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
-  @IsNumber()
-  @Min(0)
+  @IsInt()
+  @Min(1, { message: 'Points expiry must be at least 1 month. Leave it empty so points never expire.' })
   pointsExpiryMonths?: number;
 }

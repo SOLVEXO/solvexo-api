@@ -123,7 +123,7 @@ export class StoreController {
   @Roles('seller', 'staff')
   @RequirePermission('settings.general.manage')
   @Patch(':storeId/privacy')
-  async updateStorePrivacy(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { privacyMode: 'public' | 'password' | 'coming_soon'; password?: string }) {
+  async updateStorePrivacy(@Req() req: any, @Param('storeId') storeId: string, @Body() body: { privacyMode: 'public' | 'password' | 'coming_soon'; password?: string; passwordMessage?: string }) {
     return this.storeService.updateStorePrivacy(actingSellerId(req.user), storeId, body);
   }
 
@@ -594,7 +594,7 @@ export class StoreController {
     @Req() req: any,
     @Param('storeId') storeId: string,
     @Param('customerId') customerId: string,
-    @Body() dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean },
+    @Body() dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean; taxExempt?: boolean },
   ) {
     return this.storeService.updateStoreCustomerMeta(actingSellerId(req.user), storeId, customerId, dto, req.ip, req.headers['user-agent']);
   }

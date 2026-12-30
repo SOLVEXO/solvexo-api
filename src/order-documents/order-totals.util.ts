@@ -10,6 +10,7 @@ export interface OrderDocumentTotals {
   tax: number;
   /** Tax already inside the prices (tax-inclusive store): informational, never added. */
   includedTax: number;
+  tip: number;
   total: number;
   giftCard: number;
   storeCredit: number;
@@ -38,7 +39,8 @@ export function computeOrderDocumentTotals(order: any, sellerOrder: any): OrderD
   const includedTax = round(num(sellerOrder?.includedTaxAmount));
   const giftCard = single ? round(num(order?.giftCardDiscountTotal)) : round(lines.reduce((s, i) => s + num(i.giftCardDiscountUSD), 0));
   const storeCredit = single ? round(num(order?.storeCreditDiscountTotal)) : round(lines.reduce((s, i) => s + num(i.storeCreditDiscountUSD), 0));
-  const total = round(Math.max(0, subtotal - discount + (shipping ?? 0) + tax));
+  const tip = round(num(sellerOrder?.tipAmount));
+  const total = round(Math.max(0, subtotal - discount + (shipping ?? 0) + tax + tip));
   return {
     currency: String(order?.currency ?? 'USD'),
     subtotal,
@@ -46,6 +48,7 @@ export function computeOrderDocumentTotals(order: any, sellerOrder: any): OrderD
     shipping,
     tax,
     includedTax,
+    tip,
     total,
     giftCard,
     storeCredit,

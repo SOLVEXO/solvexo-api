@@ -225,6 +225,20 @@ export class CheckoutController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
+  @Post('tip')
+  async setTip(@Req() req: any, @Body() body: any) {
+    return this.checkoutService.setTip(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Post('billing-address')
+  async setBillingAddress(@Req() req: any, @Body() body: any) {
+    return this.checkoutService.setBillingAddress(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
   @Post('b2b-po-number')
   async setB2BPoNumber(@Req() req: any, @Body() body: any) {
     return this.checkoutService.setB2BPoNumber(req.user.userId, body);

@@ -1,6 +1,7 @@
 {
  "_why": "Public on purpose: auth/OTP/reset, signed-link and token endpoints, webhooks (signature checked), public storefront reads, public forms (throttled). Reviewed 2026-11 in docs/parity/LAUNCH-NOTES.md. A NEW unguarded route must be added here deliberately.",
  "routes": [
+  "loyalty/public-loyalty.controller.ts#PublicLoyaltyController.getProgram",
   "abandoned-cart/abandoned-cart.controller.ts#AbandonedCartController.trackClick",
   "abandoned-cart/abandoned-cart.controller.ts#AbandonedCartController.unsubscribe",
   "abandoned-cart/abandoned-cart.controller.ts#AbandonedCartController.unsubscribeOneClick",

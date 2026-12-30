@@ -32,6 +32,10 @@ export class OrderItem {
   @Prop({ type: String, default: null })
   variantId: string | null;
 
+  // A draft order's custom item: not a catalog product (no stock, no reviews).
+  @Prop({ type: Boolean, default: false })
+  custom?: boolean;
+
   // Product bundles (common/bundle.util.ts): snapshot of the components at purchase time (per ONE bundle).
   @Prop({ type: [{ _id: false, productId: String, variantId: String, quantity: Number, name: { type: String, default: null } }], default: [] })
   bundleComponents: { productId: string; variantId: string; quantity: number; name?: string | null }[];
@@ -195,6 +199,10 @@ export class OrderItem {
     default: 'none',
   })
   returnStatus!: string;
+
+  // Units the buyer is sending back; null = the whole line.
+  @Prop({ type: Number, default: null })
+  returnQuantity!: number | null;
 
   @Prop({ type: Date, default: null })
   returnApprovedAt!: Date | null;
@@ -381,6 +389,10 @@ export class SellerOrder {
   @Prop({ type: Number })
   shippingFee?: number;
 
+  // The buyer's tip for this store (order currency). Refundable like shipping, never part of the ledger sale.
+  @Prop({ type: Number, default: 0 })
+  tipAmount?: number;
+
   // Running total refunded on this sub-order through EVERY mechanism (cancel, standalone refund, return, refund request,
   // order edit) — the single shared refund budget, capped at subtotal + tax (see common/refund-cap.util.ts). Absent on
   // older orders (derived on first use).
@@ -563,6 +575,10 @@ export class Order {
   @Prop({ type: OrderShippingAddressSchema, default: null })
   shippingAddress: OrderShippingAddress | null;
 
+  // Shopify billing address when it differs from the shipping address; null = same as shipping.
+  @Prop({ type: Object, default: null })
+  billingAddress: Record<string, any> | null;
+
   // Shopify local pickup: 'pickup' orders have no shippingAddress; the pickup point is snapshotted here.
   @Prop({ type: String, enum: ['ship', 'pickup'], default: 'ship' })
   fulfillmentMethod: 'ship' | 'pickup';
@@ -603,6 +619,9 @@ export class Order {
   // poore order ka single shipping (destination city rate)
   @Prop({ required: true, default: 0 })
   shippingFee: number;
+
+  @Prop({ type: Number, default: 0 })
+  tipAmount?: number;
 
   @Prop({ required: true, default: 0 })
   taxAmount: number;
@@ -718,6 +737,10 @@ export class Order {
   // the full order total; flips to 'paid' automatically once fully covered.
   @Prop({ enum: ['unpaid', 'pending_verification', 'partially_paid', 'paid', 'failed', 'refunded'], default: 'unpaid' })
   paymentStatus: string;
+
+  /** Set while a manual payment is being recorded, so two requests cannot both record it. */
+  @Prop({ type: Date, default: null })
+  paymentClaimedAt: Date | null;
 
   @Prop({ default: false })
   isPaid: boolean;

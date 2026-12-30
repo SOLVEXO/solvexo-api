@@ -7,7 +7,7 @@ import { verifyStoreOwnershipStrict } from '@/common/store-ownership.util';
 import { CreateShippingZoneDto } from './dto/create-shipping-zone.dto';
 import { UpdateShippingZoneDto } from './dto/update-shipping-zone.dto';
 import { validateRateTiers } from './shipping-rate.util';
-import { cleanPostalCodes } from './shipping-zone-match.util';
+import { cleanPostalCodes, isRestOfWorld } from './shipping-zone-match.util';
 import { ShippingProfilesService } from './shipping-profiles.service';
 
 const ZONE_FIELDS = [
@@ -75,8 +75,9 @@ export class ShippingZonesService {
       zoneType: dto.zoneType ?? 'shipping',
       name: dto.name?.trim() || null,
       country: dto.country,
-      province: dto.province ?? null,
-      city: dto.city ?? null,
+      // A rest-of-world zone has no province or city: it is about whole countries.
+      province: isRestOfWorld(dto) ? null : (dto.province ?? null),
+      city: isRestOfWorld(dto) ? null : (dto.city ?? null),
       shippingPrice: dto.zoneType === 'pickup' ? 0 : dto.shippingPrice,
       rateType,
       rateTiers: rateType === 'flat' ? [] : (dto.rateTiers ?? []).map((t) => ({ min: t.min, max: t.max ?? null, price: t.price })),
@@ -122,6 +123,7 @@ export class ShippingZonesService {
     const finalType = (set.zoneType as string) ?? (existing as any).zoneType;
     if (finalType === 'pickup') { set.shippingPrice = 0; set.rateType = 'flat'; set.rateTiers = []; set.minOrderAmount = null; }
     if (finalType !== 'local_delivery') { set.postalCodes = []; set.radiusKm = null; }
+    if (isRestOfWorld({ country: (set.country as string) ?? (existing as any).country })) { set.province = null; set.city = null; }
     const finalRateType = (set.rateType as string) ?? (existing as any).rateType ?? 'flat';
     const finalTiers = (set.rateTiers as any) ?? (existing as any).rateTiers;
     const tierError = validateRateTiers(finalRateType, finalTiers);

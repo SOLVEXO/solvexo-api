@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { LoyaltyController } from './loyalty.controller';
 import { LoyaltyService } from './loyalty.service';
+import { PublicLoyaltyController } from './public-loyalty.controller';
 import { RedisModule } from '../redis/redis.module';
 
 // Global (like ActivityLogModule) so OrdersService/RatingService/FinanceService can inject
@@ -9,7 +10,7 @@ import { RedisModule } from '../redis/redis.module';
 @Global()
 @Module({
   imports: [RedisModule],
-  controllers: [LoyaltyController],
+  controllers: [LoyaltyController, PublicLoyaltyController],
   providers: [LoyaltyService],
   exports: [LoyaltyService],
 })

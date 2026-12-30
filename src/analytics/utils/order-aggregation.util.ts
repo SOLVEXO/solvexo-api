@@ -61,9 +61,27 @@ export function giftCreditShareField() {
 }
 
 /** Item sales of the current sellerOrder INCLUDING the part paid with a gift card / store credit — what every sales figure sums. */
+/** Sum of a line field over the lines of the current sellerOrder that were cancelled on their own (partial cancel, order edit). */
+export function cancelledLineSumField(field: 'totalPrice' | 'taxUSD' | 'refundedAmount') {
+  return {
+    $sum: {
+      $map: {
+        input: { $filter: { input: { $ifNull: ['$sellerOrders.items', []] }, as: 'it', cond: { $eq: ['$$it.status', 'cancelled'] } } },
+        as: 'i',
+        in: num(`$$i.${field}`),
+      },
+    },
+  };
+}
+
+/** `rawRefundedField` without what was given back for cancelled lines (they are already left out of the sales). */
+export function liveRawRefundedField() {
+  return { $max: [0, { $subtract: [rawRefundedField(), cancelledLineSumField('refundedAmount')] }] };
+}
+
 export function saleSubtotalExpr() {
   // Gift card products are left out (Shopify): selling one is not a sale until the card is spent.
-  return { $subtract: [{ $add: [num('$sellerOrders.subtotal'), giftCreditShareField()] }, num('$sellerOrders.giftCardSalesSubtotal')] };
+  return { $subtract: [{ $add: [num('$sellerOrders.subtotal'), giftCreditShareField()] }, { $add: [num('$sellerOrders.giftCardSalesSubtotal'), cancelledLineSumField('totalPrice')] }] };
 }
 
 /**
@@ -93,7 +111,7 @@ export function taxFreeShareExpr() {
 }
 
 export function itemRefundSumField() {
-  return { $multiply: [rawRefundedField(), taxFreeShareExpr()] };
+  return { $multiply: [liveRawRefundedField(), taxFreeShareExpr()] };
 }
 
 /**
