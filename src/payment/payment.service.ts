@@ -1628,7 +1628,7 @@ export class PaymentService {
       for (const so of order.sellerOrders ?? []) {
         const items = so.items ?? [];
         for (const it of items) if (it.status === 'cancelled') value += (it.totalPrice ?? 0) + (it.taxUSD ?? 0);
-        if (items.length && items.every((it: any) => it.status === 'cancelled')) value += so.shippingFee ?? 0;
+        if (items.length && items.every((it: any) => it.status === 'cancelled')) value += (so.shippingFee ?? 0) + (so.tipAmount ?? 0);
       }
     }
     return this.round(value);
@@ -2607,6 +2607,7 @@ export class PaymentService {
       summary: {
         subtotal: order.subtotal,
         shipping: order.shippingFee,
+        tip: order.tipAmount ?? 0,
         total: order.totalAmount,
       },
     };
@@ -3125,7 +3126,9 @@ export class PaymentService {
       // every case except manual-bank-transfer).
       const shippingFee = convFrom(checkout.shippingFee || 0, checkout.currency) ?? 0;
       // One store's parcel carries the whole fee, so it can be refunded. A multi-store cart keeps it on the order only.
-      if (sellerOrders.length === 1) Object.assign(sellerOrders[0], { shippingFee });
+      // The tip rides on the physical order (a split payment collects it with the rest on delivery).
+      const tipAmount = sellerOrders.length === 1 ? (convFrom(checkout.tipAmount || 0, checkout.currency) ?? 0) : 0;
+      if (sellerOrders.length === 1) Object.assign(sellerOrders[0], { shippingFee, tipAmount });
       const subscriberDiscountTotal = convertedSum(physicalItems, 'subscriberDiscountUSD');
       const couponDiscountTotal = convertedSum(physicalItems, 'couponDiscountUSD');
       const giftCardDiscountTotal = convertedSum(physicalItems, 'giftCardDiscountUSD');
@@ -3162,6 +3165,7 @@ export class PaymentService {
         customFields: snapshotValues(storesById.get(String(allStoreIds[0]))?.checkoutFields ?? [], checkout.customFields),
         subtotal,
         shippingFee,
+        tipAmount,
         taxAmount: taxTotal,
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
@@ -3175,7 +3179,7 @@ export class PaymentService {
         campaignDiscountTotal,
         autoDiscountTotal,
         platformSponsoredDiscountTotal,
-        totalAmount: this.round(subtotal + shippingFee + taxTotal),
+        totalAmount: this.round(subtotal + shippingFee + taxTotal + tipAmount),
         paymentType: physicalPayment.paymentType,
         paymentMethodName: physicalPayment.paymentMethodName ?? null,
         paymentStatus: physicalPayment.paymentStatus ?? (physicalPayment.isPaid ? 'paid' : 'unpaid'),
@@ -3207,6 +3211,9 @@ export class PaymentService {
     if (digitalItems.length > 0) {
       const sellerOrders = buildSellerOrders(digitalItems, digitalPayment.paymentType === 'stripe' && digitalPayment.isPaid);
       const subtotal = convertedSum(digitalItems, 'totalPrice');
+      // A cart with only downloads carries the tip here.
+      const tipAmount = physicalItems.length === 0 && sellerOrders.length === 1 ? (convFrom(checkout.tipAmount || 0, checkout.currency) ?? 0) : 0;
+      if (tipAmount > 0) Object.assign(sellerOrders[0], { tipAmount });
       const subscriberDiscountTotal = convertedSum(digitalItems, 'subscriberDiscountUSD');
       const couponDiscountTotal = convertedSum(digitalItems, 'couponDiscountUSD');
       const giftCardDiscountTotal = convertedSum(digitalItems, 'giftCardDiscountUSD');
@@ -3233,6 +3240,7 @@ export class PaymentService {
         billingAddress: checkout.billingAddress ?? null,
         subtotal,
         shippingFee: 0,
+        tipAmount,
         taxAmount: taxTotal,
         includedTaxAmount: includedTaxTotal,
         subscriberDiscountTotal,
@@ -3246,7 +3254,7 @@ export class PaymentService {
         campaignDiscountTotal,
         autoDiscountTotal,
         platformSponsoredDiscountTotal,
-        totalAmount: this.round(subtotal + taxTotal),
+        totalAmount: this.round(subtotal + taxTotal + tipAmount),
         paymentType: digitalPayment.paymentType,
         paymentMethodName: digitalPayment.paymentMethodName ?? null,
         paymentStatus: digitalPayment.paymentStatus ?? (digitalPayment.isPaid ? 'paid' : 'unpaid'),
@@ -3517,7 +3525,7 @@ export class PaymentService {
     return {
       customerName: String(buyerName ?? '').trim().split(/\s+/)[0] ?? '',
       orderNumber: [...entry.orderNumbers].join(', '),
-      itemList: entry.items.map((i: any) => `${String(i.name ?? '')} × ${i.quantity} — ${money(i.totalPrice ?? 0)}${i.quantityOfferLabel ? ` (${String(i.quantityOfferLabel)} offer)` : ''}${i.isPreorder ? ` (Pre-order${i.preorderExpectedDate ? ` — expected to ship around ${new Date(i.preorderExpectedDate).toISOString().slice(0, 10)}` : ''})` : ''}${(i.bundleComponents ?? []).length ? ` — includes: ${(i.bundleComponents as any[]).map((c) => `${c.name ?? 'item'} × ${c.quantity * i.quantity}`).join(', ')}` : ''}`).join('\n'),
+      itemList: entry.items.map((i: any) => `${String(i.name ?? '')} × ${i.quantity} — ${money(i.totalPrice ?? 0)}${i.quantityOfferLabel ? ` (${String(i.quantityOfferLabel)} offer)` : ''}${i.isPreorder ? ` (Pre-order${i.preorderExpectedDate ? ` — expected to ship around ${new Date(i.preorderExpectedDate).toISOString().slice(0, 10)}` : ''})` : ''}${(i.bundleComponents ?? []).length ? ` — includes: ${(i.bundleComponents as any[]).map((c) => `${c.name ?? 'item'} × ${c.quantity * i.quantity}`).join(', ')}` : ''}`).join('\n') + (entry.tip > 0 ? `\nTip — ${money(entry.tip)}` : ''),
       subtotal: money(entry.subtotal),
       shipping: entry.shipping > 0 ? money(entry.shipping) : null,
       tax: entry.tax > 0 ? money(entry.tax) : null,

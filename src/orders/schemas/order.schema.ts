@@ -389,6 +389,10 @@ export class SellerOrder {
   @Prop({ type: Number })
   shippingFee?: number;
 
+  // The buyer's tip for this store (order currency). Refundable like shipping, never part of the ledger sale.
+  @Prop({ type: Number, default: 0 })
+  tipAmount?: number;
+
   // Running total refunded on this sub-order through EVERY mechanism (cancel, standalone refund, return, refund request,
   // order edit) — the single shared refund budget, capped at subtotal + tax (see common/refund-cap.util.ts). Absent on
   // older orders (derived on first use).
@@ -615,6 +619,9 @@ export class Order {
   // poore order ka single shipping (destination city rate)
   @Prop({ required: true, default: 0 })
   shippingFee: number;
+
+  @Prop({ type: Number, default: 0 })
+  tipAmount?: number;
 
   @Prop({ required: true, default: 0 })
   taxAmount: number;

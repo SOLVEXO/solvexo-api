@@ -505,7 +505,15 @@ export const STOREFRONT_EN: Record<string, any> = {
   "varies": "Varies",
   "viewOrderStatus": "View order status",
   "walletPlaceholder": "03XXXXXXXXX",
-  "zip": "Zip code"
+  "zip": "Zip code",
+  "addTip": "Add a tip",
+  "tipNone": "No tip",
+  "tipCustom": "Other amount",
+  "tipAmount": "Tip amount",
+  "tipApply": "Add tip",
+  "tipError": "Could not add the tip.",
+  "tipSaving": "Updating your total…",
+  "tip": "Tip"
  },
  "collection": {
   "notFound": "Collection not found",

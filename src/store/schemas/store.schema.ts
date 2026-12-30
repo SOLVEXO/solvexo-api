@@ -690,6 +690,10 @@ export class Store {
   @Prop({ type: Boolean, default: true })
   showDutiesNotice!: boolean;
 
+  // Tip options at checkout: up to three percentages, plus the buyer's own amount.
+  @Prop({ type: Object, default: null })
+  tipping!: { enabled: boolean; presets: number[] } | null;
+
   @Prop({
     type: String,
     enum: Object.values(SellerType),

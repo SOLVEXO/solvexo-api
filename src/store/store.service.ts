@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { cleanTippingSettings } from '../common/tipping.util';
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
 import { buyerEmail } from '@/common/buyer-email.util';
 import { publicDigitalView } from '../products/digital-input.util';
@@ -1638,7 +1639,7 @@ export class StoreService {
   // body would let a seller un-suspend their own store (see
   // usersService.deleteSellerAccount, which suspends stores on delete).
   async updateStore(sellerId: string, storeId: string, body: any, actor?: { id: string; role: string }) {
-    const { name, logo, faviconUrl, description, tagline, contactEmail, contactPhone, mailingAddress, sellerType, productTypes, codEnabled, paymentCaptureMethod, dashboardMetrics, reviewModerationEnabled, lowStockThreshold, taxRate, taxRegions, taxShipping, taxPricesIncludeTax, digitalEuVat, taxOverrides, taxId, taxRegistered, showDutiesNotice, enabledCurrencies, cookieBannerEnabled, cookieBannerMessage, showDoNotSellLink, cookieBannerRegionMode, cookieBannerPosition, cookieBannerColorMode, floatingContact, customerAccounts, timezone, currencyDisplay, defaultLanguage } = body;
+    const { name, logo, faviconUrl, description, tagline, contactEmail, contactPhone, mailingAddress, sellerType, productTypes, codEnabled, paymentCaptureMethod, dashboardMetrics, reviewModerationEnabled, lowStockThreshold, taxRate, taxRegions, taxShipping, taxPricesIncludeTax, digitalEuVat, taxOverrides, taxId, taxRegistered, showDutiesNotice, tipping, enabledCurrencies, cookieBannerEnabled, cookieBannerMessage, showDoNotSellLink, cookieBannerRegionMode, cookieBannerPosition, cookieBannerColorMode, floatingContact, customerAccounts, timezone, currencyDisplay, defaultLanguage } = body;
 
     if (!storeId) throw new BadRequestException('storeId is required');
 
@@ -1765,6 +1766,7 @@ export class StoreService {
     if (body.country !== undefined) {
       updateData.country = await this.validateCountryChange(storeId, store, body.country);
     }
+    if (tipping !== undefined) updateData.tipping = cleanTippingSettings(tipping);
     if (showDutiesNotice !== undefined) {
       if (typeof showDutiesNotice !== 'boolean') throw new BadRequestException('showDutiesNotice must be a boolean');
       updateData.showDutiesNotice = showDutiesNotice;
@@ -2116,6 +2118,7 @@ export class StoreService {
         taxIncludedCountries: (store.taxRegions ?? []).filter((r: any) => r.pricesIncludeTax === true && !r.state).map((r: any) => String(r.country).trim().toUpperCase()),
         taxExcludedCountries: (store.taxRegions ?? []).filter((r: any) => r.pricesIncludeTax === false && !r.state).map((r: any) => String(r.country).trim().toUpperCase()),
         showDutiesNotice: store.showDutiesNotice ?? true,
+        tipping: store.tipping?.enabled ? store.tipping : null,
         categoryId: store.categoryId ?? null,
         followersCount: store.followersCount ?? 0,
         averageRating: store.averageRating ?? 0,

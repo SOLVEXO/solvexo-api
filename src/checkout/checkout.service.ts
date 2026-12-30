@@ -1,3 +1,4 @@
+import { computeTip } from '../common/tipping.util';
 import { taxExemptStoreIds } from '../common/tax-exempt.util';
 import { attachRuleVariants, RULE_PRODUCT_FIELDS, type RuleProduct } from '../common/collection-rules.util';
 import { cleanBillingAddress } from '../common/billing-address.util';
@@ -131,8 +132,8 @@ export class CheckoutService {
    * Coupon / reward-voucher changes re-quote item tax first (`requoteItemTax`),
    * so tax follows the discounted price; gift card / store credit never touch it.
    */
-  checkoutTotal(subtotal: number, parts: { shippingFee?: number | null; taxAmount?: number | null }): number {
-    return this.round((subtotal || 0) + (parts.shippingFee || 0) + (parts.taxAmount || 0));
+  checkoutTotal(subtotal: number, parts: { shippingFee?: number | null; taxAmount?: number | null; tipAmount?: number | null }): number {
+    return this.round((subtotal || 0) + (parts.shippingFee || 0) + (parts.taxAmount || 0) + (parts.tipAmount || 0));
   }
 
   /**
@@ -1476,7 +1477,7 @@ export class CheckoutService {
     }
     const taxAmount = this.round((checkout.taxAmount || 0) - (checkout.shippingTaxAmount || 0) + shippingTax);
     const includedTaxAmount = this.round((checkout.includedTaxAmount || 0) - (checkout.shippingIncludedTaxAmount || 0) + shippingIncludedTax);
-    const totalAmount = this.checkoutTotal(checkout.subtotal, { shippingFee, taxAmount });
+    const totalAmount = this.checkoutTotal(checkout.subtotal, { shippingFee, taxAmount, tipAmount: (checkout as any).tipAmount });
 
     let pickupLocation: { name: string | null; address: string | null; instructions: string | null } | null = null;
     if (isPickup) {
@@ -2591,6 +2592,19 @@ export class CheckoutService {
     const billingAddress = cleanBillingAddress(body?.billingAddress);
     await checkoutModel.updateOne({ _id: checkout._id }, { $set: { billingAddress } });
     return { success: true, message: 'Billing address saved', data: { billingAddress } };
+  }
+
+  /** Shopify tipping: `{ percent }` for one of the store's options, `{ amount }` for the buyer's own, `{ amount: 0 }` to remove. */
+  async setTip(userId: string, body: any) {
+    const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
+    const storeIds = [...new Set((checkout.items as any[]).map((i) => String(i.storeId)))];
+    if (storeIds.length !== 1) throw new BadRequestException('Tips are only available when buying from one store.');
+    const store: any = await this.databaseService.repositories.storeModel.findById(storeIds[0]).select('tipping').lean();
+    const tip = computeTip(checkout.subtotal ?? 0, { percent: body?.percent, amount: body?.amount });
+    if (tip.tipAmount > 0 && !store?.tipping?.enabled) throw new BadRequestException('This store does not take tips.');
+    const totalAmount = this.checkoutTotal(checkout.subtotal, { shippingFee: checkout.shippingFee, taxAmount: checkout.taxAmount, tipAmount: tip.tipAmount });
+    await checkoutModel.updateOne({ _id: checkout._id }, { $set: { ...tip, totalAmount } });
+    return { success: true, message: 'Tip updated', data: { ...tip, totalAmount } };
   }
 
   /** Wholesale buyers: the purchase-order number printed on their order and invoice. Only for a checkout that carries a company snapshot. */

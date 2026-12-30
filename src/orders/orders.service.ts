@@ -207,6 +207,7 @@ export class OrdersService {
       isPaid: order.isPaid,
       subtotal: order.subtotal,
       shippingFee: order.shippingFee,
+      tipAmount: order.tipAmount ?? 0,
       taxAmount: order.taxAmount,
       subscriberDiscountTotal: order.subscriberDiscountTotal ?? 0,
       totalAmount: order.totalAmount,
@@ -3170,9 +3171,11 @@ export class OrdersService {
     const shippingBySoIndex = new Map<number, number>();
     for (const soIndex of amountBySoIndex.keys()) {
       const so = order.sellerOrders[soIndex];
-      if (updateData[`sellerOrders.${soIndex}.status`] === 'cancelled' && !(so.shipments?.length) && so.shippingFee > 0) {
-        shippingBySoIndex.set(soIndex, so.shippingFee);
-        amountBySoIndex.set(soIndex, (amountBySoIndex.get(soIndex) as number) + so.shippingFee);
+      // The tip goes back with it. Neither was part of the ledger sale.
+      const extra = (so.shippingFee ?? 0) + (so.tipAmount ?? 0);
+      if (updateData[`sellerOrders.${soIndex}.status`] === 'cancelled' && !(so.shipments?.length) && extra > 0) {
+        shippingBySoIndex.set(soIndex, extra);
+        amountBySoIndex.set(soIndex, (amountBySoIndex.get(soIndex) as number) + extra);
       }
     }
     // Take the money out of the ONE shared refund budget (clamped to what is still left — e.g. part of it may already have

@@ -314,6 +314,13 @@ export class Checkout {
   @Prop({ default: 0 })
   shippingFee: number;
 
+  // Tip in the checkout currency, part of totalAmount; percent is set when the buyer picked one of the store's options.
+  @Prop({ default: 0 })
+  tipAmount: number;
+
+  @Prop({ type: Number, default: null })
+  tipPercent: number | null;
+
   @Prop({ default: 0 })
   taxAmount: number;
 
