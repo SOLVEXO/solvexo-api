@@ -506,7 +506,8 @@ export async function importProductsCsv(
   const productPatchFor = (row: Row, p: any) => {
     const patch: Record<string, unknown> = {};
     if (row.title && row.title !== p.name) patch.name = row.title;
-    if (row.description && row.description !== p.description) patch.description = row.description;
+    // The cell arrives trimmed with plain line breaks: compare the saved text the same way.
+    if (row.description && row.description.replace(/\r\n?/g, '\n') !== String(p.description ?? '').replace(/\r\n?/g, '\n').trim()) patch.description = row.description;
     if (row.tags.length && !sameSet(row.tags, p.tags ?? [])) patch.tags = row.tags;
     if (row.status && row.status !== p.status) patch.status = row.status;
     const galleryAdds = [...new Set([...row.images, ...row.variantImages])];

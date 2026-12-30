@@ -42,7 +42,8 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { MarketingService } from '@/marketing/marketing.service';
 import { EducationLevel } from './schemas/product.schema';
 import { toCsv } from '@/analytics/utils/csv.util';
-import { buildProductExport } from './product-bulk-export';
+import { buildProductExport, PRODUCT_XLSX_LAYOUT } from './product-bulk-export';
+import { buildXlsxExport } from '../common/bulk-import/bulk-xlsx.util';
 import { buildDigitalExport } from './digital-bulk-export';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
 import { importProductsCsv as importProductsCsvRows } from './product-bulk-import';
@@ -2097,7 +2098,7 @@ export class ProductsService {
    *  and isn't safe to rush in alongside this. */
   /** GET store-products/:storeId/export — the SAME columns the product import reads, one row per variant
    *  (physical products only), so an exported file can be edited and imported again. See `product-bulk-export.ts`. */
-  async exportProductsCsv(sellerId: string, storeId: string, opts: { includeCost?: boolean } = {}): Promise<string> {
+  async exportProductsCsv(sellerId: string, storeId: string, opts: { includeCost?: boolean; format?: string } = {}): Promise<string | Buffer> {
     const { productModel, productVariantModel, storeModel, categoryModel, collectionModel, supplierModel, shippingProfileModel, metafieldDefinitionModel, metafieldValueModel } = this.databaseService.repositories;
     const store = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false });
     if (!store) throw new UnauthorizedException('Store not found or unauthorized');
@@ -2156,12 +2157,12 @@ export class ProductsService {
     }
 
     const { headers, rows } = buildProductExport({ products, variantsByProduct, nameById, collectionsByProduct, specsByProduct, includeCost: opts.includeCost === true });
-    return toCsv(headers, rows);
+    return opts.format === 'xlsx' ? buildXlsxExport(headers, rows, PRODUCT_XLSX_LAYOUT) : toCsv(headers, rows);
   }
 
   /** GET store-products/:storeId/digital-export — the SAME columns the digital import reads, one row per product.
    *  File links stay empty (files are private); an exported file re-imported updates the products, it never touches their files. */
-  async exportDigitalProductsCsv(sellerId: string, storeId: string): Promise<string> {
+  async exportDigitalProductsCsv(sellerId: string, storeId: string, format?: string): Promise<string | Buffer> {
     const { productModel, productVariantModel, storeModel, categoryModel, collectionModel } = this.databaseService.repositories;
     const store: any = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false });
     if (!store) throw new UnauthorizedException('Store not found or unauthorized');
@@ -2190,7 +2191,7 @@ export class ProductsService {
     const missing = bundleIds.filter((id) => !productNameById.has(id));
     if (missing.length) for (const p of (await productModel.find({ _id: { $in: missing } }).select('_id name').lean()) as any[]) productNameById.set(String(p._id), String(p.name));
     const { headers, rows } = buildDigitalExport({ products, variantByProduct, categoryNameById, collectionsByProduct, productNameById, timeZone: resolveStoreTimeZone(store) });
-    return toCsv(headers, rows);
+    return format === 'xlsx' ? buildXlsxExport(headers, rows, { frozenColumns: 2, widths: { Name: 46, Description: 60 } }) : toCsv(headers, rows);
   }
 
   /** POST api/products/store-products/:storeId/import — shared bulk-import

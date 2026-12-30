@@ -45,6 +45,14 @@ import { canViewProductCost, omitCostPrice, omitCostPriceFromVariants } from '..
 import { BillingAccessGuard } from '../platform-plans/guards/billing-access.guard';
 import { RequireActiveBilling } from '../platform-plans/decorators/require-active-billing.decorator';
 
+/** CSV by default; `?format=xlsx` sends the Excel version of the same columns. */
+function sendExport(res: Response, name: string, format: string | undefined, file: string | Buffer) {
+  const xlsx = format === 'xlsx';
+  res.setHeader('Content-Type', xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}.${xlsx ? 'xlsx' : 'csv'}"`);
+  res.send(file);
+}
+
 @Controller('api/products')
 export class productController {
   constructor(
@@ -281,22 +289,18 @@ export class productController {
   @Roles('seller', 'staff')
   @RequirePermission('products.export')
   @Get('store-products/:storeId/export')
-  async exportProductsCsv(@Req() req: any, @Res() res: Response, @Param('storeId') storeId: string) {
-    const csv = await this.ProductsService.exportProductsCsv(actingSellerId(req.user), storeId, { includeCost: canViewProductCost(req.user) });
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="products.csv"');
-    res.send(csv);
+  async exportProductsCsv(@Req() req: any, @Res() res: Response, @Param('storeId') storeId: string, @Query('format') format?: string) {
+    const file = await this.ProductsService.exportProductsCsv(actingSellerId(req.user), storeId, { includeCost: canViewProductCost(req.user), format });
+    sendExport(res, 'products', format, file);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('seller', 'staff')
   @RequirePermission('products.export')
   @Get('store-products/:storeId/digital-export')
-  async exportDigitalProductsCsv(@Req() req: any, @Res() res: Response, @Param('storeId') storeId: string) {
-    const csv = await this.ProductsService.exportDigitalProductsCsv(actingSellerId(req.user), storeId);
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="digital-products.csv"');
-    res.send(csv);
+  async exportDigitalProductsCsv(@Req() req: any, @Res() res: Response, @Param('storeId') storeId: string, @Query('format') format?: string) {
+    const file = await this.ProductsService.exportDigitalProductsCsv(actingSellerId(req.user), storeId, format);
+    sendExport(res, 'digital-products', format, file);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard, BillingAccessGuard)

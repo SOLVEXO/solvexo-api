@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
-import { toCsv } from '../../analytics/utils/csv.util';
 import { BulkColumn, readUploadedCsv } from './bulk-import.util';
+import { protectXlsxEmoji } from './xlsx-emoji-fix';
 
 const MAX_ROWS = 5000;
 
@@ -28,7 +28,7 @@ export async function readUploadedTable(file: { buffer?: Buffer; originalname?: 
   }
   const wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(file.buffer as any);
+    await wb.xlsx.load((await protectXlsxEmoji(file.buffer)) as any);
   } catch {
     throw new BadRequestException('This Excel file could not be read. Save it again as .xlsx or use CSV.');
   }
@@ -44,7 +44,68 @@ export async function readUploadedTable(file: { buffer?: Buffer; originalname?: 
   });
   if (!rows.length) throw new BadRequestException('The Excel file is empty.');
   const [headers, ...body] = rows;
-  return toCsv(headers, body) + '\n';
+  // Plain quoting, NOT toCsv: that adds a formula guard meant for files people open, which would change a
+  // cell such as "-Summer Sale" (take the product out of a collection) on its way to the importer.
+  return [headers, ...body].map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n') + '\n';
+}
+
+/** Longest text an Excel cell can hold. */
+export const XLSX_CELL_LIMIT = 32767;
+
+export interface XlsxExportOptions {
+  /** Columns written as real numbers when the value is one. Everything else stays text (barcodes, SKUs). */
+  numeric?: string[];
+  /** Columns hidden when no row uses them. They stay in the file, so the import still reads them. */
+  hideWhenEmpty?: string[];
+  /** Column widths by header (default 16). */
+  widths?: Record<string, number>;
+  /** Columns that stay on screen while scrolling right. */
+  frozenColumns?: number;
+}
+
+/**
+ * A readable Excel export: one short row per record, frozen headings, no wrapped text. Same headers as the
+ * CSV export, so the file can be edited and uploaded again. A text too long for an Excel cell is left EMPTY
+ * (an empty cell means "leave unchanged" on import); writing it cut short would cut it in the store too.
+ */
+export async function buildXlsxExport(headers: string[], rows: string[][], opts: XlsxExportOptions = {}): Promise<Buffer> {
+  const numeric = new Set(opts.numeric ?? []);
+  const hide = new Set(opts.hideWhenEmpty ?? []);
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Products', { views: [{ state: 'frozen', xSplit: opts.frozenColumns ?? 0, ySplit: 1 }] });
+  ws.columns = headers.map((h, i) => ({
+    header: h,
+    width: opts.widths?.[h] ?? 16,
+    hidden: hide.has(h) && !rows.some((r) => r[i]),
+    style: { ...(numeric.has(h) ? {} : { numFmt: '@' }), alignment: { vertical: 'top' as const, wrapText: false } },
+  }));
+  let tooLong = 0;
+  for (const r of rows) {
+    const cells = headers.map((h, i) => {
+      const text = String(r[i] ?? '').replace(/\r\n?/g, '\n');
+      if (text.length > XLSX_CELL_LIMIT) {
+        tooLong++;
+        return null;
+      }
+      if (text === '') return null;
+      return numeric.has(h) && /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : text;
+    });
+    ws.addRow(cells).height = 18;
+  }
+  const head = ws.getRow(1);
+  head.height = 22;
+  head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  head.eachCell((c) => {
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
+    c.alignment = { vertical: 'middle' };
+  });
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: rows.length + 1, column: headers.length } };
+  if (tooLong) {
+    const note = wb.addWorksheet('Note');
+    note.getColumn(1).width = 100;
+    note.addRow([`${tooLong} text(s) are too long for Excel and were left empty. Empty cells are not changed on import.`]);
+  }
+  return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
 /** Excel template: sheet 1 = header + example row, sheet 2 = what each column means. JSON with base64 (the web client unwraps JSON only). */
