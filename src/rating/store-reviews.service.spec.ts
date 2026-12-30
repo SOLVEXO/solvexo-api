@@ -11,6 +11,8 @@ const OWNER = 'seller1';
 const P1 = '1'.repeat(24);
 const P2 = '2'.repeat(24);
 const O1 = '9'.repeat(24);
+const SV1 = '3'.repeat(24);
+const SERVICES = [{ _id: SV1, name: 'Haircut', images: [] }];
 
 const chain = (value: any) => { const c: any = { select: () => c, sort: () => c, limit: () => c, lean: async () => value }; return c; };
 const msg = async (p: Promise<unknown>): Promise<string> => { try { await p; return ''; } catch (e: any) { return String(e?.message ?? e); } };
@@ -32,6 +34,10 @@ function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkRevi
       findOne: (q: any) => chain(products.find((p) => String(p._id) === String(q._id)) ?? null),
     },
     orderModel: { findOne: () => chain(opts.order ?? null) },
+    bookableServiceModel: {
+      find: () => chain(SERVICES),
+      findOne: (q: any) => chain(SERVICES.find((s) => s._id === String(q._id)) ?? null),
+    },
     collectionTemplateModel: { find: () => chain(opts.templates ?? []) },
     storePageModel: { findOne: () => chain(opts.page ?? null), find: () => chain(opts.pages ?? []), updateOne: async () => ({}) },
     userModel: { findById: () => chain({ name: 'Bilal' }), find: () => chain(opts.users ?? []) },
@@ -73,6 +79,23 @@ describe('StoreReviewsService.submit', () => {
     expect(notified.length).toBe(1);
     expect(notified[0].recipientId).toBe(OWNER);
     expect(notified[0].data.link).toBe(`/store/${S}/reviews`);
+  });
+
+  it('a service is offered in the form and its review is kind "service"', async () => {
+    const { svc, created } = setup();
+    const form: any = await svc.publicForm(S);
+    expect(form.data.products.map((p: any) => p.id)).toContain(`svc_${SV1}`);
+    await svc.submit(S, { ...base, productId: `svc_${SV1}` } as any);
+    expect(created[0].kind).toBe('service');
+    expect(created[0].serviceId).toBe(SV1);
+    expect(created[0].productId).toBe(null);
+    expect(created[0].contactKey).toBe(`e:ayesha@x.com:svc:${SV1}`);
+  });
+
+  it('refuses a service this store does not offer', async () => {
+    const { svc, created } = setup();
+    expect(await msg(svc.submit(S, { ...base, productId: `svc_${'4'.repeat(24)}` } as any))).toBe('Choose a service from the list');
+    expect(created.length).toBe(0);
   });
 
   it('a review of a product is kind "product"', async () => {
@@ -202,7 +225,7 @@ describe('StoreReviewsService.publicForm', () => {
     const { svc } = setup();
     const r: any = await svc.publicForm(S);
     expect(r.data.enabled).toBe(true);
-    expect(r.data.products.length).toBe(2);
+    expect(r.data.products.length).toBe(3);
     expect(r.data.form.enabled).toBe(undefined);
     expect(r.data.order).toBe(null);
   });

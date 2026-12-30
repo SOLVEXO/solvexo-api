@@ -3,6 +3,10 @@ import { BadRequestException } from '@nestjs/common';
 import { assertReviewMedia } from './review-media.util';
 import { ReviewFormSettings } from './store-review-settings.util';
 
+/** In the form's "about" list a service is told apart from a product by this prefix on its id. */
+export const SERVICE_CHOICE_PREFIX = 'svc_';
+const ABOUT_ID = /^(svc_)?[a-f0-9]{24}$/i;
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /** An email in lower case, or a phone as its digits (with a leading + kept) — the same person always gets the same key. */
@@ -73,7 +77,7 @@ export function cleanSubmission(input: ReviewSubmission, form: ReviewFormSetting
     if (media.some((m) => !isOwnReviewMedia(m, storeId))) throw new BadRequestException('Please upload your photos again');
   }
 
-  const productId = typeof input.productId === 'string' && /^[a-f0-9]{24}$/i.test(input.productId) ? input.productId : null;
+  const productId = typeof input.productId === 'string' && ABOUT_ID.test(input.productId) ? input.productId : null;
   if (typeof input.productId === 'string' && input.productId && !productId) throw new BadRequestException('Choose a product from the list');
 
   const given: Record<string, string> = {};

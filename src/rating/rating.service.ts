@@ -568,7 +568,7 @@ export class RatingService {
       filter.status = query.status;
     // Rows written before reviews could come from a link have no kind / source: they are product-page reviews.
     if (query.kind === 'store') filter.kind = 'store';
-    else if (query.kind === 'product') filter.kind = { $ne: 'store' };
+    else if (query.kind === 'product') filter.kind = { $nin: ['store', 'service'] };
     if (query.source === 'link') filter.source = { $in: ['link', 'order_link'] };
     else if (query.source === 'product_page') filter.source = { $nin: ['link', 'order_link'] };
     if (query.showOnSite === 'yes') filter.showOnSite = true;
@@ -669,6 +669,12 @@ export class RatingService {
           : '0%';
     }
 
+    const serviceIds = [...new Set(reviews.map((r: any) => r.serviceId).filter(Boolean))];
+    const serviceDocs: any[] = serviceIds.length
+      ? await this.r.bookableServiceModel.find({ _id: { $in: serviceIds }, storeId }).select('name').lean()
+      : [];
+    const serviceNames = new Map<string, string>(serviceDocs.map((s: any): [string, string] => [String(s._id), String(s.name ?? '')]));
+
     const list = await Promise.all(
       reviews.map(async (r: any) => {
         // A review that came through a link has no account: the name and contact the person typed.
@@ -694,6 +700,7 @@ export class RatingService {
                 : r.reviewerContact || null,
           },
           productId: r.productId,
+          serviceName: r.serviceId ? serviceNames.get(String(r.serviceId)) ?? null : null,
           productVariantId: r.productVariantId || null,
           rating: r.rating,
           comments: r.comments,
