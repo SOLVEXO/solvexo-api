@@ -22,6 +22,23 @@ export interface ProductExportInput {
   includeCost?: boolean;
 }
 
+/** How the Excel version of this export looks. */
+export const PRODUCT_XLSX_LAYOUT = {
+  frozenColumns: 2,
+  numeric: ['Variant Price', 'Variant Compare At Price', 'Variant Inventory Qty', 'Variant Cost per item', 'Variant Length (cm)', 'Variant Width (cm)', 'Variant Height (cm)', 'Variant Weight'],
+  widths: {
+    Handle: 22, Title: 46, 'Body (HTML)': 60, 'Product Category': 20, Subcategory: 18, Collections: 36, Tags: 20, 'Short Description': 40,
+    'Variant SKU': 18, 'Variant Barcode': 18, 'Image Src': 40, 'Image Alt Text': 30, 'SEO Title': 36, 'SEO Description': 44,
+  } as Record<string, number>,
+  // Rarely used columns are hidden while empty; the everyday ones stay visible so they can be filled in.
+  hideWhenEmpty: [
+    'Published', 'Variant Country of Origin', 'Variant HS Code', 'Variant Customs Description', 'Variant Video', 'Variant Image', 'Shipping Profile',
+    'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', 'Video URL', 'More Video URLs',
+    ...[2, 3, 4, 5, 6].flatMap((n) => [`Option${n} Name`, `Option${n} Value`]),
+    ...[7, 8, 9, 10].flatMap((n) => [`Spec ${n} Name`, `Spec ${n} Value`]),
+  ],
+};
+
 const slugify = (s: string) => String(s ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const UNIT_SHORT: Record<string, string> = { kg: 'kg', kilogram: 'kg', kilograms: 'kg', g: 'g', gram: 'g', grams: 'g', lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb', oz: 'oz', ounce: 'oz', ounces: 'oz' };
 /** "0.5 kg" -> number + unit cells; a value that is not in that form is kept as typed in the weight cell. */
