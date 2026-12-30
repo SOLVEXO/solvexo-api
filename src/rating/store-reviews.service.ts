@@ -12,7 +12,7 @@ import { storefrontOrigin } from '../common/storefront-origin.util';
 import { StoreReviewSettings, StoreReviewSettingsDocument } from './schema/store-review-settings.schema';
 import { ReviewFormSettings, resolveReviewForm, validateReviewFormPatch } from './store-review-settings.util';
 import { signReviewOrderToken, verifyReviewOrderToken } from './review-link-token.util';
-import { cleanSubmission, reviewUploadFolder } from './review-link-submit.util';
+import { cleanSubmission, reviewUploadFolder, SERVICE_CHOICE_PREFIX } from './review-link-submit.util';
 import { SubmitLinkReviewDto } from './dto/store-review.dto';
 import { StorePagesService } from '../store-pages/store-pages.service';
 import type { SectionType } from '../common/schemas/section.schema';
@@ -173,6 +173,9 @@ export class StoreReviewsService {
     if (order) productFilter._id = { $in: [...new Set(order.items.map((i: any) => String(i.productId)))].filter((id) => /^[a-f0-9]{24}$/i.test(id)) };
     const showProducts = !!order || form.askProduct;
     const products: any[] = showProducts ? await this.r.productModel.find(productFilter).select('name images').sort({ name: 1 }).limit(300).lean() : [];
+    const services: any[] = !order && form.askProduct
+      ? await this.r.bookableServiceModel.find({ storeId, isDelete: false, status: 'active' }).select('name images').sort({ name: 1 }).limit(100).lean()
+      : [];
     let reviewed: string[] = [];
     let storeReviewed = false;
     if (order) {
@@ -187,7 +190,11 @@ export class StoreReviewsService {
         enabled: true,
         store: { name: store.name, logo: store.logo ?? store.logoUrl ?? null },
         form: visible,
-        products: products.map((p) => ({ id: String(p._id), name: p.name, image: p.images?.[0] ?? null })),
+        // Services share the list with products; an order link is about that order's products only.
+        products: [
+          ...products.map((p) => ({ id: String(p._id), name: p.name, image: p.images?.[0] ?? null })),
+          ...services.map((s) => ({ id: `${SERVICE_CHOICE_PREFIX}${String(s._id)}`, name: s.name, image: s.images?.[0] ?? null })),
+        ],
         order: order ? { buyerName: order.buyerName, reviewedProductIds: reviewed, storeReviewed } : null,
       },
     };
@@ -202,7 +209,7 @@ export class StoreReviewsService {
     const filter: any = { storeId, isDelete: false, status: 'published', rating: { $ne: null } };
     if (query.mode !== 'all') filter.showOnSite = true;
     if (query.kind === 'store') filter.kind = 'store';
-    else if (query.kind === 'product') filter.kind = { $ne: 'store' };
+    else if (query.kind === 'product') filter.kind = { $nin: ['store', 'service'] };
     const min = Number(query.minRating);
     if (Number.isInteger(min) && min >= 1 && min <= 5) filter.rating = { $gte: min };
     const limit = Math.min(24, Math.max(1, Math.floor(Number(query.limit)) || 6));
@@ -214,6 +221,9 @@ export class StoreReviewsService {
     ]);
     const userIds = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
     const productIds = [...new Set(rows.map((r) => r.productId).filter(Boolean))];
+    const serviceIds = [...new Set(rows.map((r) => r.serviceId).filter(Boolean))];
+    const services: any[] = serviceIds.length ? await this.r.bookableServiceModel.find({ _id: { $in: serviceIds } }).select('name').lean() : [];
+    const serviceName = new Map<string, string>(services.map((s): [string, string] => [String(s._id), String(s.name ?? '')]));
     const [users, products] = await Promise.all([
       userIds.length ? (userModel.find({ _id: { $in: userIds } }).select('name').lean() as Promise<any[]>) : [],
       productIds.length ? (productModel.find({ _id: { $in: productIds } }).select('name').lean() as Promise<any[]>) : [],
@@ -233,7 +243,7 @@ export class StoreReviewsService {
           media: r.media ?? [],
           verified: !!r.isVerifiedPurchase,
           createdAt: r.createdAt,
-          productName: r.productId ? productName.get(String(r.productId)) ?? null : null,
+          productName: r.serviceId ? serviceName.get(String(r.serviceId)) ?? null : r.productId ? productName.get(String(r.productId)) ?? null : null,
           reply: r.sellerReply?.text ?? null,
         })),
       },
@@ -280,20 +290,31 @@ export class StoreReviewsService {
 
     let productId = clean.productId;
     if (!order && !form.askProduct) productId = null;
+    let serviceId: string | null = null;
+    if (productId?.startsWith(SERVICE_CHOICE_PREFIX)) {
+      serviceId = productId.slice(SERVICE_CHOICE_PREFIX.length);
+      productId = null;
+      if (order) throw new BadRequestException('That service is not in this order');
+      const s: any = await this.r.bookableServiceModel.findOne({ _id: serviceId, storeId, isDelete: false, status: 'active' }).select('_id').lean();
+      if (!s) throw new BadRequestException('Choose a service from the list');
+    }
     if (productId) {
       const p: any = await productModel.findOne({ _id: productId, storeId, isDelete: false, status: 'active' }).select('_id').lean();
       if (!p) throw new BadRequestException('Choose a product from the list');
       if (order && !order.items.some((i: any) => String(i.productId) === productId)) throw new BadRequestException('That product is not in this order');
     }
 
-    const kind = productId ? 'product' : 'store';
-    const contactKey = order ? `order:${order.orderId}${productId ? `:${productId}` : ''}` : clean.contact!.key;
+    const kind = serviceId ? 'service' : productId ? 'product' : 'store';
+    // One review per person per target: a service is its own target, so its id is part of the key.
+    const contactKey = order
+      ? `order:${order.orderId}${productId ? `:${productId}` : ''}`
+      : `${clean.contact!.key}${serviceId ? `:svc:${serviceId}` : ''}`;
     const verified = !!order && order.items.some((i: any) => DELIVERED.includes(i.status) && (!productId || String(i.productId) === productId));
 
     let doc: any;
     try {
       doc = await ratingModel.create({
-        userId: null, productId, storeId, kind,
+        userId: null, productId, serviceId, storeId, kind,
         source: order ? 'order_link' : 'link',
         orderId: order?.orderId ?? null,
         reviewerName: clean.name, reviewerContact: clean.contact?.value ?? null, contactKey,
@@ -304,7 +325,7 @@ export class StoreReviewsService {
         status: 'pending', // a review that came in through a link always waits for the seller
       });
     } catch (e: any) {
-      if (e?.code === 11000) throw new ConflictException(productId ? 'You have already reviewed this product.' : 'You have already reviewed this store.');
+      if (e?.code === 11000) throw new ConflictException(serviceId ? 'You have already reviewed this service.' : productId ? 'You have already reviewed this product.' : 'You have already reviewed this store.');
       throw e;
     }
 

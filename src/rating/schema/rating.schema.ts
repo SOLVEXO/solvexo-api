@@ -47,9 +47,13 @@ export class Rating {
   @Prop({ type: String, default: null })
   productId!: string | null;
 
-  // 'product' = about one product (the only kind that existed before), 'store' = about the shop itself.
-  @Prop({ type: String, enum: ['product', 'store'], default: 'product' })
-  kind!: 'product' | 'store';
+  // 'product' = about one product (the only kind that existed before), 'store' = about the shop itself,
+  // 'service' = about one bookable service, sent through the review link.
+  @Prop({ type: String, enum: ['product', 'store', 'service'], default: 'product' })
+  kind!: 'product' | 'store' | 'service';
+
+  @Prop({ type: String, default: null })
+  serviceId!: string | null;
 
   // Where it came from: the product page / order page (account holder), the store's common review link, or a link made for one order.
   @Prop({ type: String, enum: ['product_page', 'link', 'order_link'], default: 'product_page' })
