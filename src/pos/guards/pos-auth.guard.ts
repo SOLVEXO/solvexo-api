@@ -24,13 +24,29 @@ export const RequireManagerPin = () => SetMetadata(REQUIRE_MANAGER_PIN, true);
 export class PosAuthGuard extends JwtAuthGuard {
   private readonly devices: PosDeviceService;
   private readonly revocations: PosTokenRevocationService;
+  private readonly database: DatabaseService;
 
   // Built from the same two providers JwtAuthGuard already needs, so any module that can use JwtAuthGuard can use this
   // one with no extra wiring (inventory, pos-plans … each import RedisModule already).
   constructor(redis: RedisService, db: DatabaseService, private readonly reflector: Reflector) {
     super(redis, db);
+    this.database = db;
     this.devices = new PosDeviceService(db);
     this.revocations = new PosTokenRevocationService(redis);
+  }
+
+  /**
+   * A seller's own login is "the owner" only of THEIR stores: every storeId in the path / query / body must belong to them.
+   * Enforced here so that no POS route (today's or a new one) can be reached on another seller's store.
+   */
+  private async assertSellerOwnsStore(req: any): Promise<void> {
+    if (req.user?.role !== 'seller') return; // staff are pinned by PermissionsGuard
+    const asked = [req.params?.storeId, req.query?.storeId, req.body?.storeId].flat().filter((v) => v !== undefined && v !== null && v !== '');
+    for (const storeId of new Set(asked)) {
+      const own = typeof storeId === 'string'
+        && (await this.database.repositories.storeModel.findOne({ _id: storeId, sellerId: req.user.userId, isDelete: false }).select('_id').lean());
+      if (!own) throw new ForbiddenException('Store not found or unauthorized');
+    }
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -45,6 +61,7 @@ export class PosAuthGuard extends JwtAuthGuard {
       if (ok && process.env.POS_LEGACY_AUTH_ALLOWED === 'false') {
         throw new ForbiddenException({ statusCode: 403, code: 'POS_LEGACY_AUTH_DISABLED', message: 'This POS install must be set up as a registered device' });
       }
+      if (ok) await this.assertSellerOwnsStore(req);
       return ok;
     }
 

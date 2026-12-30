@@ -46,7 +46,10 @@ export class PosAuthorizer {
       if (!emp) return { role: null, employeeId: null };
       return { role: emp.role === 'manager' ? 'manager' : emp.role === 'cashier' ? 'cashier' : null, employeeId: emp.employeeId };
     }
-    return req?.user?.role === 'seller' ? { role: 'owner', employeeId: null } : { role: null, employeeId: null };
+    if (req?.user?.role !== 'seller') return { role: null, employeeId: null };
+    // Being a seller is not enough: only the seller who owns THIS store is its owner (403 otherwise).
+    await this.pos.verifyStoreOwnership(storeId, req.user.userId);
+    return { role: 'owner', employeeId: null };
   }
 
   private async audit(storeId: string, employeeId: string | null, action: string, targetId: string | null, metadata: object) {
