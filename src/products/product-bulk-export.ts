@@ -20,26 +20,9 @@ export interface ProductExportInput {
   specsByProduct: Map<string, { name: string; value: string }[]>;
   /** Cost per item is margin data: only written when the person may see it. */
   includeCost?: boolean;
+  /** product id -> name, for Complementary Products (products outside this export). */
+  productNameById?: Map<string, string>;
 }
-
-/** How the Excel version of this export looks. */
-export const PRODUCT_XLSX_LAYOUT = {
-  frozenColumns: 3,
-  serialBy: 'Title',
-  plainText: { 'Body (HTML)': 'Description' } as Record<string, string>,
-  numeric: ['Variant Price', 'Variant Compare At Price', 'Variant Inventory Qty', 'Variant Cost per item', 'Variant Length (cm)', 'Variant Width (cm)', 'Variant Height (cm)', 'Variant Weight'],
-  widths: {
-    Handle: 22, Title: 46, Description: 90, 'Product Category': 20, Subcategory: 18, Collections: 36, Tags: 20, 'Short Description': 40,
-    'Variant SKU': 18, 'Variant Barcode': 18, 'Image Src': 40, 'Image Alt Text': 30, 'SEO Title': 36, 'SEO Description': 44,
-  } as Record<string, number>,
-  // Rarely used columns are hidden while empty; the everyday ones stay visible so they can be filled in.
-  hideWhenEmpty: [
-    'Published', 'Variant Country of Origin', 'Variant HS Code', 'Variant Customs Description', 'Variant Video', 'Variant Image', 'Shipping Profile',
-    'Tab 1 Title', 'Tab 1 Content', 'Tab 2 Title', 'Tab 2 Content', 'Video URL', 'More Video URLs',
-    ...[2, 3, 4, 5, 6].flatMap((n) => [`Option${n} Name`, `Option${n} Value`]),
-    ...[7, 8, 9, 10].flatMap((n) => [`Spec ${n} Name`, `Spec ${n} Value`]),
-  ],
-};
 
 const slugify = (s: string) => String(s ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const UNIT_SHORT: Record<string, string> = { kg: 'kg', kilogram: 'kg', kilograms: 'kg', g: 'g', gram: 'g', grams: 'g', lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb', oz: 'oz', ounce: 'oz', ounces: 'oz' };
@@ -54,7 +37,9 @@ export function splitWeight(raw: unknown): { weight: string; unit: string } {
 }
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? '' : String(v));
 
-export function buildProductExport(input: ProductExportInput): { headers: string[]; rows: string[][] } {
+export function buildProductExport(input: ProductExportInput): { headers: string[]; rows: string[][]; productIds: string[] } {
+  const productIds: string[] = [];
+  const names = input.productNameById ?? new Map<string, string>(input.products.map((p) => [String(p._id), String(p.name)]));
   const headers = PRODUCT_IMPORT_COLUMNS.map((c) => c.key);
   const rows: string[][] = [];
   const nameOf = (id: unknown) => (id ? input.nameById.get(String(id)) ?? '' : '');
@@ -83,6 +68,13 @@ export function buildProductExport(input: ProductExportInput): { headers: string
         cells['Tags'] = (product.tags ?? []).join('; ');
         cells['Status'] = product.status === 'inactive' ? 'archived' : String(product.status ?? '');
         cells['Vendor'] = String(product.vendor ?? '');
+        cells['Minimum Quantity'] = product.orderMinQuantity > 1 ? String(product.orderMinQuantity) : '';
+        cells['Maximum Quantity'] = num(product.orderMaxQuantity);
+        cells['Quantity Step'] = product.orderQuantityStep > 1 ? String(product.orderQuantityStep) : '';
+        cells['Pre-order Date'] = product.preorder?.enabled ? (product.preorder.availableOn ? new Date(product.preorder.availableOn).toISOString().slice(0, 10) : 'yes') : '';
+        const together = (product.complementaryProductIds ?? []).map((id: unknown) => names.get(String(id)) ?? '').filter(Boolean);
+        // A name holding ";" could not be read back, so such a list is left out (an empty cell changes nothing).
+        cells['Complementary Products'] = together.some((n: string) => n.includes(';')) ? '' : together.join('; ');
         cells['Supplier'] = nameOf(product.supplierId);
         cells['Shipping Profile'] = nameOf(product.shippingProfileId);
         cells['Short Description'] = String(product.shortDescription ?? '');
@@ -127,7 +119,8 @@ export function buildProductExport(input: ProductExportInput): { headers: string
       cells['Variant Video'] = String(v.videoUrl ?? '');
       cells['Variant Image'] = (v.images ?? []).join('; ');
       rows.push(headers.map((h) => cells[h] ?? ''));
+      productIds.push(pid);
     });
   }
-  return { headers, rows };
+  return { headers, rows, productIds };
 }
