@@ -14,6 +14,7 @@ import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '@/database/databaseservice';
 import { RedisService } from '@/redis/redis.service';
 import { verifySocketToken } from '@/common/socket-auth.util';
+import { socketCorsOrigin } from '@/common/dev-surface.util';
 
 const WHITELIST = [
   'http://localhost:3000',
@@ -35,7 +36,7 @@ const WHITELIST = [
  */
 @WebSocketGateway({
   namespace: '/activity-log',
-  cors: { origin: WHITELIST, credentials: true },
+  cors: { origin: socketCorsOrigin(WHITELIST), credentials: true },
 })
 export class ActivityLogGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()

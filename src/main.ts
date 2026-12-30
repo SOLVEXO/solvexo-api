@@ -16,6 +16,7 @@ import { createMaintenanceMiddleware } from './admin-config/maintenance.middlewa
 import { StorefrontAccessService, createStorefrontAccessMiddleware } from './storefront/storefront-access.service';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { assertPublicUrl } from './common/public-url.check';
+import { apiDocsEnabled, isLocalOriginHost, localOriginsAllowed, withoutLocalOrigins } from './common/dev-surface.util';
 import { RepairMojibakeInterceptor } from './common/repair-mojibake.interceptor';
 
 // Make the real reason visible in the logs before the process dies.
@@ -110,7 +111,7 @@ async function bootstrap() {
     )
     .build();
 
-  const whitelist = [
+  const whitelist = withoutLocalOrigins([
     'http://localhost:3000',
     'http://localhost:5173',
     'http://127.0.0.1:3000',
@@ -118,7 +119,7 @@ async function bootstrap() {
     'https://www.solvexo.store',
     'https://solvexo-web.vercel.app',
     'https://api.edudeen.com',
-  ];
+  ]);
 
   // Solvexo Account web portal origin(s): PORTAL_ORIGINS=https://account.example.com,https://preview.example.vercel.app
   // Exact origins only (no wildcards); https required except for localhost.
@@ -142,8 +143,7 @@ async function bootstrap() {
     return (
       hostname === 'solvexo.store' ||
       hostname.endsWith('.solvexo.store') ||
-      hostname === 'localhost' ||
-      hostname.endsWith('.localhost')
+      (localOriginsAllowed() && isLocalOriginHost(hostname))
     );
   };
 
@@ -177,12 +177,15 @@ async function bootstrap() {
   // Which A/B test version this browser sees (discounts, codes and wholesale catalogs read it).
   app.use(rolloutContextMiddleware);
 
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true,
-    },
-  });
+  // The interactive API docs (/api, /api-json, /api-yaml) list every route, admin ones included: off outside development.
+  if (apiDocsEnabled()) {
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api', app, document, {
+      swaggerOptions: {
+        persistAuthorization: true,
+      },
+    });
+  }
 
   // Railway injects PORT env var — use it, fall back to 3002 for local dev
   const port = process.env.PORT || 3002;

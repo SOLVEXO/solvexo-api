@@ -75,6 +75,7 @@ export const NOT_COST: ReadonlySet<string> = new Set([
   'promotionBelowCost', // a yes/no flag on a sale (an automatic promotion took a line below its cost) — no amount, no cost figure
   'withCost', // G5.7: the accounting export's flag for including cost columns (decided by role + hide-costs)
   'costsIncluded', // G5.7: a flag saying whether the accounting export carries cost columns (the columns themselves obey hide-costs)
+  'includeCost', 'canEditCost', // product CSV export / import: yes/no permission flags, never a cost figure
   'hideCostsFromManagers', 'costsHidden', 'discountValue', 'discountValueMinor', 'redeemValueMinor', 'avgTransactionValue', 'avgTransactionValueMinor',
   'valueRemaining', 'useValue', 'defaultValue', 'value', 'costStore', 'expenses', 'expensesMinor', 'expensesByCategoryMinor',
   // page-layout margins (storefront section spacing), not a profit margin
