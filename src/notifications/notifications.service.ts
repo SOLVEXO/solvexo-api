@@ -335,6 +335,7 @@ export class NotificationsService {
         accent: await resolveStoreAccent(repos, args.storeId, settings?.accentColor),
         footerText: settings?.footerText ?? null,
         locale: text.locale,
+        accountNotice: def.group === 'loyalty',
       },
       extraHtml: args.extraHtml,
       cta: args.cta?.url && /^https?:\/\//i.test(args.cta.url)

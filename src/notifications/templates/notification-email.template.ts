@@ -28,6 +28,8 @@ export interface EmailStoreBrand {
   hideReceivingNotice?: boolean;
   /** Language of the email ('ur', ...): sets lang/dir, a suitable font stack and the footer wording. */
   locale?: string | null;
+  /** The footer says "you have a rewards account" instead of "your order". */
+  accountNotice?: boolean;
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -58,7 +60,7 @@ export function notificationEmailShell(
   const lang = esc(String(b?.locale ?? 'en').toLowerCase().split('-')[0] || 'en');
   const footerHtml = b
     ? `${b.footerText ? `<p>${esc(b.footerText)}</p>` : ''}<p>&copy; ${new Date().getFullYear()} ${brand}. ${ui.rightsReserved}</p>
-    ${b.hideReceivingNotice ? '' : `<p>${ui.receivingBecause.replace('{brand}', brand)}</p>`}`
+    ${b.hideReceivingNotice ? '' : `<p>${(b.accountNotice ? ui.receivingBecauseAccount : ui.receivingBecause).replace('{brand}', brand)}</p>`}`
     : `<p>&copy; ${new Date().getFullYear()} ${APP_NAME}. All rights reserved.</p>
     ${platformNote === undefined ? `<p>You're receiving this because of activity on your ${APP_NAME} account. Manage preferences in the app under Notifications.</p>` : platformNote ? `<p>${esc(platformNote)}</p>` : ''}`;
   return `
