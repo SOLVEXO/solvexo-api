@@ -9,6 +9,7 @@ import {
   runBulkImport,
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
+import { descriptionFromCell, sameDescription } from '../common/bulk-import/description-text';
 import { normalizeShortDescription, IMAGE_ALT_MAX } from './product-input.util';
 import { SEO_LIMITS } from '../seo/seo-limits';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -175,7 +176,7 @@ export async function importDigitalProductsCsvRows(
       const changes: string[] = [];
       const note = (field: string, from: unknown, to: unknown) => changes.push(`${field}: ${String(from ?? '—').slice(0, 30) || '—'} → ${String(to).slice(0, 30)}`);
       const desc = (r['Description'] ?? '').trim();
-      if (desc && desc !== dup.description) { patch.description = desc; note('description', dup.description, desc); }
+      if (desc && !sameDescription(desc, dup.description)) { patch.description = descriptionFromCell(desc, dup.description); note('description', dup.description, desc); }
       const shortD = (r['Short Description'] ?? '').trim();
       if (shortD && shortD !== dup.shortDescription) { patch.shortDescription = shortD; note('short description', dup.shortDescription, shortD); }
       const tags = parseListCell(r['Tags'] ?? '');

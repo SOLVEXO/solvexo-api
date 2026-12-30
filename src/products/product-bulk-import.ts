@@ -10,6 +10,7 @@ import {
 } from '../common/bulk-import/bulk-import.util';
 import { verifyStoreOwnershipOrForbidden } from '../common/store-ownership.util';
 import { parseCustomsInput } from '../shipping-rates/customs.util';
+import { descriptionFromCell, sameDescription } from '../common/bulk-import/description-text';
 import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos, normalizeBarcode, IMAGE_ALT_MAX } from './product-input.util';
 import { SEO_LIMITS } from '../seo/seo-limits';
 import { assertValueMatchesType } from '../metafields/metafields.service';
@@ -506,8 +507,8 @@ export async function importProductsCsv(
   const productPatchFor = (row: Row, p: any) => {
     const patch: Record<string, unknown> = {};
     if (row.title && row.title !== p.name) patch.name = row.title;
-    // The cell arrives trimmed with plain line breaks: compare the saved text the same way.
-    if (row.description && row.description.replace(/\r\n?/g, '\n') !== String(p.description ?? '').replace(/\r\n?/g, '\n').trim()) patch.description = row.description;
+    // The Excel export shows plain text, so the same words must not wipe the saved formatting.
+    if (row.description && !sameDescription(row.description, p.description)) patch.description = descriptionFromCell(row.description, p.description);
     if (row.tags.length && !sameSet(row.tags, p.tags ?? [])) patch.tags = row.tags;
     if (row.status && row.status !== p.status) patch.status = row.status;
     const galleryAdds = [...new Set([...row.images, ...row.variantImages])];
