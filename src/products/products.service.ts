@@ -2191,7 +2191,7 @@ export class ProductsService {
     const missing = bundleIds.filter((id) => !productNameById.has(id));
     if (missing.length) for (const p of (await productModel.find({ _id: { $in: missing } }).select('_id name').lean()) as any[]) productNameById.set(String(p._id), String(p.name));
     const { headers, rows } = buildDigitalExport({ products, variantByProduct, categoryNameById, collectionsByProduct, productNameById, timeZone: resolveStoreTimeZone(store) });
-    return format === 'xlsx' ? buildXlsxExport(headers, rows, { frozenColumns: 2, widths: { Name: 46, Description: 60 } }) : toCsv(headers, rows);
+    return format === 'xlsx' ? buildXlsxExport(headers, rows, { frozenColumns: 3, serialBy: 'Title', plainText: { Description: 'Description' }, widths: { Title: 46, Description: 90 } }) : toCsv(headers, rows);
   }
 
   /** POST api/products/store-products/:storeId/import — shared bulk-import

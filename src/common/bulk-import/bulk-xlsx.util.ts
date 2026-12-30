@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { BulkColumn, readUploadedCsv } from './bulk-import.util';
 import { protectXlsxEmoji } from './xlsx-emoji-fix';
+import { htmlToPlain } from './description-text';
 
 const MAX_ROWS = 5000;
 
@@ -61,6 +62,23 @@ export interface XlsxExportOptions {
   widths?: Record<string, number>;
   /** Columns that stay on screen while scrolling right. */
   frozenColumns?: number;
+  /** HTML columns to show as readable text, under a new heading the import also accepts. */
+  plainText?: Record<string, string>;
+  /** Adds a first "S.No" column, numbering the rows that have a value in this column. The import ignores it. */
+  serialBy?: string;
+}
+
+/** Room for a few lines of a description without making the rows huge. */
+const TEXT_ROW_HEIGHT = 62;
+
+function prepare(headers: string[], rows: string[][], opts: XlsxExportOptions) {
+  const plain = opts.plainText ?? {};
+  const out = rows.map((r) => headers.map((h, i) => (plain[h] ? htmlToPlain(r[i]) : r[i])));
+  const names = headers.map((h) => plain[h] ?? h);
+  const by = opts.serialBy ? headers.indexOf(opts.serialBy) : -1;
+  if (by < 0) return { headers: names, rows: out, textColumns: Object.values(plain) };
+  let n = 0;
+  return { headers: ['S.No', ...names], rows: out.map((r) => [r[by] ? String(++n) : '', ...r]), textColumns: Object.values(plain) };
 }
 
 /**
@@ -68,16 +86,18 @@ export interface XlsxExportOptions {
  * CSV export, so the file can be edited and uploaded again. A text too long for an Excel cell is left EMPTY
  * (an empty cell means "leave unchanged" on import); writing it cut short would cut it in the store too.
  */
-export async function buildXlsxExport(headers: string[], rows: string[][], opts: XlsxExportOptions = {}): Promise<Buffer> {
-  const numeric = new Set(opts.numeric ?? []);
+export async function buildXlsxExport(sourceHeaders: string[], sourceRows: string[][], opts: XlsxExportOptions = {}): Promise<Buffer> {
+  const { headers, rows, textColumns } = prepare(sourceHeaders, sourceRows, opts);
+  const numeric = new Set([...(opts.numeric ?? []), 'S.No']);
+  const wrapped = new Set(textColumns);
   const hide = new Set(opts.hideWhenEmpty ?? []);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Products', { views: [{ state: 'frozen', xSplit: opts.frozenColumns ?? 0, ySplit: 1 }] });
   ws.columns = headers.map((h, i) => ({
     header: h,
-    width: opts.widths?.[h] ?? 16,
+    width: opts.widths?.[h] ?? (h === 'S.No' ? 7 : 16),
     hidden: hide.has(h) && !rows.some((r) => r[i]),
-    style: { ...(numeric.has(h) ? {} : { numFmt: '@' }), alignment: { vertical: 'top' as const, wrapText: false } },
+    style: { ...(numeric.has(h) ? {} : { numFmt: '@' }), alignment: { vertical: 'top' as const, wrapText: wrapped.has(h) } },
   }));
   let tooLong = 0;
   for (const r of rows) {
@@ -90,7 +110,7 @@ export async function buildXlsxExport(headers: string[], rows: string[][], opts:
       if (text === '') return null;
       return numeric.has(h) && /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : text;
     });
-    ws.addRow(cells).height = 18;
+    ws.addRow(cells).height = wrapped.size ? TEXT_ROW_HEIGHT : 18;
   }
   const head = ws.getRow(1);
   head.height = 22;

@@ -24,10 +24,12 @@ export interface ProductExportInput {
 
 /** How the Excel version of this export looks. */
 export const PRODUCT_XLSX_LAYOUT = {
-  frozenColumns: 2,
+  frozenColumns: 3,
+  serialBy: 'Title',
+  plainText: { 'Body (HTML)': 'Description' } as Record<string, string>,
   numeric: ['Variant Price', 'Variant Compare At Price', 'Variant Inventory Qty', 'Variant Cost per item', 'Variant Length (cm)', 'Variant Width (cm)', 'Variant Height (cm)', 'Variant Weight'],
   widths: {
-    Handle: 22, Title: 46, 'Body (HTML)': 60, 'Product Category': 20, Subcategory: 18, Collections: 36, Tags: 20, 'Short Description': 40,
+    Handle: 22, Title: 46, Description: 90, 'Product Category': 20, Subcategory: 18, Collections: 36, Tags: 20, 'Short Description': 40,
     'Variant SKU': 18, 'Variant Barcode': 18, 'Image Src': 40, 'Image Alt Text': 30, 'SEO Title': 36, 'SEO Description': 44,
   } as Record<string, number>,
   // Rarely used columns are hidden while empty; the everyday ones stay visible so they can be filled in.
