@@ -2,6 +2,9 @@
 import { importProductsCsv, PRODUCT_IMPORT_COLUMNS } from './product-bulk-import';
 import { buildProductExport } from './product-bulk-export';
 import { toCsv } from '../analytics/utils/csv.util';
+import { readUploadedTable } from '../common/bulk-import/bulk-xlsx.util';
+import { buildFormSheet } from '../common/bulk-import/form-sheet';
+import { buildFormSheetData, FORM_HELP } from './product-form-sheet';
 
 /** Export must be readable by the import: same headers, one row per variant, product cells on the first row only,
  *  and importing an untouched export changes nothing. */
@@ -60,9 +63,19 @@ describe('product export', () => {
     expect(buildProductExport({ products, variantsByProduct: new Map([['P1', variants.filter((v) => v.productId === 'P1')]]), nameById: names, collectionsByProduct: new Map(), specsByProduct: new Map() }).rows[1][headers.indexOf('Variant Cost per item')]).toBe('');
   });
 
-  it('importing an untouched export changes nothing', async () => {
+  const asCsv = async () => {
     const { headers, rows } = build();
-    const csv = toCsv(headers, rows);
+    return toCsv(headers, rows);
+  };
+  const asExcel = async () => {
+    const { headers, rows, productIds } = build();
+    const sheet = buildFormSheetData({ headers, rows, productIds, storeOrigin: 'https://s.test', categories: ['Clothing'], specNames: [] });
+    const buffer = await buildFormSheet(sheet.columns, sheet.rows, FORM_HELP);
+    return readUploadedTable({ buffer, originalname: 'p.xlsx' });
+  };
+
+  it.each([['CSV', asCsv], ['Excel form', asExcel]])('importing an untouched %s export changes nothing', async (_name, make) => {
+    const csv = await make();
     const calls = { add: 0, addVariant: 0, edit: [] as any[], upd: [] as any[] };
     const deps: any = {
       repos: {

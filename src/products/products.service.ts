@@ -42,7 +42,10 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { MarketingService } from '@/marketing/marketing.service';
 import { EducationLevel } from './schemas/product.schema';
 import { toCsv } from '@/analytics/utils/csv.util';
-import { buildProductExport, PRODUCT_XLSX_LAYOUT } from './product-bulk-export';
+import { buildProductExport } from './product-bulk-export';
+import { buildFormSheetData, FORM_HELP } from './product-form-sheet';
+import { buildFormSheet } from '../common/bulk-import/form-sheet';
+import { storefrontOrigin } from '../common/storefront-origin.util';
 import { buildXlsxExport } from '../common/bulk-import/bulk-xlsx.util';
 import { buildDigitalExport } from './digital-bulk-export';
 import { resolveStoreTimeZone } from '../common/store-timezone.util';
@@ -2156,8 +2159,24 @@ export class ProductsService {
       if (filled.length) specsByProduct.set(pid, filled);
     }
 
-    const { headers, rows } = buildProductExport({ products, variantsByProduct, nameById, collectionsByProduct, specsByProduct, includeCost: opts.includeCost === true });
-    return opts.format === 'xlsx' ? buildXlsxExport(headers, rows, PRODUCT_XLSX_LAYOUT) : toCsv(headers, rows);
+    const togetherIds = [...new Set(products.flatMap((p) => p.complementaryProductIds ?? []).filter(isId).map(String))];
+    const productNameById = new Map<string, string>(products.map((p) => [String(p._id), String(p.name)]));
+    const otherIds = togetherIds.filter((id) => !productNameById.has(id));
+    if (otherIds.length) for (const p of (await productModel.find({ _id: { $in: otherIds }, storeId, isDelete: false }).select('_id name').lean()) as any[]) productNameById.set(String(p._id), String(p.name));
+
+    const { headers, rows, productIds: rowProductIds } = buildProductExport({ products, variantsByProduct, nameById, collectionsByProduct, specsByProduct, productNameById, includeCost: opts.includeCost === true });
+    if (opts.format !== 'xlsx') return toCsv(headers, rows);
+
+    const categories = (await categoryModel.find({ storeId, isDelete: false, status: 'active' }).select('name parentId').lean()) as any[];
+    const sheet = buildFormSheetData({
+      headers,
+      rows,
+      productIds: rowProductIds,
+      storeOrigin: storefrontOrigin(store),
+      categories: [...new Set(categories.filter((c) => !c.parentId).map((c) => String(c.name)))].sort(),
+      specNames: (specDefs as any[]).map((d) => String(d.name)),
+    });
+    return buildFormSheet(sheet.columns, sheet.rows, FORM_HELP);
   }
 
   /** GET store-products/:storeId/digital-export — the SAME columns the digital import reads, one row per product.

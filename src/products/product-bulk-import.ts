@@ -14,6 +14,7 @@ import { descriptionFromCell, sameDescription } from '../common/bulk-import/desc
 import { normalizeShortDescription, normalizeProductTabs, normalizeVideoUrl, normalizeMoreVideos, normalizeBarcode, IMAGE_ALT_MAX } from './product-input.util';
 import { SEO_LIMITS } from '../seo/seo-limits';
 import { assertValueMatchesType } from '../metafields/metafields.service';
+import { expandSpecColumns, FORM_ALIASES } from './product-form-sheet';
 
 /**
  * Product import, Shopify-style ("Import products"): one row per VARIANT. Rows with the same Handle are one
@@ -36,7 +37,7 @@ export const PRODUCT_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 export const PRODUCT_SPEC_PAIRS = 10;
 export const MAX_VARIANTS_PER_PRODUCT = 100;
 
-export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
+const BASE_IMPORT_COLUMNS: BulkColumn[] = [
   { key: 'Handle', description: 'Groups rows into one product: rows with the same Handle are variants of one product. The first row of a handle carries the product details; later rows need only the Option and Variant cells. Matches an existing product whose URL handle is the same. Blank = each row is its own product.', example: 'classic-cotton-tee' },
   { key: 'Title', required: true, aliases: ['Name'], description: 'Product name (required on the first row of a new product).', example: 'Classic Cotton T-Shirt' },
   { key: 'Body (HTML)', aliases: ['Description'], description: 'Product description. Defaults to the name when blank.', example: '<p>Soft everyday tee</p>' },
@@ -94,7 +95,17 @@ export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = [
   ]),
   { key: 'Video URL', description: 'https link to an uploaded video, or a YouTube / Vimeo link.', example: 'https://www.youtube.com/watch?v=...' },
   { key: 'More Video URLs', description: 'Up to 5 more video links, separated by | (they follow the first video in the gallery).', example: 'https://youtu.be/aaa | https://vimeo.com/123456' },
+  { key: 'Minimum Quantity', description: 'Smallest quantity a buyer can order.', example: '' },
+  { key: 'Maximum Quantity', description: 'Largest quantity a buyer can order.', example: '' },
+  { key: 'Quantity Step', description: 'Order in steps of this number, e.g. 6.', example: '' },
+  { key: 'Pre-order Date', description: 'A date (2027-03-15) or yes to take pre-orders, no to switch it off.', example: '' },
+  { key: 'Complementary Products', description: 'Names of products that go well with this one; separate with a semicolon (;). Max 10.', example: '' },
 ];
+
+/** The template's columns, each also accepting the heading the Excel export uses. */
+export const PRODUCT_IMPORT_COLUMNS: BulkColumn[] = BASE_IMPORT_COLUMNS.map((c) =>
+  FORM_ALIASES[c.key] ? { ...c, aliases: [...(c.aliases ?? []), ...FORM_ALIASES[c.key]] } : c,
+);
 
 /**
  * The beginner template ("Simple"): only the columns a seller needs for a first
@@ -227,7 +238,14 @@ export async function importProductsCsv(
   }
 
   // This store's products (by id and URL handle) and their variants (by SKU).
-  const products: any[] = await productModel.find({ storeId, isDelete: false }).select('_id type slug').lean();
+  const products: any[] = await productModel.find({ storeId, isDelete: false }).select('_id type slug name').lean();
+  const productIdByName = new Map<string, string>();
+  const nameById = new Map<string, string>();
+  for (const p of products) {
+    const n = String(p.name ?? '').trim();
+    nameById.set(String(p._id), n.toLowerCase());
+    if (n && !productIdByName.has(n.toLowerCase())) productIdByName.set(n.toLowerCase(), String(p._id));
+  }
   const productIds = products.map((p) => String(p._id));
   const typeById = new Map<string, string>(products.map((p) => [String(p._id), p.type]));
   const productIdBySlug = new Map<string, string>();
@@ -334,7 +352,28 @@ export async function importProductsCsv(
     const price = parseNumberCell(r['Variant Price'] ?? '', 'Variant Price', { min: 0 });
     const compareAt = parseNumberCell(r['Variant Compare At Price'] ?? '', 'Variant Compare At Price', { min: 0 });
     const stock = parseNumberCell(r['Variant Inventory Qty'] ?? '', 'Variant Inventory Qty', { min: 0, integer: true });
-    const policy = parseEnumCell(r['Variant Inventory Policy'] ?? '', 'Variant Inventory Policy', INVENTORY_POLICIES);
+    const policyCell = (r['Variant Inventory Policy'] ?? '').trim().toLowerCase();
+    const policy = parseEnumCell(policyCell === 'yes' ? 'continue' : policyCell === 'no' ? 'deny' : policyCell, 'Sell when out of stock', INVENTORY_POLICIES);
+    const quantity = (column: string) => parseNumberCell(r[column] ?? '', column, { min: 1, max: 9999, integer: true });
+    const minQty = quantity('Minimum Quantity');
+    const maxQty = quantity('Maximum Quantity');
+    const stepQty = quantity('Quantity Step');
+    if (minQty !== undefined && maxQty !== undefined && maxQty < minQty) throw new BulkRowError('Maximum Quantity cannot be less than Minimum Quantity');
+    const preCell = (r['Pre-order Date'] ?? '').trim().toLowerCase();
+    let preorder: { enabled: boolean; availableOn: string | null } | undefined;
+    if (preCell) {
+      if (preCell === 'no') preorder = { enabled: false, availableOn: null };
+      else if (preCell === 'yes') preorder = { enabled: true, availableOn: null };
+      else if (/^\d{4}-\d{2}-\d{2}/.test(preCell) && !Number.isNaN(Date.parse(preCell.slice(0, 10)))) preorder = { enabled: true, availableOn: preCell.slice(0, 10) };
+      else throw new BulkRowError('Pre-order Date must be a date like 2027-03-15, or yes / no');
+    }
+    const complementaryNames = parseListCell(r['Complementary Products'] ?? '').map((x) => x.toLowerCase());
+    if (complementaryNames.length > 10) throw new BulkRowError('Complementary Products: at most 10');
+    const complementaryIds = complementaryNames.map((n) => {
+      const id = productIdByName.get(n);
+      if (!id) throw new BulkRowError(`Complementary product "${n}" not found — write the exact product name`);
+      return id;
+    });
     const length = parseNumberCell(r['Variant Length (cm)'] ?? '', 'Variant Length (cm)', { min: 0 });
     const width = parseNumberCell(r['Variant Width (cm)'] ?? '', 'Variant Width (cm)', { min: 0 });
     const height = parseNumberCell(r['Variant Height (cm)'] ?? '', 'Variant Height (cm)', { min: 0 });
@@ -457,6 +496,7 @@ export async function importProductsCsv(
       handle, sku, title, price, compareAt, stock, policy, length, width, height, taxable, weight, status, categoryId, subCategoryId,
       collectionIds, removeCollectionIds, vendor, supplierId, shippingProfileId,
       barcode, cost, seoTitle, seoDescription, imageAlts,
+      minQty, maxQty, stepQty, preorder, complementaryNames, complementaryIds,
       images, variantImages, variantVideo, shortDescription, tabs, videoUrl, moreVideos, customs: customs.value as Record<string, unknown>, options,
       description: (r['Body (HTML)'] ?? '').trim(), tags: parseListCell(r['Tags'] ?? ''), specs: readSpecs(r),
     };
@@ -532,6 +572,18 @@ export async function importProductsCsv(
       if (key(merged) !== key(have)) patch.imageAlts = merged;
     }
     if (row.tabs.length && JSON.stringify(row.tabs.map((t) => [t.title, t.content])) !== JSON.stringify((p.tabs ?? []).map((t: any) => [t?.title, t?.content]))) patch.tabs = row.tabs;
+    if (row.minQty !== undefined && row.minQty !== (p.orderMinQuantity ?? 1)) patch.orderMinQuantity = row.minQty;
+    if (row.maxQty !== undefined && row.maxQty !== (p.orderMaxQuantity ?? null)) patch.orderMaxQuantity = row.maxQty;
+    if (row.stepQty !== undefined && row.stepQty !== (p.orderQuantityStep ?? 1)) patch.orderQuantityStep = row.stepQty;
+    if (row.preorder) {
+      const on = !!p.preorder?.enabled;
+      const date = p.preorder?.availableOn ? new Date(p.preorder.availableOn).toISOString().slice(0, 10) : null;
+      if (row.preorder.enabled !== on || (row.preorder.availableOn && row.preorder.availableOn !== date)) patch.preorder = row.preorder;
+    }
+    if (row.complementaryIds.length) {
+      const saved = (p.complementaryProductIds ?? []).map((id: unknown) => nameById.get(String(id)) ?? '');
+      if (!sameSet(saved, row.complementaryNames)) patch.complementaryProductIds = row.complementaryIds;
+    }
     return patch;
   };
 
@@ -691,6 +743,10 @@ export async function importProductsCsv(
       categoryId,
       subCategoryId: row.subCategoryId,
       vendor: row.vendor || undefined,
+      orderMinQuantity: row.minQty,
+      orderMaxQuantity: row.maxQty,
+      orderQuantityStep: row.stepQty,
+      preorder: row.preorder,
       supplierId: row.supplierId,
       shippingProfileId: row.shippingProfileId,
       images: [...new Set([...row.images, ...row.variantImages])],
@@ -714,12 +770,13 @@ export async function importProductsCsv(
       await applySeo(productId, seoPatchFor(row, null));
       await applyCost(productId, variant ? String(variant._id) : undefined, row);
       await applyCollections(productId, row.collectionIds, row.removeCollectionIds);
+      if (row.complementaryIds.length) await d.editProduct(sellerId, { productId, complementaryProductIds: row.complementaryIds });
     }
     return { outcome: 'created' as const };
   };
 
   return runBulkImport({
-    text,
+    text: expandSpecColumns(text),
     columns: PRODUCT_IMPORT_COLUMNS,
     maxRows: PRODUCT_IMPORT_MAX_ROWS,
     label: 'product',
