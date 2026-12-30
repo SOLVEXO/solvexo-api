@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import { validateContactFormSettings } from '../../store-contact/contact-form-fields.util';
+import { validateReviewFields } from '../../rating/review-fields.util';
 import { validateContactCardSettings, validateContactFormLook, validateInfoItemBlock } from './contact-card.validator';
 import type { SectionType } from '../schemas/section.schema';
 import { isAppBlockType } from './app-block.util';
@@ -926,6 +927,7 @@ export function validateSectionSettings(type: SectionType, settings: Record<stri
     }
     case 'review_form':
       maxLen(settings.intro, 300, 'settings.intro');
+      if (settings.fields !== undefined) validateReviewFields(settings.fields);
       break;
     case 'customer_reviews': {
       oneOf(settings.source, ['selected', 'all'] as const, 'settings.source');

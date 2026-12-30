@@ -13,6 +13,8 @@ import { StoreReviewSettings, StoreReviewSettingsDocument } from './schema/store
 import { ReviewFormSettings, resolveReviewForm, validateReviewFormPatch } from './store-review-settings.util';
 import { signReviewOrderToken, verifyReviewOrderToken } from './review-link-token.util';
 import { cleanSubmission, reviewUploadFolder, SERVICE_CHOICE_PREFIX } from './review-link-submit.util';
+import { applyReviewFields } from './review-fields.util';
+import { ContactFormField, validateContactAnswers } from '../store-contact/contact-form-fields.util';
 import { SubmitLinkReviewDto } from './dto/store-review.dto';
 import { StorePagesService } from '../store-pages/store-pages.service';
 import type { SectionType } from '../common/schemas/section.schema';
@@ -47,12 +49,33 @@ export class StoreReviewsService {
     return resolveReviewForm(saved as any);
   }
 
+  /** The fields the seller built on one Review form section, or null when that section has none. */
+  private async sectionFields(storeId: string, sectionId: string | undefined): Promise<ContactFormField[] | null> {
+    if (!sectionId || !/^[a-f0-9]{24}$/i.test(sectionId)) return null;
+    const pick = (sections?: any[]): ContactFormField[] | null => {
+      const sec = (sections ?? []).find((x) => String(x?._id) === sectionId && x.type === 'review_form' && x.enabled !== false);
+      return Array.isArray(sec?.settings?.fields) ? sec.settings.fields : null;
+    };
+    const page: any = await this.r.storePageModel
+      .findOne({ storeId, isDelete: false, $or: [{ 'sections._id': sectionId }, { 'themeTemplates.sections._id': sectionId }] })
+      .select('sections themeTemplates.sections').lean();
+    if (page) {
+      const fromPage = pick(page.sections) ?? (page.themeTemplates ?? []).map((t: any) => pick(t?.sections)).find(Boolean) ?? null;
+      if (fromPage) return fromPage;
+    }
+    const tpl: any = await this.r.collectionTemplateModel?.findOne({ storeId, 'sections._id': sectionId }).select('sections').lean();
+    return tpl ? pick(tpl.sections) : null;
+  }
+
   /** The form settings plus the common link the seller shares. */
   async getSettings(storeId: string, sellerId: string) {
     const store: any = await verifyStoreOwnershipStrict(this.r.storeModel, storeId, sellerId);
     const form = await this.loadForm(storeId);
-    const page: any = await this.r.storePageModel.findOne({ storeId, slug: REVIEW_PAGE_SLUG, isDelete: false }).select('status').lean();
-    return { success: true, data: { form, link: { url: `${storefrontOrigin(store)}/${REVIEW_PAGE_SLUG}` }, page: { exists: !!page, published: page?.status === 'published', pageId: page ? String(page._id) : null } } };
+    const page: any = await this.r.storePageModel.findOne({ storeId, slug: REVIEW_PAGE_SLUG, isDelete: false }).select('status sections themeTemplates.sections').lean();
+    // Once the seller edits the fields in Customize, the popup's question switches no longer drive the review page.
+    const customFields = !!page && [page.sections, ...(page.themeTemplates ?? []).map((t: any) => t?.sections)]
+      .some((list: any) => (list ?? []).some((s: any) => s?.type === 'review_form' && Array.isArray(s.settings?.fields)));
+    return { success: true, data: { form, link: { url: `${storefrontOrigin(store)}/${REVIEW_PAGE_SLUG}` }, page: { exists: !!page, published: page?.status === 'published', pageId: page ? String(page._id) : null }, customFields } };
   }
 
   /**
@@ -164,16 +187,16 @@ export class StoreReviewsService {
   }
 
   /** Everything the public form needs: the seller's settings, the product list, and (for an order link) that order's products. */
-  async publicForm(storeId: string, orderToken?: string) {
+  async publicForm(storeId: string, orderToken?: string, wantAbout = false) {
     const store = await this.publicStore(storeId);
     const form = await this.loadForm(storeId);
     if (!form.enabled) return { success: true, data: { enabled: false, store: { name: store.name } } };
     const order = await this.orderFor(orderToken, storeId);
     const productFilter: any = { storeId, isDelete: false, status: 'active' };
     if (order) productFilter._id = { $in: [...new Set(order.items.map((i: any) => String(i.productId)))].filter((id) => /^[a-f0-9]{24}$/i.test(id)) };
-    const showProducts = !!order || form.askProduct;
+    const showProducts = !!order || form.askProduct || wantAbout;
     const products: any[] = showProducts ? await this.r.productModel.find(productFilter).select('name images').sort({ name: 1 }).limit(300).lean() : [];
-    const services: any[] = !order && form.askProduct
+    const services: any[] = !order && (form.askProduct || wantAbout)
       ? await this.r.bookableServiceModel.find({ storeId, isDelete: false, status: 'active' }).select('name images').sort({ name: 1 }).limit(100).lean()
       : [];
     let reviewed: string[] = [];
@@ -251,10 +274,12 @@ export class StoreReviewsService {
   }
 
   /** One photo for a review: only an image, checked by its bytes, small, and limited per store per hour. */
-  async uploadPhoto(storeId: string, file: any) {
+  async uploadPhoto(storeId: string, file: any, sectionId?: string) {
     await this.publicStore(storeId);
     const form = await this.loadForm(storeId);
-    if (!form.enabled || !form.askPhotos) throw new BadRequestException('Photos are not accepted on this form');
+    const fields = await this.sectionFields(storeId, sectionId);
+    const askPhotos = fields ? applyReviewFields(form, fields).form.askPhotos : form.askPhotos;
+    if (!form.enabled || !askPhotos) throw new BadRequestException('Photos are not accepted on this form');
     if (!this.uploadService) throw new BadRequestException('Uploads are not available');
     if (!file?.buffer) throw new BadRequestException('Choose a photo first');
     const name = String(file.originalname ?? 'photo').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 120);
@@ -274,8 +299,11 @@ export class StoreReviewsService {
 
   async submit(storeId: string, dto: SubmitLinkReviewDto) {
     const store = await this.publicStore(storeId);
-    const form = await this.loadForm(storeId);
-    if (!form.enabled) throw new BadRequestException('This store is not collecting reviews through a link right now');
+    const saved = await this.loadForm(storeId);
+    if (!saved.enabled) throw new BadRequestException('This store is not collecting reviews through a link right now');
+    const fields = await this.sectionFields(storeId, dto.sectionId);
+    const built = fields ? applyReviewFields(saved, fields) : null;
+    const form = built ? built.form : saved;
 
     // Honeypot: a filled hidden field means a bot. It gets the same friendly answer and nothing is stored.
     const OK = { success: true, message: 'Thank you! Your review was sent.', data: { thankYouTitle: form.thankYouTitle, thankYouText: form.thankYouText, redirectUrl: form.redirectUrl || null } };
@@ -286,7 +314,14 @@ export class StoreReviewsService {
     if (recent >= MAX_LINK_REVIEWS_PER_HOUR) throw new HttpException('Too many reviews are coming in right now. Please try again in a while.', HttpStatus.TOO_MANY_REQUESTS);
 
     const order = await this.orderFor(dto.orderToken, storeId);
-    const clean = cleanSubmission(dto, form, storeId, order);
+    const clean = cleanSubmission(dto, form, storeId, order, built ? { name: built.nameRequired, contact: built.contactRequired } : {});
+    if (built) {
+      if (built.photosRequired && !clean.media.length) throw new BadRequestException('Please add a photo');
+      if (built.aboutRequired && !clean.productId) throw new BadRequestException('Choose what your review is about');
+      // The seller's own questions, checked like a contact form: the labels come from the saved form, never from the visitor.
+      const answers = (Array.isArray(dto.answers) ? dto.answers : []).map((a: any) => ({ fieldId: a?.questionId, value: a?.value }));
+      clean.extraAnswers = validateContactAnswers(built.custom, answers).clean.map((a) => ({ question: a.label, answer: a.value }));
+    }
 
     let productId = clean.productId;
     if (!order && !form.askProduct) productId = null;
@@ -308,7 +343,7 @@ export class StoreReviewsService {
     // One review per person per target: a service is its own target, so its id is part of the key.
     const contactKey = order
       ? `order:${order.orderId}${productId ? `:${productId}` : ''}`
-      : `${clean.contact!.key}${serviceId ? `:svc:${serviceId}` : ''}`;
+      : clean.contact ? `${clean.contact.key}${serviceId ? `:svc:${serviceId}` : ''}` : null;
     const verified = !!order && order.items.some((i: any) => DELIVERED.includes(i.status) && (!productId || String(i.productId) === productId));
 
     let doc: any;

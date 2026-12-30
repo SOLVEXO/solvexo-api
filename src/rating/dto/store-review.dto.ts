@@ -30,6 +30,10 @@ export class SubmitLinkReviewDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(600)
   orderToken?: string;
 
+  /** The Review form section the visitor used: the seller may have built its fields there. */
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(40)
+  sectionId?: string;
+
   /** Honeypot: real visitors never see this field, bots fill it. */
   @ApiProperty({ required: false }) @IsOptional() @IsString() @MaxLength(200)
   website?: string;

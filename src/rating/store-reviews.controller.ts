@@ -70,8 +70,8 @@ export class PublicStoreReviewsController {
   /** The seller's form settings, the product list, and (with `?o=`) the products of one order. */
   @Get(':storeId/form')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
-  form(@Param('storeId') storeId: string, @Query('o') orderToken?: string) {
-    return this.service.publicForm(storeId, orderToken);
+  form(@Param('storeId') storeId: string, @Query('o') orderToken?: string, @Query('about') about?: string) {
+    return this.service.publicForm(storeId, orderToken, about === '1');
   }
 
   /** The reviews a Customer reviews section shows (approved ones; the seller's own "Show on website" picks by default). */
@@ -87,8 +87,8 @@ export class PublicStoreReviewsController {
   @Post(':storeId/photo')
   @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
-  photo(@Param('storeId') storeId: string, @UploadedFile() file: any) {
-    return this.service.uploadPhoto(storeId, file);
+  photo(@Param('storeId') storeId: string, @UploadedFile() file: any, @Query('s') sectionId?: string) {
+    return this.service.uploadPhoto(storeId, file, typeof sectionId === 'string' ? sectionId : undefined);
   }
 
   @Post(':storeId')

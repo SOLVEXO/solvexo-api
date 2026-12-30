@@ -3,6 +3,7 @@ import { ConflictException } from '@nestjs/common';
 import { StoreReviewsService } from './store-reviews.service';
 import { signReviewOrderToken } from './review-link-token.util';
 import { reviewUploadFolder } from './review-link-submit.util';
+import { validateReviewFields } from './review-fields.util';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-for-review-links';
 
@@ -38,7 +39,7 @@ function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkRevi
       find: () => chain(SERVICES),
       findOne: (q: any) => chain(SERVICES.find((s) => s._id === String(q._id)) ?? null),
     },
-    collectionTemplateModel: { find: () => chain(opts.templates ?? []) },
+    collectionTemplateModel: { find: () => chain(opts.templates ?? []), findOne: () => chain(null) },
     storePageModel: { findOne: () => chain(opts.page ?? null), find: () => chain(opts.pages ?? []), updateOne: async () => ({}) },
     userModel: { findById: () => chain({ name: 'Bilal' }), find: () => chain(opts.users ?? []) },
     ratingModel: {
@@ -58,6 +59,46 @@ function setup(opts: { form?: any; order?: any; products?: any[]; recentLinkRevi
 }
 
 const base = { name: 'Ayesha', contact: 'ayesha@x.com', rating: 5, comment: 'Great shop' };
+
+describe('seller-built review form', () => {
+  const SEC = '7'.repeat(24);
+  const fields = [
+    { id: 'rv_rating', type: 'rating', label: 'Stars' },
+    { id: 'rv_name', type: 'name', label: 'Aap ka naam', required: false },
+    { id: 'q_city', type: 'dropdown', label: 'City', required: true, options: ['Lahore', 'Karachi'] },
+  ];
+  const page = { sections: [{ _id: SEC, type: 'review_form', enabled: true, settings: { fields } }] };
+
+  it('checks the answers against the saved fields and needs no contact when the seller removed it', async () => {
+    const { svc, created } = setup({ page });
+    await svc.submit(S, { rating: 4, sectionId: SEC, answers: [{ questionId: 'q_city', value: 'Lahore' }] } as any);
+    expect(created[0].reviewerName).toBe('Customer');
+    expect(created[0].contactKey).toBe(null);
+    expect(created[0].extraAnswers[0].question).toBe('City');
+    expect(created[0].extraAnswers[0].answer).toBe('Lahore');
+  });
+
+  it('refuses a missing required question and a choice that is not offered', async () => {
+    const { svc, created } = setup({ page });
+    expect(await msg(svc.submit(S, { rating: 4, sectionId: SEC } as any))).toBe('City is required');
+    expect(await msg(svc.submit(S, { rating: 4, sectionId: SEC, answers: [{ questionId: 'q_city', value: 'Multan' }] } as any))).toBe('"Multan" is not a choice of City');
+    expect(created.length).toBe(0);
+  });
+
+  it('without that section the usual rules apply', async () => {
+    const { svc } = setup();
+    expect(await msg(svc.submit(S, { rating: 4, sectionId: SEC } as any))).toBe('Please write your name');
+  });
+});
+
+describe('validateReviewFields', () => {
+  const stars = { id: 'rv_rating', type: 'rating', label: 'Stars' };
+  it('keeps the stars and refuses field kinds a review form does not have', () => {
+    expect(() => validateReviewFields([stars])).not.toThrow();
+    expect(() => validateReviewFields([])).toThrow();
+    expect(() => validateReviewFields([stars, { id: 'q_file', type: 'file', label: 'CV' }])).toThrow();
+  });
+});
 
 describe('StoreReviewsService.submit', () => {
   it('stores a store review as PENDING with no account and tells the seller', async () => {

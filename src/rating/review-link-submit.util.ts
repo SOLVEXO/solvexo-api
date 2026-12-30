@@ -49,16 +49,18 @@ export interface CleanSubmission {
 }
 
 /** Validates what a visitor sent against the seller's own form settings. `fromOrder`: the order link already proves who it is. */
-export function cleanSubmission(input: ReviewSubmission, form: ReviewFormSettings, storeId: string, fromOrder: { buyerName?: string } | null): CleanSubmission {
+export function cleanSubmission(input: ReviewSubmission, form: ReviewFormSettings, storeId: string, fromOrder: { buyerName?: string } | null, needs: { name?: boolean; contact?: boolean } = {}): CleanSubmission {
   const rating = Number(input.rating);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new BadRequestException('Please choose 1 to 5 stars');
 
   let name = typeof input.name === 'string' ? input.name.trim().slice(0, 60) : '';
   if (!name && fromOrder?.buyerName) name = fromOrder.buyerName.slice(0, 60);
-  if (!name) throw new BadRequestException('Please write your name');
+  if (!name && needs.name !== false) throw new BadRequestException('Please write your name');
+  if (!name) name = 'Customer'; // the seller's form does not ask for (or require) a name
 
   let contact: CleanSubmission['contact'] = null;
-  if (!fromOrder) {
+  const typedContact = typeof input.contact === 'string' && !!input.contact.trim();
+  if (!fromOrder && (needs.contact !== false || typedContact)) {
     contact = normalizeContact(input.contact);
     if (!contact) throw new BadRequestException(form.contactMode === 'phone' ? 'Enter a valid phone number' : form.contactMode === 'email' ? 'Enter a valid email address' : 'Enter a valid email address or phone number');
     if (form.contactMode === 'email' && contact.kind !== 'email') throw new BadRequestException('Enter a valid email address');
