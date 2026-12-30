@@ -90,6 +90,7 @@ export class BookingsController {
   }
   /** Owner-level areas (clients, reports, team, settings) are closed to a staff login limited to one person's calendar. */
   private async ownerArea(req: any, storeId: string): Promise<void> {
+    if (req.user?.role === 'seller') await this.settingsService.assertOwner(String(req.user.userId), storeId);
     if (await this.ownProvider(req, storeId)) throw new ForbiddenException('This area is only for the store owner and unrestricted staff.');
   }
   private async ownBooking(req: any, storeId: string, id: string): Promise<void> {

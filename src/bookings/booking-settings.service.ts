@@ -65,8 +65,13 @@ export class BookingSettingsService {
     return !!row;
   }
 
-  async update(sellerId: string, storeId: string, body: any) {
+  /** 403 unless this seller owns the store. */
+  async assertOwner(sellerId: string, storeId: string): Promise<void> {
     await verifyStoreOwnershipOrForbidden(this.db.repositories.storeModel, storeId, sellerId);
+  }
+
+  async update(sellerId: string, storeId: string, body: any) {
+    await this.assertOwner(sellerId, storeId);
     const set: any = {};
     if (body?.allowGuest !== undefined) {
       if (typeof body.allowGuest !== 'boolean') throw new BadRequestException('allowGuest must be true or false');
