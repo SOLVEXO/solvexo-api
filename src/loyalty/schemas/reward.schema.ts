@@ -3,6 +3,10 @@ import { Document } from 'mongoose';
 
 export type RewardDocument = Reward & Document;
 
+/** The ways to redeem points (Smile.io's list). `incremental_discount`: the customer chooses how many steps of points to spend. */
+export const REWARD_TYPES = ['fixed_discount', 'percentage_discount', 'free_shipping', 'free_product', 'store_credit', 'incremental_discount'] as const;
+export type RewardType = (typeof REWARD_TYPES)[number];
+
 @Schema({ timestamps: true })
 export class Reward {
   @Prop({ required: true })
@@ -17,10 +21,10 @@ export class Reward {
   @Prop({ required: true })
   pointsCost: number;
 
-  @Prop({ required: true, enum: ['fixed_discount', 'free_product'] })
-  type: 'fixed_discount' | 'free_product';
+  @Prop({ required: true, enum: REWARD_TYPES })
+  type: RewardType;
 
-  // for fixed_discount
+  // amount (fixed_discount, store_credit), percent (percentage_discount), or amount per step (incremental_discount)
   @Prop({ type: Number, default: null })
   discountValue: number | null;
 

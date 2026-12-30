@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, IsEnum, IsNumber, IsOptional, IsBoolean, Min } from 'class-validator';
+import { REWARD_TYPES, type RewardType } from '../schemas/reward.schema';
 
 export class UpdateRewardDto {
   @ApiProperty({ required: false })
@@ -19,10 +20,10 @@ export class UpdateRewardDto {
   @Min(1)
   pointsCost?: number;
 
-  @ApiProperty({ required: false, enum: ['fixed_discount', 'free_product'] })
+  @ApiProperty({ required: false, enum: REWARD_TYPES })
   @IsOptional()
-  @IsEnum(['fixed_discount', 'free_product'])
-  type?: 'fixed_discount' | 'free_product';
+  @IsEnum(REWARD_TYPES)
+  type?: RewardType;
 
   @ApiProperty({ required: false })
   @IsOptional()

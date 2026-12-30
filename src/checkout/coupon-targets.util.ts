@@ -1,4 +1,5 @@
 import { toCountryCode } from '../common/country-code.util';
+import { attachRuleVariants, extraRuleChecks, RULE_PRODUCT_FIELDS, type CollectionRuleSet, type RuleProduct } from '../common/collection-rules.util';
 
 /**
  * Shopify discount-code types, as pure rules: which cart lines a code applies to, what "Buy X get Y" takes off, what a
@@ -6,7 +7,7 @@ import { toCountryCode } from '../common/country-code.util';
  */
 export type CouponAppliesTo = 'order' | 'products' | 'collections';
 
-export interface TargetProduct {
+export interface TargetProduct extends RuleProduct {
   id: string;
   categoryId?: string | null;
   subCategoryId?: string | null;
@@ -18,7 +19,7 @@ export interface TargetCollection {
   _id?: unknown;
   type?: string;
   productIds?: string[];
-  rules?: { categoryId?: string | null; tags?: string[]; matchType?: 'all' | 'any'; titleContains?: string | null } | null;
+  rules?: CollectionRuleSet | null;
 }
 
 /** Same membership rules as the storefront collection page (CollectionsService.resolveProductIds). */
@@ -38,6 +39,7 @@ export function productInCollection(product: TargetProduct, collection: TargetCo
   }
   const title = rules.titleContains?.trim();
   if (title) checks.push((product.name ?? '').toLowerCase().includes(title.toLowerCase()));
+  checks.push(...extraRuleChecks(rules, product));
   // An automatic collection with no rules holds every product (the collection page does the same).
   if (checks.length === 0) return true;
   return all ? checks.every(Boolean) : checks.some(Boolean);
@@ -130,17 +132,18 @@ export function freeShippingApplies(
 
 /** Which of `productIds` belong to any of these collections of the store (database-backed form of the rule above). */
 export async function productsInCollections(
-  models: { productModel: any; collectionModel: any },
+  models: { productModel: any; collectionModel: any; productVariantModel?: any },
   storeId: string,
   collectionIds: string[],
   productIds: string[],
 ): Promise<Set<string>> {
   if (!collectionIds.length || !productIds.length) return new Set();
   const [products, collections] = await Promise.all([
-    models.productModel.find({ _id: { $in: productIds } }).select('categoryId subCategoryId tags name').lean(),
+    models.productModel.find({ _id: { $in: productIds } }).select(`categoryId subCategoryId tags name ${RULE_PRODUCT_FIELDS}`).lean(),
     models.collectionModel.find({ _id: { $in: collectionIds }, storeId, isDelete: false }).select('type productIds rules').lean(),
   ]);
-  const facts: TargetProduct[] = (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name }));
+  const facts: TargetProduct[] = (products as any[]).map((p) => ({ id: String(p._id), categoryId: p.categoryId, subCategoryId: p.subCategoryId, tags: p.tags, name: p.name, vendor: p.vendor, merchantType: p.merchantType }));
+  await attachRuleVariants(models.productVariantModel, facts.map((f) => ({ id: f.id, facts: f })), collections as TargetCollection[]);
   return targetedProductIds({ appliesTo: 'collections', collectionIds }, facts, collections as TargetCollection[]);
 }
 

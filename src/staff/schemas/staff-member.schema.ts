@@ -198,6 +198,10 @@ export class StaffMember {
   // User/Seller/Admin tokenVersion.
   @Prop({ type: Number, default: 0 }) tokenVersion: number;
 
+  /** Devices that signed in before (hashed), for the new sign-in email. */
+  @Prop({ type: [String], default: [], select: false })
+  knownDevices: string[];
+
   // Brute-force protection — 5 wrong passwords lock THIS account for 15 min
   // (on top of the global per-IP throttle). Reset on a successful login or a
   // completed password reset.

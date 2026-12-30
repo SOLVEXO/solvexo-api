@@ -56,10 +56,15 @@ export class Collection {
       tags: { type: [String], default: [] },
       matchType: { type: String, enum: ['all', 'any'], default: 'any' },
       titleContains: { type: String, default: null },
+      vendor: { type: String, default: null },
+      productType: { type: String, default: null },
+      priceMin: { type: Number, default: null },
+      priceMax: { type: Number, default: null },
+      inStock: { type: Boolean, default: false },
     },
     default: () => ({ categoryId: null, tags: [], matchType: 'any', titleContains: null }),
   })
-  rules: { categoryId: string | null; tags: string[]; matchType: 'all' | 'any'; titleContains?: string | null };
+  rules: { categoryId: string | null; tags: string[]; matchType: 'all' | 'any'; titleContains?: string | null; vendor?: string | null; productType?: string | null; priceMin?: number | null; priceMax?: number | null; inStock?: boolean };
 
   // How the products on this collection's page are ordered until the shopper picks another sort.
   // 'manual' = the seller's own order (manual collections) / newest first (automatic ones).

@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { toCountryCode } from '@/common/country-code.util';
 import { normEmail, normPhone, sha256, type CapiBuyer } from './meta-capi.util';
 
 /**
@@ -24,7 +25,7 @@ export interface TikTokRequestInfo { ip?: string | null; userAgent?: string | nu
 export function buildTikTokUser(buyer: CapiBuyer, req: TikTokRequestInfo, storeCountry?: string | null): Record<string, unknown> {
   const u: Record<string, unknown> = {};
   const em = normEmail(buyer.email); if (em) u.email = sha256(em);
-  const ph = normPhone(buyer.phone, buyer.country || storeCountry); if (ph) u.phone = sha256(`+${ph}`);
+  const ph = normPhone(buyer.phone, toCountryCode(buyer.country) ?? storeCountry); if (ph) u.phone = sha256(`+${ph}`);
   if (buyer.externalId) u.external_id = sha256(String(buyer.externalId));
   if (req.ip) u.ip = req.ip;
   if (req.userAgent) u.user_agent = String(req.userAgent).slice(0, 500);

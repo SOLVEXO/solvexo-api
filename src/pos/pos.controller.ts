@@ -127,7 +127,7 @@ export class PosController {
     const st = this.firebase?.status() ?? { configured: false, ready: false, projectId: null, problem: 'Push is not available' };
     const d = req.user.posDevice;
     const row: any = d ? await this.devices.pushTokenRow(d.deviceId, d.storeId) : null;
-    return { success: true, data: { ...st, deviceRegistered: !!row?.pushToken, deviceTokenAt: row?.pushTokenAt ?? null } };
+    return { success: true, data: { ...st, deviceRegistered: !!row?.pushToken, deviceTokenAt: row?.pushTokenAt ?? null, recentPushes: (this.firebase?.recentPushes() ?? []).filter((e) => !req.user.storeId || e.storeId === String(req.user.storeId)) } };
   }
 
   /** Sends a harmless test push to THIS till's own token. Manager PIN. */

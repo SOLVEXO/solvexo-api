@@ -1,15 +1,28 @@
 /* eslint-disable prettier/prettier */
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested, ArrayMinSize,
+  IsArray, IsBoolean, IsIn, ValidateIf, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested, ArrayMinSize,
 } from 'class-validator';
 
 class DraftOrderItemDto {
-  @IsString() @IsNotEmpty()
-  productId: string;
+  // A custom item (Shopify "Add custom item") is not a catalog product: it carries its own name and price.
+  @IsOptional() @IsBoolean()
+  custom?: boolean;
 
-  @IsString() @IsNotEmpty()
-  variantId: string;
+  @ValidateIf((o) => !o.custom) @IsString() @IsNotEmpty()
+  productId?: string;
+
+  @ValidateIf((o) => !o.custom) @IsString() @IsNotEmpty()
+  variantId?: string;
+
+  @ValidateIf((o) => !!o.custom) @IsString() @IsNotEmpty() @MaxLength(255)
+  name?: string;
+
+  @IsOptional() @IsBoolean()
+  taxable?: boolean;
+
+  @IsOptional() @IsBoolean()
+  requiresShipping?: boolean;
 
   @IsNumber() @Min(1)
   quantity: number;
@@ -32,6 +45,9 @@ export class DraftOrderShippingAddressDto {
 
   @IsString() @IsNotEmpty()
   city: string;
+
+  @IsOptional() @IsString() @MaxLength(80)
+  country?: string;
 
   @IsOptional() @IsString()
   state?: string;
@@ -81,6 +97,10 @@ export class CreateDraftOrderDto {
 
   @IsOptional() @IsNumber() @Min(0)
   taxAmount?: number;
+
+  // Work the tax out from the store's tax settings (the typed `taxAmount` is then ignored).
+  @IsOptional() @IsBoolean()
+  autoTax?: boolean;
 
   @IsOptional() @IsString()
   notes?: string;

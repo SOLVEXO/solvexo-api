@@ -314,6 +314,13 @@ export class Checkout {
   @Prop({ default: 0 })
   shippingFee: number;
 
+  // Tip in the checkout currency, part of totalAmount; percent is set when the buyer picked one of the store's options.
+  @Prop({ default: 0 })
+  tipAmount: number;
+
+  @Prop({ type: Number, default: null })
+  tipPercent: number | null;
+
   @Prop({ default: 0 })
   taxAmount: number;
 
@@ -329,6 +336,10 @@ export class Checkout {
   // Part of `includedTaxAmount` that sits inside the shipping fee.
   @Prop({ default: 0 })
   shippingIncludedTaxAmount: number;
+
+  // Shopify billing address when it differs from the shipping address; null = same as shipping.
+  @Prop({ type: Object, default: null })
+  billingAddress: Record<string, any> | null;
 
   // Shopify cart note: what the buyer asks of the seller (gift message, delivery hint); copied onto the order.
   @Prop({ type: String, default: '', maxlength: 500 })

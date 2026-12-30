@@ -17,6 +17,8 @@ export class FirebaseAdminService {
   private messaging: admin.messaging.Messaging | null = null;
   private projectId: string | null = null;
   private initError: string | null = null;
+  /** The last 10 till pushes (no tokens, no customer data) — shown to owners in push/status and written to the log. */
+  private readonly pushLog: Array<{ at: string; type: string; orderNumber: string | null; storeId: string; targeted: number; accepted: number; failed: number; errorCodes: string[] }> = [];
 
   constructor(private readonly databaseService: DatabaseService) {
     const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -49,6 +51,17 @@ export class FirebaseAdminService {
     return { configured, ready, projectId: ready ? this.projectId : null, problem: ready ? null : this.initError ?? 'Push is not initialised' };
   }
 
+  recentPushes() {
+    return [...this.pushLog];
+  }
+
+  private record(storeId: string, data: Record<string, string> | undefined, targeted: number, accepted: number, errorCodes: string[]) {
+    const e = { at: new Date().toISOString(), type: data?.type ?? 'unknown', orderNumber: data?.orderNumber ?? null, storeId, targeted, accepted, failed: Math.max(0, targeted - accepted), errorCodes };
+    this.pushLog.unshift(e);
+    if (this.pushLog.length > 10) this.pushLog.length = 10;
+    this.logger.log(`POS till push store=${storeId} type=${e.type} order=${e.orderNumber ?? '-'} targeted=${targeted} accepted=${accepted} errors=${errorCodes.join(',') || '-'}`);
+  }
+
   /** A harmless test push to ONE till (no customer data). Returns what FCM said, without the token. */
   async sendTestToToken(token: string): Promise<{ sent: boolean; code?: string }> {
     if (!this.messaging) return { sent: false, code: 'not_configured' };
@@ -75,11 +88,17 @@ export class FirebaseAdminService {
     storeId: string,
     payload: { title: string; body: string; data?: Record<string, string> },
   ): Promise<number> {
-    if (!this.messaging) return 0;
+    if (!this.messaging) {
+      this.record(storeId, payload.data, 0, 0, ['not_configured']);
+      return 0;
+    }
     const model = this.databaseService.repositories.posDeviceModel;
     const rows: any[] = await model.find({ storeId, status: 'active', pushToken: { $ne: null } }).select('+pushToken').lean();
     const tokens = rows.map((r) => r.pushToken).filter(Boolean) as string[];
-    if (!tokens.length) return 0;
+    if (!tokens.length) {
+      this.record(storeId, payload.data, 0, 0, ['no_registered_tills']);
+      return 0;
+    }
     try {
       const result = await this.messaging.sendEachForMulticast({
         tokens,
@@ -89,13 +108,17 @@ export class FirebaseAdminService {
         apns: { payload: { aps: { sound: 'default' } } },
       });
       const stale: string[] = [];
+      const errorCodes: string[] = [];
       result.responses.forEach((res, i) => {
         const code = res.error?.code;
+        if (!res.success && code) errorCodes.push(code);
         if (!res.success && (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token')) stale.push(tokens[i]);
       });
       if (stale.length) await model.updateMany({ pushToken: { $in: stale } }, { $set: { pushToken: null, pushTokenAt: null } });
+      this.record(storeId, payload.data, tokens.length, result.successCount, [...new Set(errorCodes)]);
       return result.successCount;
     } catch (err) {
+      this.record(storeId, payload.data, tokens.length, 0, [String(err?.code ?? 'send_failed')]);
       this.logger.error(`POS till push failed for store ${storeId}: ${err?.message}`);
       return 0;
     }

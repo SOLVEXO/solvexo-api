@@ -9,6 +9,10 @@ export class LoyaltyTier {
   @Prop({ required: true }) name: string;
   @Prop({ required: true }) minPoints: number;
   @Prop({ type: [String], default: [] }) benefits: string[];
+  /** Members of this level earn this many times the normal points on orders. */
+  @Prop({ type: Number, default: 1 }) pointsMultiplier: number;
+  /** Given once, when a member first reaches this level. */
+  @Prop({ type: Number, default: 0 }) entryBonusPoints: number;
 }
 export const LoyaltyTierSchema = SchemaFactory.createForClass(LoyaltyTier);
 
@@ -29,6 +33,31 @@ export class LoyaltyProgram {
 
   @Prop({ type: Number, default: 0 })
   pointsPerReferral: number;
+
+  @Prop({ type: Number, default: 0 })
+  pointsPerSignup: number;
+
+  /** Floating "Rewards" button on every storefront page; off until the seller switches it on. */
+  @Prop({ type: Boolean, default: false })
+  showRewardsButton: boolean;
+
+  @Prop({ type: String, enum: ['left', 'right'], default: 'left' })
+  rewardsButtonPosition: 'left' | 'right';
+
+  /** Points for opening one of the store's social pages (given once per network; a follow cannot be verified). */
+  @Prop({ type: Number, default: 0 })
+  socialFollowPoints: number;
+
+  @Prop({ type: String, default: '' }) instagramUrl: string;
+  @Prop({ type: String, default: '' }) facebookUrl: string;
+  @Prop({ type: String, default: '' }) tiktokUrl: string;
+
+  /** What a referred friend gets on their first order; 0 = nothing. */
+  @Prop({ type: Number, default: 0 })
+  referralFriendDiscount: number;
+
+  @Prop({ type: String, enum: ['fixed_discount', 'percentage_discount'], default: 'fixed_discount' })
+  referralFriendDiscountType: 'fixed_discount' | 'percentage_discount';
 
   @Prop({ type: Number, default: 0 })
   birthdayBonusPoints: number;

@@ -1,4 +1,6 @@
 /* eslint-disable prettier/prettier */
+import { seedNewStorePosDefaults } from '../pos/pos-new-store-defaults';
+import { cleanTippingSettings } from '../common/tipping.util';
 import { sanitizeFieldDefs, sanitizeLabels } from '../checkout/checkout-custom-fields.util';
 import { buyerEmail } from '@/common/buyer-email.util';
 import { publicDigitalView } from '../products/digital-input.util';
@@ -323,6 +325,7 @@ export class StoreService {
     // Seller trust: once enforcement has started a new store is limited until verified (no grace period).
     await this.sellerTrust?.onStoreCreated(store._id.toString(), (store as any).createdAt ?? new Date());
 
+    await seedNewStorePosDefaults(this.databaseService.repositories, store._id.toString()); // new stores lock the till when the app goes to the background; existing stores unchanged
     await this.storeThemeService.ensureDefaultTheme(store._id.toString());
     await this.storePagesService.ensureHomePage(store._id.toString());
 
@@ -1042,12 +1045,12 @@ export class StoreService {
    *  place (see the schema field's own doc comment) so re-enabling it later
    *  doesn't need a fresh password either, unless the seller explicitly
    *  types a new one. */
-  async updateStorePrivacy(sellerId: string, storeId: string, body: { privacyMode: 'public' | 'password' | 'coming_soon'; password?: string }) {
+  async updateStorePrivacy(sellerId: string, storeId: string, body: { privacyMode: 'public' | 'password' | 'coming_soon'; password?: string; passwordMessage?: string }) {
     const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId, isDelete: false });
     if (!store) throw new NotFoundException('Store not found');
     if (store.sellerId !== sellerId) throw new UnauthorizedException('Unauthorized');
 
-    const { privacyMode, password } = body;
+    const { privacyMode, password, passwordMessage } = body;
     if ((store as any).isDevelopment && privacyMode !== 'password') {
       throw new BadRequestException('A development store always stays password-protected. You can change its password.');
     }
@@ -1070,7 +1073,7 @@ export class StoreService {
     // field a later release added) makes this 500 for reasons that have nothing to do with the visibility change.
     await this.databaseService.repositories.storeModel.updateOne(
       { _id: storeId, sellerId },
-      { $set: { privacyMode } },
+      { $set: { privacyMode, ...(typeof passwordMessage === 'string' ? { passwordMessage: passwordMessage.trim().slice(0, 500) || null } : {}) } },
     );
     this.storefrontAccess.invalidate(storeId);
 
@@ -1638,7 +1641,7 @@ export class StoreService {
   // body would let a seller un-suspend their own store (see
   // usersService.deleteSellerAccount, which suspends stores on delete).
   async updateStore(sellerId: string, storeId: string, body: any, actor?: { id: string; role: string }) {
-    const { name, logo, faviconUrl, description, tagline, contactEmail, contactPhone, mailingAddress, sellerType, productTypes, codEnabled, paymentCaptureMethod, dashboardMetrics, reviewModerationEnabled, lowStockThreshold, taxRate, taxRegions, taxShipping, taxPricesIncludeTax, digitalEuVat, taxOverrides, taxId, taxRegistered, showDutiesNotice, enabledCurrencies, cookieBannerEnabled, cookieBannerMessage, showDoNotSellLink, cookieBannerRegionMode, cookieBannerPosition, cookieBannerColorMode, floatingContact, customerAccounts, timezone, currencyDisplay, defaultLanguage } = body;
+    const { name, logo, faviconUrl, description, tagline, contactEmail, contactPhone, mailingAddress, sellerType, productTypes, codEnabled, paymentCaptureMethod, dashboardMetrics, reviewModerationEnabled, lowStockThreshold, taxRate, taxRegions, taxShipping, taxPricesIncludeTax, digitalEuVat, taxOverrides, taxId, taxRegistered, showDutiesNotice, tipping, enabledCurrencies, cookieBannerEnabled, cookieBannerMessage, showDoNotSellLink, cookieBannerRegionMode, cookieBannerPosition, cookieBannerColorMode, floatingContact, customerAccounts, timezone, currencyDisplay, defaultLanguage } = body;
 
     if (!storeId) throw new BadRequestException('storeId is required');
 
@@ -1765,6 +1768,7 @@ export class StoreService {
     if (body.country !== undefined) {
       updateData.country = await this.validateCountryChange(storeId, store, body.country);
     }
+    if (tipping !== undefined) updateData.tipping = cleanTippingSettings(tipping);
     if (showDutiesNotice !== undefined) {
       if (typeof showDutiesNotice !== 'boolean') throw new BadRequestException('showDutiesNotice must be a boolean');
       updateData.showDutiesNotice = showDutiesNotice;
@@ -2002,6 +2006,23 @@ export class StoreService {
   }
 
   // ── 3. Public store by slug ───────────────────────────────────────────────
+  private isLockedStore(store: { privacyMode?: string }): boolean {
+    return store.privacyMode === 'password' || store.privacyMode === 'coming_soon';
+  }
+
+  /** Which theme is live and its colours / fonts / shapes, so the password page matches the store. No menus, sections or custom CSS. */
+  private async gateTheme(storeId: string) {
+    try {
+      const data = (await this.storeThemeService.getPublic(storeId))?.data;
+      if (!data) return null;
+      const look = { ...(data.theme ?? {}) };
+      delete look.customCss;
+      return { themeDefinitionId: data.themeDefinitionId ?? null, theme: look };
+    } catch {
+      return null; // the password form must work even when the theme cannot be read
+    }
+  }
+
   async getPublicStore(slug: string, visitorIp?: string) {
     if (!slug) throw new BadRequestException('slug is required');
 
@@ -2099,6 +2120,7 @@ export class StoreService {
         taxIncludedCountries: (store.taxRegions ?? []).filter((r: any) => r.pricesIncludeTax === true && !r.state).map((r: any) => String(r.country).trim().toUpperCase()),
         taxExcludedCountries: (store.taxRegions ?? []).filter((r: any) => r.pricesIncludeTax === false && !r.state).map((r: any) => String(r.country).trim().toUpperCase()),
         showDutiesNotice: store.showDutiesNotice ?? true,
+        tipping: store.tipping?.enabled ? store.tipping : null,
         categoryId: store.categoryId ?? null,
         followersCount: store.followersCount ?? 0,
         averageRating: store.averageRating ?? 0,
@@ -2126,6 +2148,9 @@ export class StoreService {
         // to decide whether to render the real site or the gate page.
         privacyMode: store.privacyMode ?? 'public',
         passwordProtected: store.privacyMode === 'password',
+        // A locked store shows only its password page: the seller's words and the theme's look, nothing else of the theme.
+        passwordMessage: this.isLockedStore(store) ? (store.passwordMessage ?? null) : null,
+        gateTheme: this.isLockedStore(store) ? await this.gateTheme(String(store._id)) : null,
         // Customer Privacy — cookie consent + CCPA disclosure. The storefront
         // gates tracking-pixel script injection on this resolved boolean
         // (see StorefrontLayout.tsx) — already region-scoped here (real
@@ -3076,6 +3101,7 @@ export class StoreService {
           tags: { $ifNull: ['$meta.tags', []] },
           notes: { $ifNull: ['$meta.notes', ''] },
           isArchived: { $ifNull: ['$meta.isArchived', false] },
+          taxExempt: { $ifNull: ['$meta.taxExempt', false] },
           smsMarketingOptIn: { $ifNull: ['$meta.smsMarketingOptIn', false] },
           whatsappMarketingOptIn: { $ifNull: ['$meta.whatsappMarketingOptIn', false] },
           // Shopify's four states: subscribed · pending (double opt-in not
@@ -3693,7 +3719,7 @@ export class StoreService {
     const notes = noteParts.length === 2 && noteParts[0] === noteParts[1] ? noteParts[0] : noteParts.join('\n\n');
     await storeCustomerMetaModel.updateOne(
       { storeId, userId: primaryId },
-      { $set: { tags, notes, ...(sm.isBlocked ? { isBlocked: true } : {}) }, $setOnInsert: { storeId, userId: primaryId } },
+      { $set: { tags, notes, ...(sm.isBlocked ? { isBlocked: true } : {}), ...(sm.taxExempt ? { taxExempt: true } : {}) }, $setOnInsert: { storeId, userId: primaryId } },
       { upsert: true, setDefaultsOnInsert: true },
     );
     await storeCustomerMetaModel.updateOne(
@@ -3947,7 +3973,7 @@ export class StoreService {
     sellerId: string,
     storeId: string,
     customerId: string,
-    dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean },
+    dto: { tags?: string[]; notes?: string; marketingOptIn?: boolean; taxExempt?: boolean },
     ip?: string,
     userAgent?: string,
   ) {
@@ -3963,6 +3989,7 @@ export class StoreService {
     const set: Record<string, unknown> = {};
     if (dto.tags !== undefined) set.tags = dto.tags.slice(0, 20).map((t) => t.trim()).filter(Boolean);
     if (dto.notes !== undefined) set.notes = dto.notes.slice(0, 2000);
+    if (dto.taxExempt !== undefined) set.taxExempt = dto.taxExempt === true;
     if (dto.marketingOptIn !== undefined) set.marketingOptIn = !!dto.marketingOptIn;
     if (Object.keys(set).length === 0) throw new BadRequestException('Nothing to update');
 
@@ -4028,7 +4055,7 @@ export class StoreService {
       ? undefined
       : dto.marketingOptIn ? 'subscribed' : marketingRow ? 'unsubscribed' : 'not_subscribed';
 
-    return { success: true, message: 'Customer notes updated', data: { tags: meta.tags, notes: meta.notes, marketingOptIn: meta.marketingOptIn, ...(marketingStatus ? { marketingStatus } : {}) } };
+    return { success: true, message: 'Customer notes updated', data: { tags: meta.tags, notes: meta.notes, taxExempt: !!meta.taxExempt, marketingOptIn: meta.marketingOptIn, ...(marketingStatus ? { marketingStatus } : {}) } };
   }
 
   /** Real GDPR "right to access" — a downloadable bundle of everything THIS

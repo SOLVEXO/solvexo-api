@@ -36,6 +36,10 @@ export class StoreCustomerMeta {
   @Prop({ type: Boolean, default: false })
   isArchived: boolean;
 
+  /** Shopify "Customer is tax exempt": checkout collects no tax from this account. */
+  @Prop({ type: Boolean, default: false })
+  taxExempt: boolean;
+
   // Per-store marketing-email consent, set by the seller on the customer's
   // behalf (e.g. after a phone/in-person opt-in) — intentionally NOT the
   // buyer's own global preference, since a buyer may want emails from one

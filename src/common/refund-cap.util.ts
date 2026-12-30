@@ -19,7 +19,7 @@ const legacyRefunded = (so: any) =>
 export function refundSummary(order: any, so: any) {
   const refunded: number = so?.refundedTotal ?? legacyRefunded(so ?? {});
   const goods = r2((so?.subtotal ?? 0) + (so?.taxAmount ?? 0));
-  const paid = r2(goods + sellerShippingFee(order, so));
+  const paid = r2(goods + sellerShippingFee(order, so) + (so?.tipAmount ?? 0));
   return {
     refunded: r2(refunded),
     remaining: Math.max(0, r2(paid - refunded)),
@@ -63,7 +63,7 @@ export async function reserveRefundCapacity(
     const so = o?.sellerOrders?.[soIndex];
     if (!so) throw new BadRequestException('Order not found');
     const current: number = so.refundedTotal == null ? legacyRefunded(so) : so.refundedTotal;
-    const cap = r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + sellerShippingFee(o, so));
+    const cap = r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + sellerShippingFee(o, so) + (so.tipAmount ?? 0));
     const remaining = Math.max(0, r2(cap - current));
     let grant = amount;
     if (amount > remaining + 0.005) {
@@ -88,5 +88,5 @@ export async function releaseRefundCapacity(orderModel: any, orderId: string, so
 /** What is still refundable on a seller-order right now (same budget as `reserveRefundCapacity`, read-only). */
 export function remainingRefundable(so: any): number {
   const current: number = so.refundedTotal == null ? legacyRefunded(so) : so.refundedTotal;
-  return Math.max(0, r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + (so.shippingFee ?? 0) - current));
+  return Math.max(0, r2((so.subtotal ?? 0) + (so.taxAmount ?? 0) + (so.shippingFee ?? 0) + (so.tipAmount ?? 0) - current));
 }

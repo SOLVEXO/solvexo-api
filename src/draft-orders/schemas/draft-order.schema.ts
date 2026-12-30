@@ -9,8 +9,16 @@ export class DraftOrderItem {
   @Prop({ type: String, required: true })
   productId: string;
 
-  @Prop({ type: String, required: true })
+  // null on a custom item (its productId is a placeholder that matches no product).
+  @Prop({ type: String, default: null })
   variantId: string;
+
+  @Prop({ type: Boolean, default: false })
+  custom: boolean;
+
+  // Custom items only; catalog lines follow their variant's "charge tax".
+  @Prop({ type: Boolean, default: true })
+  taxable: boolean;
 
   @Prop({ type: String, enum: ['physical', 'digital'], required: true })
   type: string;
@@ -61,6 +69,9 @@ export class DraftOrderShippingAddress {
   @Prop({ type: String, default: '' })
   zipCode: string;
 
+  @Prop({ type: String, default: '' })
+  country: string;
+
   @Prop({ type: String, required: true })
   phoneNumber: string;
 }
@@ -104,6 +115,13 @@ export class DraftOrder {
   // hardcoded `Order.shippingAddress: null` regardless of what the seller
   // actually knew about the customer). Optional — a digital-only or
   // in-person/pickup draft has no shipping address to capture.
+  @Prop({ type: Boolean, default: false })
+  autoTax: boolean;
+
+  /** Tax already inside tax-inclusive prices (shown, never added). */
+  @Prop({ type: Number, default: 0 })
+  includedTaxAmount: number;
+
   @Prop({ type: DraftOrderShippingAddressSchema, default: null })
   shippingAddress: DraftOrderShippingAddress | null;
 

@@ -7,7 +7,7 @@ function fakeModel() {
   const rows: any[] = [];
   let n = 0;
   const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (v && typeof v === 'object' && '$in' in (v as any)) ? (v as any).$in.includes(r[k]) : r[k] === v);
-  const chain = (list: any[]) => ({ sort: () => chain(list), skip: () => chain(list), limit: () => chain(list), lean: async () => list });
+  const chain = (list: any[]) => ({ sort: () => chain(list), skip: (n: number) => chain(list.slice(n)), limit: (n: number) => chain(list.slice(0, n)), lean: async () => list });
   return {
     rows,
     create: async (d: any) => { const r = { _id: `q${++n}`, createdAt: new Date(), answer: '', answeredAt: null, ...d }; rows.push(r); return r; },
@@ -119,5 +119,33 @@ describe('ProductQuestionsService: telling people', () => {
     await svc.ask('S1', 'P1', { name: 'Sara', question: 'Does it shrink?', email: 'sara@example.com' });
     await svc.answer('S1', await firstId(svc), { answer: 'No.' });
     expect(model.rows[0].answerEmailedAt).toBe(null);
+  });
+});
+
+describe('ProductQuestionsService: staff alerts and pages', () => {
+  it('rings the bell for staff whose role can answer, besides the owner', async () => {
+    const d: any = db([{ _id: 'P1', storeId: 'S1', name: 'Tee', slug: 'tee' }]);
+    const q = (rows: any[]) => ({ select: () => ({ lean: async () => rows }) });
+    let staffFilter: any;
+    d.repositories.storeModel = { findById: () => ({ select: () => ({ lean: async () => ({ sellerId: 'SELL' }) }) }) };
+    d.repositories.roleModel = { find: () => q([{ _id: 'R1' }]) };
+    d.repositories.staffMemberModel = { find: (f: any) => { staffFilter = f; return q([{ _id: 'STAFF1' }]); } };
+    const notes: any[] = [];
+    const svc = new ProductQuestionsService(fakeModel() as any, d, { notify: async (p: any) => { notes.push(p); } } as any);
+    await svc.ask('S1', 'P1', { name: 'Sara', question: 'Does it shrink?' });
+    expect(notes.map((n) => [n.recipientRole, n.recipientId])).toEqual([['seller', 'SELL'], ['staff', 'STAFF1']]);
+    expect(staffFilter.roleId.$in).toEqual(['R1']);
+    expect(staffFilter.status).toBe('active');
+  });
+  it('gives answered questions 20 at a time', async () => {
+    const model = fakeModel();
+    for (let i = 0; i < 25; i++) await model.create({ storeId: 'S1', productId: 'P1', askerName: 'A', question: `Q${i}`, status: 'published' });
+    const svc = new ProductQuestionsService(model as any, db([]) as any);
+    const one = await svc.publicList('S1', 'P1');
+    expect(one.items).toHaveLength(20);
+    expect(one.hasMore).toBe(true);
+    const two = await svc.publicList('S1', 'P1', '2');
+    expect(two.items).toHaveLength(5);
+    expect(two.hasMore).toBe(false);
   });
 });

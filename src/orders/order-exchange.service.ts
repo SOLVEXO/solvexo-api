@@ -14,6 +14,7 @@ import { StoreCreditService } from '../store-credit/store-credit.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { OrderReturnsService } from './order-returns.service';
 import { round } from '../common/number.util';
+import { returnedPortion } from '../common/return-quantity.util';
 import { effectiveReturnStatus } from '../common/return-status.util';
 import { availableStock, AVAILABLE_STOCK_EXPR } from '../common/stock-availability.util';
 import { releaseRefundCapacity, remainingRefundable, reserveRefundCapacity } from '../common/refund-cap.util';
@@ -101,7 +102,8 @@ export class OrderExchangeService {
       const chk = isExchangeableReturnLine(item);
       if (!chk.ok) throw new BadRequestException(`"${item.name}": ${chk.reason}`);
       lineIdx.push(i);
-      wanted += (item.totalPrice ?? 0) + (item.taxUSD ?? 0);
+      const portion: any = returnedPortion(item);
+      wanted += (portion.totalPrice ?? 0) + (portion.taxUSD ?? 0);
     }
     wanted = round(wanted);
 
@@ -188,7 +190,7 @@ export class OrderExchangeService {
     const set: any = {};
     const prevItems = lineIdx.map((i) => ({ i, refundedAmount: so.items[i].refundedAmount ?? 0, returnStatus: so.items[i].returnStatus as string }));
     for (const i of lineIdx) {
-      const it = so.items[i];
+      const it: any = returnedPortion(so.items[i]);
       const share = wanted > 0 ? round(granted * (((it.totalPrice ?? 0) + (it.taxUSD ?? 0)) / wanted)) : 0;
       // Open return lines only (requested / approved / received); the claim fails if someone else resolved it meanwhile.
       filter[`${prefix}.${i}.returnStatus`] = { $in: ['requested', 'approved', 'received'] };
@@ -367,7 +369,7 @@ export class OrderExchangeService {
           const it = so.items[i];
           if (!it.variantId || it.returnStatus === 'received') continue; // received lines were restocked (or not) when marked received
           // Shared helper: moves variant stock AND the default location's VariantLocationStock row together.
-          const moved = await this.returns.restockReturnedUnits(storeId, it, dto.restock, `Exchange return for order #${order.orderNumber}`, sellerId, seller?.name ?? null);
+          const moved = await this.returns.restockReturnedUnits(storeId, returnedPortion(it), dto.restock, `Exchange return for order #${order.orderNumber}`, sellerId, seller?.name ?? null);
           if (moved) restockedSnaps.push({ itemId: String(it._id), choice: dto.restock });
         }
         if (restockedSnaps.length) {

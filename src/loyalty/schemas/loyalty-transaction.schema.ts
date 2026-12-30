@@ -6,9 +6,12 @@ export type LoyaltyTransactionDocument = LoyaltyTransaction & Document;
 
 export const LOYALTY_TRANSACTION_TYPES = [
   'purchase',   // earned from a completed order
+  'signup',     // earned once for creating an account
+  'social',     // earned once per social network
   'review',     // earned from a verified-purchase review
   'referral',   // earned from a successful referral (awarded manually until an affiliate/referral system exists)
-  'birthday',   // birthday bonus (awarded manually until birthdate collection exists)
+  'birthday',   // birthday bonus, once a year
+  'tier_bonus', // entry bonus for reaching a VIP level (never counts towards a level itself)
   'redeem',     // spent on a reward
   'expire',     // removed by the points-expiry job
   'adjustment', // manual credit/debit by the seller
@@ -35,6 +38,10 @@ export class LoyaltyTransaction {
 
   @Prop({ type: String, default: null })
   orderId: string | null;
+
+  /** VIP multiplier used for this purchase, so taking points back uses the same one. */
+  @Prop({ type: Number, default: 1 })
+  multiplier: number;
 
   @Prop({ required: true })
   balanceAfter: number;

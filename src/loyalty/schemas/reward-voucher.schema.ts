@@ -25,8 +25,8 @@ export class RewardVoucher {
   @Prop({ required: true, uppercase: true, trim: true })
   code: string;
 
-  @Prop({ required: true, enum: ['fixed_discount', 'free_product'] })
-  type: 'fixed_discount' | 'free_product';
+  @Prop({ required: true, enum: ['fixed_discount', 'percentage_discount', 'free_shipping', 'free_product'] })
+  type: 'fixed_discount' | 'percentage_discount' | 'free_shipping' | 'free_product';
 
   // Denominated in the issuing store's own baseCurrency (mirrors Coupon.currency's
   // seller-scope convention) — captured at redemption time so a later reward-catalog
@@ -37,8 +37,12 @@ export class RewardVoucher {
   @Prop({ type: String, default: null })
   productId: string | null;
 
-  @Prop({ type: String, enum: ['active', 'used', 'expired'], default: 'active' })
-  status: 'active' | 'used' | 'expired';
+  @Prop({ type: String, enum: ['active', 'used', 'expired', 'cancelled'], default: 'active' })
+  status: 'active' | 'used' | 'expired' | 'cancelled';
+
+  /** Given back to the customer if the seller cancels an unused code. */
+  @Prop({ type: Number, default: null })
+  pointsSpent: number | null;
 
   @Prop({ type: String, default: null })
   checkoutId: string | null;

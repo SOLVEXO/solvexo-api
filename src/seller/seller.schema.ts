@@ -169,6 +169,10 @@ export class Seller {
     @Prop({ default: 0 })
     tokenVersion: number;
 
+  /** Devices that signed in before (hashed), for the new sign-in email. */
+  @Prop({ type: [String], default: [], select: false })
+  knownDevices: string[];
+
     // Language preference for the admin UI. Defaults to 'en'.
     @Prop({ type: String, default: 'en' })
     languagePreference: string;

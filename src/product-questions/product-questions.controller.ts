@@ -33,6 +33,6 @@ export class ProductQuestionsController {
 @Controller('api/public/product-questions/:storeId/:productId')
 export class PublicProductQuestionsController {
   constructor(private readonly svc: ProductQuestionsService) {}
-  @Get() @Throttle({ default: { limit: 120, ttl: 60_000 } }) list(@Param('storeId') s: string, @Param('productId') p: string) { return this.svc.publicList(s, p); }
+  @Get() @Throttle({ default: { limit: 120, ttl: 60_000 } }) list(@Param('storeId') s: string, @Param('productId') p: string, @Query('page') page?: string) { return this.svc.publicList(s, p, page); }
   @Post() @Throttle({ default: { limit: 5, ttl: 60_000 } }) ask(@Param('storeId') s: string, @Param('productId') p: string, @Body() b: any) { return this.svc.ask(s, p, b); }
 }

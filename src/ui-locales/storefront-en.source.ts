@@ -3,6 +3,8 @@
 // ui-locales.source.spec.ts fails when the two drift apart; refresh with the node one-liner in that spec.
 export const STOREFRONT_EN: Record<string, any> = {
  "account": {
+  "logoutAll": "Log out of all devices",
+  "logoutAllConfirm": "Press again to log out everywhere",
   "addresses": "Addresses",
   "confirmNewPassword": "Confirm New Password",
   "currentPassword": "Current Password",
@@ -333,6 +335,14 @@ export const STOREFRONT_EN: Record<string, any> = {
   "notFoundHint": "This category may have been removed or renamed."
  },
  "checkout": {
+  "billingAddress": "Billing address",
+  "billingSame": "Same as delivery address",
+  "billingNone": "No billing address",
+  "billingDifferent": "Use a different billing address",
+  "saveBilling": "Save billing address",
+  "billingSaved": "Billing address saved",
+  "billingError": "Could not save the billing address.",
+  "saveBillingFirst": "Save your billing address to continue to payment.",
   "accentWord": "checkout",
   "addAddress": "Add a new address",
   "address": "Address",
@@ -495,7 +505,15 @@ export const STOREFRONT_EN: Record<string, any> = {
   "varies": "Varies",
   "viewOrderStatus": "View order status",
   "walletPlaceholder": "03XXXXXXXXX",
-  "zip": "Zip code"
+  "zip": "Zip code",
+  "addTip": "Add a tip",
+  "tipNone": "No tip",
+  "tipCustom": "Other amount",
+  "tipAmount": "Tip amount",
+  "tipApply": "Add tip",
+  "tipError": "Could not add the tip.",
+  "tipSaving": "Updating your total…",
+  "tip": "Tip"
  },
  "collection": {
   "notFound": "Collection not found",
@@ -1046,6 +1064,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "noContent": "This page has no content yet."
  },
  "pg": {
+  "skip_to_content": "Skip to content",
   "add": "Add",
   "add_audio": "Add audio",
   "add_photos": "Add photos",
@@ -1679,7 +1698,48 @@ export const STOREFRONT_EN: Record<string, any> = {
   "your_coupon_was_removed_with_the_gift": "Your coupon was removed with the gift card - apply it again if you still want to use it.",
   "your_gift_card_was_removed_with_the": "Your gift card was removed with the coupon - apply it again if you still want to use it.",
   "your_profile_is_not_available": "Your profile is not available.",
-  "your_review": "Your review"
+  "your_review": "Your review",
+  "your_rewards": "Your rewards",
+  "apply_reward_name": "Apply {{name}}",
+  "use_points_for_name": "Use {{points}} points: {{name}}",
+  "copy_failed": "Copy the link by hand.",
+  "friend_gets_percent": "Your friend gets {{value}}% off their first order.",
+  "friend_gets_amount": "Your friend gets {{value}} off their first order.",
+  "refer_a_friend": "Refer a friend",
+  "you_get_points": "You get {{points}} points after their first order is completed.",
+  "your_referral_link": "Your referral link",
+  "copied": "Copied",
+  "get_my_link": "Get my link",
+  "friends_joined": "Friends who joined: {{total}}",
+  "referral_sign_up": "A friend sent you here. Create an account to get your welcome reward.",
+  "referral_reward_ready": "Your welcome reward is ready. You can use it at checkout.",
+  "plus_points": "+{{points}} points",
+  "earn_shop": "Place an order",
+  "points_per_unit": "{{points}} points for every 1 spent",
+  "earn_signup": "Create an account",
+  "earn_review": "Review a product you bought",
+  "earn_birthday": "Celebrate your birthday",
+  "rewards": "Rewards",
+  "view_my_rewards": "View my rewards",
+  "sign_in_to_earn": "Sign in to start earning",
+  "follow_us": "Follow us",
+  "points_received": "Points received",
+  "points_to_use": "Points to use",
+  "ways_to_earn": "Ways to earn",
+  "vip_levels": "VIP levels",
+  "tier_multiplier": "{{times}}x points on orders",
+  "tier_bonus": "{{points}} bonus points when you reach it",
+  "your_level": "Your level",
+  "tier_from": "From {{points}} points",
+  "your_birthday_is": "Your birthday: {{date}}",
+  "birthday_month": "Birthday month",
+  "month": "Month",
+  "birthday_day": "Birthday day",
+  "day": "Day",
+  "change_birthday": "Change",
+  "save_birthday": "Save birthday",
+  "birthday_rule": "Save it at least 30 days before your birthday to get the points this year.",
+  "reward_added_to_store_credit": "{{name}} was added to your store credit. It is used at checkout."
  },
  "product": {
   "addToCart": "Add to Cart",
@@ -1818,7 +1878,9 @@ export const STOREFRONT_EN: Record<string, any> = {
    "received": "Received",
    "refunded": "Refunded",
    "requested": "Requested"
-  }
+  },
+  "howMany": "Quantity to return",
+  "partOf": "Returning {{qty}} of {{total}}"
  },
  "reviewLink": {
   "about": "What is your review about?",

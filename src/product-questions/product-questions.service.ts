@@ -9,6 +9,7 @@ import { storefrontOrigin } from '../common/storefront-origin.util';
 import { ProductQuestion, ProductQuestionDocument, QUESTION_STATUSES } from './product-question.schema';
 import { cleanAnswer, cleanQuestion } from './product-questions.util';
 
+const PUBLIC_PAGE_SIZE = 20;
 const MAX_PER_PRODUCT_PENDING = 30;
 /** Across the whole store: stops a script from filling the seller's inbox (and email) product by product. */
 const MAX_PER_STORE_PER_HOUR = 100;
@@ -24,9 +25,12 @@ export class ProductQuestionsService {
   private fail(e: unknown): never { throw new BadRequestException(e instanceof Error ? e.message : 'Invalid request'); }
 
   /** Storefront: answered + published questions of one product. Emails are never returned. */
-  async publicList(storeId: string, productId: string) {
-    const rows = await this.model.find({ storeId, productId, status: 'published' }).sort({ answeredAt: -1 }).limit(50).lean();
-    return { items: rows.map((r: any) => ({ id: String(r._id), askerName: r.askerName, question: r.question, answer: r.answer, answeredAt: r.answeredAt, askedAt: r.createdAt })) };
+  async publicList(storeId: string, productId: string, pageInput?: unknown) {
+    const page = Math.min(500, Math.max(1, Math.floor(Number(pageInput)) || 1));
+    // One extra row tells whether there is another page. `_id` keeps the order stable between pages.
+    const found = await this.model.find({ storeId, productId, status: 'published' }).sort({ answeredAt: -1, _id: -1 }).skip((page - 1) * PUBLIC_PAGE_SIZE).limit(PUBLIC_PAGE_SIZE + 1).lean();
+    const rows = found.slice(0, PUBLIC_PAGE_SIZE);
+    return { hasMore: found.length > PUBLIC_PAGE_SIZE, items: rows.map((r: any) => ({ id: String(r._id), askerName: r.askerName, question: r.question, answer: r.answer, answeredAt: r.answeredAt, askedAt: r.createdAt })) };
   }
 
   /** Storefront: a shopper asks. It waits for the seller to answer; nothing shows until then. */
@@ -75,22 +79,33 @@ export class ProductQuestionsService {
     return { ok: true, emailed };
   }
 
-  /** Bell + email to the store owner. Never fails the shopper's request. */
+  /** Bell + email to the store owner, bell to staff who can answer. Never fails the shopper's request. */
   private async tellSeller(storeId: string, productName: string, askerName: string, question: string): Promise<void> {
     if (!this.notifications) return;
     try {
       const store: any = await this.db.repositories.storeModel.findById(storeId).select('sellerId').lean();
       if (!store?.sellerId) return;
-      await this.notifications.notify({
-        recipientId: String(store.sellerId),
-        recipientRole: 'seller',
+      const alert = {
         storeId,
         type: NOTIFICATION_TYPES.PRODUCT_QUESTION,
         title: `New question about ${productName}`,
         body: `${askerName} asked: ${question.length > 160 ? `${question.slice(0, 157)}…` : question}`,
         data: { link: `/store/${storeId}/product-questions` },
-      });
+      };
+      await this.notifications.notify({ recipientId: String(store.sellerId), recipientRole: 'seller', ...alert });
+      for (const staffId of await this.staffWhoCanAnswer(storeId)) {
+        await this.notifications.notify({ recipientId: staffId, recipientRole: 'staff', ...alert });
+      }
     } catch { /* the question itself is saved */ }
+  }
+
+  /** Active staff of this store whose role may answer (the same permission the answer route asks for). */
+  private async staffWhoCanAnswer(storeId: string): Promise<string[]> {
+    const { staffMemberModel, roleModel } = this.db.repositories as any;
+    const roles: any[] = await roleModel.find({ storeId, isDelete: false, permissions: 'products.edit' }).select('_id').lean();
+    if (!roles.length) return [];
+    const staff: any[] = await staffMemberModel.find({ storeId, status: 'active', isDelete: false, roleId: { $in: roles.map((r) => String(r._id)) } }).select('_id').lean();
+    return staff.map((s) => String(s._id));
   }
 
   /** Emails the answer to the shopper, once, when they left an address. */

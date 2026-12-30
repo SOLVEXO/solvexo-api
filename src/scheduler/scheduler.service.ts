@@ -448,6 +448,14 @@ export class SchedulerService {
     });
   }
 
+  // Hourly, so each store's birthday starts in its own time zone; every member is claimed once a year.
+  @Cron('10 * * * *')
+  async giveBirthdayPoints() {
+    await this.runLocked('loyalty-birthday-points', 20 * 60_000, async () => {
+      await this.loyaltyService.awardBirthdayPoints();
+    });
+  }
+
   // Runs daily — cheap no-op for members who haven't crossed their program's expiry window yet.
   @Cron('0 2 * * *')
   async expireLoyaltyPoints() {

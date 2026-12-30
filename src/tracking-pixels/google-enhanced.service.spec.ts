@@ -18,7 +18,8 @@ describe('buildGoogleUserData', () => {
 
   it('never turns a country NAME into a wrong 2-letter code: it uses the store country instead, or sends no address', () => {
     expect(buildGoogleUserData(buyer, { ...addr, country: 'Pakistan' }, 'PK').address?.country).toBe('PK');
-    expect(buildGoogleUserData(buyer, { ...addr, country: 'Pakistan' }, null).address).toBe(undefined);
+    expect(buildGoogleUserData(buyer, { ...addr, country: 'Pakistan' }, null).address?.country).toBe('PK');
+    expect(buildGoogleUserData(buyer, { ...addr, country: 'Atlantis' }, null).address).toBe(undefined);
   });
 
   it('a guest uses the real contact email, not the made-up login one', () => {

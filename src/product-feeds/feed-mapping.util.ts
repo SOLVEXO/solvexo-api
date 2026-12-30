@@ -25,7 +25,7 @@ export function availabilityOf(v: any, componentAvail?: number | null): { availa
   return { availability: 'out of stock' };
 }
 
-export function mapVariant(p: any, v: any, ctx: { baseUrl: string; currency: string; price: (n: number) => number; componentAvail?: number | null }): { item?: FeedItem; issue?: FeedIssue } {
+export function mapVariant(p: any, v: any, ctx: { baseUrl: string; currency: string; price: (n: number) => number; componentAvail?: number | null; storeName?: string }): { item?: FeedItem; issue?: FeedIssue } {
   const missing: string[] = [];
   const title = String(p.name ?? '').replace(/[\s\u0000-\u001F]+/g, ' ').trim().slice(0, 150);
   const description = stripHtml(p.shortDescription || p.description).slice(0, 5000);
@@ -37,7 +37,9 @@ export function mapVariant(p: any, v: any, ctx: { baseUrl: string; currency: str
   if (!(price > 0)) missing.push('price');
   if (!p.slug) missing.push('link');
   const gtin = validGtin(v.barcode);
-  const brand = String(p.vendor ?? '').trim();
+  // No vendor = the store is the brand (what Shopify fills in). It does not count as a real product identifier.
+  const vendor = String(p.vendor ?? '').trim();
+  const brand = vendor || String(ctx.storeName ?? '').replace(/\s+/g, ' ').trim();
   if (!gtin && !brand) missing.push('brand or gtin');
   if (missing.length) return { issue: { productId: String(p._id), variantId: String(v._id), name: title || String(p.name ?? ''), sku: String(v.sku ?? ''), missing } };
   const opt = (name: string) => (v.options ?? []).find((o: any) => String(o.name).toLowerCase() === name)?.value;
@@ -48,7 +50,7 @@ export function mapVariant(p: any, v: any, ctx: { baseUrl: string; currency: str
       id: String(v._id), itemGroupId: String(p._id), title, description, link: `${ctx.baseUrl}/product/${encodeURIComponent(p.slug)}?variant=${v._id}`,
       imageLink: images[0], additionalImages: images.slice(1, 11), availability: a.availability, availabilityDate: a.date,
       price: money(compare ?? price, ctx.currency), salePrice: compare ? money(price, ctx.currency) : undefined, brand, gtin, mpn: v.sku ? String(v.sku) : undefined,
-      condition: 'new', identifierExists: !!(gtin || (brand && v.sku)), color: opt('color') ?? opt('colour'), size: opt('size'), productType: p.type || undefined,
+      condition: 'new', identifierExists: !!(gtin || (vendor && v.sku)), color: opt('color') ?? opt('colour'), size: opt('size'), productType: p.type || undefined,
     },
   };
 }
