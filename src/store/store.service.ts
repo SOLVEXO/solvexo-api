@@ -1042,12 +1042,12 @@ export class StoreService {
    *  place (see the schema field's own doc comment) so re-enabling it later
    *  doesn't need a fresh password either, unless the seller explicitly
    *  types a new one. */
-  async updateStorePrivacy(sellerId: string, storeId: string, body: { privacyMode: 'public' | 'password' | 'coming_soon'; password?: string }) {
+  async updateStorePrivacy(sellerId: string, storeId: string, body: { privacyMode: 'public' | 'password' | 'coming_soon'; password?: string; passwordMessage?: string }) {
     const store = await this.databaseService.repositories.storeModel.findOne({ _id: storeId, isDelete: false });
     if (!store) throw new NotFoundException('Store not found');
     if (store.sellerId !== sellerId) throw new UnauthorizedException('Unauthorized');
 
-    const { privacyMode, password } = body;
+    const { privacyMode, password, passwordMessage } = body;
     if ((store as any).isDevelopment && privacyMode !== 'password') {
       throw new BadRequestException('A development store always stays password-protected. You can change its password.');
     }
@@ -1070,7 +1070,7 @@ export class StoreService {
     // field a later release added) makes this 500 for reasons that have nothing to do with the visibility change.
     await this.databaseService.repositories.storeModel.updateOne(
       { _id: storeId, sellerId },
-      { $set: { privacyMode } },
+      { $set: { privacyMode, ...(typeof passwordMessage === 'string' ? { passwordMessage: passwordMessage.trim().slice(0, 500) || null } : {}) } },
     );
     this.storefrontAccess.invalidate(storeId);
 
@@ -2002,6 +2002,23 @@ export class StoreService {
   }
 
   // ── 3. Public store by slug ───────────────────────────────────────────────
+  private isLockedStore(store: { privacyMode?: string }): boolean {
+    return store.privacyMode === 'password' || store.privacyMode === 'coming_soon';
+  }
+
+  /** Which theme is live and its colours / fonts / shapes, so the password page matches the store. No menus, sections or custom CSS. */
+  private async gateTheme(storeId: string) {
+    try {
+      const data = (await this.storeThemeService.getPublic(storeId))?.data;
+      if (!data) return null;
+      const look = { ...(data.theme ?? {}) };
+      delete look.customCss;
+      return { themeDefinitionId: data.themeDefinitionId ?? null, theme: look };
+    } catch {
+      return null; // the password form must work even when the theme cannot be read
+    }
+  }
+
   async getPublicStore(slug: string, visitorIp?: string) {
     if (!slug) throw new BadRequestException('slug is required');
 
@@ -2126,6 +2143,9 @@ export class StoreService {
         // to decide whether to render the real site or the gate page.
         privacyMode: store.privacyMode ?? 'public',
         passwordProtected: store.privacyMode === 'password',
+        // A locked store shows only its password page: the seller's words and the theme's look, nothing else of the theme.
+        passwordMessage: this.isLockedStore(store) ? (store.passwordMessage ?? null) : null,
+        gateTheme: this.isLockedStore(store) ? await this.gateTheme(String(store._id)) : null,
         // Customer Privacy — cookie consent + CCPA disclosure. The storefront
         // gates tracking-pixel script injection on this resolved boolean
         // (see StorefrontLayout.tsx) — already region-scoped here (real

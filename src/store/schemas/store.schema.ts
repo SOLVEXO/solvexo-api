@@ -829,6 +829,10 @@ export class Store {
   @Prop({ type: String, enum: ['public', 'password', 'coming_soon'], default: 'public' })
   privacyMode: 'public' | 'password' | 'coming_soon';
 
+  /** The seller's own words on the password / coming-soon page; empty = the theme's standard line. */
+  @Prop({ type: String, default: null, maxlength: 500 })
+  passwordMessage: string | null;
+
   // bcrypt hash only — the plaintext password is never persisted. `select:
   // false` so it never rides along on a public store fetch; only
   // `StoreService.verifyStorePassword` opts in via `.select('+storePasswordHash')`.
