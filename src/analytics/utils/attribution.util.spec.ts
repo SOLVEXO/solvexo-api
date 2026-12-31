@@ -1,4 +1,4 @@
-import { buildRows, dimensionKey, isAttributionModel, pickTouch, type Touch } from './attribution.util';
+import { buildRows, channelPath, creditOrder, dimensionKey, isAttributionModel, pickTouch, type Touch } from './attribution.util';
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000);
 const touch = (sessionId: string, at: number, trafficSource: string, extra: Partial<Touch> = {}): Touch => ({
@@ -78,7 +78,27 @@ describe('buildRows', () => {
 describe('isAttributionModel', () => {
   it('accepts only the supported models', () => {
     expect(isAttributionModel('last_click')).toBe(true);
-    expect(isAttributionModel('linear')).toBe(false);
+    expect(isAttributionModel('linear')).toBe(true);
+    expect(isAttributionModel('time_decay')).toBe(false);
     expect(isAttributionModel(undefined)).toBe(false);
+  });
+});
+
+describe('creditOrder and channelPath', () => {
+  const social = touch('a', 1, 'social');
+  const search = touch('b', 2, 'search');
+  const direct = touch('c', 3, 'direct');
+  const all = [social, search, direct];
+
+  it('linear splits the order across visits; any_click gives each channel the whole order', () => {
+    expect(creditOrder('linear', 'channel', direct, all, day(3)).map((c) => c.weight)).toEqual([1 / 3, 1 / 3, 1 / 3]);
+    expect(creditOrder('any_click', 'channel', direct, [...all, social], day(3))).toEqual([
+      { key: 'social', weight: 1 }, { key: 'search', weight: 1 }, { key: 'direct', weight: 1 },
+    ]);
+  });
+
+  it('a path lists the channels in order with repeats merged', () => {
+    expect(channelPath(direct, [social, touch('a2', 1.5, 'social'), search, direct], day(3))).toEqual(['social', 'search', 'direct']);
+    expect(channelPath(direct, [], day(3))).toEqual(['direct']);
   });
 });

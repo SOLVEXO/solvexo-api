@@ -10,10 +10,10 @@ import {
   LOOKBACK_DAYS,
   Touch,
   buildRows,
-  dimensionKey,
+  channelPath,
+  creditOrder,
   isAttributionDimension,
   isAttributionModel,
-  pickTouch,
 } from './utils/attribution.util';
 
 const MAX_ORDERS = 20_000;
@@ -57,7 +57,7 @@ export class AttributionService {
     for (const s of converting) for (const id of s.orderIds ?? []) sessionByOrder.set(String(id), s as Touch);
 
     const visitorTouches = new Map<string, Touch[]>();
-    if (model !== 'last_click' && converting.length) {
+    if (converting.length) {
       const visitors = [...new Set(converting.map((s) => s.visitorId))];
       const history: any[] = await this.r.storefrontSessionModel
         .find({ storeId, visitorId: { $in: visitors }, startedAt: { $gte: new Date(from.getTime() - LOOKBACK_DAYS * DAY_MS), $lte: to } })
@@ -72,19 +72,27 @@ export class AttributionService {
     }
 
     // 3. Credit each order to one touch, then to a row of the chosen dimension.
-    const credited: { key: string; sales: number }[] = [];
+    const credited: { key: string; sales: number; weight: number }[] = [];
+    const paths = new Map<string, { path: string[]; orders: number; sales: number }>();
     let totalSales = 0;
+    let anyMarketingSales = 0;
     for (const o of orders) {
       const revenue = Number(o.revenue) || 0;
       totalSales += revenue;
       const conv = sessionByOrder.get(String(o._id));
-      let key: string | null;
-      if (!conv) key = by === 'campaign' ? null : 'unattributed';
-      else {
-        const touch = pickTouch(model, conv, visitorTouches.get(conv.visitorId) ?? [conv], new Date(o.at));
-        key = dimensionKey(by, touch);
+      if (!conv) {
+        if (by !== 'campaign') credited.push({ key: 'unattributed', sales: revenue, weight: 1 });
+        continue;
       }
-      if (key) credited.push({ key, sales: revenue });
+      const touches = visitorTouches.get(conv.visitorId) ?? [conv];
+      const shares = creditOrder(model, by, conv, touches, new Date(o.at));
+      for (const share of shares) credited.push({ ...share, sales: revenue });
+      if (model === 'any_click' && shares.some((s) => !NOT_MARKETING.has(s.key))) anyMarketingSales += revenue;
+      const path = channelPath(conv, touches, new Date(o.at));
+      const found = paths.get(path.join('>')) ?? { path, orders: 0, sales: 0 };
+      found.orders += 1;
+      found.sales += revenue;
+      paths.set(path.join('>'), found);
     }
 
     // 4. Sessions per row (all visits in the range, by the visit's own source).
@@ -101,9 +109,12 @@ export class AttributionService {
     const totalSessions = await this.r.storefrontSessionModel.countDocuments({ storeId, startedAt: { $gte: from, $lte: to } });
 
     const rows = buildRows(sessionCounts, credited);
-    const marketingSales = by === 'channel'
-      ? rows.filter((r) => !NOT_MARKETING.has(r.key)).reduce((s, r) => s + r.sales, 0)
-      : null;
+    // "Any click" rows overlap, so their marketing sales are counted once per order instead of by adding rows up.
+    const marketingSales = by !== 'channel'
+      ? null
+      : model === 'any_click'
+        ? anyMarketingSales
+        : rows.filter((r) => !NOT_MARKETING.has(r.key)).reduce((s, r) => s + r.sales, 0);
     const round2 = (n: number) => Math.round(n * 100) / 100;
 
     return {
@@ -115,6 +126,7 @@ export class AttributionService {
         range: { from, to },
         lookbackDays: LOOKBACK_DAYS,
         rows,
+        paths: [...paths.values()].sort((a, b) => b.orders - a.orders || b.sales - a.sales).slice(0, 20).map((p) => ({ ...p, sales: round2(p.sales) })),
         totals: {
           sessions: totalSessions,
           orders: orders.length,
@@ -142,6 +154,10 @@ export class AttributionService {
         utmCampaign: c.utmCampaign,
         utmSource: c.utmSource ?? null,
         utmMedium: c.utmMedium ?? null,
+        startsOn: c.startsOn ?? null,
+        endsOn: c.endsOn ?? null,
+        budget: c.budget ?? null,
+        discountCode: c.discountCode ?? null,
         createdAt: c.createdAt,
         sessions: stats?.sessions ?? 0,
         orders: stats?.orders ?? 0,

@@ -26,6 +26,11 @@ export class MarketingCampaign {
   @Prop({ type: String, default: null, lowercase: true, trim: true, maxlength: 100 }) utmMedium: string | null;
 
   @Prop({ type: String, default: '', maxlength: 1000 }) notes: string;
+  // Planning facts the seller records: run dates (YYYY-MM-DD), spend budget in the store's currency, and the discount code it promotes.
+  @Prop({ type: String, default: null }) startsOn: string | null;
+  @Prop({ type: String, default: null }) endsOn: string | null;
+  @Prop({ type: Number, default: null, min: 0 }) budget: number | null;
+  @Prop({ type: String, default: null, uppercase: true, trim: true, maxlength: 40 }) discountCode: string | null;
   @Prop({ type: String, enum: ['active', 'archived'], default: 'active' }) status: 'active' | 'archived';
   @Prop({ type: Boolean, default: false }) isDelete: boolean;
 

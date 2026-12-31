@@ -122,7 +122,12 @@ export class StorefrontAnalyticsService implements OnModuleInit {
     };
 
     const existing = await model.updateOne(filter, update);
-    if (existing.matchedCount > 0) return { recorded: true };
+    if (existing.matchedCount > 0) {
+      // Shopify counts "reached checkout" when the checkout page opens, not when a delivery option could be chosen.
+      // Only for a visit that already has a cart, so typing the address with an empty cart does not count.
+      if (/(^|\/)checkout\/?$/.test(path)) await model.updateOne({ ...filter, addedToCart: true }, { $set: { reachedCheckout: true } });
+      return { recorded: true };
+    }
 
     // First page of a new visit.
     const referrerHost = externalReferrerHost(input.referrer, store.hosts);
