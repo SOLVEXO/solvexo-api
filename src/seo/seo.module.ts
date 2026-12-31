@@ -44,6 +44,8 @@ import { SellerSeoCanonicalController } from './seller/seller-seo-canonical.cont
 import { SellerSeoAiController } from './seller/seller-seo-ai.controller';
 import { SellerStoreSeoController } from './seller/seller-store-seo.controller';
 import { SellerProductSeoController } from './seller/seller-product-seo.controller';
+import { SellerBulkSeoController } from './seller/seller-bulk-seo.controller';
+import { SeoBulkService } from './services/seo-bulk.service';
 import { SellerContentSeoController } from './seller/seller-content-seo.controller';
 import { SellerSeoPreviewController } from './seller/seller-seo-preview.controller';
 import { SellerSeoAuditController } from './seller/seller-seo-audit.controller';
@@ -90,6 +92,7 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
     SellerSeoAiController,
     SellerStoreSeoController,
     SellerProductSeoController,
+    SellerBulkSeoController,
     SellerContentSeoController,
     SellerSeoPreviewController,
     SellerSeoAuditController,
@@ -102,6 +105,7 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
     SeoCanonicalService,
     SeoResolutionService,
     SeoSchemaGeneratorService,
+    SeoBulkService,
     SeoContentService,
     SeoLandingPagesService,
     SeoSitemapService,

@@ -31,10 +31,10 @@ const locs = (urls: any[]) => urls.map((u) => u.loc.replace('https://hello.solve
 
 describe('sitemap only lists pages that may be indexed', () => {
   const rows = {
-    products: [{ slug: 'shown' }, { slug: 'hidden', seo: { noindex: true } }],
+    products: [{ slug: 'shown', categoryId: 'c1' }, { slug: 'hidden', categoryId: 'c2', seo: { noindex: true } }],
     pages: [{ slug: 'about' }, { slug: 'secret', seo: { noindex: true } }],
     collections: [{ slug: 'sale' }, { slug: 'private', seo: { noindex: true } }],
-    categories: [{ slug: 'shoes' }, { slug: 'old', seo: { noindex: true } }],
+    categories: [{ _id: 'c1', slug: 'shoes' }, { _id: 'c2', slug: 'old', seo: { noindex: true } }],
   };
 
   it('leaves out a product, page, collection and category set to noindex', async () => {
@@ -58,6 +58,19 @@ describe('sitemap only lists pages that may be indexed', () => {
   });
 });
 
+describe('a category with no product in it', () => {
+  it('is left out of the sitemap, a parent of a filled sub-category is not', async () => {
+    const { c } = make({
+      categories: [{ _id: 'a', slug: 'meat' }, { _id: 'b', slug: 'beef', parentId: 'a' }, { _id: 'm', slug: 'mutton', parentId: 'a' }],
+      products: [{ slug: 'steak', categoryId: 'b' }],
+    });
+    const urls = locs(await (c as any).sitemapUrls(store, false));
+    expect(urls).toContain('/category/meat');
+    expect(urls).toContain('/category/beef');
+    expect(urls).not.toContain('/category/mutton');
+  });
+});
+
 describe('a category under a hidden parent is hidden too', () => {
   const cats = [
     { _id: 'p', slug: 'hidden-parent', status: 'inactive' },
@@ -67,7 +80,7 @@ describe('a category under a hidden parent is hidden too', () => {
   ];
 
   it('the sitemap lists neither the hidden parent nor its sub-category', async () => {
-    const { c } = make({ categories: cats });
+    const { c } = make({ categories: cats, products: [{ slug: 'x', categoryId: 'vk' }, { slug: 'y', categoryId: 'k' }] });
     const urls = locs(await (c as any).sitemapUrls(store, false));
     expect(urls).toContain('/category/visible');
     expect(urls).toContain('/category/visible-kid');
@@ -87,7 +100,8 @@ describe('a category under a hidden parent is hidden too', () => {
       findById: (id: string) => ({ select: () => ({ lean: async () => rows.find((r) => r._id === id) ?? null }) }),
       find: () => ({ select: () => ({ lean: async () => rows }) }),
     };
-    const db: any = { repositories: { categoryModel, marketModel: { find: () => ({ select: () => ({ lean: async () => [] }) }) }, storeModel: {} } };
+    const productModel = model([{ categoryId: 'vk' }], []);
+    const db: any = { repositories: { categoryModel, productModel, marketModel: { find: () => ({ select: () => ({ lean: async () => [] }) }) }, storeModel: {} } };
     const c: any = new StorefrontSeoController(db, {} as any, { resolve: async () => null } as any, {} as any, new SeoSchemaGeneratorService());
     const ok = await c.routeMeta(store, 'S1', '/category/visible-kid');
     expect(ok.title).toBe('Visible Kid – Hello');

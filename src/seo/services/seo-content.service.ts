@@ -134,13 +134,13 @@ export class SeoContentService {
     const filter = { storeId, isDelete: false };
 
     const [items, total] = await Promise.all([
-      this.db.repositories.productModel.find(filter).select('name slug seo').sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      this.db.repositories.productModel.find(filter).select('name slug seo images').sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       this.db.repositories.productModel.countDocuments(filter),
     ]);
 
     const withCompleteness = items.map((p: any) => ({
       _id: p._id, name: p.name, slug: p.slug, seo: p.seo ?? {},
-      completeness: computeSeoCompleteness(p.seo),
+      completeness: computeSeoCompleteness(p.seo, !!p.images?.length),
     }));
     return { items: withCompleteness, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
   }
@@ -255,11 +255,11 @@ export class SeoContentService {
   }
 
   async exportProductSeoCsv(storeId: string): Promise<string> {
-    const products = await this.db.repositories.productModel.find({ storeId, isDelete: false }).select('name slug seo').lean();
+    const products = await this.db.repositories.productModel.find({ storeId, isDelete: false }).select('name slug seo images').lean();
     const headers = ['Product', 'Slug', 'Meta Title', 'Meta Description', 'Keywords', 'Noindex', 'AI Generated', 'Completeness %'];
     const rows = (products as any[]).map((p) => [
       p.name, p.slug, p.seo?.metaTitle ?? '', p.seo?.metaDescription ?? '', (p.seo?.keywords ?? []).join('; '),
-      p.seo?.noindex ? 'yes' : 'no', p.seo?.aiGenerated ? 'yes' : 'no', computeSeoCompleteness(p.seo),
+      p.seo?.noindex ? 'yes' : 'no', p.seo?.aiGenerated ? 'yes' : 'no', computeSeoCompleteness(p.seo, !!p.images?.length),
     ]);
     return toCsv(headers, rows);
   }
@@ -365,14 +365,14 @@ export class SeoContentService {
   }
 }
 
-/** 0-100 heuristic: title present, description present, at least 3 keywords, has an image override. Used for the product-list completeness badge and CSV export — the full rule-based audit score lives in SeoAuditService (Phase 8). */
-export function computeSeoCompleteness(seo: any): number {
-  if (!seo) return 0;
+/** 0-100 heuristic: title present, description present, at least 3 keywords, has a share image (its own, or the product photo the storefront uses automatically). Used for the product-list completeness badge and CSV export — the full rule-based audit score lives in SeoAuditService (Phase 8). */
+export function computeSeoCompleteness(seo: any, hasPhoto = false): number {
+  if (!seo) return hasPhoto ? 10 : 0;
   let score = 0;
   if (seo.metaTitle) score += 35;
   if (seo.metaDescription) score += 35;
   if (seo.keywords?.length >= 3) score += 20;
-  if (seo.ogImage) score += 10;
+  if (seo.ogImage || hasPhoto) score += 10;
   return score;
 }
 

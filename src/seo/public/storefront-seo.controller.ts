@@ -13,6 +13,7 @@ import { availableStock } from '@/common/stock-availability.util';
 import { CATALOG_JSON_LIMIT } from '@/storefront/public-throttle';
 import { textDirection } from '../text-direction.util';
 import { descriptionFromSections } from '../services/page-text.util';
+import { emptyCategoryIds } from '@/categories/empty-category.util';
 
 const PLATFORM_ROOT = 'solvexo.store';
 const MAX_URLS_PER_SITEMAP = 45_000;
@@ -194,10 +195,13 @@ export class StorefrontSeoController {
       // A category under a hidden parent is hidden too.
       if (!category || !(await isCategoryPubliclyVisible(this.db.repositories.categoryModel as any, category))) throw new NotFoundException('Category not found');
       const seo = category.seo ?? {};
+      // An empty category page stays reachable but is not offered to search engines until a product is filed in it.
+      const tree = await this.db.repositories.categoryModel.find({ storeId, isDelete: false }).select('_id parentId').lean() as any[];
+      const isEmpty = (await emptyCategoryIds(this.db.repositories.productModel as any, storeId, tree)).has(String(category._id));
       const url = seo.canonicalUrlOverride || `${getCanonicalOrigin(store)}/category/${encodeURIComponent(category.slug || category._id.toString())}`;
       const title = composeSeoTitle(seo.metaTitle, category.name, (store as any).name);
       const description = truncate(plainText(seo.metaDescription || seo.metaDesc || category.description || `Shop ${category.name} at ${(store as any).name}.`), 160);
-      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: publicHttps(seo.ogImage) ?? publicHttps(category.image), noindex: !!seo.noindex, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: category.name, description, url, storeName: (store as any).name }), this.crumbs(store, { name: category.name, url })] };
+      return { title, description, canonicalUrl: url, url, ogTitle: seo.ogTitle || title, ogDescription: seo.ogDescription || description, ogImage: publicHttps(seo.ogImage) ?? publicHttps(category.image), noindex: !!seo.noindex || isEmpty, jsonLd: [this.schemaGenerator.buildWebPageSchema({ type: 'CollectionPage', name: category.name, description, url, storeName: (store as any).name }), this.crumbs(store, { name: category.name, url })] };
     }
 
     const pageSlug = routePath.slice(1);
@@ -399,8 +403,9 @@ export class StorefrontSeoController {
       order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt parentId')).lean(),
       hiddenCategoryIds(categoryModel as any, { storeId }),
     ]);
-    // A category under a hidden parent is not listed either.
-    const categories = categoryRows.filter((c: any) => !hiddenCategories.has(String(c._id)));
+    // A category under a hidden parent is not listed either, and neither is one with no live product in it (an empty page).
+    const emptyCategories = await emptyCategoryIds(productModel as any, storeId, categoryRows as any[]);
+    const categories = categoryRows.filter((c: any) => !hiddenCategories.has(String(c._id)) && !emptyCategories.has(String(c._id)));
     const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
     const defaultBlogId = blogs[0]?._id?.toString();
     return [

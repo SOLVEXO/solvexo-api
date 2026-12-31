@@ -10,6 +10,7 @@ import { EntitlementsService } from '@/platform-plans/entitlements.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
 import { StoreSeoService } from './store-seo.service';
 import { SEO_LIMITS } from '../seo-limits';
+import { emptyCategoryIds } from '@/categories/empty-category.util';
 
 interface AuditIssue {
   severity: 'info' | 'warning' | 'error';
@@ -250,6 +251,15 @@ export class SeoAuditService {
         if (isEnabled('description_length') && description && (description.length < min || description.length > maxDesc)) {
           issues.push({ severity: severityOf('description_length', 'info'), code: 'description_length', message: `Page "${pg.title}" meta description is outside the ideal ${min}-${maxDesc} character range.`, ...ref });
         }
+      }
+    }
+
+    // ── Empty store categories: the page has nothing on it, so it is kept out of search until a product is filed there.
+    if (isEnabled('thin_content')) {
+      const own = ((await this.db.repositories.categoryModel?.find({ storeId, status: 'active', isDelete: false }).select('name parentId').lean()) ?? []) as any[];
+      const empty = await emptyCategoryIds(this.db.repositories.productModel as any, storeId, own);
+      for (const c of own.filter((x) => empty.has(String(x._id)))) {
+        issues.push({ severity: 'info', code: 'thin_content', message: `Category "${c.name}" has no products, so it is hidden from search engines until you add one.`, entityType: 'category', entityId: String(c._id) });
       }
     }
 
