@@ -781,6 +781,10 @@ export class Order {
   @Prop({ type: [Object], default: [] })
   timeline: Array<{ type: string; message: string; actorId: string | null; actorRole: string | null; createdAt: Date }>;
 
+  // Buyer ticked "order updates on WhatsApp" at checkout. Order messages are sent only when true (Meta opt-in rule).
+  @Prop({ type: Boolean, default: false })
+  whatsappUpdates: boolean;
+
   // Note the buyer wrote at checkout (Shopify cart note); visible to the seller, unlike `note` below.
   @Prop({ type: String, default: '', maxlength: 500 })
   customerNote: string;

@@ -7,6 +7,9 @@
 export const WHATSAPP_EVENTS = ['order_confirmed', 'order_cancelled', 'order_refunded', 'order_shipped', 'order_delivered', 'cod_confirmation', 'booking_reminder', 'review_request'] as const;
 export type WhatsAppEvent = (typeof WHATSAPP_EVENTS)[number];
 
+/** Messages about an order: sent only when the buyer agreed at checkout. */
+export const WHATSAPP_ORDER_EVENTS: readonly WhatsAppEvent[] = ['order_confirmed', 'order_cancelled', 'order_refunded', 'order_shipped', 'order_delivered'];
+
 /** Values a template body variable ({{1}}, {{2}}...) can be mapped to. */
 export const WHATSAPP_PARAM_TOKENS = [
   'order_id', 'order_number', 'customer_name', 'store_name', 'total', 'currency', 'carrier', 'tracking_number', 'refund_amount', 'confirm_url',

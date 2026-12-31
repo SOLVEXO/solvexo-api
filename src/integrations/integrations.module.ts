@@ -21,6 +21,9 @@ import { WhatsAppCloudProvider } from './providers/whatsapp-cloud.provider';
 import { PaymentProviderRegistry } from './payment-provider.registry';
 import { IntegrationWebhookEventService } from './integration-webhook-event.service';
 import { WhatsAppSenderService } from './whatsapp-sender.service';
+import { WhatsAppInboxService } from './whatsapp-inbox.service';
+import { WhatsAppInboxController } from './whatsapp-inbox.controller';
+import { WhatsAppChatMessage, WhatsAppChatMessageSchema } from './schemas/whatsapp-chat-message.schema';
 import { WhatsAppSetupService } from './whatsapp-setup.service';
 import { MongooseModule } from '@nestjs/mongoose';
 import { WhatsAppSendLog, WhatsAppSendLogSchema } from './schemas/whatsapp-send-log.schema';
@@ -53,11 +56,11 @@ import { ShippingRatesService } from '../shipping-rates/shipping-rates.service';
 @Module({
   imports: [
     StripeConnectModule, PaymentModule, AuthModule, RedisModule,
-    MongooseModule.forFeature([{ name: WhatsAppSendLog.name, schema: WhatsAppSendLogSchema }, { name: MessagingConsent.name, schema: MessagingConsentSchema }]),
+    MongooseModule.forFeature([{ name: WhatsAppSendLog.name, schema: WhatsAppSendLogSchema }, { name: WhatsAppChatMessage.name, schema: WhatsAppChatMessageSchema }, { name: MessagingConsent.name, schema: MessagingConsentSchema }]),
   ],
   controllers: [
     PaymentWebhooksController,
-    WhatsAppWebhookController,
+    WhatsAppWebhookController, WhatsAppInboxController,
     SellerIntegrationsController,
     CourierWebhooksController,
     BuyerCheckoutPaymentsController,
@@ -91,6 +94,7 @@ import { ShippingRatesService } from '../shipping-rates/shipping-rates.service';
     CourierService,
     IntegrationWebhookEventService,
     WhatsAppSenderService,
+    WhatsAppInboxService,
     WhatsAppSetupService,
     StoreIntegrationsService,
     CheckoutPaymentMethodsService,

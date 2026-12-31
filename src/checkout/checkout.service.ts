@@ -1,3 +1,4 @@
+import { WHATSAPP_ORDER_EVENTS, resolveWhatsAppEventSettings } from '../integrations/whatsapp-events';
 import { computeTip } from '../common/tipping.util';
 import { taxExemptStoreIds } from '../common/tax-exempt.util';
 import { attachRuleVariants, RULE_PRODUCT_FIELDS, type RuleProduct } from '../common/collection-rules.util';
@@ -2625,6 +2626,29 @@ export class CheckoutService {
     const note = String(body?.note ?? '').trim().slice(0, 500);
     await checkoutModel.updateOne({ _id: checkout._id }, { $set: { customerNote: note } });
     return { success: true, message: 'Note saved', data: { customerNote: note } };
+  }
+
+  /** Whether the store sends order messages on WhatsApp at all, and what this buyer chose. */
+  async getWhatsAppUpdates(userId: string, checkoutId: string) {
+    const { checkout } = await this.loadOpenCheckoutForCredit(userId, checkoutId);
+    const available = await this.storeSendsWhatsAppOrderUpdates((checkout as any).items?.[0]?.storeId);
+    return { success: true, message: 'OK', data: { available, enabled: (checkout as any).whatsappUpdates === true } };
+  }
+
+  async setWhatsAppUpdates(userId: string, body: any) {
+    const { checkout, checkoutModel } = await this.loadOpenCheckoutForCredit(userId, body?.checkoutId);
+    const enabled = body?.enabled === true && (await this.storeSendsWhatsAppOrderUpdates((checkout as any).items?.[0]?.storeId));
+    await checkoutModel.updateOne({ _id: checkout._id }, { $set: { whatsappUpdates: enabled } });
+    return { success: true, message: 'Saved', data: { available: true, enabled } };
+  }
+
+  private async storeSendsWhatsAppOrderUpdates(storeId?: string): Promise<boolean> {
+    if (!storeId) return false;
+    const integration: any = await this.databaseService.repositories.storeIntegrationModel.findOne({
+      storeId: String(storeId), type: 'whatsapp', provider: 'whatsapp_cloud', status: 'connected',
+    });
+    if (!integration?.config?.phoneNumberId) return false;
+    return WHATSAPP_ORDER_EVENTS.some((e) => resolveWhatsAppEventSettings(integration.config, e).enabled);
   }
 
   /** Shopify billing address: `null` puts it back to "same as shipping". Copied onto the order. */

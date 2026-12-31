@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { WhatsAppChatMessage, WhatsAppChatMessageDocument } from '../integrations/schemas/whatsapp-chat-message.schema';
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -21,6 +22,7 @@ export class StoreBadgesService {
   constructor(
     private readonly db: DatabaseService,
     @Optional() @InjectModel(ProductQuestion.name) private readonly questions?: Model<ProductQuestionDocument>,
+    @Optional() @InjectModel(WhatsAppChatMessage.name) private readonly whatsAppChats?: Model<WhatsAppChatMessageDocument>,
   ) {}
 
   async get(user: { role?: string; permissions?: string[] }, sellerId: string, storeId: string): Promise<{ success: true; data: StoreBadgeCounts }> {
@@ -47,7 +49,13 @@ export class StoreBadgesService {
         ]);
         return proofs + bank > 0 ? 1 : 0;
       }],
-      ['messages', can('messaging.view', 'messaging.manage'), () => r.conversationModel.countDocuments({ storeId, deletedBySeller: false, isArchived: { $ne: true }, sellerUnread: { $gt: 0 } })],
+      ['messages', can('messaging.view', 'messaging.manage'), async () => {
+        const [chats, whatsApp] = await Promise.all([
+          r.conversationModel.countDocuments({ storeId, deletedBySeller: false, isArchived: { $ne: true }, sellerUnread: { $gt: 0 } }),
+          this.whatsAppChats?.distinct('contactKey', { storeId, direction: 'in', readBySeller: false }) ?? [],
+        ]);
+        return chats + whatsApp.length;
+      }],
       // Appointment receipts (advance or balance) the customer sent that the seller has not looked at yet.
       ['appointments', can('bookings.manage', 'bookings.view'), () => r.bookingModel.countDocuments({ storeId, payments: { $elemMatch: { status: 'submitted' } } })],
       ['product-questions', !!this.questions && can('products.view'), () => this.questions!.countDocuments({ storeId, status: 'pending' })],

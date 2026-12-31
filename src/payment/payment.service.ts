@@ -3162,6 +3162,7 @@ export class PaymentService {
         localDelivery: checkout.fulfillmentMethod !== 'pickup' && checkout.localDelivery === true,
         localDeliveryEta: checkout.fulfillmentMethod !== 'pickup' && checkout.localDelivery === true ? (checkout.localDeliveryEta ?? null) : null,
         customerNote: typeof checkout.customerNote === 'string' ? checkout.customerNote.slice(0, 500) : '',
+        whatsappUpdates: checkout.whatsappUpdates === true,
         customFields: snapshotValues(storesById.get(String(allStoreIds[0]))?.checkoutFields ?? [], checkout.customFields),
         subtotal,
         shippingFee,

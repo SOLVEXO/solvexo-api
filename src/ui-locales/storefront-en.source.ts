@@ -440,6 +440,8 @@ export const STOREFRONT_EN: Record<string, any> = {
   "opening": "Opening…",
   "orderConfirmed": "Order confirmed",
   "orderLabel": "Order",
+  "whatsappUpdates": "Send my order updates on WhatsApp to my delivery phone number",
+  "whatsappUpdatesError": "Could not save this choice.",
   "orderNoteLabel": "Order note (optional)",
   "orderNotePlaceholder": "Gift message or delivery instructions",
   "orderStatusOpenError": "Could not open the order status page.",

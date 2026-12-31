@@ -237,6 +237,20 @@ export class CheckoutController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
+  @Get('whatsapp-updates/:checkoutId')
+  async getWhatsAppUpdates(@Req() req: any, @Param('checkoutId') checkoutId: string) {
+    return this.checkoutService.getWhatsAppUpdates(req.user.userId, checkoutId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Post('whatsapp-updates')
+  async setWhatsAppUpdates(@Req() req: any, @Body() body: any) {
+    return this.checkoutService.setWhatsAppUpdates(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
   @Post('tip')
   async setTip(@Req() req: any, @Body() body: any) {
     return this.checkoutService.setTip(req.user.userId, body);

@@ -119,6 +119,18 @@ export class WhatsAppCloudProvider implements WhatsAppProvider {
   }
 
 
+  /** A free-form reply: Meta accepts it only within 24 hours of the customer's last message. */
+  async sendTextMessage(config: DecryptedWhatsAppConfig, to: string, text: string): Promise<WhatsAppSendResult> {
+    const res = await fetch(`${GRAPH_API_BASE}/${config.phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
+    });
+    if (!res.ok) return { success: false, error: await res.text() };
+    const data = await res.json();
+    return { success: true, messageId: data?.messages?.[0]?.id };
+  }
+
   /** Message templates of this WhatsApp Business Account (Graph: GET /{waba-id}/message_templates). */
   async listTemplates(accessToken: string, wabaId: string): Promise<{ ok: boolean; templates: WhatsAppTemplateInfo[]; error?: string }> {
     const url = new URL(`${GRAPH_API_BASE}/${wabaId}/message_templates`);

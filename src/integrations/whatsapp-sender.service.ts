@@ -11,6 +11,7 @@ import { MessagingConsent, MessagingConsentDocument } from '../messaging-channel
 import { advanceStatus, contactKey } from '../messaging-channels/messaging-rules.util';
 import { mapWhatsAppWebhook } from '../messaging-channels/whatsapp-webhook.mapping';
 import {
+  WHATSAPP_ORDER_EVENTS,
   WhatsAppEvent,
   WhatsAppEventVars,
   buildWhatsAppBodyParams,
@@ -80,6 +81,8 @@ export class WhatsAppSenderService {
       if (vars) bodyParams = buildWhatsAppBodyParams(settings.params, vars);
     }
 
+    if (event && WHATSAPP_ORDER_EVENTS.includes(event) && !(await this.buyerAgreed(storeId, vars?.order_id))) return SKIPPED;
+
     // With the country code: a local 03xx number is rejected by WhatsApp as typed.
     const key = contactKey(to);
     const recipient = key ?? normalizeWhatsAppRecipient(to);
@@ -111,6 +114,13 @@ export class WhatsAppSenderService {
       ?.create({ storeId, event: event ?? templateName, to: recipient, providerMessageId: result.messageId ?? null, status: result.success ? 'sent' : 'failed', error })
       .catch(() => undefined);
     return result.success ? { ok: true } : { ok: false, error: error! };
+  }
+
+  private async buyerAgreed(storeId: string, orderId: unknown): Promise<boolean> {
+    const id = String(orderId ?? '');
+    if (!/^[a-f0-9]{24}$/i.test(id)) return false;
+    const order = await this.databaseService.repositories.orderModel.exists({ _id: id, 'sellerOrders.storeId': storeId, whatsappUpdates: true });
+    return !!order;
   }
 
   /** Delivery reports from Meta (the webhook has already checked the signature). */

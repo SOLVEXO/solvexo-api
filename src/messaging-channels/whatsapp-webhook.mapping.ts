@@ -10,7 +10,7 @@
  * Anything that does not match is ignored, never an error: Meta still needs a 200.
  */
 export interface MappedStatus { id: string; status: 'sent' | 'delivered' | 'read' | 'failed'; recipient: string | null; error: string | null }
-export interface MappedInbound { from: string; text: string }
+export interface MappedInbound { from: string; text: string; id: string | null; name: string | null; type: string }
 
 export function mapWhatsAppWebhook(payload: any): { phoneNumberId: string | null; statuses: MappedStatus[]; inbound: MappedInbound[] } {
   const statuses: MappedStatus[] = [];
@@ -30,7 +30,10 @@ export function mapWhatsAppWebhook(payload: any): { phoneNumberId: string | null
       for (const m of Array.isArray(v.messages) ? v.messages : []) {
         if (typeof m?.from !== 'string') continue;
         const text = m.type === 'text' ? m.text?.body : m.type === 'button' ? m.button?.text ?? m.button?.payload : null;
-        if (typeof text === 'string') inbound.push({ from: m.from, text });
+        const name = (Array.isArray(v.contacts) ? v.contacts : []).find((c: any) => c?.wa_id === m.from)?.profile?.name;
+        const type = typeof m.type === 'string' ? m.type : 'unknown';
+        // A photo, voice note etc. has no text here: it is kept with an empty text so the seller still sees it arrived.
+        inbound.push({ from: m.from, text: typeof text === 'string' ? text : '', id: typeof m.id === 'string' ? m.id : null, name: typeof name === 'string' ? name : null, type });
       }
     }
   }
