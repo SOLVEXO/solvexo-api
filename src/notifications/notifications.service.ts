@@ -430,6 +430,17 @@ export class NotificationsService {
     }
   }
 
+  /** Sends now (not queued) and says whether WhatsApp accepted the message. Never throws. */
+  async sendWhatsAppNow(params: { storeId: string; to: string; event: WhatsAppEvent; vars: WhatsAppEventVars }): Promise<boolean> {
+    try {
+      const res = await this.whatsAppSenderService.sendOrderTemplate(params.storeId, params.to, params.event, 'en_US', undefined, params.event, params.vars);
+      return !!res?.ok;
+    } catch (err: any) {
+      this.logger.error(`sendWhatsAppNow() failed: ${err?.message}`);
+      return false;
+    }
+  }
+
   /**
    * L3.2 — "New online order #1234" on the store's active tills. No customer data in the payload (title/body/ids only). Never throws:
    * a push problem must not touch the order that raised it.

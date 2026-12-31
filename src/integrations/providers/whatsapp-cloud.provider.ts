@@ -202,23 +202,39 @@ export class WhatsAppCloudProvider implements WhatsAppProvider {
   }
 
   /**
-   * Proves the exchanged token actually has access to `phoneNumberId`
-   * before we ever trust it — without this, `connectWhatsApp` would store
-   * whatever `phoneNumberId` the seller's own request body claims, and
-   * since inbound webhook routing matches purely on
-   * `StoreIntegration.config.phoneNumberId`, an unverified claim could
-   * hijack or collide with another store's real WhatsApp number. Returns
-   * Meta's own authoritative `whatsapp_business_account` id too, so the
-   * caller never has to trust the client-supplied `wabaId` either.
+   * Proves this token can use this number: the number must be listed on the WhatsApp Business Account the signup popup
+   * named, read with the seller's own token. Stops one store from claiming another's number (inbound webhooks are routed
+   * by `phoneNumberId`).
    */
-  async verifyPhoneNumberAccess(accessToken: string, phoneNumberId: string): Promise<{ verified: boolean; wabaId: string | null }> {
-    const url = new URL(`${GRAPH_API_BASE}/${phoneNumberId}`);
-    url.searchParams.set('fields', 'id,whatsapp_business_account');
-    url.searchParams.set('access_token', accessToken);
+  async verifyPhoneNumberAccess(accessToken: string, wabaId: string, phoneNumberId: string): Promise<{ verified: boolean; displayPhone: string | null; verifiedName: string | null }> {
+    const url = new URL(`${GRAPH_API_BASE}/${encodeURIComponent(wabaId)}/phone_numbers`);
+    url.searchParams.set('fields', 'id,display_phone_number,verified_name');
+    url.searchParams.set('limit', '100');
+    const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) return { verified: false, displayPhone: null, verifiedName: null };
+    const data = await res.json().catch(() => ({}));
+    const phone = (data?.data ?? []).find((n: any) => String(n?.id) === String(phoneNumberId));
+    return { verified: !!phone, displayPhone: phone?.display_phone_number ?? null, verifiedName: phone?.verified_name ?? null };
+  }
 
-    const res = await fetch(url.toString());
-    if (!res.ok) return { verified: false, wabaId: null };
-    const data = await res.json();
-    return { verified: data?.id === phoneNumberId, wabaId: data?.whatsapp_business_account?.id ?? null };
+  private async post(path: string, accessToken: string, body?: unknown): Promise<{ ok: boolean; error?: string }> {
+    const res = await fetch(`${GRAPH_API_BASE}/${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (res.ok) return { ok: true };
+    const data = await res.json().catch(() => ({}));
+    return { ok: false, error: data?.error?.error_user_msg ?? data?.error?.message ?? `HTTP ${res.status}` };
+  }
+
+  /** Without this Meta sends us no delivery reports or replies for the seller's account. */
+  subscribeApp(accessToken: string, wabaId: string) {
+    return this.post(`${encodeURIComponent(wabaId)}/subscribed_apps`, accessToken);
+  }
+
+  /** Makes a new number able to send through the Cloud API; `pin` becomes its two-step verification PIN. */
+  registerPhoneNumber(accessToken: string, phoneNumberId: string, pin: string) {
+    return this.post(`${encodeURIComponent(phoneNumberId)}/register`, accessToken, { messaging_product: 'whatsapp', pin });
   }
 }

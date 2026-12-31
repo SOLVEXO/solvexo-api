@@ -72,3 +72,18 @@ export function buildWhatsAppBodyParams(params: WhatsAppParamToken[], vars: What
 export function normalizeWhatsAppRecipient(phone: string): string {
   return String(phone ?? '').replace(/\D/g, '');
 }
+
+/**
+ * The templates Solvexo submits to Meta for a seller, one per event. The {{n}} order matches the event's default params.
+ * Meta refuses a body that starts or ends with a variable.
+ */
+export const STANDARD_WHATSAPP_TEMPLATES: Record<WhatsAppEvent, { body: string; examples: string[] }> = {
+  order_confirmed: { body: 'Thank you for your order. Order {{1}} at {{2}} is confirmed. Total: {{3}}. We will update you when it ships.', examples: ['1042', 'Amara', 'PKR 2,500'] },
+  order_cancelled: { body: 'Your order {{1}} has been cancelled. Contact the store if you have any question.', examples: ['1042'] },
+  order_refunded: { body: 'A refund for your order {{1}} has been issued. Amount: {{2}}. It can take a few days to show.', examples: ['1042', 'PKR 500'] },
+  order_shipped: { body: 'Good news, your order {{1}} has been shipped with {{2}}. It is on its way to you.', examples: ['1042', 'TCS'] },
+  order_delivered: { body: 'Your order {{1}} has been delivered. Thank you for shopping with us.', examples: ['1042'] },
+  cod_confirmation: { body: 'Hello {{1}}, please confirm your cash on delivery order {{2}} of {{3}} here: {{4}} Thank you.', examples: ['Sara', '1042', 'PKR 2,500', 'https://example.com/confirm'] },
+  booking_reminder: { body: 'Hello {{1}}, this is a reminder for your {{2}} appointment on {{3}} at {{4}}. See you then.', examples: ['Sara', 'Haircut', '2027-01-05', '14:00'] },
+  review_request: { body: 'Hello {{1}}, thank you for choosing {{2}}. Please tell us how it went: {{3}} Your feedback helps us.', examples: ['Sara', 'Amara', 'https://example.com/review'] },
+};

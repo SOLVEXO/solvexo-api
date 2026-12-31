@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { WhatsAppSetupService } from './whatsapp-setup.service';
 import { randomBytes } from 'crypto';
 import { isValidObjectId } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -71,6 +72,7 @@ export class StoreIntegrationsService implements OnModuleInit {
     private readonly shippingRatesService: ShippingRatesService,
     private readonly courierService: CourierService,
     private readonly courierRegistry: CourierProviderRegistry,
+    @Optional() private readonly whatsAppSetup?: WhatsAppSetupService,
   ) {}
 
   private get repos() {
@@ -752,19 +754,18 @@ export class StoreIntegrationsService implements OnModuleInit {
   }
 
   private async connectWhatsApp(storeId: string, sellerId: string, body: Record<string, any>) {
-    const { code, phoneNumberId, businessId, displayName } = body;
-    if (!code || !phoneNumberId) {
-      throw new BadRequestException('code and phoneNumberId are required (from the Embedded Signup callback)');
+    const { code, phoneNumberId, wabaId, businessId, displayName } = body;
+    if (!code || !phoneNumberId || !wabaId || !/^\d{5,30}$/.test(String(phoneNumberId)) || !/^\d{5,30}$/.test(String(wabaId))) {
+      throw new BadRequestException('code, phoneNumberId and wabaId are required (from the Embedded Signup callback)');
     }
 
     const { accessToken, expiresAt } = await this.whatsAppProvider.exchangeAuthCode(code);
 
     // Never trust a client-claimed phoneNumberId/wabaId — prove the token
     // this store's seller actually authenticated with has real access to
-    // that phone number first, since inbound webhook routing matches
-    // purely on this field (see Phase 8 security review). `wabaId` is
-    // taken from Meta's own response, never the request body.
-    const { verified, wabaId } = await this.whatsAppProvider.verifyPhoneNumberAccess(accessToken, phoneNumberId);
+    // that phone number on that account, since inbound webhook routing matches
+    // purely on the number (see Phase 8 security review).
+    const { verified, displayPhone, verifiedName } = await this.whatsAppProvider.verifyPhoneNumberAccess(accessToken, String(wabaId), String(phoneNumberId));
     if (!verified) {
       throw new BadRequestException('This access token does not have access to the given phoneNumberId');
     }
@@ -788,7 +789,8 @@ export class StoreIntegrationsService implements OnModuleInit {
           mode: 'live',
           status: 'connected',
           credentialsEncrypted,
-          'config.displayName': displayName ?? 'WhatsApp Business',
+          'config.displayName': displayName ?? verifiedName ?? 'WhatsApp Business',
+          'config.displayPhone': displayPhone,
           'config.wabaId': wabaId,
           'config.phoneNumberId': phoneNumberId,
           'config.businessId': businessId ?? null,
@@ -802,6 +804,9 @@ export class StoreIntegrationsService implements OnModuleInit {
     );
 
     await this.logChange(storeId, sellerId, 'integration.connect', doc, { provider: 'whatsapp_cloud' });
+    // Register the number, subscribe to delivery reports and submit the message templates. A failure here is shown on the
+    // card with a "Finish setup" button; the connection itself is already saved.
+    await this.whatsAppSetup?.setup(storeId).catch(() => undefined);
     return { success: true, data: this.toPublicView(doc) };
   }
 

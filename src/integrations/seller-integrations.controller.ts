@@ -11,6 +11,7 @@ import { actingSellerId } from '../common/acting-seller-id.util';
 import { StoreIntegrationsService } from './store-integrations.service';
 import { ShippingSettingsDto } from '../shipping-rates/dto/shipping-settings.dto';
 import { CreateOnboardingLinkDto } from '../stripe-connect/dto/create-onboarding-link.dto';
+import { WhatsAppSetupService } from './whatsapp-setup.service';
 import { STORE_INTEGRATION_PROVIDERS, STORE_INTEGRATION_TYPES, StoreIntegrationProvider, StoreIntegrationType } from './schemas/store-integration.schema';
 
 /**
@@ -39,7 +40,22 @@ import { STORE_INTEGRATION_PROVIDERS, STORE_INTEGRATION_TYPES, StoreIntegrationP
 @RequirePermission('settings.payments.manage')
 @Controller('api/store/:storeId/integrations')
 export class SellerIntegrationsController {
-  constructor(private readonly service: StoreIntegrationsService, private readonly memberTwoFactor: MemberTwoFactorService) {}
+  constructor(private readonly service: StoreIntegrationsService, private readonly memberTwoFactor: MemberTwoFactorService, private readonly whatsAppSetup: WhatsAppSetupService) {}
+
+  /** The WhatsApp card: connection, each message's template state and the latest messages with what happened to them. */
+  @Get('whatsapp/status')
+  async whatsAppStatus(@Param('storeId') storeId: string, @Req() req: any) {
+    await this.service.assertStoreAccess(storeId, actingSellerId(req.user));
+    return this.whatsAppSetup.status(storeId);
+  }
+
+  /** "Finish setup" / "Create templates": safe to press again. */
+  @Post('whatsapp/setup')
+  async whatsAppFinishSetup(@Param('storeId') storeId: string, @Req() req: any) {
+    await this.service.assertStoreAccess(storeId, actingSellerId(req.user));
+    await this.whatsAppSetup.setup(storeId);
+    return this.whatsAppSetup.status(storeId);
+  }
 
   @Get()
   list(@Param('storeId') storeId: string, @Req() req: any) {

@@ -21,6 +21,10 @@ import { WhatsAppCloudProvider } from './providers/whatsapp-cloud.provider';
 import { PaymentProviderRegistry } from './payment-provider.registry';
 import { IntegrationWebhookEventService } from './integration-webhook-event.service';
 import { WhatsAppSenderService } from './whatsapp-sender.service';
+import { WhatsAppSetupService } from './whatsapp-setup.service';
+import { MongooseModule } from '@nestjs/mongoose';
+import { WhatsAppSendLog, WhatsAppSendLogSchema } from './schemas/whatsapp-send-log.schema';
+import { MessagingConsent, MessagingConsentSchema } from '../messaging-channels/messaging.schema';
 import { StoreIntegrationsService } from './store-integrations.service';
 import { CheckoutPaymentMethodsService } from './checkout-payment-methods.service';
 import { StuckGatewayPaymentsService } from './stuck-gateway-payments.service';
@@ -47,7 +51,10 @@ import { ShippingRatesService } from '../shipping-rates/shipping-rates.service';
 // uses JwtAuthGuard — see NotificationsModule's doc comment for why both are
 // needed even though nothing here calls AuthService directly.
 @Module({
-  imports: [StripeConnectModule, PaymentModule, AuthModule, RedisModule],
+  imports: [
+    StripeConnectModule, PaymentModule, AuthModule, RedisModule,
+    MongooseModule.forFeature([{ name: WhatsAppSendLog.name, schema: WhatsAppSendLogSchema }, { name: MessagingConsent.name, schema: MessagingConsentSchema }]),
+  ],
   controllers: [
     PaymentWebhooksController,
     WhatsAppWebhookController,
@@ -84,6 +91,7 @@ import { ShippingRatesService } from '../shipping-rates/shipping-rates.service';
     CourierService,
     IntegrationWebhookEventService,
     WhatsAppSenderService,
+    WhatsAppSetupService,
     StoreIntegrationsService,
     CheckoutPaymentMethodsService,
     StuckGatewayPaymentsService,

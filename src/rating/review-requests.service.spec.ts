@@ -40,7 +40,7 @@ function setup(over: { order?: any; user?: any; auto?: any; whatsapp?: boolean; 
   };
   const notifications: any = {
     sendCustomerEmail: async (args: any) => { sent.push(args); return over.mail ?? 'sent'; },
-    sendWhatsAppEvent: async (args: any) => { whatsapp.push(args); },
+    sendWhatsAppNow: async (args: any) => { whatsapp.push(args); return true; },
   };
   const sms: any = { activeConfig: async () => (over.sms ? { dailyLimit: 10 } : null), sendTransactional: async (_s: string, to: string, text: string) => { texts.push({ to, text }); return { success: true }; } };
   const svc = new ReviewRequestsService({ repositories: repos } as any, {} as any, notifications, requestModel, settingsModel, sms);

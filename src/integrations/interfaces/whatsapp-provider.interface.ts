@@ -58,7 +58,7 @@ export interface DecryptedWhatsAppConfig {
 export interface WhatsAppProvider {
   exchangeAuthCode(code: string): Promise<WhatsAppConnectionResult>;
   /** Proves the token actually has access to this phone number before it's trusted for anything — see WhatsAppCloudProvider's implementation doc. */
-  verifyPhoneNumberAccess(accessToken: string, phoneNumberId: string): Promise<{ verified: boolean; wabaId: string | null }>;
+  verifyPhoneNumberAccess(accessToken: string, wabaId: string, phoneNumberId: string): Promise<{ verified: boolean; displayPhone: string | null; verifiedName: string | null }>;
   checkTokenValidity(accessToken: string): Promise<WhatsAppTokenValidity>;
   sendTemplateMessage(config: DecryptedWhatsAppConfig, to: string, message: WhatsAppTemplateMessage): Promise<WhatsAppSendResult>;
   verifyWebhookSignature(rawBody: Buffer, signatureHeader: string | undefined): boolean;

@@ -475,8 +475,8 @@ export class ReviewRequestsService {
       const ready = await this.readiness(storeId);
       const allowed = async (channel: 'whatsapp' | 'sms') => !this.consent || (await this.consent.statusFor(storeId, channel, [phone])).get(phone) !== 'opted_out';
       if (s.whatsapp && ready.whatsappReady && (await allowed('whatsapp'))) {
-        await this.notifications.sendWhatsAppEvent({ storeId, to: phone, event: 'review_request', vars: { customer_name: t.name || 'there', store_name: storeName, review_url: url, order_number: t.label.replace(/^#/, '') } });
-        out.push({ channel: 'whatsapp', ok: true });
+        const ok = await this.notifications.sendWhatsAppNow({ storeId, to: phone, event: 'review_request', vars: { customer_name: t.name || 'there', store_name: storeName, review_url: url, order_number: t.label.replace(/^#/, '') } });
+        out.push({ channel: 'whatsapp', ok });
       }
       if (s.sms && ready.smsReady && this.sms && (await allowed('sms'))) {
         const res = await this.sms.sendTransactional(storeId, phone, `${storeName}: how did we do? Leave a review: ${url}`);
