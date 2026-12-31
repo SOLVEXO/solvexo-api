@@ -12,7 +12,7 @@ function model(rows: any[], filters: any[]) {
   return { find: make };
 }
 
-function make(rows: { products?: any[]; pages?: any[]; collections?: any[]; categories?: any[] }) {
+function make(rows: { products?: any[]; pages?: any[]; collections?: any[]; categories?: any[] }, rules: Record<string, string> = {}) {
   const filters: Record<string, any[]> = { product: [], page: [], collection: [], category: [] };
   const db: any = {
     repositories: {
@@ -24,7 +24,7 @@ function make(rows: { products?: any[]; pages?: any[]; collections?: any[]; cate
       blogModel: model([], []),
     },
   };
-  return { c: new StorefrontSeoController(db, {} as any, {} as any, {} as any, new SeoSchemaGeneratorService()), filters };
+  return { c: new StorefrontSeoController(db, {} as any, {} as any, { pathResolver: async () => (path: string) => rules[path] ?? null } as any, new SeoSchemaGeneratorService()), filters };
 }
 const store: any = { _id: 'S1', name: 'Hello', slug: 'hello', updatedAt: new Date() };
 const locs = (urls: any[]) => urls.map((u) => u.loc.replace('https://hello.solvexo.store', ''));
@@ -106,5 +106,30 @@ describe('a category under a hidden parent is hidden too', () => {
     const ok = await c.routeMeta(store, 'S1', '/category/visible-kid');
     expect(ok.title).toBe('Visible Kid – Hello');
     await expect(c.routeMeta(store, 'S1', '/category/kid')).rejects.toThrow('Category not found');
+  });
+});
+
+describe('a page whose canonical is another address', () => {
+  const origin = 'https://hello.solvexo.store';
+  const rows = {
+    products: [{ slug: 'shown', categoryId: 'c1', images: ['https://cdn.test/a&b.jpg', 'data:image/png;base64,x'] }, { slug: 'copy', categoryId: 'c1', seo: { canonicalUrlOverride: `${origin}/product/shown` } }],
+    collections: [{ slug: 'meat', image: 'https://cdn.test/meat.jpg' }],
+    categories: [{ _id: 'c1', slug: 'meat' }],
+  };
+
+  it('is left out of the sitemap (path rule or its own override); the target stays', async () => {
+    const { c } = make(rows, { '/category/meat': `${origin}/collections/meat`, '/collections/meat': `${origin}/collections/meat` });
+    const urls = locs(await (c as any).sitemapUrls(store, false));
+    expect(urls).toContain('/collections/meat');
+    expect(urls).toContain('/product/shown');
+    expect(urls).not.toContain('/category/meat');
+    expect(urls).not.toContain('/product/copy');
+  });
+
+  it('lists public pictures only', async () => {
+    const { c } = make(rows);
+    const urls = await (c as any).sitemapUrls(store, false);
+    expect(urls.find((u: any) => u.loc.endsWith('/product/shown')).images).toEqual(['https://cdn.test/a&b.jpg']);
+    expect(urls.find((u: any) => u.loc.endsWith('/collections/meat')).images).toEqual(['https://cdn.test/meat.jpg']);
   });
 });

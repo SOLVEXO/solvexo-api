@@ -388,37 +388,54 @@ export class StorefrontSeoController {
    * Every address of the store that belongs in the sitemap, in one place for the single file and the numbered chunks.
    * A page, product, collection or category the seller set to "noindex" is NOT listed (a sitemap must only offer pages that may be indexed).
    */
-  private async sitemapUrls(store: any, stable: boolean): Promise<Array<{ loc: string; lastmod?: Date }>> {
+  private async sitemapUrls(store: any, stable: boolean): Promise<SitemapUrl[]> {
     const origin = getCanonicalOrigin(store);
     const { productModel, storePageModel, blogPostModel, collectionModel, blogModel, categoryModel } = this.db.repositories;
     const storeId = String(store._id);
     const visible = { 'seo.noindex': { $ne: true } };
     const order = (q: any) => (stable ? q.sort({ _id: 1 }) : q);
     const [products, pages, posts, collections, blogs, categoryRows, hiddenCategories] = await Promise.all([
-      order(productModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
-      order(storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null, ...visible }).select('slug updatedAt')).lean(),
+      order(productModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt images seo.canonicalUrlOverride')).lean(),
+      order(storePageModel.find({ storeId, type: 'custom', status: 'published', isDelete: false, requiresPlan: null, ...visible }).select('slug updatedAt seo.canonicalUrlOverride')).lean(),
       order(blogPostModel.find({ storeId, status: 'published', isDelete: false }).select('slug blogId updatedAt')).lean(),
-      order(collectionModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt')).lean(),
+      order(collectionModel.find({ storeId, status: 'active', isDelete: false, ...visible }).select('slug updatedAt image')).lean(),
       blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('_id slug updatedAt').lean(),
-      order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt parentId')).lean(),
+      order(categoryModel.find({ storeId, status: 'active', isDelete: false, slug: { $exists: true, $ne: null }, ...visible }).select('slug updatedAt parentId seo.canonicalUrlOverride')).lean(),
       hiddenCategoryIds(categoryModel as any, { storeId }),
     ]);
+    const ruleFor = await this.canonicalRules.pathResolver(storeId);
     // A category under a hidden parent is not listed either, and neither is one with no live product in it (an empty page).
     const emptyCategories = await emptyCategoryIds(productModel as any, storeId, categoryRows as any[]);
     const categories = categoryRows.filter((c: any) => !hiddenCategories.has(String(c._id)) && !emptyCategories.has(String(c._id)));
     const blogSlugById = new Map(blogs.map((blog: any) => [blog._id.toString(), blog.slug]));
     const defaultBlogId = blogs[0]?._id?.toString();
-    return [
+    const entry = (path: string, item: any, images: unknown[] = []) => ({
+      loc: `${origin}${path}`,
+      lastmod: item.updatedAt,
+      images: images.map((src) => publicHttps(src)).filter((src): src is string => !!src),
+      override: item.seo?.canonicalUrlOverride as string | undefined,
+    });
+    const urls = [
       { loc: `${origin}/`, lastmod: store.updatedAt },
       ...(blogs[0] ? [{ loc: `${origin}/blog`, lastmod: blogs[0].updatedAt }] : []),
-      ...products.map((item: any) => ({ loc: `${origin}/product/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...categories.map((item: any) => ({ loc: `${origin}/category/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...pages.map((item: any) => ({ loc: `${origin}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
+      ...products.map((item: any) => entry(`/product/${encodeURIComponent(item.slug)}`, item, item.images ?? [])),
+      ...categories.map((item: any) => entry(`/category/${encodeURIComponent(item.slug)}`, item)),
+      ...pages.map((item: any) => entry(`/${encodeURIComponent(item.slug)}`, item)),
       ...blogs.slice(1).map((blog: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(blog.slug)}`, lastmod: blog.updatedAt })),
       ...posts.filter((item: any) => String(item.blogId) === defaultBlogId || !item.blogId).map((item: any) => ({ loc: `${origin}/blog/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
       ...posts.filter((item: any) => item.blogId && blogSlugById.get(String(item.blogId)) && String(item.blogId) !== defaultBlogId).map((item: any) => ({ loc: `${origin}/blogs/${encodeURIComponent(String(blogSlugById.get(String(item.blogId))))}/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
-      ...collections.map((item: any) => ({ loc: `${origin}/collections/${encodeURIComponent(item.slug)}`, lastmod: item.updatedAt })),
+      ...collections.map((item: any) => entry(`/collections/${encodeURIComponent(item.slug)}`, item, [item.image])),
     ];
+    // A page whose canonical is another address is a duplicate, and a sitemap lists only canonical addresses.
+    // Same order as the page itself: its own override first, else the store's path rules. The home page is always listed.
+    const bare = (url: string) => url.replace(/\/+$/, '');
+    return urls.filter((u: any) => {
+      if (u.loc === `${origin}/`) return true;
+      const own = bare(u.loc);
+      if (u.override && bare(u.override) !== own) return false;
+      const target = ruleFor(decodeURIComponent(u.loc.slice(origin.length)));
+      return !target || bare(target) === own || bare(target) === bare(decodeURIComponent(u.loc));
+    });
   }
 
   /** Every language the store offers (default + its active markets), lowercase; one entry = a single-language store. */
@@ -545,7 +562,9 @@ function languageUrl(origin: string, loc: string, code: string, defaultLanguage:
   return `${origin}/${code}${path}`;
 }
 
-function urlset(urls: Array<{ loc: string; lastmod?: Date }>, origin: string, languages: string[]): string {
+type SitemapUrl = { loc: string; lastmod?: Date; images?: string[] };
+
+function urlset(urls: SitemapUrl[], origin: string, languages: string[]): string {
   // The store's own (default) language comes first in `languages` and has no URL prefix.
   const defaultLanguage = languages[0] ?? 'en';
   const multi = languages.length > 1;
@@ -553,8 +572,10 @@ function urlset(urls: Array<{ loc: string; lastmod?: Date }>, origin: string, la
     ? languages.map((code) => `<xhtml:link rel="alternate" hreflang="${xmlEscape(code)}" href="${xmlEscape(languageUrl(origin, loc, code, defaultLanguage))}" />`).join('')
       + `<xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(loc)}" />`
     : '');
-  const ns = multi ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
-  const rows = urls.map((item) => `  <url><loc>${xmlEscape(item.loc)}</loc>${item.lastmod ? `<lastmod>${new Date(item.lastmod).toISOString()}</lastmod>` : ''}${alternates(item.loc)}</url>`);
+  const images = (item: SitemapUrl) => (item.images ?? []).map((src) => `<image:image><image:loc>${xmlEscape(src)}</image:loc></image:image>`).join('');
+  const ns = (multi ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '')
+    + (urls.some((u) => u.images?.length) ? ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"' : '');
+  const rows = urls.map((item) => `  <url><loc>${xmlEscape(item.loc)}</loc>${item.lastmod ? `<lastmod>${new Date(item.lastmod).toISOString()}</lastmod>` : ''}${alternates(item.loc)}${images(item)}</url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${ns}>\n${rows.join('\n')}\n</urlset>`;
 }
 

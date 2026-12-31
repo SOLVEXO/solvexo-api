@@ -34,13 +34,13 @@ export class StoreSeoService {
     const [store, productCount, productsWithSeo] = await Promise.all([
       this.db.repositories.storeModel.findById(storeId).lean(),
       this.db.repositories.productModel.countDocuments({ storeId, isDelete: false }),
-      this.db.repositories.productModel.find({ storeId, isDelete: false }).select('seo').lean(),
+      this.db.repositories.productModel.find({ storeId, isDelete: false }).select('seo images').lean(),
     ]);
     if (!store) throw new NotFoundException('Store not found.');
 
     const storeCompleteness = computeSeoCompleteness((store as any).seo);
     const productCompletenessAvg = productsWithSeo.length
-      ? Math.round((productsWithSeo as any[]).reduce((sum, p) => sum + computeSeoCompleteness(p.seo), 0) / productsWithSeo.length)
+      ? Math.round((productsWithSeo as any[]).reduce((sum, p) => sum + computeSeoCompleteness(p.seo, !!p.images?.length), 0) / productsWithSeo.length)
       : 0;
     const checklist = await this.getChecklist(storeId);
     const checklistCompletion = checklist.length ? Math.round((checklist.filter((c) => c.done).length / checklist.length) * 100) : 0;

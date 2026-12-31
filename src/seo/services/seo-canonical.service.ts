@@ -119,12 +119,18 @@ export class SeoCanonicalService {
 
   /** Used by SeoResolutionService when resolving a filter/pagination path with no product/category/store entity behind it directly. */
   async resolveForPath(storeId: string | null, path: string): Promise<string | null> {
+    return (await this.pathResolver(storeId))(path);
+  }
+
+  /** The same rules read once, for callers that check many paths (the sitemap). */
+  async pathResolver(storeId: string | null): Promise<(path: string) => string | null> {
     const rules = await this.model.find({ storeId, isActive: true, isDelete: false }).lean();
     // Several rules can fit one page: the most specific wins ("/collections/sale" over "/collections/:handle"), not whichever was saved first.
-    const match = rules
-      .filter((r) => matchesCanonicalPattern(path, (r as any).pathPattern))
-      .sort((a, b) => patternSpecificity((b as any).pathPattern) - patternSpecificity((a as any).pathPattern))[0];
-    return match ? (match as any).canonicalUrl : null;
+    const ordered = [...rules].sort((a, b) => patternSpecificity((b as any).pathPattern) - patternSpecificity((a as any).pathPattern));
+    return (path: string) => {
+      const match = ordered.find((r) => matchesCanonicalPattern(path, (r as any).pathPattern));
+      return match ? (match as any).canonicalUrl : null;
+    };
   }
 
   private async findOwned(storeId: string | null, ruleId: string) {
