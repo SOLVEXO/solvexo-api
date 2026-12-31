@@ -53,6 +53,7 @@ import { round } from '@/common/number.util';
 import { buildDiffMetadata } from '@/common/activity-diff.util';
 import { deriveRollupStatus , isAllowedSellerOrderTransition } from './order-status.util';
 import { applySellerOrderView } from './seller-order-view.util';
+import { applyOrderChannel, orderChannelLabel, orderChannelOf } from './order-channel.util';
 import { toCsv } from '@/analytics/utils/csv.util';
 import { FulfilOrderDto } from './dto/fulfil-order.dto';
 import {
@@ -416,6 +417,7 @@ export class OrdersService {
     if (query.localDelivery === 'true' || query.localDelivery === true) matchFilter.localDelivery = true;
     // Shopify-style saved views (whitelisted values only, never client operators).
     applySellerOrderView(query.view, matchFilter, subFilter);
+    applyOrderChannel(query.channel, matchFilter);
     if (Object.keys(subFilter).length > 1) matchFilter.sellerOrders = { $elemMatch: subFilter };
 
     if (query.time && query.time !== 'all') {
@@ -539,6 +541,7 @@ export class OrdersService {
           isPaid: order.isPaid,
           paymentType: order.paymentType,
           refundStatus: refundSummary(order, so).status,
+          channel: orderChannelOf(order),
         };
       }),
     );
@@ -757,6 +760,7 @@ export class OrdersService {
       'sellerOrders.storeId': { $in: storeIds },
       isDelete: false,
     };
+    applyOrderChannel(query.channel, matchFilter);
     if (query.type && query.type !== 'all')
       matchFilter['sellerOrders.fulfillmentType'] = query.type;
     if (query.status && query.status !== 'all')
@@ -816,6 +820,7 @@ export class OrdersService {
         order.isPaid ? 'Yes' : 'No',
         order.customerNote ?? '',
         (order.customFields ?? []).map((f: any) => f.label + ': ' + f.value).join('; '),
+        orderChannelLabel(order),
       ]);
     }
 
@@ -837,6 +842,7 @@ export class OrdersService {
         'Paid',
         'Customer Note',
         'Checkout Details',
+        'Channel',
       ],
       rows,
     );

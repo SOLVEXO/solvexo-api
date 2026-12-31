@@ -301,6 +301,10 @@ export class Product {
   @Prop({ type: [String], default: [] })
   tags: string[];
 
+  // Shopify "Publishing": sales channels this product is NOT published to. Empty = published everywhere (the default).
+  @Prop({ type: [String], default: [] })
+  hiddenChannels: string[];
+
   // Selling options: brand label, order quantity rules, pre-order.
   @Prop({ type: String, default: '', trim: true, maxlength: 100 })
   vendor: string;

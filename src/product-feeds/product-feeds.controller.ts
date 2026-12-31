@@ -27,6 +27,8 @@ export class ProductFeedsController {
   @Get() @RequirePermission('products.view') async get(@Req() r: any, @Param('storeId') s: string) { await this.own(r, s); return this.svc.getSettings(s); }
   @Patch() @RequirePermission('marketing.manage') async set(@Req() r: any, @Param('storeId') s: string, @Body() b: any) { await this.own(r, s); return this.svc.update(s, b); }
   @Post('rotate') @RequirePermission('marketing.manage') async rotate(@Req() r: any, @Param('storeId') s: string) { await this.own(r, s); return this.svc.rotate(s); }
+  @Get('publishing/:productId') @RequirePermission('products.view') async publishing(@Req() r: any, @Param('storeId') s: string, @Param('productId') p: string) { await this.own(r, s); return this.svc.getPublishing(s, p); }
+  @Patch('publishing') @RequirePermission('products.edit') async publish(@Req() r: any, @Param('storeId') s: string, @Body() b: any) { await this.own(r, s); return this.svc.setPublishing(s, b); }
   @Get('health') @RequirePermission('products.view') async health(@Req() r: any, @Param('storeId') s: string) { await this.own(r, s); return this.svc.health(s); }
 }
 

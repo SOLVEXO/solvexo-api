@@ -2,13 +2,15 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { randomBytes, timingSafeEqual } from 'crypto';
-import { Model } from 'mongoose';
+import { isObjectIdOrHexString, Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { ProductFeedConfig, ProductFeedConfigDocument } from './feed.schema';
 import { FeedIssue, FeedItem, mapVariant, renderGoogleXml, renderMetaCsv, renderTiktokCsv } from './feed-mapping.util';
+import { FEED_CHANNELS, FeedChannel, isFeedChannel, publishedFilter } from './feed-channels.util';
 
 const MAX_PRODUCTS = 5000;
+const MAX_PUBLISH = 500;
 const eq = (a: string, b: string) => { const x = Buffer.from(a); const y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const API = () => (process.env.API_PUBLIC_URL ?? '').replace(/\/$/, '');
 
@@ -39,7 +41,7 @@ export class ProductFeedsService {
   async rotate(storeId: string) { await this.config(storeId); await this.cfg.updateOne({ storeId }, { $set: { token: randomBytes(24).toString('hex') } }); return this.getSettings(storeId); }
 
   /** Items + products with missing required fields. A currency other than the store's is converted with the platform rate. */
-  async build(storeId: string, currency?: string): Promise<{ items: FeedItem[]; issues: FeedIssue[]; store: any; currency: string; truncated: boolean }> {
+  async build(storeId: string, currency?: string, channel?: FeedChannel): Promise<{ items: FeedItem[]; issues: FeedIssue[]; store: any; currency: string; truncated: boolean }> {
     const repos = this.db.repositories as any;
     const store: any = await repos.storeModel.findOne({ _id: storeId, isDelete: false }).select('name slug customDomain customDomainStatus primaryDomain baseCurrency').lean();
     if (!store) throw new NotFoundException('Store not found');
@@ -54,7 +56,7 @@ export class ProductFeedsService {
     }
     const host = store.primaryDomain || (store.customDomain && store.customDomainStatus === 'verified' ? store.customDomain : null);
     const baseUrl = host ? `https://${host}` : `https://${store.slug}.solvexo.store`;
-    const products: any[] = await repos.productModel.find({ storeId, isDelete: false, status: 'active', productType: 'physical' }).select('name slug description shortDescription images vendor type isBundle bundleComponents').sort({ _id: 1 }).limit(MAX_PRODUCTS + 1).lean();
+    const products: any[] = await repos.productModel.find({ storeId, isDelete: false, status: 'active', productType: 'physical', ...publishedFilter(channel) }).select('name slug description shortDescription images vendor type isBundle bundleComponents').sort({ _id: 1 }).limit(MAX_PRODUCTS + 1).lean();
     const truncated = products.length > MAX_PRODUCTS; if (truncated) products.length = MAX_PRODUCTS;
     const ids = products.map((p) => String(p._id));
     const variants: any[] = await repos.productVariantModel.find({ productId: { $in: ids }, isDelete: false, status: 'active' }).select('productId sku barcode price compareAtPrice images options stock committedStock damagedStock inTransitStock expiredStock unlimitedStock allowBackorder preorder').lean();
@@ -83,11 +85,32 @@ export class ProductFeedsService {
       const cur = currency.toUpperCase();
       if (cur !== String(base?.baseCurrency ?? '') && !(c.currencies ?? []).includes(cur)) throw new ForbiddenException('That currency is not offered in this feed');
     }
-    const f = await this.build(storeId, currency);
+    const f = await this.build(storeId, currency, kind);
     await this.cfg.updateOne({ storeId }, { $set: { lastFetchedAt: new Date() }, $inc: { fetchCount: 1 } });
     if (kind === 'google') return { type: 'application/xml; charset=utf-8', body: renderGoogleXml(f.store, f.items) };
     if (kind === 'tiktok') return { type: 'text/csv; charset=utf-8', body: renderTiktokCsv(f.items, f.store.name) };
     return { type: 'text/csv; charset=utf-8', body: renderMetaCsv(f.items) };
+  }
+
+  /** The channels one product of this store is published to. */
+  async getPublishing(storeId: string, productId: string) {
+    const productModel = (this.db.repositories as any).productModel;
+    const product: any = isObjectIdOrHexString(productId) ? await productModel.findOne({ _id: productId, storeId, isDelete: false }).select('hiddenChannels productType').lean() : null;
+    if (!product) throw new NotFoundException('Product not found');
+    const hidden: string[] = product.hiddenChannels ?? [];
+    return { physical: product.productType === 'physical', channels: Object.fromEntries(FEED_CHANNELS.map((c) => [c, !hidden.includes(c)])) };
+  }
+
+  /** Publish or unpublish products of this store on the given channels. Ids of other stores are ignored by the filter. */
+  async setPublishing(storeId: string, body: any) {
+    const ids: string[] = Array.isArray(body?.productIds) ? [...new Set<string>(body.productIds.filter((i: unknown) => typeof i === 'string' && isObjectIdOrHexString(i)))] : [];
+    const channels: FeedChannel[] = Array.isArray(body?.channels) ? [...new Set<FeedChannel>(body.channels.filter(isFeedChannel))] : [];
+    if (!ids.length || ids.length > MAX_PUBLISH) throw new BadRequestException(`Choose between 1 and ${MAX_PUBLISH} products`);
+    if (!channels.length) throw new BadRequestException('Choose at least one channel');
+    if (typeof body?.published !== 'boolean') throw new BadRequestException('published must be true or false');
+    const update = body.published ? { $pull: { hiddenChannels: { $in: channels } } } : { $addToSet: { hiddenChannels: { $each: channels } } };
+    const res: any = await (this.db.repositories as any).productModel.updateMany({ _id: { $in: ids }, storeId, isDelete: false }, update);
+    return { matched: res.matchedCount ?? 0 };
   }
 
   async health(storeId: string) {
