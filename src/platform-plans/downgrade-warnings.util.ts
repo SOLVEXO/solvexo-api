@@ -32,7 +32,6 @@ export const FEATURE_LABELS: Array<{ key: keyof PlatformPlanLimits; label: strin
   { key: 'b2bWholesaleAllowed', label: 'Wholesale (B2B)' },
   { key: 'apiWebhooksAllowed', label: 'API access & webhooks' },
   { key: 'advancedSeoToolsAllowed', label: 'SEO tools' },
-  { key: 'seoAiSuggestionsAllowed', label: 'AI SEO suggestions' },
   { key: 'searchConsoleIntegrationAllowed', label: 'Google Search Console connection' },
   { key: 'customRedirectsAllowed', label: 'Custom redirects' },
   { key: 'calculatedShippingRatesAllowed', label: 'Live courier rates at checkout' },

@@ -423,7 +423,7 @@ export class Product {
   isDelete: boolean;
 
   // SEO overrides — see seo/schemas/seo-meta.schema.ts. Absent/empty until a
-  // seller edits it or SeoAiService generates a suggestion; falls back to
+  // seller edits it; falls back to
   // category → store → global template via SeoResolutionService.
   @Prop({ type: SeoMetaSchema, default: () => ({}) })
   seo: SeoMeta;

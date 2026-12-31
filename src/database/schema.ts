@@ -146,7 +146,6 @@ export { StoreIntegration, StoreIntegrationDocument, StoreIntegrationSchema } fr
 export { ManualPaymentMethod, ManualPaymentMethodDocument, ManualPaymentMethodSchema } from '../integrations/schemas/manual-payment-method.schema';
 export { IntegrationWebhookEvent, IntegrationWebhookEventDocument, IntegrationWebhookEventSchema } from '../integrations/schemas/integration-webhook-event.schema';
 export { SeoCoreWebVitalsSnapshot, SeoCoreWebVitalsSnapshotDocument, SeoCoreWebVitalsSnapshotSchema } from '../seo/schemas/seo-cwv-snapshot.schema';
-export { SeoAiSuggestionLog, SeoAiSuggestionLogDocument, SeoAiSuggestionLogSchema } from '../seo/schemas/seo-ai-suggestion-log.schema';
 export { SeoAuditResult, SeoAuditResultDocument, SeoAuditResultSchema } from '../seo/schemas/seo-audit-result.schema';
 
 

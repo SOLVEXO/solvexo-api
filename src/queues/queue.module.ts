@@ -83,18 +83,6 @@ import { QUEUE_NAMES } from './queue.constants';
         },
       },
       {
-        // AI generation is credit-metered per item — its own queue so retry/
-        // backoff tuning doesn't have to compromise between "cheap audit
-        // check" and "costs real AI-credit-wallet money" semantics.
-        name: QUEUE_NAMES.SEO_AI,
-        defaultJobOptions: {
-          attempts: 2, // don't retry a credit-consuming call many times on failure
-          backoff: { type: 'exponential', delay: 5_000 },
-          removeOnComplete: { count: 1000 },
-          removeOnFail: { count: 1000 },
-        },
-      },
-      {
         // Push/email dispatch for the Notifications module — kept off the request
         // path so a slow FCM/SMTP call never blocks the order/message/etc. flow
         // that triggered the notification.

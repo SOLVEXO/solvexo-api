@@ -19,9 +19,6 @@ import { GoogleSearchConsoleProvider } from './providers/google-search-console.p
 import { GoogleAnalyticsProvider } from './providers/google-analytics.provider';
 import { GoogleMerchantCenterProvider } from './providers/google-merchant-center.provider';
 import { BingWebmasterProvider } from './providers/bing-webmaster.provider';
-import { AnthropicSeoAiProvider } from './providers/anthropic-seo-ai.provider';
-import { SeoAiService } from './services/seo-ai.service';
-import { SeoAiProcessor } from './seo-ai.processor';
 import { StoreSeoService } from './services/store-seo.service';
 import { SeoAuditService } from './services/seo-audit.service';
 import { SeoAuditProcessor } from './seo-audit.processor';
@@ -41,7 +38,6 @@ import { AdminSeoMonitoringController } from './admin/seo-monitoring.controller'
 import { AdminSeoAnalyticsController } from './admin/seo-analytics.controller';
 import { SellerSeoRedirectsController } from './seller/seller-seo-redirects.controller';
 import { SellerSeoCanonicalController } from './seller/seller-seo-canonical.controller';
-import { SellerSeoAiController } from './seller/seller-seo-ai.controller';
 import { SellerStoreSeoController } from './seller/seller-store-seo.controller';
 import { SellerProductSeoController } from './seller/seller-product-seo.controller';
 import { SellerBulkSeoController } from './seller/seller-bulk-seo.controller';
@@ -64,7 +60,7 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
  * anti-circular-dependency pattern as `ActivityLogModule`/`LoyaltyModule`:
  * `JwtAuthGuard`/`RolesGuard` only need `RedisService` + `Reflector`, not the
  * full auth module. Imports `PlatformPlansModule` for `EntitlementsService`
- * (seller-side feature gating) and, from Phase 6 onward, `AiCreditsService`.
+ * (seller-side feature gating).
  */
 @Module({
   imports: [RedisModule, FaqModule, PlatformPlansModule],
@@ -89,7 +85,6 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
     // Seller — Phase 3, 6 & 7
     SellerSeoRedirectsController,
     SellerSeoCanonicalController,
-    SellerSeoAiController,
     SellerStoreSeoController,
     SellerProductSeoController,
     SellerBulkSeoController,
@@ -117,9 +112,6 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
     BingWebmasterProvider,
     SeoMonitoringService,
     SeoAdminAnalyticsService,
-    AnthropicSeoAiProvider,
-    SeoAiService,
-    SeoAiProcessor,
     StoreSeoService,
     SeoAuditService,
     SeoAuditProcessor,
@@ -138,7 +130,6 @@ import { SellerSeoAnalyticsController } from './seller/seller-seo-analytics.cont
     SeoIntegrationsService,
     SeoMonitoringService,
     SeoAdminAnalyticsService,
-    SeoAiService,
     SeoAuditService,
   ],
 })

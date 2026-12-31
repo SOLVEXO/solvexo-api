@@ -3,7 +3,6 @@ export const QUEUE_NAMES = {
   SUBSCRIPTION_EMAILS: 'subscription-emails',
   SEO_SITEMAP: 'seo-sitemap',
   SEO_AUDIT: 'seo-audit',
-  SEO_AI: 'seo-ai',
   NOTIFICATIONS: 'notifications',
   EMAIL_CAMPAIGNS: 'email-campaigns',
   NEWSLETTER_BROADCASTS: 'newsletter-broadcasts',
@@ -27,8 +26,6 @@ export const NEWSLETTER_BROADCAST_SEND_JOB = 'send-newsletter-broadcast-message'
 
 export const SEO_SITEMAP_REGENERATE_JOB = 'regenerate-sitemap';
 export const SEO_AUDIT_RUN_JOB = 'run-audit';
-export const SEO_AI_GENERATE_JOB = 'generate-suggestion';
-export const SEO_AI_GENERATE_BULK_JOB = 'generate-suggestion-bulk';
 
 export const THEME_IMPORT_JOB = 'import-theme-zip';
 export const SHOPIFY_MIGRATION_JOB = 'move-shopify-store';

@@ -307,9 +307,6 @@ export class DatabaseService {
     @InjectModel(schema.SeoCoreWebVitalsSnapshot.name)
     private seoCoreWebVitalsSnapshotModel: Model<schema.SeoCoreWebVitalsSnapshotDocument>,
 
-    @InjectModel(schema.SeoAiSuggestionLog.name)
-    private seoAiSuggestionLogModel: Model<schema.SeoAiSuggestionLogDocument>,
-
     @InjectModel(schema.SeoAuditResult.name)
     private seoAuditResultModel: Model<schema.SeoAuditResultDocument>,
     @InjectModel(schema.RecentSearch.name)
@@ -681,7 +678,6 @@ export class DatabaseService {
       seoIndexSnapshotModel: this.seoIndexSnapshotModel,
       seoAnalyticsSnapshotModel: this.seoAnalyticsSnapshotModel,
       seoCoreWebVitalsSnapshotModel: this.seoCoreWebVitalsSnapshotModel,
-      seoAiSuggestionLogModel: this.seoAiSuggestionLogModel,
       seoAuditResultModel: this.seoAuditResultModel,
       recentSearchModel: this.recentSearchModel,
       recentlyViewedModel: this.recentlyViewedModel,

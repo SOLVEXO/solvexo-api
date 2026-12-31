@@ -46,8 +46,6 @@ export class UpdatePlatformSeoSettingsDto {
   @ApiProperty({ required: false }) @IsOptional() @IsObject() websiteSchema?: Record<string, any>;
   @ApiProperty({ required: false }) @IsOptional() @IsObject() searchActionSchema?: Record<string, any>;
 
-  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() aiSeoEnabled?: boolean;
-  @ApiProperty({ required: false }) @IsOptional() @IsObject() aiSeoConfig?: Record<string, any>;
 
   @ApiProperty({ required: false, type: [SeoRuleConfigDto] })
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => SeoRuleConfigDto)

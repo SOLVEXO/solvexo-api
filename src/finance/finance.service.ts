@@ -504,7 +504,6 @@ export class FinanceService implements OnModuleInit {
         transactionFeeSource: commissionRate.source,
         paymentProcessing: `${await this.processingFeeText(storeCurrency)} (card payments only — not charged for COD or bank transfer)`,
         digitalDelivery: 'Included',
-        aiCredits: '750 / month',
       },
     };
   }

@@ -54,7 +54,6 @@ export class PlatformHealthService {
     @InjectQueue(QUEUE_NAMES.SUBSCRIPTION_EMAILS) private readonly subscriptionEmailsQueue: Queue,
     @InjectQueue(QUEUE_NAMES.SEO_SITEMAP) private readonly seoSitemapQueue: Queue,
     @InjectQueue(QUEUE_NAMES.SEO_AUDIT) private readonly seoAuditQueue: Queue,
-    @InjectQueue(QUEUE_NAMES.SEO_AI) private readonly seoAiQueue: Queue,
     @InjectQueue(QUEUE_NAMES.NOTIFICATIONS) private readonly notificationsQueue: Queue,
     @InjectQueue(QUEUE_NAMES.EMAIL_CAMPAIGNS) private readonly emailCampaignsQueue: Queue,
   ) {}
@@ -69,7 +68,6 @@ export class PlatformHealthService {
       { label: 'Subscription Emails', queue: this.subscriptionEmailsQueue },
       { label: 'SEO Sitemap', queue: this.seoSitemapQueue },
       { label: 'SEO Audit', queue: this.seoAuditQueue },
-      { label: 'SEO AI', queue: this.seoAiQueue },
       { label: 'Notifications', queue: this.notificationsQueue },
       { label: 'Email Campaigns', queue: this.emailCampaignsQueue },
     ];

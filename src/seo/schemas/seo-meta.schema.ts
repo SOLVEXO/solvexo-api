@@ -26,7 +26,7 @@ export class SeoMeta {
   @Prop({ type: String, default: null }) canonicalUrlOverride: string | null;
   @Prop({ type: Boolean, default: false }) noindex: boolean;
   @Prop({ type: [String], default: [] }) keywords: string[];
-  // True if the current values came from SeoAiService rather than a manual
+  // True if the current values came from the removed AI tool rather than a manual
   // edit — surfaced in the seller UI as an "AI-generated, review me" badge.
   // Flips back to false the moment a human edits any field above.
   @Prop({ type: Boolean, default: false }) aiGenerated: boolean;

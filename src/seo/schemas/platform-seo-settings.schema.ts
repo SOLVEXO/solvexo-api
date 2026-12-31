@@ -67,8 +67,6 @@ export class PlatformSeoSettings {
   @Prop({ type: Object, default: null }) searchActionSchema: Record<string, any> | null;
 
   // ── Global AI SEO settings ────────────────────────────────────────────────
-  @Prop({ type: Boolean, default: false }) aiSeoEnabled: boolean; // platform-wide kill switch
-  @Prop({ type: Object, default: () => ({}) }) aiSeoConfig: Record<string, any>;
 
   // ── SEO Rules (audit-check thresholds — see Refinement #3) ───────────────
   @Prop({ type: [SeoRuleConfigSchema], default: [] })

@@ -93,7 +93,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       maxMarkets: 3, monthlyEmailSends: 2000, maxB2BCatalogs: 1,
       customDomainAllowed: true, emailCampaignsAllowed: true, advancedSeoToolsAllowed: true,
       abandonedCartRecoveryAllowed: true, loyaltyProgramAllowed: false, customRedirectsAllowed: true,
-      seoAiSuggestionsAllowed: false, prioritySupport: false,
+      prioritySupport: false,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: false,
       calculatedShippingRatesAllowed: false, digitalMembershipsAllowed: false, digitalLicensesAllowed: false, digitalCoursesAllowed: false, rolloutExperimentsAllowed: false,
       b2bWholesaleAllowed: false, apiWebhooksAllowed: false, dedicatedAccountManager: false, posAllowed: false,
@@ -112,7 +112,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       maxMarkets: 5, monthlyEmailSends: 10000, maxB2BCatalogs: 3,
       customDomainAllowed: true, emailCampaignsAllowed: true, advancedSeoToolsAllowed: true,
       abandonedCartRecoveryAllowed: true, loyaltyProgramAllowed: true, customRedirectsAllowed: true,
-      seoAiSuggestionsAllowed: false, prioritySupport: true,
+      prioritySupport: true,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: false,
       calculatedShippingRatesAllowed: false, digitalMembershipsAllowed: true, digitalLicensesAllowed: true, digitalCoursesAllowed: true, rolloutExperimentsAllowed: true,
       b2bWholesaleAllowed: true, apiWebhooksAllowed: false, dedicatedAccountManager: false, posAllowed: true,
@@ -131,7 +131,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       maxMarkets: 10, monthlyEmailSends: 50000, maxB2BCatalogs: 10,
       customDomainAllowed: true, emailCampaignsAllowed: true, advancedSeoToolsAllowed: true,
       abandonedCartRecoveryAllowed: true, loyaltyProgramAllowed: true, customRedirectsAllowed: true,
-      seoAiSuggestionsAllowed: false, prioritySupport: true,
+      prioritySupport: true,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: true,
       calculatedShippingRatesAllowed: true, digitalMembershipsAllowed: true, digitalLicensesAllowed: true, digitalCoursesAllowed: true, rolloutExperimentsAllowed: true,
       b2bWholesaleAllowed: true, apiWebhooksAllowed: true, dedicatedAccountManager: false, posAllowed: true,
@@ -149,7 +149,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
       maxMarkets: -1, monthlyEmailSends: 200000, maxB2BCatalogs: -1,
       customDomainAllowed: true, emailCampaignsAllowed: true, advancedSeoToolsAllowed: true,
       abandonedCartRecoveryAllowed: true, loyaltyProgramAllowed: true, customRedirectsAllowed: true,
-      seoAiSuggestionsAllowed: false, prioritySupport: true,
+      prioritySupport: true,
       whiteLabelAllowed: false, searchConsoleIntegrationAllowed: true,
       calculatedShippingRatesAllowed: true, digitalMembershipsAllowed: true, digitalLicensesAllowed: true, digitalCoursesAllowed: true, rolloutExperimentsAllowed: true,
       b2bWholesaleAllowed: true, apiWebhooksAllowed: true, dedicatedAccountManager: true, posAllowed: true,
@@ -166,7 +166,7 @@ type NumericKey =
 type FlagKey =
   | 'customDomainAllowed' | 'emailCampaignsAllowed' | 'advancedSeoToolsAllowed'
   | 'abandonedCartRecoveryAllowed' | 'loyaltyProgramAllowed' | 'customRedirectsAllowed'
-  | 'seoAiSuggestionsAllowed' | 'prioritySupport' | 'whiteLabelAllowed'
+  | 'prioritySupport' | 'whiteLabelAllowed'
   | 'searchConsoleIntegrationAllowed'
   | 'calculatedShippingRatesAllowed' | 'dedicatedAccountManager'
   | 'digitalMembershipsAllowed' | 'digitalLicensesAllowed' | 'digitalCoursesAllowed' | 'rolloutExperimentsAllowed' | 'b2bWholesaleAllowed' | 'apiWebhooksAllowed' | 'posAllowed';

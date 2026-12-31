@@ -70,7 +70,6 @@ describe('plan catalog v6 — the final matrix', () => {
 
   it('AI credits, AI SEO suggestions and white-label are not sold: off / zero on every plan and never advertised', () => {
     expect(column('aiCreditsPerMonth')).toEqual([0, 0, 0, 0]);
-    expect(column('seoAiSuggestionsAllowed')).toEqual([false, false, false, false]);
     expect(column('whiteLabelAllowed')).toEqual([false, false, false, false]);
     for (const plan of PLAN_CATALOG) {
       const text = buildFeatureBullets(plan as never, null).join(' ');

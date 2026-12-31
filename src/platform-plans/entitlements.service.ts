@@ -25,7 +25,6 @@ export interface PlatformPlanLimits {
   marketplaceFeaturedBadge: boolean;
   slaUptimePercent: number | null;
   advancedSeoToolsAllowed: boolean;
-  seoAiSuggestionsAllowed: boolean;
   searchConsoleIntegrationAllowed: boolean;
   customRedirectsAllowed: boolean;
   maxActiveStoreBanners: number;
@@ -94,7 +93,7 @@ const FALLBACK_LIMITS: PlatformPlanLimits = {
   // digital delivery is free for every plan; these two default ON and an admin can switch them off per plan
   digitalMembershipsAllowed: true, digitalLicensesAllowed: true, b2bWholesaleAllowed: true,
   dedicatedAccountManager: false, prioritySupport: false, marketplaceFeaturedBadge: false, slaUptimePercent: null,
-  advancedSeoToolsAllowed: false, seoAiSuggestionsAllowed: false, searchConsoleIntegrationAllowed: false, customRedirectsAllowed: false,
+  advancedSeoToolsAllowed: false, searchConsoleIntegrationAllowed: false, customRedirectsAllowed: false,
   maxActiveStoreBanners: -1, maxActivePromotions: -1,
   calculatedShippingRatesAllowed: false, maxMarkets: 1,
   // A store with no resolvable plan (e.g. a standalone trial) can try wholesale and courses, but sends only a few campaign emails.
@@ -115,7 +114,6 @@ const BOOLEAN_FEATURES: Array<{ key: keyof PlatformPlanLimits; label: string }> 
   { key: 'apiWebhooksAllowed', label: 'API access & webhooks' },
   { key: 'posAllowed', label: 'Point of sale (POS)' },
   { key: 'advancedSeoToolsAllowed', label: 'Advanced SEO tools (audit, score, checklist)' },
-  { key: 'seoAiSuggestionsAllowed', label: 'AI-generated SEO suggestions' },
   { key: 'searchConsoleIntegrationAllowed', label: 'Search Console / Bing Webmaster integration' },
   { key: 'customRedirectsAllowed', label: 'Custom redirects & canonical overrides' },
   { key: 'calculatedShippingRatesAllowed', label: 'Live carrier shipping rates' },
@@ -217,7 +215,7 @@ export class EntitlementsService {
       apiWebhooksAllowed: true,
       posAllowed: true,
       advancedSeoToolsAllowed: true,
-      seoAiSuggestionsAllowed: true,
+      
       searchConsoleIntegrationAllowed: true,
       customRedirectsAllowed: true,
       dedicatedAccountManager: true,

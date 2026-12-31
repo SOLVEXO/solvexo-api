@@ -205,10 +205,6 @@ import { DatabaseService } from './databaseservice';
         name: schema.SeoCoreWebVitalsSnapshot.name,
         schema: schema.SeoCoreWebVitalsSnapshotSchema,
       },
-      {
-        name: schema.SeoAiSuggestionLog.name,
-        schema: schema.SeoAiSuggestionLogSchema,
-      },
       { name: schema.SeoAuditResult.name, schema: schema.SeoAuditResultSchema },
       { name: schema.RecentSearch.name, schema: schema.RecentSearchSchema },
       { name: schema.RecentlyViewed.name, schema: schema.RecentlyViewedSchema },

@@ -14,7 +14,7 @@ const PAID_PLAN = {
     loyaltyProgramAllowed: false, advancedAnalyticsAllowed: false,
     abandonedCartRecoveryAllowed: false, emailCampaignsAllowed: false, apiWebhooksAllowed: false,
     dedicatedAccountManager: false, prioritySupport: false, marketplaceFeaturedBadge: false, slaUptimePercent: null,
-    advancedSeoToolsAllowed: false, seoAiSuggestionsAllowed: false, searchConsoleIntegrationAllowed: false,
+    advancedSeoToolsAllowed: false, searchConsoleIntegrationAllowed: false,
     customRedirectsAllowed: false, maxActiveStoreBanners: 2, maxActivePromotions: 1,
   },
 };
@@ -78,7 +78,6 @@ describe('EntitlementsService — trial vs. paid limits', () => {
     expect(limits.emailCampaignsAllowed).toBe(true);
     expect(limits.apiWebhooksAllowed).toBe(true);
     expect(limits.advancedSeoToolsAllowed).toBe(true);
-    expect(limits.seoAiSuggestionsAllowed).toBe(true);
     expect(limits.searchConsoleIntegrationAllowed).toBe(true);
     expect(limits.customRedirectsAllowed).toBe(true);
     expect(limits.dedicatedAccountManager).toBe(true);

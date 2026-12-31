@@ -59,73 +59,6 @@ export class SeoContentService {
     return merged;
   }
 
-  /**
-   * Resolves the context an AI provider (or a seller preview) needs to
-   * generate a suggestion, plus the store/seller pair used for ownership
-   * checks and entitlement/credit-wallet lookups. Product context includes
-   * its category/store names; category/store need no further lookup.
-   */
-  async getEntityContext(entityType: 'product' | 'category' | 'store', entityId: string) {
-    if (entityType === 'product') {
-      const product = await this.db.repositories.productModel.findById(entityId).lean();
-      if (!product) throw new NotFoundException('Product not found.');
-      const [category, store] = await Promise.all([
-        (product as any).categoryId && /^[a-f\d]{24}$/i.test(String((product as any).categoryId)) ? this.db.repositories.categoryModel.findById((product as any).categoryId).lean() : null,
-        this.db.repositories.storeModel.findById((product as any).storeId).lean(),
-      ]);
-      return {
-        name: (product as any).name,
-        description: (product as any).description ?? null,
-        categoryName: (category as any)?.name ?? null,
-        storeName: (store as any)?.name ?? null,
-        storeId: (product as any).storeId,
-        sellerId: (product as any).sellerId,
-      };
-    }
-    if (entityType === 'category') {
-      const category = await this.db.repositories.categoryModel.findById(entityId).lean();
-      if (!category) throw new NotFoundException('Category not found.');
-      return { name: (category as any).name, description: (category as any).description ?? null, categoryName: null, storeName: null, storeId: null, sellerId: null };
-    }
-    const store = await this.db.repositories.storeModel.findById(entityId).lean();
-    if (!store) throw new NotFoundException('Store not found.');
-    return {
-      name: (store as any).name,
-      description: (store as any).description ?? null,
-      categoryName: null,
-      storeName: null,
-      storeId: (store as any)._id.toString(),
-      sellerId: (store as any).sellerId,
-    };
-  }
-
-  /** Writes an AI-generated (or seller-authored) suggestion onto the entity's `.seo`, marking `aiGenerated` appropriately, and busts the resolution cache. */
-  async applySeoSuggestion(
-    entityType: 'product' | 'category' | 'store',
-    entityId: string,
-    fields: { metaTitle?: string; metaDescription?: string; keywords?: string[] },
-    aiGenerated: boolean,
-  ) {
-    // Branched explicitly (rather than a union-typed `model` variable) —
-    // Mongoose's `findById` overload set isn't compatible across distinct
-    // Model<T> types, so a union variable fails to type-check.
-    const doc: any = entityType === 'product'
-      ? await this.db.repositories.productModel.findById(entityId)
-      : entityType === 'category'
-        ? await this.db.repositories.categoryModel.findById(entityId)
-        : await this.db.repositories.storeModel.findById(entityId);
-    if (!doc) throw new NotFoundException(`${entityType} not found.`);
-
-    const current = (doc).seo?.toObject?.() ?? (doc).seo ?? {};
-    (doc).seo = { ...current, ...fields, aiGenerated, updatedAt: new Date() };
-    await doc.save();
-
-    await this.resolution.invalidate(entityType, entityId);
-    // A store's own pages (store / product) are also cached at the edge; a platform category is not part of any store.
-    if (entityType === 'store') StorefrontCachePurgeService.purge(entityId);
-    else if (entityType === 'product') StorefrontCachePurgeService.purge(String(doc.storeId));
-  }
-
   // ── Seller-facing: Product SEO (Phase 7) ─────────────────────────────────
 
   async listProductSeo(storeId: string, query: { page?: number; limit?: number }) {
@@ -256,10 +189,10 @@ export class SeoContentService {
 
   async exportProductSeoCsv(storeId: string): Promise<string> {
     const products = await this.db.repositories.productModel.find({ storeId, isDelete: false }).select('name slug seo images').lean();
-    const headers = ['Product', 'Slug', 'Meta Title', 'Meta Description', 'Keywords', 'Noindex', 'AI Generated', 'Completeness %'];
+    const headers = ['Product', 'Slug', 'Meta Title', 'Meta Description', 'Keywords', 'Noindex', 'Completeness %'];
     const rows = (products as any[]).map((p) => [
       p.name, p.slug, p.seo?.metaTitle ?? '', p.seo?.metaDescription ?? '', (p.seo?.keywords ?? []).join('; '),
-      p.seo?.noindex ? 'yes' : 'no', p.seo?.aiGenerated ? 'yes' : 'no', computeSeoCompleteness(p.seo, !!p.images?.length),
+      p.seo?.noindex ? 'yes' : 'no', computeSeoCompleteness(p.seo, !!p.images?.length),
     ]);
     return toCsv(headers, rows);
   }

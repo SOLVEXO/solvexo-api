@@ -100,7 +100,7 @@ export class PlatformPlan {
       marketplaceFeaturedBadge: false,
       slaUptimePercent: null,
       advancedSeoToolsAllowed: false,
-      seoAiSuggestionsAllowed: false,
+      
       searchConsoleIntegrationAllowed: false,
       customRedirectsAllowed: false,
       maxActiveStoreBanners: 4,
@@ -135,7 +135,6 @@ export class PlatformPlan {
     marketplaceFeaturedBadge: boolean;
     slaUptimePercent: number | null;
     advancedSeoToolsAllowed: boolean;      // gates SEO Audit, Score Engine, Technical Checklist automation
-    seoAiSuggestionsAllowed: boolean;      // gates AI-generated meta suggestions (consumes AiCreditsWallet)
     searchConsoleIntegrationAllowed: boolean; // gates per-store Google Search Console / Bing Webmaster connection
     customRedirectsAllowed: boolean;       // gates seller-managed redirect rules & canonical overrides
     maxActiveStoreBanners: number;         // -1 = unlimited — enforced by EntitlementsService.assertCanCreateStoreBanner
