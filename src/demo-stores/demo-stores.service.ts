@@ -234,7 +234,7 @@ export class DemoStoresService {
       this.r.storeModel.deleteOne({ _id: storeId }), this.r.sellerPlatformSubscriptionModel.deleteMany(byStore), this.r.storeThemeModel.deleteMany(byStore), this.r.storePageModel.deleteMany(byStore),
       this.r.blogModel.deleteMany(byStore), this.r.blogPostModel.deleteMany(byStore), this.r.bookableServiceModel.deleteMany(byStore), this.r.serviceAvailabilityModel.deleteMany(byStore),
       this.r.servicePackageModel.deleteMany(byStore), this.r.bookingModel.deleteMany(byStore), this.r.productVariantModel.deleteMany(byStore), this.r.productModel.deleteMany(byStore),
-      this.providerModel.deleteMany(byStore), this.settingsModel.deleteMany(byStore), this.reviewModel.deleteMany(byStore),
+      this.providerModel.deleteMany(byStore), this.settingsModel.deleteMany(byStore), this.reviewModel.deleteMany(byStore), this.r.ratingModel?.deleteMany(byStore) ?? Promise.resolve(),
     ];
     if (newSellerId) jobs.push(this.r.sellerModel.deleteOne({ _id: newSellerId }));
     await Promise.allSettled(jobs);

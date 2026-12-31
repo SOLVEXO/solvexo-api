@@ -4,13 +4,13 @@
  * Order events a store can send to its customers over its own WhatsApp Business number, each with its own
  * on/off switch and its own (Meta-approved) template. Stored on `StoreIntegration.config.notifications`.
  */
-export const WHATSAPP_EVENTS = ['order_confirmed', 'order_cancelled', 'order_refunded', 'order_shipped', 'order_delivered', 'cod_confirmation', 'booking_reminder'] as const;
+export const WHATSAPP_EVENTS = ['order_confirmed', 'order_cancelled', 'order_refunded', 'order_shipped', 'order_delivered', 'cod_confirmation', 'booking_reminder', 'review_request'] as const;
 export type WhatsAppEvent = (typeof WHATSAPP_EVENTS)[number];
 
 /** Values a template body variable ({{1}}, {{2}}...) can be mapped to. */
 export const WHATSAPP_PARAM_TOKENS = [
   'order_id', 'order_number', 'customer_name', 'store_name', 'total', 'currency', 'carrier', 'tracking_number', 'refund_amount', 'confirm_url',
-  'service_name', 'appointment_date', 'appointment_time',
+  'service_name', 'appointment_date', 'appointment_time', 'review_url',
 ] as const;
 export type WhatsAppParamToken = (typeof WHATSAPP_PARAM_TOKENS)[number];
 
@@ -36,6 +36,8 @@ export const DEFAULT_WHATSAPP_EVENT_SETTINGS: Record<WhatsAppEvent, WhatsAppEven
   cod_confirmation: { enabled: false, templateName: 'cod_order_confirmation', languageCode: 'en_US', params: ['customer_name', 'order_number', 'total', 'confirm_url'] },
   // Appointment reminder; off until the store has an approved template.
   booking_reminder: { enabled: false, templateName: 'appointment_reminder', languageCode: 'en_US', params: ['customer_name', 'service_name', 'appointment_date', 'appointment_time'] },
+  // "How did we do?" with the review link; off until the store has an approved template.
+  review_request: { enabled: false, templateName: 'review_request', languageCode: 'en_US', params: ['customer_name', 'store_name', 'review_url'] },
 };
 
 export function isWhatsAppEvent(v: unknown): v is WhatsAppEvent {

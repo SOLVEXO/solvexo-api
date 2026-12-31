@@ -24,6 +24,9 @@ export class StoreReviewSettings {
   @Prop({ type: String, default: '' }) thankYouTitle: string;
   @Prop({ type: String, default: '' }) thankYouText: string;
   @Prop({ type: String, default: '' }) redirectUrl: string;
+
+  // Automatic review requests (review-auto.util.ts). Absent until the seller saves a choice.
+  @Prop({ type: Object, default: null }) auto: Record<string, any> | null;
 }
 
 export const StoreReviewSettingsSchema = SchemaFactory.createForClass(StoreReviewSettings);

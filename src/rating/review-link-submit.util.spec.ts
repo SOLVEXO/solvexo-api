@@ -118,7 +118,7 @@ describe('review form settings', () => {
 describe('review order token', () => {
   it('round-trips the order and store', () => {
     const t = signReviewOrderToken('ord1', 'store1');
-    expect(verifyReviewOrderToken(t)).toEqual({ orderId: 'ord1', storeId: 'store1' });
+    expect(verifyReviewOrderToken(t)).toEqual({ orderId: 'ord1', storeId: 'store1', kind: 'order' });
   });
   it('rejects forged, expired and foreign tokens', () => {
     const t = signReviewOrderToken('ord1', 'store1');

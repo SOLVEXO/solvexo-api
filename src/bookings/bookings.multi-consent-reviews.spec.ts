@@ -68,11 +68,14 @@ describe('several services in one appointment', () => {
 describe('visit reviews', () => {
   function make(existing: any = null) {
     const rows: any[] = [];
-    const model: any = {
-      findOne: () => ({ lean: async () => existing }),
-      create: async (d: any) => { if (existing) { const e: any = new Error('dup'); e.code = 11000; throw e; } rows.push(d); return d; },
+    // `existing` = an appointment review written before reviews moved into the store's review list.
+    const model: any = { findOne: () => ({ lean: async () => existing }) };
+    const ratingModel: any = {
+      findOne: () => ({ lean: async () => rows[0] ?? null }),
+      create: async (d: any) => { rows.push(d); return d; },
+      aggregate: async () => [],
     };
-    const db: any = { repositories: { userModel: { findById: () => ({ select: () => ({ lean: async () => ({ name: 'Sara Khan' }) }) }) } } };
+    const db: any = { repositories: { ratingModel, storeModel: {}, userModel: { findById: () => ({ select: () => ({ lean: async () => ({ name: 'Sara Khan' }) }) }) } } };
     return { svc: new BookingReviewsService(db, model), rows };
   }
   const done = { _id: 'b1', storeId: 'st', serviceId: 's1', status: 'completed', buyerId: 'a'.repeat(24), providerId: null };
@@ -89,12 +92,14 @@ describe('visit reviews', () => {
     await expect(make().svc.create(done, { rating: 6 })).rejects.toThrow('1 to 5');
     await expect(make().svc.create(done, { rating: 2.5 })).rejects.toThrow('1 to 5');
   });
-  it('saves the review with a clipped comment and the first name', async () => {
+  it('saves a published store review with a clipped comment and the first name', async () => {
     const f = make();
     await f.svc.create(done, { rating: 5, comment: 'x'.repeat(900) });
-    expect(f.rows[0].displayName).toBe('Sara');
-    expect(f.rows[0].comment.length).toBe(500);
-    expect(f.rows[0].hidden).toBe(undefined);
+    expect(f.rows[0].kind).toBe('service');
+    expect(f.rows[0].requestRef).toBe('booking:b1');
+    expect(f.rows[0].reviewerName).toBe('Sara');
+    expect(f.rows[0].comments[0].text.length).toBe(500);
+    expect(f.rows[0].status).toBe('published');
   });
   it('one review per appointment', async () => {
     await expect(make({ rating: 4 }).svc.create(done, { rating: 5 })).rejects.toThrow('already reviewed');

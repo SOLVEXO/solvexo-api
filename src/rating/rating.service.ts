@@ -135,6 +135,12 @@ export class RatingService {
     return false;
   }
 
+  /** Product + store averages, for a review published outside this service (the review link). */
+  async recalc(productId: string | null | undefined, storeId: string | null | undefined) {
+    await this.recalcProductRating(productId);
+    await this.recalcStoreRating(storeId);
+  }
+
   // ── BUYER: WRITE ──────────────────────────────────────────────────────────
 
   async addReview(userId: string, dto: AddReviewDto, storeId: string) {
@@ -440,7 +446,7 @@ export class RatingService {
       reviews.map(async (r: any) => {
         const isOwn = !!viewerId && r.userId === viewerId;
         const user =
-          r.isAnonymous && !isOwn
+          r.isAnonymous && !isOwn || !r.userId
             ? null
             : await userModel.findById(r.userId).select('name').lean();
         return {
@@ -449,7 +455,7 @@ export class RatingService {
             ? 'You'
             : r.isAnonymous
               ? 'Anonymous'
-              : (user as any)?.name || 'Unknown',
+              : (user as any)?.name || r.reviewerName || 'Unknown',
           isOwn,
           status: r.status,
           rating: r.rating,
@@ -803,8 +809,14 @@ export class RatingService {
       await this.recalcStoreRating(review.storeId);
     }
 
-    if (review.isVerifiedPurchase && review.rating && review.storeId && review.userId) {
-      this.loyaltyService.awardReviewPoints(String(review.storeId), String(review.userId)).catch(() => {});
+    if (review.isVerifiedPurchase && review.rating && review.storeId) {
+      // A review sent through an order's link carries no account: the points go to the buyer of that order.
+      let userId = review.userId;
+      if (!userId && review.orderId) {
+        const order: any = await this.r.orderModel.findById(review.orderId).select('userId').lean();
+        userId = order?.userId ?? null;
+      }
+      if (userId) this.loyaltyService.awardReviewPoints(String(review.storeId), String(userId)).catch(() => {});
     }
 
     return { success: true, message: 'Review approved and published' };

@@ -17,6 +17,8 @@ import { applyReviewFields } from './review-fields.util';
 import { ContactFormField, validateContactAnswers } from '../store-contact/contact-form-fields.util';
 import { SubmitLinkReviewDto } from './dto/store-review.dto';
 import { StorePagesService } from '../store-pages/store-pages.service';
+import { RatingService } from './rating.service';
+import { ReviewRequestsService } from './review-requests.service';
 import type { SectionType } from '../common/schemas/section.schema';
 
 const DELIVERED = ['delivered', 'completed'];
@@ -36,6 +38,8 @@ export class StoreReviewsService {
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly uploadService?: UploadService,
     @Optional() private readonly storePages?: StorePagesService,
+    @Optional() private readonly ratings?: RatingService,
+    @Optional() private readonly requests?: ReviewRequestsService,
   ) {}
 
   private static readonly photoCounts = new Map<string, { at: number; n: number }>();
@@ -174,16 +178,30 @@ export class StoreReviewsService {
     return store;
   }
 
-  /** The order a link was made for, with the part that belongs to this store. */
+  /** The sale a link was made for (order, appointment or in-store sale), with the part that belongs to this store. */
   private async orderFor(token: string | undefined, storeId: string) {
     if (!token) return null;
     const t = verifyReviewOrderToken(token);
     if (!t || t.storeId !== storeId) throw new BadRequestException('This review link is not valid any more');
+    const gone = () => new BadRequestException('This review link is not valid any more');
+    const ref = `${t.kind}:${t.orderId}`;
+    if (t.kind === 'booking') {
+      const b: any = await this.r.bookingModel.findOne({ _id: t.orderId, storeId }).select('serviceId status customerName').lean();
+      if (!b || b.status !== 'completed') throw gone();
+      return { kind: t.kind, ref, orderId: null as string | null, items: [{ serviceId: String(b.serviceId), status: 'completed' }] as any[], buyerName: String(b.customerName ?? '').trim() };
+    }
+    if (t.kind === 'sale') {
+      const sale: any = await this.r.saleModel.findOne({ _id: t.orderId, storeId }).select('status items customerId').lean();
+      if (!sale || !['completed', 'partially_refunded'].includes(sale.status)) throw gone();
+      const c: any = sale.customerId ? await this.r.posCustomerModel.findOne({ _id: sale.customerId, storeId }).select('name').lean() : null;
+      const lines = (sale.items ?? []).filter((i: any) => i.productId).map((i: any) => ({ productId: String(i.productId), status: 'completed' }));
+      return { kind: t.kind, ref, orderId: null as string | null, items: lines as any[], buyerName: String(c?.name ?? '').trim() };
+    }
     const order: any = await this.r.orderModel.findOne({ _id: t.orderId, isDelete: false }).select('userId sellerOrders').lean();
     const so = (order?.sellerOrders ?? []).find((s: any) => String(s.storeId) === storeId);
     if (!order || !so) throw new BadRequestException('This review link is not valid any more');
     const user: any = order.userId ? await this.r.userModel.findById(order.userId).select('name').lean() : null;
-    return { orderId: t.orderId, items: (so.items ?? []) as any[], buyerName: String(user?.name ?? '').trim() };
+    return { kind: t.kind, ref, orderId: t.orderId as string | null, items: (so.items ?? []).filter((i: any) => i.status !== 'cancelled') as any[], buyerName: String(user?.name ?? '').trim() };
   }
 
   /** Everything the public form needs: the seller's settings, the product list, and (for an order link) that order's products. */
@@ -194,16 +212,23 @@ export class StoreReviewsService {
     const order = await this.orderFor(orderToken, storeId);
     const productFilter: any = { storeId, isDelete: false, status: 'active' };
     if (order) productFilter._id = { $in: [...new Set(order.items.map((i: any) => String(i.productId)))].filter((id) => /^[a-f0-9]{24}$/i.test(id)) };
+    const orderServiceIds = (order?.items ?? []).map((i: any) => i.serviceId).filter(Boolean);
     const showProducts = !!order || form.askProduct || wantAbout;
     const products: any[] = showProducts ? await this.r.productModel.find(productFilter).select('name images').sort({ name: 1 }).limit(300).lean() : [];
-    const services: any[] = !order && (form.askProduct || wantAbout)
-      ? await this.r.bookableServiceModel.find({ storeId, isDelete: false, status: 'active' }).select('name images').sort({ name: 1 }).limit(100).lean()
-      : [];
+    const services: any[] = orderServiceIds.length
+      ? await this.r.bookableServiceModel.find({ _id: { $in: orderServiceIds }, storeId }).select('name images').lean()
+      : !order && (form.askProduct || wantAbout)
+        ? await this.r.bookableServiceModel.find({ storeId, isDelete: false, status: 'active' }).select('name images').sort({ name: 1 }).limit(100).lean()
+        : [];
     let reviewed: string[] = [];
     let storeReviewed = false;
     if (order) {
-      const done: any[] = await this.r.ratingModel.find({ storeId, orderId: order.orderId, isDelete: false }).select('productId kind').lean();
-      reviewed = done.filter((d) => d.productId).map((d) => String(d.productId));
+      const match = order.orderId ? { $or: [{ orderId: order.orderId }, { requestRef: order.ref }] } : { requestRef: order.ref };
+      const done: any[] = await this.r.ratingModel.find({ storeId, isDelete: false, ...match }).select('productId serviceId kind').lean();
+      reviewed = [
+        ...done.filter((d) => d.productId).map((d) => String(d.productId)),
+        ...done.filter((d) => d.serviceId).map((d) => `${SERVICE_CHOICE_PREFIX}${String(d.serviceId)}`),
+      ];
       storeReviewed = done.some((d) => d.kind === 'store');
     }
     const { enabled, ...visible } = form;
@@ -329,8 +354,9 @@ export class StoreReviewsService {
     if (productId?.startsWith(SERVICE_CHOICE_PREFIX)) {
       serviceId = productId.slice(SERVICE_CHOICE_PREFIX.length);
       productId = null;
-      if (order) throw new BadRequestException('That service is not in this order');
-      const s: any = await this.r.bookableServiceModel.findOne({ _id: serviceId, storeId, isDelete: false, status: 'active' }).select('_id').lean();
+      if (order && !order.items.some((i: any) => i.serviceId === serviceId)) throw new BadRequestException('That service is not in this order');
+      // A service the customer already had stays reviewable even if the store stopped offering it.
+      const s: any = await this.r.bookableServiceModel.findOne({ _id: serviceId, storeId, ...(order ? {} : { isDelete: false, status: 'active' }) }).select('_id').lean();
       if (!s) throw new BadRequestException('Choose a service from the list');
     }
     if (productId) {
@@ -342,9 +368,11 @@ export class StoreReviewsService {
     const kind = serviceId ? 'service' : productId ? 'product' : 'store';
     // One review per person per target: a service is its own target, so its id is part of the key.
     const contactKey = order
-      ? `order:${order.orderId}${productId ? `:${productId}` : ''}`
+      ? `${order.ref}${productId ? `:${productId}` : serviceId ? `:svc:${serviceId}` : ''}`
       : clean.contact ? `${clean.contact.key}${serviceId ? `:svc:${serviceId}` : ''}` : null;
     const verified = !!order && order.items.some((i: any) => DELIVERED.includes(i.status) && (!productId || String(i.productId) === productId));
+    // Verified buyers can go live at once when the seller chose so, whatever rating they gave.
+    const publishNow = verified && !!(await this.requests?.autoSettings(storeId))?.autoPublishVerified;
 
     let doc: any;
     try {
@@ -352,24 +380,29 @@ export class StoreReviewsService {
         userId: null, productId, serviceId, storeId, kind,
         source: order ? 'order_link' : 'link',
         orderId: order?.orderId ?? null,
+        requestRef: order?.ref ?? null,
         reviewerName: clean.name, reviewerContact: clean.contact?.value ?? null, contactKey,
         rating: clean.rating,
         comments: clean.comment ? [{ text: clean.comment, createdAt: new Date() }] : [],
         media: clean.media, extraAnswers: clean.extraAnswers,
         isAnonymous: false, isVerifiedPurchase: verified,
-        status: 'pending', // a review that came in through a link always waits for the seller
+        status: publishNow ? 'published' : 'pending',
       });
     } catch (e: any) {
       if (e?.code === 11000) throw new ConflictException(serviceId ? 'You have already reviewed this service.' : productId ? 'You have already reviewed this product.' : 'You have already reviewed this store.');
       throw e;
     }
 
+    // The request engine stops reminding about this sale; neither step may fail the visitor's request.
+    if (order) await this.requests?.markReviewed(storeId, order.kind, order.ref.slice(order.kind.length + 1)).catch(() => undefined);
+    if (publishNow) await this.ratings?.recalc(productId, storeId).catch(() => undefined);
+
     // Tell the owner (bell + their notification settings). Never fails the visitor's request.
     this.notifications?.notify({
       recipientId: String(store.sellerId), recipientRole: 'seller', storeId,
       type: NOTIFICATION_TYPES.REVIEW_SUBMITTED,
       title: `New ${clean.rating}-star review from ${clean.name}`,
-      body: clean.comment ? (clean.comment.length > 160 ? `${clean.comment.slice(0, 157)}…` : clean.comment) : 'Waiting for your approval.',
+      body: clean.comment ? (clean.comment.length > 160 ? `${clean.comment.slice(0, 157)}…` : clean.comment) : publishNow ? 'Published.' : 'Waiting for your approval.',
       data: { link: `/store/${storeId}/reviews`, reviewId: String(doc._id) },
     } as any).catch(() => undefined);
 

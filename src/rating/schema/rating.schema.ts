@@ -56,8 +56,12 @@ export class Rating {
   serviceId!: string | null;
 
   // Where it came from: the product page / order page (account holder), the store's common review link, or a link made for one order.
-  @Prop({ type: String, enum: ['product_page', 'link', 'order_link'], default: 'product_page' })
-  source!: 'product_page' | 'link' | 'order_link';
+  @Prop({ type: String, enum: ['product_page', 'link', 'order_link', 'booking'], default: 'product_page' })
+  source!: 'product_page' | 'link' | 'order_link' | 'booking';
+
+  // The sale a signed link or an appointment belongs to: "order:<id>", "booking:<id>" or "sale:<id>".
+  @Prop({ type: String, default: null })
+  requestRef!: string | null;
 
   // Link reviews have no account: the name and contact the person typed (the contact is only for the seller, never shown on the site).
   @Prop({ type: String, default: null })
@@ -134,6 +138,7 @@ RatingSchema.index({ userId: 1 });
 RatingSchema.index({ storeId: 1 });
 RatingSchema.index({ userId: 1, productId: 1 });
 RatingSchema.index({ storeId: 1, kind: 1, status: 1, showOnSite: 1, isDelete: 1, createdAt: -1 });
+RatingSchema.index({ storeId: 1, requestRef: 1 }, { partialFilterExpression: { requestRef: { $type: 'string' } } });
 // A person (by contact) reviews a product, or the store, once. Only link reviews carry a contactKey, so older rows never enter this index.
 RatingSchema.index(
   { storeId: 1, kind: 1, productId: 1, contactKey: 1 },
