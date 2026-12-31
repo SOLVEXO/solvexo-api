@@ -20,8 +20,10 @@ import { isPayWhatYouWant, resolvePayWhatYouWantPrice } from '@/common/pay-what-
 import { loadOfferContext, tiersForProduct } from '@/common/quantity-offers.loader';
 import { pickTier, tierUnitPrice } from '@/common/quantity-offers.util';
 import { copiesLeft } from '@/common/digital-copies.util';
-import { isValidObjectId } from 'mongoose';
+import { isValidObjectId, Types } from 'mongoose';
 import { resolveZoneShippingPrice } from '@/shipping-zones/shipping-rate.util';
+import { ratesForGroup, type EstimateRate } from './shipping-estimate.util';
+import type { ShippingEstimateDto } from './dto/shipping-estimate.dto';
 import { countriesServedElsewhere, isRestOfWorld, localAreaMatch, meetsMinOrderAmount, postcodeMatch, restOfWorldCovers, zoneCoversAddress } from '@/shipping-zones/shipping-zone-match.util';
 import { GENERAL_GROUP_KEY, ShippingSelection, addressRequired, groupItemsByProfile, normalizeSelections, radiusMatch, zoneInGroup } from '@/shipping-zones/shipping-profile.util';
 import { ShippingProfilesService } from '@/shipping-zones/shipping-profiles.service';
@@ -240,6 +242,45 @@ export class CheckoutService {
     return this.shippingRatesService.computeTotalWeightKg(
       lines.map((l) => ({ shippingWeight: l.variantId ? byId.get(l.variantId) ?? null : null, quantity: l.quantity ?? 1 })),
     );
+  }
+
+  /** The cart page's "Estimated shipping": rates for an address before checkout starts. Prices and weights are read here, never taken from the browser. */
+  async estimateShipping(dto: ShippingEstimateDto) {
+    const { productVariantModel, productModel, shippingZoneModel, storeModel } = this.databaseService.repositories;
+    const qty = new Map<string, number>();
+    for (const l of dto.lines) if (isValidObjectId(l.variantId)) qty.set(l.variantId, (qty.get(l.variantId) ?? 0) + l.quantity);
+    const variants: any[] = qty.size ? await productVariantModel.find({ _id: { $in: [...qty.keys()] }, isDelete: false }).select('productId price').lean() : [];
+    const products: any[] = variants.length
+      ? await productModel.find({ _id: { $in: variants.map((v) => v.productId).filter((id) => isValidObjectId(id)) }, storeId: dto.storeId, isDelete: false, status: 'active' }).select('type').lean()
+      : [];
+    const typeById = new Map(products.map((p) => [String(p._id), p.type]));
+    const lines = variants
+      .filter((v) => typeById.has(String(v.productId)) && typeById.get(String(v.productId)) !== 'digital')
+      .map((v) => ({ productId: String(v.productId), type: 'physical', variantId: String(v._id), price: Number(v.price) || 0, quantity: qty.get(String(v._id)) ?? 1 }));
+
+    const store: any = await storeModel.findById(dto.storeId).select('baseCurrency').lean();
+    const currency = store?.baseCurrency || SHIPPING_ZONE_CURRENCY;
+    if (!lines.length) return { success: true, data: { currency, rates: [] } };
+
+    // Zones are stored with a string or an ObjectId storeId depending on how they were made.
+    const ownerIds: any[] = isValidObjectId(dto.storeId) ? [dto.storeId, new Types.ObjectId(dto.storeId)] : [dto.storeId];
+    const zones: any[] = await shippingZoneModel.find({ storeId: { $in: ownerIds }, isDelete: false, status: 'active' }).lean();
+    const { groups } = await this.buildDeliveryGroups<(typeof lines)[number]>(lines);
+    const perGroup: EstimateRate[][] = [];
+    for (const [key, group] of groups) {
+      const ctx = {
+        subtotal: group.reduce((s, i) => s + i.price * i.quantity, 0),
+        weightKg: await this.totalWeightKgForLines(group),
+      };
+      perGroup.push(ratesForGroup(zones.filter((z) => zoneInGroup(z, key)), zones, dto, ctx));
+    }
+    // Several shipping profiles are charged together at checkout, so the estimate is the cheapest option of each, added up.
+    const rates = perGroup.length === 1
+      ? perGroup[0]
+      : perGroup.length > 1 && perGroup.every((r) => r.length)
+        ? [{ name: 'Shipping', price: this.round(perGroup.reduce((s, r) => s + r[0].price, 0)) }]
+        : [];
+    return { success: true, data: { currency, rates } };
   }
 
   private resolveZoneSourceCurrency(zone: { storeId?: unknown }, storeBaseCurrency: string | null | undefined): string {

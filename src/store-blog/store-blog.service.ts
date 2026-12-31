@@ -214,7 +214,7 @@ export class StoreBlogService {
   /** `blogSlug` omitted = the store's default blog (preserves the exact
    *  pre-multi-blog `/blog` behavior); pass it to list a specific named
    *  blog's posts instead (storefront route `/blogs/:blogSlug`). */
-  async listPublic(storeId: string, blogSlug?: string, page = 1, limit = 10) {
+  async listPublic(storeId: string, blogSlug?: string, page = 1, limit = 10, tag?: string) {
     // No blog named = every blog of the store (a seller never has to know which blog a post sits in).
     const allBlogs = await this.blogModel.find({ storeId, isDelete: false }).sort({ createdAt: 1 }).select('title slug').lean();
     if (!allBlogs.length) await this.ensureDefaultBlog(storeId);
@@ -226,13 +226,25 @@ export class StoreBlogService {
     const skip = (page - 1) * limit;
     const filter: Record<string, unknown> = { storeId, status: 'published', isDelete: false };
     if (chosen) filter.blogId = chosen._id.toString();
-    const [posts, total] = await Promise.all([
+    // The tag chips come from every post of this blog scope, so choosing one never hides the others.
+    const tags = ((await this.blogPostModel.distinct('tags', filter)) as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b)).slice(0, 40);
+    if (tag) filter.tags = tag;
+    const [found, total] = await Promise.all([
       this.blogPostModel.find(filter)
         .sort({ publishedAt: -1 }).skip(skip).limit(limit)
         .select('title slug coverImage excerpt tags publishedAt authorName translations').lean(),
       this.blogPostModel.countDocuments(filter),
     ]);
-    return { success: true, data: { blog: { title: blog.title, slug: blog.slug }, blogs: blogs.map(b => ({ title: b.title, slug: b.slug })), posts, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } } };
+    // Approved comments per listed post.
+    const counts: { _id: string; n: number }[] = found.length
+      ? await this.blogCommentModel.aggregate([
+        { $match: { storeId, blogPostId: { $in: found.map(p => String(p._id)) }, status: 'approved' } },
+        { $group: { _id: '$blogPostId', n: { $sum: 1 } } },
+      ])
+      : [];
+    const byPost = new Map(counts.map(c => [String(c._id), c.n]));
+    const posts = found.map(p => ({ ...p, commentCount: byPost.get(String(p._id)) ?? 0 }));
+    return { success: true, data: { blog: { title: blog.title, slug: blog.slug }, blogs: blogs.map(b => ({ title: b.title, slug: b.slug })), posts, tags, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } } };
   }
 
   async getPublicBySlug(storeId: string, slug: string, locale?: string) {

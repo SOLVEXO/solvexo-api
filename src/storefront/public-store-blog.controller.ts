@@ -11,10 +11,10 @@ export class PublicStoreBlogController {
   constructor(private readonly storeBlogService: StoreBlogService) {}
 
   @Get(':storeId')
-  list(@Param('storeId') storeId: string, @Query('blog') blogSlug?: string, @Query('page') pageQuery?: string, @Query('limit') limitQuery?: string) {
+  list(@Param('storeId') storeId: string, @Query('blog') blogSlug?: string, @Query('page') pageQuery?: string, @Query('limit') limitQuery?: string, @Query('tag') tag?: string) {
     const page = Math.max(1, parseInt(pageQuery as string) || 1);
     const limit = Math.min(30, Math.max(1, parseInt(limitQuery as string) || 10));
-    return this.storeBlogService.listPublic(storeId, blogSlug, page, limit);
+    return this.storeBlogService.listPublic(storeId, blogSlug, page, limit, typeof tag === 'string' ? tag.slice(0, 80) : undefined);
   }
 
   // Takes the post's real id (from `getBySlug`'s response), not its slug —

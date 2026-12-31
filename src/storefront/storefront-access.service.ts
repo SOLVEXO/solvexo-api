@@ -23,7 +23,7 @@ const RULES: Array<{ re: RegExp; kind: 'param' | 'product' | 'variant' | 'ctx' }
   { re: /^\/api\/search\/products\/?$/, kind: 'ctx' },
   { re: /^\/api\/public\/search\/(suggest|content)\/?$/, kind: 'ctx' },
   { re: /^\/api\/cart\/(add-to-cart|get-cart|update-cart-quantity|remove-cart-item|clear-cart|add-to-wishlist|get-wishlist|get-wishlist-item|remove-from-wishlist|clear-wishlist)\/?$/, kind: 'ctx' },
-  { re: /^\/api\/checkout\/create-checkout\/?$/, kind: 'ctx' },
+  { re: /^\/api\/checkout\/(create-checkout|shipping-estimate)\/?$/, kind: 'ctx' },
   { re: /^\/api\/payment\/(cod-payment|store-credit-payment|free-payment|initiate-payment)\/?$/, kind: 'ctx' },
 ];
 

@@ -195,6 +195,7 @@
   "storefront/public-markets.controller.ts#PublicMarketsController.getPrices",
   "storefront/public-saved-sections.controller.ts#PublicSavedSectionsController.list",
   "storefront/public-store-banner.controller.ts#PublicStoreBannerController.findActiveForStore",
+  "checkout/checkout.controller.ts#CheckoutController.shippingEstimate",
   "storefront/public-store-blog.controller.ts#PublicStoreBlogController.getBySlug",
   "storefront/public-store-blog.controller.ts#PublicStoreBlogController.list",
   "storefront/public-store-blog.controller.ts#PublicStoreBlogController.listComments",

@@ -99,6 +99,8 @@ import {
   Body,
   UseInterceptors,
   BadRequestException,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '@/auth/guards/optional-jwt-auth.guard';
@@ -106,6 +108,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { IdempotencyInterceptor } from '../common/idempotency.interceptor';
 import { CheckoutService } from './checkout.service';
+import { ShippingEstimateDto } from './dto/shipping-estimate.dto';
+import { Throttle } from '@nestjs/throttler';
 import { BillingAccessGuard } from '../platform-plans/guards/billing-access.guard';
 import { RequireActiveBilling } from '../platform-plans/decorators/require-active-billing.decorator';
 import { DatabaseService } from '../database/databaseservice';
@@ -155,6 +159,14 @@ export class CheckoutController {
   ) {
     const { userId } = req.user;
     return this.checkoutService.deleteCheckout(userId, checkoutId);
+  }
+
+  // Public: the cart page's "Estimated shipping", for a guest too. Read-only; the real rate is set again at checkout.
+  @Post('shipping-estimate')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async shippingEstimate(@Body() dto: ShippingEstimateDto) {
+    return this.checkoutService.estimateShipping(dto);
   }
 
   // Optional login: a logged-in buyer's active cart (weight / subtotal) decides which weight- or price-based
