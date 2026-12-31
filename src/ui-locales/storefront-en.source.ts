@@ -1043,7 +1043,8 @@ export const STOREFRONT_EN: Record<string, any> = {
   "viewOrder": "View order",
   "wasPickedUp": "Your order was picked up.",
   "willNotify": "We will let you know when your order is ready for pickup.",
-  "yourNote": "Your note"
+  "yourNote": "Your note",
+  "pickupCode": "Show this code when you collect your order"
  },
  "otp": {
   "codeAria": "{{count}}-digit verification code",
@@ -1092,8 +1093,6 @@ export const STOREFRONT_EN: Record<string, any> = {
   "applied_amount_used": "Applied - {{amount}} used.",
   "applied_amount_used_2": "Applied — {{amount}} used.",
   "applied_you_saved_amount": "Applied - you saved {{amount}}.",
-  "codes_could_not_be_combined": "{{codes}} can't be combined with this code, so it was removed.",
-  "free_shipping_code_applied": "Applied - free delivery.",
   "approve_in_wallet": "Approve the payment in your {{wallet}} app",
   "approve_the_payment_in_your": "Approve the payment in your",
   "are_you_sure_you_want_to_delete_this_rev": "Are you sure you want to delete this review? This cannot be undone.",
@@ -1138,6 +1137,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "close_dialog": "Close dialog",
   "close_label_menu": "Close {{label}} menu",
   "code_entered": "Code entered",
+  "codes_could_not_be_combined": "{{codes}} can't be combined with this code, so it was removed.",
   "collections": "Collections",
   "comment": "Comment",
   "complete_the_look": "Complete the look",
@@ -1234,6 +1234,7 @@ export const STOREFRONT_EN: Record<string, any> = {
   "filter_posts_by_topic": "Filter posts by topic",
   "footerMenu": "Footer",
   "forgot_password": "Forgot password",
+  "free_shipping_code_applied": "Applied - free delivery.",
   "frequently_asked": "Frequently asked",
   "freshcart": "FreshCart",
   "get_the_app": "Get the {{app}} app",
@@ -1849,7 +1850,8 @@ export const STOREFRONT_EN: Record<string, any> = {
   "video": "Product video",
   "yes": "Yes",
   "zoom": "Zoom image",
-  "zoomImage": "Zoom image"
+  "zoomImage": "Zoom image",
+  "perKg": "per kg"
  },
  "returns": {
   "approved": "Return approved",
